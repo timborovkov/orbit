@@ -10,7 +10,7 @@ export function WorkspaceForm({
   children,
   label,
   saveState = false,
-  preserveValues = false,
+  preserveValues = saveState,
   disabled = false,
 }: {
   action: (form: FormData) => Promise<{ error?: string; message?: string }>;

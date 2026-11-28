@@ -1131,6 +1131,43 @@ test('deferred events are re-filtered against current rules before admission', a
   expect(String(after?.admission_reason)).toMatch(/age/i);
 });
 
+test.each(['approved', 'rejected'] as const)(
+  'competing replies to one author make progress when the earliest is %s',
+  async (decision) => {
+    const { agentId, intent: first } = await discoverReply('shadow');
+    await sql`UPDATE agents SET budgets=jsonb_set(budgets, '{maxConcurrentRuns}', '2') WHERE id=${agentId}`;
+    const post = { ...FIXTURE_X_REPLY_POST, id: '1002' };
+    await processDiscoveryPoll({ payload: { agentId } }, signal, {
+      adapter: createFixtureXSearchAdapter([post]),
+    });
+    const [event] = await sql`SELECT run_id FROM source_events
+      WHERE agent_id=${agentId} AND provider_event_id=${post.id}`;
+    expect(event).toMatchObject({ run_id: expect.any(String) });
+    const [second] = await sql`INSERT INTO action_intents
+        (agent_id,run_id,action_type,recipients,idempotency_key,decision,review_status,payload)
+      SELECT agent_id,${event!.run_id},action_type,recipients,${xReplyKey(agentId, null, post.id)},decision,review_status,payload
+      FROM action_intents WHERE id=${first.id} RETURNING id`;
+    await sql`UPDATE agent_configurations SET config = jsonb_set(config, '{xDiscoveryFilters}',
+        coalesce(config->'xDiscoveryFilters', '{}'::jsonb) || '{"skipRecentlyEngagedAuthors":true}'::jsonb)
+      WHERE agent_id=${agentId}`;
+    await persistLifecycle(admin, agentId, 'live');
+    const reviewSecond = () => reviewProposedAction(admin, agentId, second!.id, 'approved');
+    expect(await reviewSecond()).toMatchObject({ error: expect.stringMatching(/engaged/i) });
+    expect(await reviewProposedAction(admin, agentId, first.id, decision)).toHaveProperty(
+      'message',
+    );
+    if (decision === 'rejected') expect(await reviewSecond()).toHaveProperty('message');
+    const job = await claimXReply(agentId);
+    const fixture = fixtureXDelivery();
+    await processOutboundJob(job, signal, fixture.override);
+    await completeJob(job.id, workerId);
+    expect(fixture.sent).toHaveLength(1);
+    if (decision === 'approved') {
+      expect(await reviewSecond()).toMatchObject({ error: expect.stringMatching(/engaged/i) });
+    }
+  },
+);
+
 test('recent engagement lookup matches recipients in SQL for the lookback window', async () => {
   const { agentId } = await discoverReply();
   const engaged = await db().transaction((tx) =>

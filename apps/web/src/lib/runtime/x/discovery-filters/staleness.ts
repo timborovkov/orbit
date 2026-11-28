@@ -54,11 +54,11 @@ async function latestFilters(tx: Tx, agentId: string) {
  */
 export async function discoveryApprovalBlockReason(
   tx: Tx,
-  intent: { agentId: string; runId: string | null; actionType: string },
+  intent: { id: string; agentId: string; runId: string | null; actionType: string },
   now = new Date(),
 ): Promise<string | null> {
   if (intent.actionType !== X_REPLY_ACTION || !intent.runId) return null;
-  return discoveryRunBlockReason(tx, intent.agentId, intent.runId, now);
+  return discoveryRunBlockReason(tx, intent.agentId, intent.runId, now, intent.id);
 }
 
 export async function discoveryRunBlockReason(
@@ -66,6 +66,7 @@ export async function discoveryRunBlockReason(
   agentId: string,
   runId: string,
   now = new Date(),
+  reviewingIntentId?: string,
 ): Promise<string | null> {
   const event = await loadDiscoverySourceEvent(tx, agentId, runId);
   if (!event) return 'X discovery post is unavailable.';
@@ -81,6 +82,7 @@ export async function discoveryRunBlockReason(
       filters.recentlyEngagedWithinHours,
       now,
       runId,
+      reviewingIntentId,
     );
     snapshot.authorRecentlyEngaged = engaged.has(event.authorId);
   }
