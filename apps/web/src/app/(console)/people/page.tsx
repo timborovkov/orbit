@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { UsersRoundIcon } from 'lucide-react';
 import { z } from 'zod';
 
+import { InternalEmailForm } from '@/app/internal-email-form';
 import { ExternalLink } from '@/components/external-link';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -163,6 +164,12 @@ export default async function PeoplePage({
           <Link href={linkSource ? `/people?link=${linkSource.id}` : '/people'}>Clear</Link>
         )}
       </form>
+      {!linkSource && (
+        <details className="people-card">
+          <summary>Add internal contact</summary>
+          <InternalEmailForm />
+        </details>
+      )}
       <PeopleResults entries={directory.people} linkSourceId={linkSource?.id} query={query} />
       {directory.people.length > 0 && (
         <nav aria-label="People pages" className="people-control-row people-pagination">

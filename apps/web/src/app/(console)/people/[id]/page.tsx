@@ -7,8 +7,10 @@ import {
   addPersonContact,
   deletePersonContact,
   linkPersonIdentity,
+  removeInternalEmailConfirmation,
   unlinkPersonIdentity,
 } from '@/actions/people';
+import { InternalEmailForm } from '@/app/internal-email-form';
 import { WorkspaceForm } from '@/app/workspace-form';
 import { ExternalLink } from '@/components/external-link';
 import { Button } from '@/components/ui/button';
@@ -146,6 +148,7 @@ function PersonIdentities({ person }: { person: PersonView }) {
               <div>
                 <strong>{channelLabel(identity.channel)}</strong>
                 <p>{identity.handle ? `@${identity.handle}` : identity.identityKey}</p>
+                {identity.emailConfirmed && <p className="state-label">Confirmed internal email</p>}
                 {identity.linkState !== 'standalone' && (
                   <span className="state-label">
                     {identity.linkState === 'inferred' ? 'Inferred link' : 'Confirmed link'}
@@ -176,12 +179,27 @@ function PersonIdentities({ person }: { person: PersonView }) {
                       </WorkspaceForm>
                     </details>
                   )}
+                  {identity.emailConfirmed && (
+                    <WorkspaceForm
+                      action={removeInternalEmailConfirmation}
+                      label="Revoke email confirmation"
+                    >
+                      <input type="hidden" name="personId" value={person.id} />
+                      <input type="hidden" name="identityId" value={identity.id} />
+                    </WorkspaceForm>
+                  )}
                 </div>
               )}
             </li>
           );
         })}
       </ul>
+      {!person.linkSource && (
+        <details className="people-card">
+          <summary>Confirm internal email</summary>
+          <InternalEmailForm person={person} />
+        </details>
+      )}
     </section>
   );
 }

@@ -9,8 +9,10 @@ import { recipientConsentFailure } from '@/lib/policy/consent';
 import { authorizeAction, loadPolicyContext } from '@/lib/policy/gateway';
 import { claimJobs, completeJob, failJob } from '@/lib/queue/jobs';
 import { lockApprovalAgent } from '@/lib/runtime/approval-work';
+import { admitChannelEvent } from '@/lib/runtime/channels/ingest';
 import {
   introductionEmailDisclosure,
+  introductionEmailState,
   prepareIntroductionDelivery,
 } from '@/lib/runtime/email/introduction';
 import { createStubEmailTransport, type EmailTransport } from '@/lib/runtime/email/transport';
@@ -27,9 +29,20 @@ import { processOutboundJob } from '@/lib/runtime/outbound/process';
 import { CHANNEL_OUTBOUND_JOB, EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
 import { getPersonContextForAgent } from '@/lib/runtime/people/history';
 import type { ModelCall } from '@/lib/runtime/simulation';
-import { type actionIntents, introductionProposals } from '@/lib/schema';
-import { persistPeopleGrant, recordIntroductionConsent } from '@/lib/server/introduction-mutations';
-import { removePersonLink, savePersonLink } from '@/lib/server/people-mutations';
+import { type actionIntents, introductionProposals, sourceEvents } from '@/lib/schema';
+import {
+  dismissIntroduction,
+  persistPeopleGrant,
+  recordIntroductionConsent,
+} from '@/lib/server/introduction-mutations';
+import { persistIntroductionRecipient } from '@/lib/server/introduction-recipient-mutations';
+import {
+  confirmInternalEmail,
+  linkIntroductionFounderEmail,
+  removePersonLink,
+  revokeInternalEmail,
+  savePersonLink,
+} from '@/lib/server/people-mutations';
 import {
   persistChannelGrant,
   recordConsent,
@@ -228,7 +241,7 @@ async function reviewId(id: string) {
 async function reviewIntent(intentId: string) {
   const [row] = await sql<(typeof actionIntents.$inferSelect)[]>`
     select id, agent_id as "agentId", run_id as "runId", action_type as "actionType",
-      recipients, payload, review_status as "reviewStatus", decision,
+      recipients, payload, review_status as "reviewStatus", review_note as "reviewNote", decision,
       idempotency_key as "idempotencyKey"
     from action_intents where id = ${intentId}
   `;
@@ -520,7 +533,17 @@ async function emailFixture(template: 'superconnector' | 'support' = 'superconne
 
 type EmailFixture = Awaited<ReturnType<typeof emailFixture>>;
 
-async function agreeEmail({ id, alex, priya, preview }: EmailFixture) {
+async function agreeEmail({
+  id,
+  alex,
+  priya,
+  preview,
+}: {
+  id: string;
+  alex: Pick<EmailFixture['alex'], 'personId' | 'address'>;
+  priya: Pick<EmailFixture['priya'], 'personId' | 'address'>;
+  preview: EmailFixture['preview'];
+}) {
   expect(await consent(id, alex.personId, 'agreed')).toHaveProperty('error');
   expect(await consent(id, alex.personId, 'agreed', preview.digest)).toHaveProperty('message');
   expect(await reviewId(id)).toBeNull();
@@ -802,4 +825,452 @@ test('a linked mailbox observed only by another agent cannot supply a recipient'
   expect(await introductionEmailDisclosure(db(), proposal)).toBeNull();
   expect(await consent(id, alex.personId, 'agreed')).toHaveProperty('error');
   expect(await reviewId(id)).toBeNull();
+});
+
+const founderPost =
+  'We’re building an agent evaluation platform in Helsinki and looking for Nordic collaborators.';
+const scoutRationale =
+  'The founder is building in the Nordics and Tim connects regional agent builders.';
+
+async function internalContact(name: string, address: string) {
+  const result = await confirmInternalEmail(actor, { name, address });
+  if (!result.personId) throw new Error(result.error);
+  const [selection] = await sql<{ personId: string; identityId: string; confirmationId: string }[]>`
+    select person_id as "personId", identity_id as "identityId", id as "confirmationId"
+    from person_email_confirmations where person_id = ${result.personId}
+  `;
+  identities.push(selection.identityId);
+  return { ...selection, address };
+}
+
+async function fixtureScout() {
+  const agent = await fixtureAgent('superconnector', false);
+  const name = 'Nordic Agent Builders Scout';
+  const mission = 'Find Nordic agent founders who would benefit from an introduction.';
+  await sql`update agents set name = ${name}, mission = ${mission} where id = ${agent.id}`;
+  await sql`update agent_configurations set config = config || jsonb_build_object(
+    'name', ${name}::text, 'mission', ${mission}::text
+  ) where id = ${agent.configurationId}`;
+  const from = `scout-${agent.id}@orbit.example.test`;
+  await sql`insert into email_mailboxes (agent_id, address, enabled) values (${agent.id}, ${from}, true)`;
+  await persistChannelGrant(actor, agent.id, EMAIL_INTRODUCTION_ACTION, true);
+  const tim = await internalContact('Tim Fixture', `tim-${agent.id}@example.test`);
+  expect(await persistIntroductionRecipient(actor, agent.id, tim)).toHaveProperty('message');
+  return { agent, tim, from };
+}
+
+async function proposeFromSavedPost(
+  agent: Agent,
+  founder: Observed,
+  mode: 'assigned' | 'disabled' | 'removed' = 'assigned',
+) {
+  const runId = await db().transaction(async (tx) => {
+    const current = await lockApprovalAgent(tx, agent.id);
+    const source = (await tx.select().from(sourceEvents)).find(({ id }) => id === founder.sourceId);
+    if (!current || !source) throw new Error('Missing Scout or saved event');
+    const run = await admitChannelEvent(tx, current, source, {
+      configurationId: agent.configurationId,
+      input: source.text,
+      actor,
+    });
+    if (!('runId' in run) || !run.runId) throw new Error('Saved X event was not admitted');
+    return run.runId;
+  });
+
+  let mainCalled = false;
+  let proposalId: string | undefined;
+  const model: ModelCall = async (request) => {
+    if (request.stage === 'main') {
+      mainCalled = true;
+      const tool = request.tools?.propose_introduction;
+      if (mode === 'disabled') {
+        expect(tool).toBeUndefined();
+      } else {
+        expect(tool?.description).toContain('Tim Fixture');
+        expect(request.tools?.search_people).toBeUndefined();
+        if (!tool?.execute) throw new Error('Missing fixed-recipient tool');
+        if (mode === 'removed') {
+          expect(await persistIntroductionRecipient(actor, agent.id, null)).toHaveProperty(
+            'message',
+          );
+        }
+        const result = await tool.execute(
+          {
+            personBlurb: 'Builds an agent evaluation platform in Helsinki.',
+            recipientBlurb: 'Connects Nordic agent builders.',
+            rationale: scoutRationale,
+          },
+          { toolCallId: 'saved-x-event', messages: [], context: undefined },
+        );
+        if (mode === 'removed') {
+          expect(result).toHaveProperty('error', expect.stringMatching(/assignment changed/));
+        } else if (
+          result &&
+          typeof result === 'object' &&
+          'introductionId' in result &&
+          typeof result.introductionId === 'string'
+        ) {
+          proposalId = result.introductionId;
+        }
+      }
+    }
+    return {
+      decision: { relevant: true, priority: 1, reason: 'Nordic agent founder.', actions: [] },
+      inputTokens: 3,
+      outputTokens: 3,
+      costMicros: 0,
+    };
+  };
+  await processSimulationJob({ runId }, () => model);
+  const [run] = await sql`select status from simulation_runs where id = ${runId}`;
+  expect(run.status).toBe('completed');
+  expect(mainCalled).toBe(mode !== 'disabled');
+  expect(Boolean(proposalId)).toBe(mode === 'assigned');
+  return { runId, proposalId };
+}
+
+async function readProposal(id: string | undefined) {
+  if (!id) throw new Error('Missing Scout introduction');
+  const proposal = (await db().select().from(introductionProposals)).find((row) => row.id === id);
+  if (!proposal) throw new Error('Missing Scout proposal row');
+  return proposal;
+}
+
+function linkFounder(proposalId: string, personId: string, address: string) {
+  return linkIntroductionFounderEmail(actor, {
+    introductionId: proposalId,
+    personId,
+    address,
+    reason: 'Founder replied privately and emailed the Scout.',
+  });
+}
+
+test('a saved X-only founder resumes the same Scout introduction to Tim with the general grant off', async () => {
+  const restore = await unpauseForTest();
+  try {
+    const { agent, tim, from } = await fixtureScout();
+    const founder = await observe(agent.id, 'Ada Founder', founderPost);
+    const { proposalId, runId } = await proposeFromSavedPost(agent, founder);
+    const proposal = await readProposal(proposalId);
+    expect(proposal).toMatchObject({
+      runId,
+      firstPersonId: founder.personId,
+      secondPersonId: tim.personId,
+      rationale: scoutRationale,
+      firstDisclosure: {
+        sourceKind: 'event',
+        sourceId: founder.sourceId,
+        identityRevision: founder.revision,
+      },
+      secondDisclosure: { sourceKind: 'assignment', name: 'Tim Fixture' },
+    });
+    expect(await introductionEmailState(db(), proposal)).toHaveProperty(
+      'needsParticipantEmail',
+      true,
+    );
+    expect(await consent(proposal.id, tim.personId, 'agreed')).toHaveProperty('error');
+    expect(await reviewId(proposal.id)).toBeNull();
+    expect(await sql`select id from outbound_actions where agent_id = ${agent.id}`).toHaveLength(0);
+    const [scout] = await sql`select enabled_tools, lifecycle from agents where id = ${agent.id}`;
+    expect(scout.lifecycle).toBe('shadow');
+    expect(scout.enabled_tools).not.toContain(PEOPLE_INTRODUCE);
+
+    const other = await fixtureAgent('superconnector', false);
+    const address = `ada-${agent.id}@example.test`;
+    await observeEmail(other.id, 'Ada Founder', address);
+    expect(await linkFounder(proposal.id, founder.personId, address)).toHaveProperty(
+      'error',
+      expect.stringMatching(/inbound email received by the proposing agent/),
+    );
+    await observeEmail(agent.id, 'Ada Founder', address);
+    expect(await linkFounder(proposal.id, founder.personId, address)).toHaveProperty('message');
+    expect(await readProposal(proposal.id)).toEqual(proposal);
+    expect(await sql`select id from simulation_runs where agent_id = ${agent.id}`).toHaveLength(1);
+    const preview = await introductionEmailDisclosure(db(), proposal);
+    if (!preview) throw new Error('Expected a complete email disclosure');
+    expect(preview.to).toEqual([address, tim.address]);
+
+    const intentId = await agreeEmail({
+      id: proposal.id,
+      alex: { ...founder, address },
+      priya: tim,
+      preview,
+    });
+    expect(await reviewProposedAction(actor, agent.id, intentId, 'approved')).toHaveProperty(
+      'error',
+    );
+    await sql`update agents set lifecycle = 'live' where id = ${agent.id}`;
+    expect(await reviewProposedAction(actor, agent.id, intentId, 'approved')).toHaveProperty(
+      'message',
+    );
+    const job = await claimIntroductionJob(intentId);
+    const transport = createStubEmailTransport();
+    await dispatch(job, transport);
+    await dispatch(job, transport);
+    await completeJob(job.id, workerId);
+    expect(transport.calls).toEqual([
+      {
+        from,
+        to: [address, tim.address],
+        subject: preview.subject,
+        text: preview.draft,
+        headers: {},
+        idempotencyKey: `email-introduction:${proposal.id}`,
+      },
+    ]);
+  } finally {
+    await restore();
+  }
+});
+
+test('removing Tim ends fixed-recipient permission in the current and subsequent runs', async () => {
+  const { agent, tim } = await fixtureScout();
+  const other = await fixtureAgent('superconnector', false);
+  await proposeFromSavedPost(
+    other,
+    await observe(other.id, 'Ada Founder', founderPost),
+    'disabled',
+  );
+
+  // A different agent’s open-ended grant still requires its own observations of both people.
+  await persistPeopleGrant(actor, other.id, PEOPLE_SEARCH, true);
+  await persistPeopleGrant(actor, other.id, PEOPLE_INTRODUCE, true);
+  await propose(
+    other,
+    await observe(other.id, 'Ada Founder'),
+    { ...tim, sourceId: '', revision: 0 },
+    false,
+  );
+  await proposeFromSavedPost(agent, await observe(agent.id, 'Ada Founder', founderPost), 'removed');
+  await proposeFromSavedPost(
+    agent,
+    await observe(agent.id, 'Ada Founder', founderPost),
+    'disabled',
+  );
+  expect(
+    await sql`select id from introduction_proposals where agent_id in (${agent.id}, ${other.id})`,
+  ).toHaveLength(0);
+});
+
+test.each([
+  ['assignment removed', /recipient was removed or changed/],
+  ['assignment replaced', /recipient was removed or changed/],
+  ['same recipient reassigned', /recipient was removed or changed/],
+  ['selected address changed', /confirmed email identity changed/],
+  ['selected confirmation revoked', /confirmed email identity changed/],
+  ['founder email unlinked', /draft or addresses changed/],
+  ['Tim revoked consent', /currently agree/],
+  ['founder revoked consent', /currently agree/],
+])('a queued Scout introduction is blocked when %s', async (change, reason) => {
+  const restore = await unpauseForTest();
+  try {
+    const { agent, tim } = await fixtureScout();
+    const founder = await observe(agent.id, 'Ada Founder', founderPost);
+    const email = await observeEmail(agent.id, 'Ada Founder', `ada-${agent.id}@example.test`);
+    expect(
+      await savePersonLink(actor, {
+        identity: { id: email.identityId, sourceId: email.sourceId, revision: email.revision },
+        target: { id: founder.identityId, sourceId: founder.sourceId, revision: founder.revision },
+        reason: 'Founder previously confirmed the linked email.',
+      }),
+    ).toHaveProperty('message');
+
+    const { proposalId } = await proposeFromSavedPost(agent, founder);
+    const proposal = await readProposal(proposalId);
+    const preview = await introductionEmailDisclosure(db(), proposal);
+    if (!preview) throw new Error('Expected a complete email disclosure');
+    const intentId = await agreeEmail({
+      id: proposal.id,
+      alex: { ...founder, address: email.address },
+      priya: tim,
+      preview,
+    });
+    await sql`update agents set lifecycle = 'live' where id = ${agent.id}`;
+    expect(await reviewProposedAction(actor, agent.id, intentId, 'approved')).toHaveProperty(
+      'message',
+    );
+    const job = await claimIntroductionJob(intentId);
+    switch (change) {
+      case 'assignment removed':
+        await persistIntroductionRecipient(actor, agent.id, null);
+        break;
+      case 'assignment replaced':
+        await persistIntroductionRecipient(
+          actor,
+          agent.id,
+          await internalContact('Another Host', `host-${agent.id}@example.test`),
+        );
+        break;
+      case 'same recipient reassigned':
+        await persistIntroductionRecipient(actor, agent.id, null);
+        await persistIntroductionRecipient(actor, agent.id, tim);
+        break;
+      case 'selected address changed':
+        await sql`update person_identities set identity_key = ${`new-${agent.id}@example.test`}
+          where id = ${tim.identityId}`;
+        break;
+      case 'selected confirmation revoked':
+        await revokeInternalEmail(actor, tim.personId, tim.identityId);
+        break;
+      case 'founder email unlinked':
+        expect(
+          await removePersonLink(actor, {
+            identity: {
+              id: email.identityId,
+              sourceId: email.sourceId,
+              revision: email.revision + 1,
+            },
+            reason: 'Undo the synthetic link.',
+          }),
+        ).toHaveProperty('message');
+        break;
+      case 'Tim revoked consent':
+        await consent(proposal.id, tim.personId, 'revoked');
+        break;
+      case 'founder revoked consent':
+        await consent(proposal.id, founder.personId, 'revoked');
+        break;
+    }
+    const transport = createStubEmailTransport();
+    await dispatch(job, transport);
+    await completeJob(job.id, workerId);
+    expect(transport.calls).toHaveLength(0);
+    const [delivery] =
+      await sql`select status, reason from outbound_actions where intent_id = ${intentId}`;
+    expect(delivery).toMatchObject({ status: 'blocked', reason: expect.stringMatching(reason) });
+    expect((await reviewIntent(intentId)).reviewStatus).toBe('approved');
+  } finally {
+    await restore();
+  }
+});
+
+test('an administrator can dismiss a proposal awaiting founder email and close stale actions', async () => {
+  const { agent } = await fixtureScout();
+  const founder = await observe(agent.id, 'Ada Founder', founderPost);
+  const { proposalId } = await proposeFromSavedPost(agent, founder);
+  const proposal = await readProposal(proposalId);
+  expect(await introductionEmailState(db(), proposal)).toHaveProperty(
+    'needsParticipantEmail',
+    true,
+  );
+
+  expect(await dismissIntroduction(actor, proposal.id)).toHaveProperty(
+    'message',
+    'Introduction dismissed.',
+  );
+  const closed = await readProposal(proposal.id);
+  expect(closed).toMatchObject({ ...proposal, dismissedAt: expect.any(Date), dismissedBy: actor });
+  expect(await dismissIntroduction(actor, proposal.id)).toHaveProperty(
+    'message',
+    'Introduction already dismissed.',
+  );
+  expect(await readProposal(proposal.id)).toEqual(closed);
+
+  const email = await observeEmail(agent.id, 'Ada Founder', `dismissed-${agent.id}@example.test`);
+  expect(await linkFounder(proposal.id, founder.personId, email.address)).toHaveProperty(
+    'error',
+    expect.stringMatching(/dismissed/),
+  );
+  expect(await consent(proposal.id, founder.personId, 'declined')).toHaveProperty(
+    'error',
+    expect.stringMatching(/dismissed/),
+  );
+  expect(
+    await sql`select * from recipient_consents where introduction_id = ${proposal.id}`,
+  ).toHaveLength(0);
+  expect(
+    await sql`select id from audit where actor = ${actor} and action = ${`Dismissed introduction ${proposal.id}`}`,
+  ).toHaveLength(1);
+});
+
+test('dismissal closes a pending email approval without altering either participant decision', async () => {
+  const fixture = await emailFixture();
+  const intentId = await agreeEmail(fixture);
+  const before =
+    await sql`select * from recipient_consents where introduction_id = ${fixture.id} order by recipient`;
+  await sql`update agents set lifecycle = 'live' where id = ${fixture.agent.id}`;
+
+  expect(await dismissIntroduction(actor, fixture.id)).toHaveProperty('message');
+  expect(await reviewProposedAction(actor, fixture.agent.id, intentId, 'approved')).toHaveProperty(
+    'error',
+  );
+  expect(await reviewIntent(intentId)).toMatchObject({
+    reviewStatus: 'rejected',
+    reviewNote: 'An administrator dismissed this introduction.',
+  });
+  expect(
+    await consent(fixture.id, fixture.alex.personId, 'agreed', fixture.preview.digest),
+  ).toHaveProperty('error', expect.stringMatching(/dismissed/));
+  expect(
+    await sql`select * from recipient_consents where introduction_id = ${fixture.id} order by recipient`,
+  ).toEqual(before);
+  expect(await sql`select id from outbound_actions where intent_id = ${intentId}`).toHaveLength(0);
+});
+
+test('dismissal blocks a claimed outbound introduction and preserves its approved draft', async () => {
+  const restore = await unpauseForTest();
+  try {
+    const fixture = await emailFixture();
+    const intentId = await agreeEmail(fixture);
+    await sql`update agents set lifecycle = 'live' where id = ${fixture.agent.id}`;
+    expect(
+      await reviewProposedAction(actor, fixture.agent.id, intentId, 'approved'),
+    ).toHaveProperty('message');
+    const job = await claimIntroductionJob(intentId);
+    const approval = await reviewIntent(intentId);
+
+    expect(await dismissIntroduction(actor, fixture.id)).toHaveProperty('message');
+    const transport = createStubEmailTransport();
+    await dispatch(job, transport);
+    await completeJob(job.id, workerId);
+    expect(transport.calls).toHaveLength(0);
+    const [delivery] =
+      await sql`select status, reason from outbound_actions where intent_id = ${intentId}`;
+    expect(delivery).toMatchObject({
+      status: 'blocked',
+      reason: 'An administrator dismissed this introduction.',
+    });
+    expect(await reviewIntent(intentId)).toEqual(approval);
+  } finally {
+    await restore();
+  }
+});
+
+test('dismissal waits for an in-flight send and preserves a delivered introduction', async () => {
+  const restore = await unpauseForTest();
+  try {
+    const fixture = await emailFixture();
+    const intentId = await agreeEmail(fixture);
+    await sql`update agents set lifecycle = 'live' where id = ${fixture.agent.id}`;
+    expect(
+      await reviewProposedAction(actor, fixture.agent.id, intentId, 'approved'),
+    ).toHaveProperty('message');
+    const job = await claimIntroductionJob(intentId);
+    const transportStarted = Promise.withResolvers<void>();
+    const releaseTransport = Promise.withResolvers<void>();
+    const transport = createStubEmailTransport(async () => {
+      transportStarted.resolve();
+      await releaseTransport.promise;
+      return { ok: true, id: 'delivered-fixture', raw: {} };
+    });
+
+    const sending = dispatch(job, transport);
+    await Promise.race([transportStarted.promise, sending]);
+    expect(transport.calls).toHaveLength(1);
+    const dismissal = dismissIntroduction(actor, fixture.id);
+    releaseTransport.resolve();
+    await sending;
+    expect(await dismissal).toEqual({ error: 'This introduction was already delivered.' });
+    await completeJob(job.id, workerId);
+    expect((await readProposal(fixture.id)).dismissedAt).toBeNull();
+    const [delivery] =
+      await sql`select status, provider_message_id, reason from outbound_actions where intent_id = ${intentId}`;
+    expect(delivery).toMatchObject({
+      status: 'sent',
+      provider_message_id: 'delivered-fixture',
+      reason: null,
+    });
+  } finally {
+    await restore();
+  }
 });

@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 
 import { and, eq, inArray, sql } from 'drizzle-orm';
-import { z } from 'zod';
 
 import type { Db, Tx } from '@/lib/db';
 import type { ActionIntent, OutboundRow } from '@/lib/runtime/channels/types';
@@ -9,11 +8,16 @@ import { extractEmailAddress, sendingDomainMatches } from '@/lib/runtime/email/h
 import { sendingEmailDomain } from '@/lib/runtime/email/settings';
 import { createResendTransport, type EmailTransport } from '@/lib/runtime/email/transport';
 import {
+  assignedRecipientForProposal,
+  introductionBindingFailure,
   introductionConsents,
   introductionDraft,
   introductionParties,
-  validPeopleBindings,
 } from '@/lib/runtime/introductions/disclosure';
+import {
+  INTRODUCTION_DISMISSED_REASON,
+  introductionEmailAddress,
+} from '@/lib/runtime/introductions/types';
 import { lockPeople } from '@/lib/runtime/people/identity';
 import {
   emailMailboxes,
@@ -23,10 +27,10 @@ import {
 } from '@/lib/schema';
 
 type Proposal = typeof introductionProposals.$inferSelect;
-const emailAddress = z.email();
-
-export async function introductionEmailDisclosure(store: Db | Tx, proposal: Proposal) {
+export async function introductionEmailState(store: Db | Tx, proposal: Proposal) {
   const parties = introductionParties(proposal);
+  const assigned = await assignedRecipientForProposal(store, proposal);
+  if (assigned?.error) return { reason: assigned.error };
   const evidence = await store
     .selectDistinct({
       personId: personIdentities.personId,
@@ -43,22 +47,45 @@ export async function introductionEmailDisclosure(store: Db | Tx, proposal: Prop
         eq(personIdentities.identityKey, sql`person_email_key(${emailMessages.sender})`),
         inArray(
           personIdentities.personId,
-          parties.map(({ personId }) => personId),
+          parties
+            .filter(({ sourceKind }) => sourceKind !== 'assignment')
+            .map(({ personId }) => personId),
         ),
       ),
     );
-  const bindings = parties.map(({ personId }) =>
-    evidence.filter((row) => row.personId === personId),
+  const bindings = parties.map(({ personId, sourceKind }) =>
+    sourceKind === 'assignment' && assigned?.binding
+      ? [assigned.binding]
+      : evidence.filter(
+          (row) =>
+            row.personId === personId &&
+            (!assigned || introductionEmailAddress.safeParse(row.address).success),
+        ),
   );
   const [[first], [second]] = bindings;
+  if (assigned?.binding && (!first || bindings[0].length !== 1)) {
+    return bindings[0].length > 1
+      ? {
+          reason:
+            'Multiple email identities from this agent’s own interactions are linked to the other participant. Review the identity links in People.',
+        }
+      : {
+          needsParticipantEmail: true,
+          reason: 'Link one email identity backed by inbound email received by this agent.',
+        };
+  }
   if (
     bindings.some((matches) => matches.length !== 1) ||
     !first ||
     !second ||
     first.address === second.address ||
-    [first, second].some(({ address }) => !emailAddress.safeParse(address).success)
+    [first, second].some(({ address }) => !introductionEmailAddress.safeParse(address).success)
   )
-    return null;
+    return {
+      reason: assigned?.binding
+        ? 'The email introduction requires two distinct, valid email addresses. Review the identity links in People.'
+        : 'Each person needs one distinct email address from this agent’s own interactions.',
+    };
 
   const payload = {
     introductionId: proposal.id,
@@ -69,12 +96,17 @@ export async function introductionEmailDisclosure(store: Db | Tx, proposal: Prop
   const digest = createHash('sha256')
     .update(JSON.stringify({ payload, parties, bindings }))
     .digest('hex');
-  return { ...payload, digest };
+  return { disclosure: { ...payload, digest } };
 }
 
-async function validatedIntroduction(tx: Tx, intent: ActionIntent) {
-  await lockPeople(tx);
-  const [proposal] = await tx
+export async function introductionEmailDisclosure(store: Db | Tx, proposal: Proposal) {
+  return (await introductionEmailState(store, proposal)).disclosure ?? null;
+}
+
+type ReviewDraft = Pick<ActionIntent, 'id' | 'agentId' | 'payload' | 'recipients'>;
+
+async function validatedIntroduction(store: Db | Tx, intent: ReviewDraft) {
+  const [proposal] = await store
     .select()
     .from(introductionProposals)
     .where(
@@ -86,10 +118,10 @@ async function validatedIntroduction(tx: Tx, intent: ActionIntent) {
   if (!proposal || proposal.disclosureVersion !== 2) {
     return { error: 'Email introductions require fresh consent to the email disclosure.' };
   }
-  if (!(await validPeopleBindings(tx, proposal))) {
-    return { error: 'A People identity or its source changed. Create a new introduction.' };
-  }
-  const disclosure = await introductionEmailDisclosure(tx, proposal);
+  if (proposal.dismissedAt) return { error: INTRODUCTION_DISMISSED_REASON };
+  const failure = await introductionBindingFailure(store, proposal);
+  if (failure) return { error: failure };
+  const disclosure = await introductionEmailDisclosure(store, proposal);
   if (
     !disclosure ||
     intent.payload.introductionId !== proposal.id ||
@@ -101,7 +133,7 @@ async function validatedIntroduction(tx: Tx, intent: ActionIntent) {
   ) {
     return { error: 'The introduction draft or addresses changed. Create a new introduction.' };
   }
-  const decisions = await introductionConsents(tx, proposal);
+  const decisions = await introductionConsents(store, proposal);
   if (
     !introductionParties(proposal).every(({ personId }) =>
       decisions.some(
@@ -119,6 +151,10 @@ async function validatedIntroduction(tx: Tx, intent: ActionIntent) {
   return { disclosure };
 }
 
+export async function emailIntroductionReviewFailure(store: Db | Tx, intent: ReviewDraft) {
+  return (await validatedIntroduction(store, intent)).error;
+}
+
 async function introductionMailbox(tx: Tx, agentId: string) {
   const [mailbox] = await tx
     .select()
@@ -129,8 +165,9 @@ async function introductionMailbox(tx: Tx, agentId: string) {
 }
 
 export async function validateIntroductionApproval(tx: Tx, intent: ActionIntent) {
-  const result = await validatedIntroduction(tx, intent);
-  if (result.error) return result.error;
+  await lockPeople(tx);
+  const failure = await emailIntroductionReviewFailure(tx, intent);
+  if (failure) return failure;
   if (!(await introductionMailbox(tx, intent.agentId))) {
     return 'Enable the agent mailbox before approving an email introduction.';
   }
@@ -143,6 +180,7 @@ export async function prepareIntroductionDelivery(
   transport?: EmailTransport,
   configuredDomain = process.env.RESEND_SENDING_DOMAIN,
 ) {
+  await lockPeople(tx);
   const result = await validatedIntroduction(tx, intent);
   if (result.error !== undefined) return { error: result.error };
   const { disclosure } = result;
@@ -153,7 +191,7 @@ export async function prepareIntroductionDelivery(
   if (!mailbox) return { error: 'Agent mailbox is disabled.' };
   const domain = sendingEmailDomain(configuredDomain);
   if (
-    !emailAddress.safeParse(mailbox.address).success ||
+    !introductionEmailAddress.safeParse(mailbox.address).success ||
     extractEmailAddress(mailbox.address) !== mailbox.address ||
     (Boolean(configuredDomain?.trim()) && !domain) ||
     !sendingDomainMatches(mailbox.address, domain)

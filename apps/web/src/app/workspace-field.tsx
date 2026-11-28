@@ -23,6 +23,7 @@ export function WorkspaceField({
   maxLength = 12000,
   markdown = false,
   compactMarkdown = false,
+  type,
   description,
   error,
 }: {
@@ -34,6 +35,7 @@ export function WorkspaceField({
   maxLength?: number;
   markdown?: boolean;
   compactMarkdown?: boolean;
+  type?: 'email';
   description?: string;
   error?: string;
 }) {
@@ -80,7 +82,7 @@ export function WorkspaceField({
           aria-describedby={describedBy}
         />
       ) : (
-        <Input {...props} />
+        <Input {...props} type={type} />
       )}
       {description ? <FieldDescription id={descriptionId}>{description}</FieldDescription> : null}
       {error ? <FieldError id={errorId}>{error}</FieldError> : null}

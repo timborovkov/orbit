@@ -90,7 +90,7 @@ describe('demo seed idempotency and markers', () => {
     expect(DEMO_AGENTS.john).toBe('00000000-0000-4000-a000-000000000001');
     expect(DEMO_AGENTS.sarah).toBe('00000000-0000-4000-a000-000000000002');
     expect(DEMO_AGENTS.maya).toBe('00000000-0000-4000-a000-000000000003');
-    expect(DEMO_AGENT_IDS).toHaveLength(3);
+    expect(DEMO_AGENT_IDS).toHaveLength(4);
     expect(isDemoAgentId(DEMO_AGENTS.john)).toBe(true);
     expect(isDemoAgentId('11111111-1111-4111-a111-111111111111')).toBe(false);
     expect(DEMO_ACTOR).toBe('orbit-demo-seed');

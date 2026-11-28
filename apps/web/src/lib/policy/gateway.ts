@@ -35,6 +35,7 @@ import { crawlAllowed, publicPageUrl } from '@/lib/runtime/research/urls';
 import { countCompetingActiveRuns } from '@/lib/runtime/run-lanes';
 import {
   actionIntents,
+  agentIntroductionRecipients,
   agentMcpConnections,
   agents,
   configurations,
@@ -59,6 +60,7 @@ export interface CandidateAction {
   recipients?: string[];
   preliminary?: boolean;
   executionToken?: string;
+  introductionAssignmentId?: string;
   mcp?: { connectionId: string; name: string; url: string; transport: McpTransport };
 }
 
@@ -73,6 +75,7 @@ export interface PolicyContext {
   hasMemoryEvidence?: boolean;
   lifecycle: LifecycleState;
   enabledTools: string[];
+  introductionAssignmentId?: string;
   webCrawlScopes?: string[];
   approvalTools: string[];
   approvalSpendCents: number | null;
@@ -109,8 +112,13 @@ export async function loadPolicyContext(
   store: Store = db(),
   options: { currentApproval?: boolean } = {},
 ): Promise<PolicyContext | null> {
-  const agent = (await store.select().from(agents).where(eq(agents.id, agentId))).at(0);
-  if (!agent) return null;
+  const [row] = await store
+    .select({ agent: agents, assignmentId: agentIntroductionRecipients.id })
+    .from(agents)
+    .leftJoin(agentIntroductionRecipients, eq(agentIntroductionRecipients.agentId, agents.id))
+    .where(eq(agents.id, agentId));
+  if (!row) return null;
+  const { agent } = row;
   const runRow = runId
     ? (
         await store
@@ -161,6 +169,7 @@ export async function loadPolicyContext(
     runChannel: runRow && channelForRun(runRow)?.id,
     lifecycle: agent.lifecycle,
     enabledTools: Array.isArray(agent.enabledTools) ? agent.enabledTools : [],
+    introductionAssignmentId: row.assignmentId ?? undefined,
     webCrawlScopes: agent.webCrawlScopes,
     approvalTools: mergeApprovalTools(approval.approvalTools, global?.approvalTools),
     approvalSpendCents: approval.approvalSpendCents,
@@ -215,7 +224,19 @@ export function evaluateCandidate(
     if (!ctx.runId || !ctx.runOrigin || !action.executionToken) {
       return { decision: 'deny', reasons: ['People tools require an owned run.'] };
     }
-    if (!ctx.enabledTools.includes(action.type)) {
+    if (
+      action.type === PEOPLE_INTRODUCE &&
+      action.introductionAssignmentId !== ctx.introductionAssignmentId
+    ) {
+      return {
+        decision: 'deny',
+        reasons: ['The agent’s introduction recipient assignment changed.'],
+      };
+    }
+    if (
+      !(action.type === PEOPLE_INTRODUCE && ctx.introductionAssignmentId) &&
+      !ctx.enabledTools.includes(action.type)
+    ) {
       return { decision: 'deny', reasons: [`Tool ${action.type} is not enabled for this agent.`] };
     }
     if (ctx.executionContext === 'replay') {
@@ -269,7 +290,7 @@ export function evaluateCandidate(
     action.type === 'introduce' &&
     action.executionToken &&
     ctx.executionContext !== 'replay' &&
-    ctx.enabledTools.includes(PEOPLE_INTRODUCE)
+    (ctx.introductionAssignmentId || ctx.enabledTools.includes(PEOPLE_INTRODUCE))
   ) {
     return {
       decision: 'deny',
