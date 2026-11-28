@@ -13,7 +13,7 @@ export const peopleGrants = [
   {
     type: PEOPLE_INTRODUCE,
     label: 'Introduction proposals',
-    description: 'Propose matches for independent consent and administrator review.',
+    description: 'Allow open-ended matchmaking when this agent has no assigned recipient.',
   },
 ] as const;
 
@@ -34,21 +34,42 @@ const blurb = z
   );
 
 const partyInput = z.object({ personId: z.uuid(), blurb });
+const rationale = z.string().trim().min(1).max(500);
 
 export const introductionInput = z
   .object({
     first: partyInput,
     second: partyInput,
-    rationale: z.string().trim().min(1).max(500),
+    rationale,
   })
   .refine(({ first, second }) => first.personId !== second.personId, {
     message: 'Choose two distinct people.',
   });
 
+export const assignedIntroductionInput = z.strictObject({
+  personId: z.uuid().optional(),
+  personBlurb: blurb,
+  recipientBlurb: blurb,
+  rationale,
+});
+
+export const internalPersonName = z
+  .string()
+  .trim()
+  .min(1)
+  .max(100)
+  .refine(
+    (name) =>
+      /\p{L}/u.test(name) && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}@<>]|https?:\/\/|www\./iu.test(name),
+    'Enter a display name without contact details.',
+  );
+
+export const introductionEmailAddress = z.email().max(320);
+
 export type IntroductionDisclosure = {
   identityId: string;
   identityRevision: number;
-  sourceKind: 'email' | 'event';
+  sourceKind: 'email' | 'event' | 'assignment';
   sourceId: string;
   name: string;
   blurb: string;

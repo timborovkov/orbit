@@ -211,6 +211,7 @@ export const runs = pgTable(
 
 export const people = pgTable('people', {
   id: uuid('id').defaultRandom().primaryKey(),
+  internalName: text('internal_name'),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 });
 
@@ -243,6 +244,33 @@ export const personIdentities = pgTable(
     index('person_identities_person').on(table.personId),
   ],
 );
+
+export const personEmailConfirmations = pgTable('person_email_confirmations', {
+  identityId: uuid('identity_id')
+    .primaryKey()
+    .references(() => personIdentities.id, { onDelete: 'cascade' }),
+  id: uuid('id').defaultRandom().notNull().unique(),
+  personId: uuid('person_id')
+    .notNull()
+    .references(() => people.id),
+  identityRevision: integer('identity_revision').notNull(),
+  address: text('address').notNull(),
+  confirmedBy: text('confirmed_by').notNull(),
+  confirmedAt: timestamp('confirmed_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const agentIntroductionRecipients = pgTable('agent_introduction_recipients', {
+  agentId: uuid('agent_id')
+    .primaryKey()
+    .references(() => agents.id, { onDelete: 'cascade' }),
+  id: uuid('id').defaultRandom().notNull().unique(),
+  personId: uuid('person_id')
+    .notNull()
+    .references(() => people.id),
+  identityId: uuid('identity_id').references(() => personIdentities.id, { onDelete: 'set null' }),
+  confirmationId: uuid('confirmation_id').notNull(),
+  address: text('address').notNull(),
+});
 
 export const personContacts = pgTable(
   'person_contacts',

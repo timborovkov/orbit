@@ -7,6 +7,36 @@ import { z } from 'zod';
 import { checkOrigin, requireAdmin } from '@/lib/auth';
 import { introductionDecision, peopleGrant } from '@/lib/runtime/introductions/types';
 import { persistPeopleGrant, recordIntroductionConsent } from '@/lib/server/introduction-mutations';
+import { persistIntroductionRecipient } from '@/lib/server/introduction-recipient-mutations';
+
+export async function saveIntroductionRecipient(form: FormData) {
+  await checkOrigin();
+  const actor = await requireAdmin();
+  const agentId = z.uuid().safeParse(form.get('agentId'));
+  const value = form.get('recipient');
+  if (!agentId.success || typeof value !== 'string')
+    return { error: 'Choose a person and confirmed email.' };
+  const selection = z.tuple([z.uuid(), z.uuid(), z.uuid()]).safeParse(value.split(':'));
+  if (value !== 'remove' && !selection.success)
+    return { error: 'Choose a person and confirmed email.' };
+  const result = await persistIntroductionRecipient(
+    actor,
+    agentId.data,
+    selection.success
+      ? {
+          personId: selection.data[0],
+          identityId: selection.data[1],
+          confirmationId: selection.data[2],
+        }
+      : null,
+  );
+  if (!result.error) {
+    revalidatePath(`/agents/${agentId.data}`);
+    revalidatePath('/people/introductions/[id]', 'page');
+    revalidatePath('/approvals');
+  }
+  return result;
+}
 
 export async function savePeopleGrant(form: FormData) {
   await checkOrigin();

@@ -421,7 +421,11 @@ Select. Keep panels mounted to preserve unsaved fields.
 - **Budgets** group related values in a two-column desktop grid. Align each No cap Switch with its spend label on wide screens and put it below the label on phones. Keep units next to the input.
 - **Approvals** uses Switch rows with an action label and description, plus the optional spend threshold, expiry and rejection behavior. Saving these settings creates a configuration version.
 - **Commitments** shows the two independent opt-in grants with their current state and enable or disable controls.
-- **Consent** shows independent People search and proposal grants. Scenario consent settings and evidence records follow. People proposals collect both participants’ decisions on the introduction detail page.
+- **Consent** shows the assigned introduction recipient and confirmed email, with
+  a People link, controls to change or remove it, and a blocker when the
+  confirmation changes. Keep People search and the open-ended proposal grant
+  separate. Scenario consent settings and evidence records follow. People proposals
+  collect both participants’ decisions on the introduction detail page.
 - **Skills and MCP** use checkboxes to assign library entries. Attached MCP connections show a nested checklist of administrator-classified read-only tools. New attachments start with an empty checklist.
 - **Web research** shows independent grant checkboxes and a multiline list of
   approved crawl targets. The Firecrawl key uses the shared credential form.
@@ -442,6 +446,10 @@ shows the observing agents. Choosing one agent narrows the timeline and
 reveals only that agent’s private notes and their supporting excerpts. Manage
 identities and contacts from the all-agents view.
 
+Use a disclosure in the directory to add an internal contact. In Identities,
+let an administrator confirm an address and show a confirmed state with a
+revocation action. Internal contacts use the same People detail page.
+
 Show active private memory facts with source links below the timeline when an
 agent is selected. Place each fact on the current person of its source identity.
 
@@ -459,6 +467,12 @@ two independently labelled consent cards. Stack the cards on narrow screens.
 Show each person’s display name and blurb beside the name of the person who
 would receive them. Record an explicit decision and evidence reference for
 each person. Keep a revocation action available after agreement.
+
+For an X-only founder, show the saved post and its source link beside the
+Scout’s rationale. When an eligible address is missing, show the pending
+state, a selectable private opt-in message with a copy button, and a link to
+the People email linking form. After the link is saved, return to the original
+proposal and show the exact disclosure there.
 
 For email introductions, put both visible To addresses, the subject and the
 full body above the consent cards. Explain that each recipient will see both
@@ -483,6 +497,12 @@ Chromium verified that both visible addresses, the subject and the full body
 match the consent preview and the read-only email approval at 390px. It also
 checked that the approval is disabled in Shadow and the consent view fits
 without horizontal overflow.
+
+Chromium verified the Scout’s recipient setup at 1440px. At 390px it copied
+the private opt-in message, linked the founder’s email, and returned to the
+same proposal for exact consent. It also checked the changed-confirmation and
+removed-assignment blockers, viewport overflow, and automated accessibility
+while awaiting the founder’s email.
 
 ## Workspace libraries and approvals
 

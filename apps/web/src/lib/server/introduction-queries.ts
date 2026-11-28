@@ -4,15 +4,24 @@ import { and, desc, eq, inArray } from 'drizzle-orm';
 
 import { requireAdmin } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { introductionEmailDisclosure } from '@/lib/runtime/email/introduction';
+import { channelItemHref } from '@/lib/runtime/channels/registry';
+import { introductionEmailState } from '@/lib/runtime/email/introduction';
 import {
+  introductionBindingFailure,
   introductionConsents,
   introductionParties,
-  validPeopleBindings,
 } from '@/lib/runtime/introductions/disclosure';
 import { INTRODUCTION_REVIEW } from '@/lib/runtime/introductions/types';
 import { EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
-import { actionIntents, agents, introductionProposals, outboundActions } from '@/lib/schema';
+import { X_PROVIDER } from '@/lib/runtime/x/types';
+import {
+  actionIntents,
+  agents,
+  emailMailboxes,
+  introductionProposals,
+  outboundActions,
+  sourceEvents,
+} from '@/lib/schema';
 
 const pageSize = 40;
 
@@ -82,11 +91,33 @@ export async function getIntroduction(id: string) {
       if (!row) return null;
 
       const { proposal, agentName, approval, delivery } = row;
-      const [decisions, valid, disclosure] = await Promise.all([
+      const assigned = proposal.secondDisclosure.sourceKind === 'assignment';
+      const [decisions, bindingFailure, email, posts, mailboxes] = await Promise.all([
         introductionConsents(store, proposal),
-        validPeopleBindings(store, proposal),
-        proposal.disclosureVersion === 2 ? introductionEmailDisclosure(store, proposal) : null,
+        introductionBindingFailure(store, proposal),
+        proposal.disclosureVersion === 2 ? introductionEmailState(store, proposal) : null,
+        assigned && proposal.firstDisclosure.sourceKind === 'event'
+          ? store
+              .select({ text: sourceEvents.text, postId: sourceEvents.providerEventId })
+              .from(sourceEvents)
+              .where(
+                and(
+                  eq(sourceEvents.agentId, proposal.agentId),
+                  eq(sourceEvents.id, proposal.firstDisclosure.sourceId),
+                  eq(sourceEvents.provider, X_PROVIDER),
+                ),
+              )
+          : [],
+        assigned
+          ? store
+              .select({ address: emailMailboxes.address })
+              .from(emailMailboxes)
+              .where(
+                and(eq(emailMailboxes.agentId, proposal.agentId), eq(emailMailboxes.enabled, true)),
+              )
+          : [],
       ]);
+      const disclosure = email?.disclosure;
       const parties = introductionParties(proposal).map(({ personId, name, blurb }) => {
         const consent = decisions.find(({ recipient }) => personId === recipient);
         return {
@@ -116,16 +147,19 @@ export async function getIntroduction(id: string) {
           negative.decision === 'revoked'
             ? 'A participant revoked consent.'
             : 'A participant declined the introduction.';
-      } else if (!valid) {
+      } else if (bindingFailure && delivery?.status !== 'sent') {
         status = 'Blocked';
-        blockedReason = 'A People identity or its source changed. Create a new introduction.';
+        blockedReason = bindingFailure;
+      } else if (changed && delivery?.status !== 'sent') {
+        status = 'Blocked';
+        blockedReason =
+          'The email disclosure changed. Create a new introduction and obtain fresh consent.';
       } else if (delivery) {
         status = 'Approved email';
-      } else if (proposal.disclosureVersion === 2 && (!disclosure || changed)) {
-        status = 'Email unavailable';
-        blockedReason = changed
-          ? 'The email disclosure changed. Create a new introduction and obtain fresh consent.'
-          : 'Each person needs one distinct email address from this agent’s own interactions.';
+      } else if (proposal.disclosureVersion === 2 && !disclosure) {
+        status =
+          email?.needsParticipantEmail && posts[0] ? 'Awaiting founder email' : 'Email unavailable';
+        blockedReason = email?.reason;
       } else if (approval?.status === 'approved') {
         status = 'Approved draft';
       } else if (
@@ -148,7 +182,7 @@ export async function getIntroduction(id: string) {
         agentId: proposal.agentId,
         runId: proposal.runId,
         rationale: proposal.rationale,
-        identitiesCurrent: valid,
+        identitiesCurrent: !bindingFailure,
         canAgree: proposal.disclosureVersion === 1 || Boolean(disclosure && !changed),
         disclosureDigest: changed ? null : disclosure?.digest,
         emailPreview:
@@ -162,10 +196,27 @@ export async function getIntroduction(id: string) {
                 draft: approval.draft.draft,
                 to: approval.draft.to,
               }
-            : changed
+            : changed || bindingFailure
               ? null
               : disclosure,
         legacy: proposal.disclosureVersion === 1,
+        sourcePost: posts[0]
+          ? {
+              text: posts[0].text,
+              href: channelItemHref(X_PROVIDER, posts[0].postId),
+            }
+          : null,
+        canLinkFounderEmail: status === 'Awaiting founder email',
+        privateOptInMessage:
+          status === 'Awaiting founder email'
+            ? [
+                `Hi ${parties[0].name}, would you be open to an email introduction to ${parties[1].name}?`,
+                mailboxes[0]
+                  ? `If you’re interested, please email ${mailboxes[0].address} from the address you’d like to use.`
+                  : 'If you’re interested, please let me know here and I’ll follow up about email.',
+                'You’ll be able to review the exact introduction and both visible email addresses before deciding whether to agree.',
+              ].join(' ')
+            : null,
         delivery,
         reviewStatus: approval?.status,
         draft: typeof approval?.draft.draft === 'string' ? approval.draft.draft : null,

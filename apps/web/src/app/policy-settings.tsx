@@ -7,6 +7,7 @@ import { saveChannelGrant, saveConsent, saveConsentRequirements } from '@/action
 import { saveXReplyConnection } from '@/actions/x-reply';
 import { ActionRequirementsForm } from '@/app/action-requirements-form';
 import { ApprovalToolsForm } from '@/app/approval-tools-form';
+import { IntroductionRecipientSettings } from '@/app/introduction-recipient-settings';
 import { WorkspaceField, WorkspaceSelect } from '@/app/workspace-field';
 import { WorkspaceForm } from '@/app/workspace-form';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -15,6 +16,7 @@ import { Input } from '@/components/ui/input';
 import type { ConsentScope } from '@/lib/policy/scopes';
 import { peopleGrants } from '@/lib/runtime/introductions/types';
 import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
+import type { getIntroductionRecipientSettings } from '@/lib/server/introduction-recipient-queries';
 import type { getAgentWorkspace } from '@/lib/server/workspace-queries';
 
 type Workspace = NonNullable<Awaited<ReturnType<typeof getAgentWorkspace>>>;
@@ -176,11 +178,13 @@ export function ReviewSettings({
 export function ConsentSettings({
   agentId,
   consents,
+  recipientSettings,
   consentRequiredTools,
   enabledTools,
 }: {
   agentId: string;
   consents: Workspace['consents'];
+  recipientSettings: Awaited<ReturnType<typeof getIntroductionRecipientSettings>>;
   enabledTools: string[];
   consentRequiredTools: ConsentScope[];
 }) {
@@ -194,6 +198,7 @@ export function ConsentSettings({
           people on the proposed disclosure.
         </p>
       </div>
+      <IntroductionRecipientSettings agentId={agentId} settings={recipientSettings} />
       <section className="space-y-4" aria-labelledby="people-permissions">
         <h3 id="people-permissions">People permissions</h3>
         <div className="grid gap-4 md:grid-cols-2">

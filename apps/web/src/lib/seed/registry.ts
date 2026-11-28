@@ -9,6 +9,7 @@ import { discoveryModule } from '@/lib/seed/modules/discovery';
 import { emailModule } from '@/lib/seed/modules/email';
 import { evaluationsModule } from '@/lib/seed/modules/evaluations';
 import { followUpsModule } from '@/lib/seed/modules/follow-ups';
+import { introductionRecipientsModule } from '@/lib/seed/modules/introduction-recipients';
 import { introductionsModule } from '@/lib/seed/modules/introductions';
 import { knowledgeModule } from '@/lib/seed/modules/knowledge';
 import { knowledgeLibrariesModule } from '@/lib/seed/modules/knowledge-libraries';
@@ -40,6 +41,7 @@ export const seedModules: SeedModule[] = [
   discoveryModule,
   peopleModule,
   introductionsModule,
+  introductionRecipientsModule,
   followUpsModule,
   evaluationsModule,
   auditModule,

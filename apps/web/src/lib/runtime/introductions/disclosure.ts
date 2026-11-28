@@ -2,6 +2,7 @@ import { and, eq } from 'drizzle-orm';
 
 import type { Db, Tx } from '@/lib/db';
 import { observedProfiles } from '@/lib/runtime/introductions/profiles';
+import { loadIntroductionRecipient } from '@/lib/runtime/introductions/recipient';
 import { INTRODUCTION_REVIEW } from '@/lib/runtime/introductions/types';
 import { lockPeople } from '@/lib/runtime/people/identity';
 import { type actionIntents, introductionProposals, recipientConsents } from '@/lib/schema';
@@ -40,13 +41,50 @@ export async function introductionConsents(store: Db | Tx, proposal: Proposal) {
     );
 }
 
-export async function validPeopleBindings(store: Db | Tx, proposal: Proposal) {
-  const parties = introductionParties(proposal);
+export async function assignedRecipientForProposal(store: Db | Tx, proposal: Proposal) {
+  const [, assigned] = introductionParties(proposal);
+  if (assigned.sourceKind !== 'assignment') return null;
+  const recipient = await loadIntroductionRecipient(store, proposal.agentId);
+  if (recipient?.assignment.id !== assigned.sourceId) {
+    return {
+      error:
+        'The agent’s introduction recipient was removed or changed. Create a new introduction.',
+    };
+  }
+  const profile = recipient.profile;
+  if (
+    !profile ||
+    profile.personId !== assigned.personId ||
+    profile.identityId !== assigned.identityId ||
+    profile.identityRevision !== assigned.identityRevision ||
+    profile.name !== assigned.name
+  ) {
+    return {
+      error:
+        'The assigned recipient’s confirmed email identity changed. Check Agent Access and create a new introduction.',
+    };
+  }
+  return {
+    binding: {
+      personId: profile.personId,
+      identityId: profile.identityId,
+      revision: profile.identityRevision,
+      address: recipient.assignment.address,
+    },
+  };
+}
+
+export async function introductionBindingFailure(store: Db | Tx, proposal: Proposal) {
+  const assigned = await assignedRecipientForProposal(store, proposal);
+  if (assigned?.error) return assigned.error;
+  const parties = introductionParties(proposal).filter(
+    ({ sourceKind }) => sourceKind !== 'assignment',
+  );
   const current = await observedProfiles(store, proposal.agentId, {
     personIds: parties.map(({ personId }) => personId),
     sourceIds: parties.map(({ sourceId }) => sourceId),
   });
-  return parties.every((party) =>
+  const valid = parties.every((party) =>
     current.some(
       (profile) =>
         profile.personId === party.personId &&
@@ -57,6 +95,7 @@ export async function validPeopleBindings(store: Db | Tx, proposal: Proposal) {
         profile.name === party.name,
     ),
   );
+  return valid ? null : 'A People identity or its source changed. Create a new introduction.';
 }
 
 export function hasBothAgreements(
@@ -102,8 +141,5 @@ export async function introductionDisclosureFailure(tx: Tx, intent: Intent) {
   if (!hasBothAgreements(proposal, await introductionConsents(tx, proposal))) {
     return 'Both people must currently agree to this introduction.';
   }
-  if (!(await validPeopleBindings(tx, proposal))) {
-    return 'A People identity or its source changed. Create a new introduction.';
-  }
-  return null;
+  return introductionBindingFailure(tx, proposal);
 }

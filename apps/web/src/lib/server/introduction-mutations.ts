@@ -7,9 +7,9 @@ import { lockApprovalAgent, recordApprovalReviews } from '@/lib/runtime/approval
 import { introductionEmailDisclosure } from '@/lib/runtime/email/introduction';
 import {
   hasBothAgreements,
+  introductionBindingFailure,
   introductionConsents,
   introductionDraft,
-  validPeopleBindings,
 } from '@/lib/runtime/introductions/disclosure';
 import {
   INTRODUCTION_REVIEW,
@@ -138,9 +138,8 @@ export async function recordIntroductionConsent(input: {
     let disclosure: Awaited<ReturnType<typeof introductionEmailDisclosure>> = null;
     if (input.decision === 'agreed') {
       await lockPeople(tx);
-      if (!(await validPeopleBindings(tx, proposal))) {
-        return { error: 'A People identity or its source changed. Create a new introduction.' };
-      }
+      const failure = await introductionBindingFailure(tx, proposal);
+      if (failure) return { error: failure };
       if (proposal.disclosureVersion === 2) {
         disclosure = await introductionEmailDisclosure(tx, proposal);
         if (
