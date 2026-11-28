@@ -161,6 +161,10 @@ export async function getApprovalsInbox(filterAgentId?: string, filterRunId?: st
     items: await Promise.all(
       items.map(async ({ assignedIntroduction, payload, sourcePost, ...item }) => ({
         ...item,
+        dmThreadId:
+          item.actionType === 'x_dm.reply' && typeof payload.threadId === 'string'
+            ? payload.threadId
+            : null,
         sourcePost: describeApprovalPost(sourcePost),
         blockedReason:
           assignedIntroduction &&
@@ -259,6 +263,7 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
     db()
       .select({
         id: actionIntents.id,
+        dmThreadId: sql<string | null>`${actionIntents.payload}->>'threadId'`,
         actionType: actionIntents.actionType,
         draft: sql<string | null>`${actionIntents.payload}->>'draft'`,
         subject: sql<string | null>`${actionIntents.payload}->>'subject'`,

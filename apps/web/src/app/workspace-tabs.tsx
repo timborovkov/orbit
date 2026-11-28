@@ -18,6 +18,7 @@ const linkableTabs = new Set([
   'approvals',
   'access',
   'email',
+  'x-dms',
   'memory',
   'history',
 ]);
@@ -55,9 +56,14 @@ export function WorkspaceTabs({
         'emailPage',
         'messagePage',
         'memoryPage',
+        'dmThread',
+        'dmIntent',
+        'dmPage',
+        'dmMessagePage',
       ]) {
         url.searchParams.delete(key);
       }
+      if (url.hash.startsWith('#dm-')) url.hash = '';
       window.history.replaceState(null, '', url);
       openedHistoryRun.current = null;
     }

@@ -28,7 +28,7 @@ function callbackUri() {
   return appUrl ? new URL('/api/x/oauth/callback', appUrl).href : null;
 }
 
-export function xAuthorizationUrl(state: string, challenge: string) {
+export function xAuthorizationUrl(state: string, challenge: string, includeDms = false) {
   const app = xOAuthConfig();
   const redirectUri = callbackUri();
   if (!app || !redirectUri) return null;
@@ -37,7 +37,7 @@ export function xAuthorizationUrl(state: string, challenge: string) {
     response_type: 'code',
     client_id: app.clientId,
     redirect_uri: redirectUri,
-    scope: scopes.join(' '),
+    scope: (includeDms ? [...scopes, 'dm.read', 'dm.write'] : scopes).join(' '),
     state,
     code_challenge: challenge,
     code_challenge_method: 'S256',
@@ -122,6 +122,7 @@ export function xTokenValues(
     encryptedToken: encryptSecret(subject, token),
     encryptedRefreshToken: oauth ? encryptSecret(subject + ':refresh', oauth.refresh_token) : null,
     expiresAt: oauth ? new Date(Date.now() + oauth.expires_in * 1000) : null,
+    oauthScopes: oauth?.scope.split(' ') ?? [],
     revokedAt: null,
   };
 }

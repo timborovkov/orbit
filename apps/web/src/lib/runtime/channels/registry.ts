@@ -2,8 +2,10 @@ import type { Tx } from '@/lib/db';
 import { emailChannel } from '@/lib/runtime/channels/email';
 import type { ChannelAdapter, ChannelJobHandler } from '@/lib/runtime/channels/types';
 import { xChannel } from '@/lib/runtime/channels/x';
+import { xDmChannel } from '@/lib/runtime/channels/x-dm';
 import type { AgentConfig } from '@/lib/runtime/config';
 import { CHANNEL_OUTBOUND_JOB } from '@/lib/runtime/outbound/types';
+import { DM_ACTION } from '@/lib/runtime/x/dm/input';
 
 const channels = new Map<string, ChannelAdapter>();
 const reservedChannelIds = new Set(['channel', 'commitments', 'discovery', 'playground', 'replay']);
@@ -45,6 +47,7 @@ export function registerChannel(adapter: ChannelAdapter) {
 
 registerChannel(emailChannel);
 registerChannel(xChannel);
+registerChannel(xDmChannel);
 
 export function channelAdapter(id: string | null | undefined) {
   return id ? channels.get(id) : undefined;
@@ -82,7 +85,7 @@ export function channelActivityActions() {
 export function channelGrantOptions() {
   return [...channels.values()].flatMap((adapter) =>
     (adapter.actions ?? [])
-      .filter((action) => !action.usesProviderGrant)
+      .filter((action) => !action.usesProviderGrant && action.type !== DM_ACTION)
       .map((action) => ({
         type: action.type,
         label: action.label ?? `${adapter.label} · ${action.type.slice(adapter.id.length + 1)}`,
