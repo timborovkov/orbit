@@ -66,6 +66,39 @@ Orbit retries confirmed write rate limits and temporary token endpoint
 failures within its queue retry limits. Reconnect if X rejects the refresh
 token or the outcome of refresh rotation cannot be established.
 
+## One-to-one direct messages
+
+In **Access → Approval rules → X account**, enable the DM inbox and save.
+Reconnect with X when prompted. The app needs user authentication with DM
+access and the returned grant must include `dm.read` and `dm.write`.
+The default connection continues to request the original public scopes.
+Check DM endpoint entitlement, funding and limits in the X Developer Console.
+[DM lookup](https://docs.x.com/x-api/direct-messages/lookup/integrate) ·
+[DM sending](https://docs.x.com/x-api/direct-messages/manage/integrate).
+
+Open **X DMs** on the agent to see its connected account's conversations.
+The worker polls every 15 minutes. X exposes up to 30 days of history.
+Initial history and messages sent by the account provide context. Disabled
+replies keep the inbox receive-only. Require approval routes new reply drafts
+to the thread. Automatic permits dispatch in Live, subject to the account's
+written AI reply approval, recipient preference, budgets and pause controls.
+The configured agent model receives the incoming message and up to six earlier
+messages in the same conversation. It may choose no action.
+
+Each reply identifies the inbound event and includes a STOP instruction.
+Opt-outs are retained for the account and peer, including across reconnects.
+The dispatcher verifies the conversation again before sending. Provider
+timeouts or interrupted writes appear as **Delivery unconfirmed**. Subsequent
+polls match a unique account-sent echo against the original thread, exact text
+and two-minute dispatch window. Missing or ambiguous matches require inspection
+on X. An unconfirmed write holds a slot in the agent’s outbound budget for
+the original UTC day and month. Removing the account closes its pending reviews.
+Turning Automatic back on applies to newly received DMs. Orbit does not
+automatically repeat an uncertain write. X may limit
+lookup or sending separately, and Orbit cannot recover events outside the
+provider's lookup window.
+[X automation rules](https://help.x.com/en/rules-and-policies/x-automation#C.-Automated-Direct-Messages).
+
 ## Adding another provider
 
 Register a `ChannelAdapter` with its own stable provider ID. Supply schedule

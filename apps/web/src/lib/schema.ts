@@ -155,6 +155,19 @@ export const xReplyCredentials = pgTable('x_reply_credentials', {
   aiReplyApprovedAt: timestamp('ai_reply_approved_at', { withTimezone: true }),
   aiReplyApprovedBy: text('ai_reply_approved_by'),
   connectionId: uuid('connection_id').defaultRandom().notNull(),
+  oauthScopes: text('oauth_scopes').array().notNull().default([]),
+  dmEnabledAt: timestamp('dm_enabled_at', { withTimezone: true }),
+  dmReplyMode: text('dm_reply_mode')
+    .$type<'disabled' | 'approval' | 'automatic'>()
+    .default('disabled')
+    .notNull(),
+  dmRepliesSince: timestamp('dm_replies_since', { withTimezone: true }),
+  dmAutomaticSince: timestamp('dm_automatic_since', { withTimezone: true }),
+  dmPageToken: text('dm_page_token'),
+  dmWatermark: text('dm_watermark'),
+  dmHighWater: text('dm_high_water'),
+  dmPolledAt: timestamp('dm_polled_at', { withTimezone: true }),
+  dmPollResult: text('dm_poll_result'),
   mentionsEnabled: boolean('mentions_enabled').default(false).notNull(),
   mentionsSinceId: text('mentions_since_id'),
   mentionsPageToken: text('mentions_page_token'),

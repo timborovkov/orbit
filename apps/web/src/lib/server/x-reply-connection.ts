@@ -4,7 +4,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 
 import { cookies } from 'next/headers';
 
-import { and, eq, gt } from 'drizzle-orm';
+import { and, eq, gt, sql } from 'drizzle-orm';
 
 import { getAdminEmailForSession, requireAdmin } from '@/lib/auth';
 import { db, type Tx } from '@/lib/db';
@@ -59,6 +59,11 @@ export async function getXReplyConnection(
   await requireAdmin();
   const [connection] = await db()
     .select({
+      dmEnabledAt: xReplyCredentials.dmEnabledAt,
+      dmReplyMode: xReplyCredentials.dmReplyMode,
+      dmPollResult: xReplyCredentials.dmPollResult,
+      dmPolledAt: xReplyCredentials.dmPolledAt,
+      dmScopes: sql<boolean>`${xReplyCredentials.oauthScopes} @> ARRAY['dm.read','dm.write']::text[]`,
       username: xReplyCredentials.username,
       expiresAt: xReplyCredentials.expiresAt,
       revokedAt: xReplyCredentials.revokedAt,
@@ -101,13 +106,22 @@ async function saveConnection(
     .from(xReplyCredentials)
     .where(eq(xReplyCredentials.agentId, agentId));
   const sameAccount = current?.userId === account.id;
-  if (!sameAccount) await cancelXWork(tx, agentId);
+  if (current && !sameAccount) await cancelXWork(tx, agentId, name, actor);
   const values = {
     ...credentials,
     connectionId: sameAccount ? current.connectionId : randomUUID(),
     ...(sameAccount
       ? {}
       : {
+          dmEnabledAt: null,
+          dmAutomaticSince: null,
+          dmReplyMode: 'disabled' as const,
+          dmRepliesSince: null,
+          dmPageToken: null,
+          dmWatermark: null,
+          dmHighWater: null,
+          dmPolledAt: null,
+          dmPollResult: null,
           mentionsEnabled: false,
           mentionsSinceId: null,
           mentionsPageToken: null,
@@ -175,8 +189,7 @@ export async function startXOAuth(
 ) {
   const state = randomBytes(32).toString('base64url');
   const verifier = randomBytes(32).toString('base64url');
-  const url = xAuthorizationUrl(state, hash(verifier));
-  if (!url) return { error: 'X OAuth is unavailable.' };
+
   const jar = await cookies();
   const session = jar.get('orbit-session')?.value ?? '';
   const browserProof = encryptSecret(`x-oauth-browser:${state}`, ':' + session);
@@ -190,6 +203,12 @@ export async function startXOAuth(
     if (!(await lockApprovalAgent(tx, agentId))) return { error: 'Agent not found.' };
     if (!(await matchesXConnection(tx, agentId, expectedConnectionId)))
       return { error: xConnectionChanged };
+    const [connection] = await tx
+      .select({ enabled: xReplyCredentials.dmEnabledAt })
+      .from(xReplyCredentials)
+      .where(eq(xReplyCredentials.agentId, agentId));
+    const url = xAuthorizationUrl(state, hash(verifier), Boolean(connection?.enabled));
+    if (!url) return { error: 'X OAuth is unavailable.' };
     await tx
       .insert(xOAuthAttempts)
       .values({ agentId, ...values })
@@ -288,7 +307,7 @@ export async function disconnectXReplyAccount(
     if (!(await matchesXConnection(tx, agentId, connectionId)))
       return { error: xConnectionChanged };
     await tx.delete(xOAuthAttempts).where(eq(xOAuthAttempts.agentId, agentId));
-    await cancelXWork(tx, agentId);
+    await cancelXWork(tx, agentId, agent.name, actor);
     await tx.delete(xReplyCredentials).where(eq(xReplyCredentials.agentId, agentId));
     await tx
       .insert(audit)

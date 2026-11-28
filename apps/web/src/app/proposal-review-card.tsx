@@ -2,6 +2,7 @@
 
 import { useId, useState, useTransition } from 'react';
 
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 
 import { reviewProposal } from '@/actions/policy';
@@ -13,6 +14,7 @@ import { approvalBlockReason, clarifyApprovalError } from '@/lib/approvals/block
 import type { LifecycleState } from '@/lib/lifecycle';
 import { INTRODUCTION_REVIEW } from '@/lib/runtime/introductions/types';
 import { EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
+import { dmReviewHref } from '@/lib/runtime/x/dm/input';
 import { X_POST_ACTION, xOriginalPost } from '@/lib/runtime/x/publication-input';
 
 function invalidOriginalDraft(actionType: string, draft: string) {
@@ -28,6 +30,7 @@ export function ProposalReviewCard({
   agentId: string;
   proposal: {
     id: string;
+    dmThreadId?: string | null;
     actionType: string;
     draft: string | null;
     status: string | null;
@@ -83,6 +86,10 @@ export function ProposalReviewCard({
     });
   }
 
+  if (proposal.actionType === 'x_dm.reply')
+    return (
+      <Link href={dmReviewHref(agentId, proposal.dmThreadId, proposal.id)}>Review in X DMs</Link>
+    );
   const approveDisabled =
     pending || Boolean(blockReason) || invalidOriginalDraft(proposal.actionType, draft);
   const approveButton = (

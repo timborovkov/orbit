@@ -15,22 +15,32 @@ globalThis.fetch = Object.assign(
       const body = new URLSearchParams(await request.text());
       const verifier = body.get('code_verifier') ?? '';
       const challenge = createHash('sha256').update(verifier).digest('base64url');
+      const dmGrant = body.get('code') === 'fixture-dm-' + challenge;
       if (
         request.headers.get('Authorization') ===
           `Basic ${Buffer.from('fixture-web-client:fixture-web-secret').toString('base64')}` &&
         body.get('grant_type') === 'authorization_code' &&
         body.get('redirect_uri') === `${process.env.APP_URL}/api/x/oauth/callback` &&
         /^[\w-]{43}$/.test(verifier) &&
-        body.get('code') === `fixture-${challenge}`
+        (dmGrant || body.get('code') === `fixture-${challenge}`)
       ) {
         return Response.json({
-          access_token: fixtureToken,
+          access_token: dmGrant ? 'fixture-dm-token' : fixtureToken,
           refresh_token: 'fixture-browser-refresh',
           expires_in: 7200,
-          scope: 'tweet.read tweet.write users.read offline.access',
+          scope:
+            'tweet.read tweet.write users.read offline.access' +
+            (dmGrant ? ' dm.read dm.write' : ''),
         });
       }
       return Response.json({ error: 'invalid_grant' }, { status: 400 });
+    }
+    if (
+      url.pathname === '/2/users/me' &&
+      request.method === 'GET' &&
+      request.headers.get('Authorization') === 'Bearer fixture-dm-token'
+    ) {
+      return Response.json({ data: { id: '610001', username: 'fixture_inbox' } });
     }
     if (
       url.pathname === '/2/users/me' &&

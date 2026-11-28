@@ -68,6 +68,7 @@ export function AgentWorkspaceTabs({
   xAccount,
   memory,
   memoryPage,
+  dmInbox,
   emailPage,
   today,
   focusRunId,
@@ -103,6 +104,7 @@ export function AgentWorkspaceTabs({
   xAccount: Awaited<ReturnType<typeof getXReplyConnection>>;
   memory: Awaited<ReturnType<typeof listAgentMemories>>;
   memoryPage: number;
+  dmInbox: React.ReactNode;
   emailPage: number;
   today: string;
   focusRunId?: string;
@@ -199,6 +201,11 @@ export function AgentWorkspaceTabs({
               }}
             />
           ),
+        },
+        {
+          id: 'x-dms',
+          label: 'X DMs',
+          content: dmInbox,
         },
         {
           id: 'email',
