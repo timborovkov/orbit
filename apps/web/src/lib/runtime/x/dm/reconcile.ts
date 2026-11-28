@@ -33,7 +33,7 @@ export async function reconcileDmDelivery(
       provider_result='{"reconciled":true}'::jsonb,completed_at=now(),updated_at=now()
     FROM matches WHERE matches.id=o.id AND echoes=1 AND attempts=1 RETURNING (o.dispatched_at AT TIME ZONE 'UTC')::date AS day
     ) SELECT day::text, count(*)::int AS count FROM confirmed GROUP BY day`);
-  for (const row of rows) await recordOutboundUsage(tx, agentId, row.count, row.day);
+  await Promise.all(rows.map(({ count, day }) => recordOutboundUsage(tx, agentId, count, day)));
 }
 
 export async function unconfirmedDmHoldsBudget(tx: Tx, ctx: PolicyContext, outboundId: string) {
