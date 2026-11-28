@@ -464,7 +464,9 @@ test('Playground sends a suspended run to Approvals and resumes with no repeat i
     await expect(
       page.getByText('Awaiting approval', { exact: false }).filter({ visible: true }),
     ).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Stop', exact: true })).not.toBeVisible();
+    await expect(
+      page.getByRole('button', { name: 'Stop watching', exact: true }),
+    ).not.toBeVisible();
     const [waiting] = await sql`
       SELECT r.id, r.job_id, j.status AS job_status, j.claim_expires_at
       FROM simulation_runs r JOIN jobs j ON j.id=r.job_id
@@ -490,7 +492,9 @@ test('Playground sends a suspended run to Approvals and resumes with no repeat i
     worker = startWorker();
     await history.getByRole('link', { name: 'View originating run' }).click();
     const run = page.locator(`#run-${waiting.id}`);
-    await expect(run.locator('.state-label').first()).toHaveText('completed');
+    await expect(
+      run.locator(':scope > summary').getByText('completed', { exact: true }),
+    ).toBeVisible();
     await expect(run).toContainText('Approved in the browser');
     const [completed] =
       await sql`SELECT job_id, result FROM simulation_runs WHERE id=${waiting.id}`;
@@ -540,7 +544,9 @@ test('bulk limits and agent filters clear discarded edits without a hydration er
   await page.getByRole('checkbox', { name: 'Select up to 50 pending approvals' }).check();
   await expect(page.getByText('50 selected')).toBeVisible();
   await page.getByRole('button', { name: 'Bulk reject' }).click();
-  await expect(page.getByText('50 proposals rejected.')).toBeVisible();
+  await expect(
+    page.getByTestId('approvals-page').getByText('50 proposals rejected.', { exact: true }),
+  ).toBeVisible();
   expect(errors).toEqual([]);
 });
 

@@ -231,7 +231,7 @@ export function BudgetSettings({
           apply.
         </p>
       </div>
-      <WorkspaceForm action={saveAgentBudgets} label="Save budgets" saveState>
+      <WorkspaceForm action={saveAgentBudgets} label="Save budgets" saveState preserveValues>
         <input type="hidden" name="agentId" value={agentId} />
         <div className="budget-groups">
           {groups.map((group) => (

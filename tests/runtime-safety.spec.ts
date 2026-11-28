@@ -108,6 +108,9 @@ test('administrators control independent spend caps, consent and proposal review
   await page.getByLabel('Monthly spend', { exact: true }).fill('4.50');
   await page.getByRole('button', { name: 'Save budgets', exact: true }).click();
   await expect(page.getByText('Budgets saved.')).toBeVisible();
+  await expect(dailyCap).toBeChecked();
+  await expect(page.getByLabel('Daily spend', { exact: true })).toBeDisabled();
+  await expect(page.locator('#budgets').getByText('All changes saved')).toBeVisible();
   const [agent] = await sql`SELECT id, budgets FROM agents WHERE name='Review Agent'`;
   expect(agent.budgets).toMatchObject({ dailySpendCents: null, monthlySpendCents: 450 });
 
@@ -149,6 +152,8 @@ test('administrators control independent spend caps, consent and proposal review
   );
   await page.getByRole('button', { name: 'Save approval requirements', exact: true }).click();
   await expect(page.getByText('Approval requirements saved.')).toBeVisible();
+  await expect(replyApproval).toBeChecked();
+  await expect(introduceApproval).toBeChecked();
   const [approvalPolicy] = await sql`SELECT approval_tools FROM agents WHERE id=${agent.id}`;
   expect(approvalPolicy.approval_tools).toEqual(['reply', 'introduce']);
   await sql`UPDATE controls SET paused=false`;

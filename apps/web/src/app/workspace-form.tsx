@@ -60,7 +60,7 @@ export function WorkspaceForm({
       onResetCapture={
         preserveValues
           ? (event) => {
-              // Radix checkboxes also listen for reset on the form and restore their initial state.
+              // Radix controls also handle reset and restore their initial selection.
               event.preventDefault();
               event.stopPropagation();
             }
