@@ -86,6 +86,7 @@ import {
   followUps,
   jobs,
   runs,
+  sourceEvents,
   usageCounters,
 } from '@/lib/schema';
 
@@ -774,15 +775,46 @@ async function processSimulationRun(
       return;
     }
 
+    const [sourceEvent] =
+      adapter?.publication && origin !== 'replay'
+        ? await retryableStore(() =>
+            db()
+              .select({
+                accountId: sourceEvents.accountId,
+                externalId: sourceEvents.providerEventId,
+                payload: sourceEvents.payload,
+              })
+              .from(sourceEvents)
+              .where(
+                and(
+                  eq(sourceEvents.runId, run.id),
+                  eq(sourceEvents.agentId, run.agentId),
+                  eq(sourceEvents.provider, adapter.id),
+                ),
+              ),
+          )
+        : [];
+    const publication =
+      sourceEvent?.payload.kind === 'publication' &&
+      sourceEvent.externalId.startsWith('publication:')
+        ? adapter?.publication
+        : undefined;
+    const mentionRun = sourceEvent?.payload.kind === 'mention';
+    const publicMaterial =
+      publication && typeof sourceEvent?.payload.publicMaterial === 'string'
+        ? sourceEvent.payload.publicMaterial
+        : '';
     // Replay still evaluates x.reply against the case's author binding; only live
     // discovery loads the source-event target used for dispatch keys and delivery.
     const xChannel = adapter?.id === X_PROVIDER;
-    const xReplyEnabled = xChannel && basePolicy.enabledTools.includes(X_REPLY_ACTION);
+    const xReplyEnabled =
+      !publication && xChannel && basePolicy.enabledTools.includes(X_REPLY_ACTION);
     const xDiscovery = origin !== 'replay' && xChannel;
     const xReplyLive = xDiscovery && xReplyEnabled;
-    const source = memoryCaptureOrigin(run.origin)
-      ? await retryableStore(() => memoryRunSource(run))
-      : null;
+    const source =
+      !publication && memoryCaptureOrigin(run.origin)
+        ? await retryableStore(() => memoryRunSource(run))
+        : null;
     const channelThread =
       source?.sourceKind === 'event'
         ? await retryableStore(() => loadChannelThread(run.agentId, run.id))
@@ -794,10 +826,11 @@ async function processSimulationRun(
       executionToken,
       signal,
       maxToolSteps: budgets.maxToolStepsPerRun,
+      publicContextOnly: Boolean(publication),
     });
     try {
       const [draftCommitment, replyCommitments] =
-        profile && origin !== 'replay'
+        profile && origin !== 'replay' && !publication
           ? await retryableStore(() =>
               Promise.all([
                 db()
@@ -820,7 +853,7 @@ async function processSimulationRun(
             )
           : [[], []];
       const isFollowUpDraft = draftCommitment.length > 0;
-      if (!isFollowUpDraft) {
+      if (!isFollowUpDraft && !publication) {
         Object.assign(
           resources.tools,
           await retryableStore(() =>
@@ -842,10 +875,11 @@ async function processSimulationRun(
         replay: origin === 'replay',
         workspaceReview: origin === 'playground' || origin === 'replay',
       };
-      const knowledgeEnabled = agent.enabledTools.includes(KNOWLEDGE_SEARCH_TOOL);
-      const webTools = origin === 'replay' ? [] : agent.enabledTools.filter(isWebTool);
+      const knowledgeEnabled = !publication && agent.enabledTools.includes(KNOWLEDGE_SEARCH_TOOL);
+      const webTools =
+        origin === 'replay' || publication ? [] : agent.enabledTools.filter(isWebTool);
       const [deepMemory, deepHistory] =
-        budgets.maxToolStepsPerRun > 0 && origin !== 'replay'
+        budgets.maxToolStepsPerRun > 0 && origin !== 'replay' && !publication
           ? await retryableStore(() =>
               Promise.all([
                 hasSearchableMemory(recallScope),
@@ -864,7 +898,9 @@ async function processSimulationRun(
       const result = await telemetry.inRunContext(() =>
         simulate(
           config.config,
-          run.input,
+          publication && publicMaterial
+            ? `${run.input}\nAdministrator-approved public material:\n${publicMaterial}`
+            : run.input,
           async (request) => {
             const stage = request.stage === 'main' ? 'main' : 'evaluator';
             const dispatch = { recorded: false };
@@ -943,17 +979,21 @@ async function processSimulationRun(
           },
           {
             channelMode,
+            publicationInstruction: publication?.instruction,
             channelThread,
             followUpDraft: isFollowUpDraft,
             replyCommitments,
-            actionTypes:
-              channelMode === 'evaluate'
-                ? xEvaluateActionTypes(
-                    xChannel,
-                    xReplyEnabled,
-                    profile?.proposalTypes ?? adapter?.actions?.map(({ type }) => type) ?? [],
-                  )
-                : undefined,
+            actionTypes: publication
+              ? [publication.actionType]
+              : mentionRun && !xReplyEnabled
+                ? []
+                : channelMode === 'evaluate'
+                  ? xEvaluateActionTypes(
+                      xChannel,
+                      xReplyEnabled,
+                      profile?.proposalTypes ?? adapter?.actions?.map(({ type }) => type) ?? [],
+                    )
+                  : undefined,
             memoryCapture: source
               ? {
                   source: source.text,
@@ -961,22 +1001,24 @@ async function processSimulationRun(
                   verify: (candidates) => verifiedMemoryCandidates(candidates, source),
                 }
               : undefined,
-            recallMemory: async (requestSignal) => {
-              try {
-                return await retryableStore(() =>
-                  recallRunMemories({
-                    ...recallScope,
-                    query: recallQuery,
-                    signal: requestSignal,
-                  }),
-                );
-              } catch (error) {
-                if (isBudgetError(error) || requestSignal.aborted || origin === 'replay')
-                  throw error;
-                reportFailure('worker.runtime', failureCorrelation(), error);
-                return [];
-              }
-            },
+            recallMemory: publication
+              ? undefined
+              : async (requestSignal) => {
+                  try {
+                    return await retryableStore(() =>
+                      recallRunMemories({
+                        ...recallScope,
+                        query: recallQuery,
+                        signal: requestSignal,
+                      }),
+                    );
+                  } catch (error) {
+                    if (isBudgetError(error) || requestSignal.aborted || origin === 'replay')
+                      throw error;
+                    reportFailure('worker.runtime', failureCorrelation(), error);
+                    return [];
+                  }
+                },
             summarizeRelationship: Boolean(source),
             loadRelationshipContext: source
               ? () => retryableStore(() => loadRelationshipContext(run.agentId, run.id))
@@ -1177,11 +1219,25 @@ async function processSimulationRun(
                   const xReply =
                     xReplyEnabled && (action.type === X_REPLY_ACTION || action.type === 'reply');
                   const actionType = xReply ? X_REPLY_ACTION : action.type;
-                  if (xReplyEnabled && (!xReply || stage !== 'main')) {
+                  if (
+                    (xReplyEnabled && (!xReply || stage !== 'main')) ||
+                    (publication && stage !== 'main')
+                  ) {
                     return {
                       ...action,
                       policy: 'suppressed' as const,
-                      effect: 'Discovery queues only final X replies.',
+                      effect: 'Channel queues only final drafts.',
+                    };
+                  }
+                  if (
+                    publication &&
+                    (actionType !== publication.actionType ||
+                      !publication.validateDraft(action.draft))
+                  ) {
+                    return {
+                      ...action,
+                      policy: 'deny' as const,
+                      effect: 'The publication draft is invalid.',
                     };
                   }
                   const xDraft = xReply ? xReplyDraft.safeParse(action.draft) : null;
@@ -1217,24 +1273,41 @@ async function processSimulationRun(
                       retryableStore(() =>
                         authorizeAction(ctx, {
                           type: actionType,
-                          recipients: xReplyLive && target ? [target.recipient] : run.recipients,
+                          recipients: publication
+                            ? []
+                            : xReplyLive && target
+                              ? [target.recipient]
+                              : run.recipients,
+                          requiresReview: Boolean(
+                            publication && sourceEvent?.payload.requiresReview,
+                          ),
                           preliminary: stage === 'evaluator',
                           executionToken,
                           payload: {
                             draft: xDraft?.data ?? action.draft,
                             reason: action.reason,
-                            ...(xReplyLive && target ? { xUserId: target.userId } : {}),
+                            ...(xReplyLive && target
+                              ? { xUserId: target.userId, connectionId: target.connectionId }
+                              : {}),
+                            ...(publication
+                              ? {
+                                  accountId: sourceEvent?.accountId,
+                                  connectionId: sourceEvent?.payload.connectionId,
+                                }
+                              : {}),
                           },
                           idempotencyKey:
                             xReplyLive && target
                               ? xReplyKey(run.agentId, target.postId)
-                              : actionIdempotencyKey({
-                                  runId: run.id,
-                                  stage,
-                                  actionType: action.type,
-                                  index,
-                                  reason: action.reason,
-                                }),
+                              : publication
+                                ? `${publication.actionType}:${run.agentId}:${run.id}`
+                                : actionIdempotencyKey({
+                                    runId: run.id,
+                                    stage,
+                                    actionType: action.type,
+                                    index,
+                                    reason: action.reason,
+                                  }),
                         }),
                       ),
                   );

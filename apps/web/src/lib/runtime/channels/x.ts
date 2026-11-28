@@ -1,6 +1,12 @@
 import type { ChannelAdapter } from '@/lib/runtime/channels/types';
+import { X_POST_ACTION, xOriginalPost } from '@/lib/runtime/x/publication-input';
 import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
-import { X_DISCOVERY_POLL_JOB, X_PROVIDER } from '@/lib/runtime/x/types';
+import {
+  X_DISCOVERY_POLL_JOB,
+  X_MENTIONS_JOB,
+  X_PROVIDER,
+  X_PUBLICATION_JOB,
+} from '@/lib/runtime/x/types';
 
 export const xChannel: ChannelAdapter = {
   id: X_PROVIDER,
@@ -11,14 +17,49 @@ export const xChannel: ChannelAdapter = {
     externalHref: (id) => (/^\d+$/.test(id) ? `https://x.com/i/web/status/${id}` : null),
   },
   run: { mode: 'evaluate', allowContentCapture: true, proposalTypes: [X_REPLY_ACTION] },
+  publication: {
+    actionType: X_POST_ACTION,
+    validateDraft: (draft) => xOriginalPost.safeParse(draft).success,
+    instruction: 'Write at most 280 characters. Use plain text without @mentions.',
+  },
   actions: [
     {
-      type: X_REPLY_ACTION,
-      label: 'X reply',
+      type: X_POST_ACTION,
+      label: 'X post',
+      activity: { providerIdLabel: 'Post ID', externalLabel: 'View published post on X' },
       provider: 'x-api',
       alwaysRequiresApproval: false,
       reviewInShadow: true,
       requiresDispatchMarker: true,
+      async refreshCredentials(tx, outbound) {
+        const { refreshXOutboundCredential } = await import('@/lib/runtime/x/oauth');
+        await refreshXOutboundCredential(tx, outbound);
+      },
+      async validateApproval(tx, intent) {
+        const { validateXPublication } = await import('@/lib/runtime/x/publication');
+        return validateXPublication(tx, intent);
+      },
+      async prepareDelivery(tx, outbound, intent) {
+        const { prepareXPublication } = await import('@/lib/runtime/x/publication');
+        return prepareXPublication(tx, outbound, intent);
+      },
+    },
+    {
+      type: X_REPLY_ACTION,
+      label: 'X reply',
+      activity: {
+        providerIdLabel: 'Reply ID',
+        externalLabel: 'View sent reply on X',
+        fixtureProvider: 'x-fixture',
+      },
+      provider: 'x-api',
+      alwaysRequiresApproval: false,
+      reviewInShadow: true,
+      requiresDispatchMarker: true,
+      async refreshCredentials(tx, outbound) {
+        const { refreshXOutboundCredential } = await import('@/lib/runtime/x/oauth');
+        await refreshXOutboundCredential(tx, outbound);
+      },
       consentScope: X_REPLY_ACTION,
       async validateApproval(tx, intent) {
         const { validateXReplyApproval } = await import('@/lib/runtime/x/reply');
@@ -31,6 +72,8 @@ export const xChannel: ChannelAdapter = {
     },
   ],
   async schedule(tx, agentId, config) {
+    const { scheduleXWork } = await import('@/lib/runtime/x/work');
+    await scheduleXWork(tx, agentId);
     const { discoveryQueries } = await import('@/lib/runtime/config');
     if (!discoveryQueries(config).length || config.xDiscoveryPaused) return;
     const { ensureDiscoveryPollJob } = await import('@/lib/runtime/x/poll');
@@ -38,6 +81,14 @@ export const xChannel: ChannelAdapter = {
   },
   jobs() {
     return {
+      [X_MENTIONS_JOB]: async (job, signal) => {
+        const { processXMentions } = await import('@/lib/runtime/x/work');
+        return processXMentions(job, signal);
+      },
+      [X_PUBLICATION_JOB]: async (job) => {
+        const { processXPublication } = await import('@/lib/runtime/x/work');
+        return processXPublication(job);
+      },
       [X_DISCOVERY_POLL_JOB]: async (job, signal) => {
         const [{ processDiscoveryPoll }, { createXSearchAdapter }, { resolveXBearerToken }] =
           await Promise.all([

@@ -1,16 +1,21 @@
 import { copyFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 
+import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page, test } from '@playwright/test';
 import postgres from 'postgres';
 
 import { closeDb } from '@/lib/db';
 import { claimJobs, completeJob } from '@/lib/queue/jobs';
 import { startJobWorker } from '@/lib/queue/worker';
+import { CHANNEL_EVENT_JOB, processChannelEventJob } from '@/lib/runtime/channels/ingest';
 import { processSimulationJob, SIMULATION_JOB_TYPE } from '@/lib/runtime/execute';
 import { processOutboundJob } from '@/lib/runtime/outbound/process';
 import { CHANNEL_OUTBOUND_JOB } from '@/lib/runtime/outbound/types';
+import type { ModelCall } from '@/lib/runtime/simulation';
 import { FIXTURE_X_REPLY_POST } from '@/lib/runtime/x/fixture';
+import { validateXPublication } from '@/lib/runtime/x/publication';
+import { X_POST_ACTION } from '@/lib/runtime/x/publication-input';
 import { validateXReplyApproval } from '@/lib/runtime/x/reply';
 import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 import { runDemoSeed } from '@/lib/seed';
@@ -52,7 +57,7 @@ async function screenshotToArtifacts(
 }
 
 test.beforeEach(async ({ page }) => {
-  await sql`TRUNCATE web_citations, web_crawls, agent_firecrawl_credentials, agent_memory_evidence_revisions, agent_memories, person_relationship_notes, person_identity_changes, person_link_rejections, person_contacts, person_identities, people, evaluation_comparisons, evaluation_cases, agent_activity_events, follow_ups, outbound_actions, source_events, discovery_cursors, email_messages, email_threads, email_mailboxes, knowledge_chunks, knowledge_documents, knowledge_library_grants, knowledge_libraries, recipient_consents, introduction_proposals, policy_decisions, action_intents, usage_counters, simulation_runs, jobs, agent_credentials, x_reply_credentials, agent_configurations, agent_skills, agent_mcp_connections, skills, mcp_connections, sessions, agents, audit, login_attempts`;
+  await sql`TRUNCATE web_citations, web_crawls, agent_firecrawl_credentials, agent_memory_evidence_revisions, agent_memories, person_relationship_notes, person_identity_changes, person_link_rejections, person_contacts, person_identities, people, evaluation_comparisons, evaluation_cases, agent_activity_events, follow_ups, outbound_actions, source_events, discovery_cursors, email_messages, email_threads, email_mailboxes, knowledge_chunks, knowledge_documents, knowledge_library_grants, knowledge_libraries, recipient_consents, introduction_proposals, policy_decisions, action_intents, usage_counters, simulation_runs, jobs, agent_credentials, x_reply_credentials, x_oauth_attempts, agent_configurations, agent_skills, agent_mcp_connections, skills, mcp_connections, sessions, agents, audit, login_attempts`;
   await sql`UPDATE controls SET paused=true`;
   await page.goto('/login');
   await page.getByLabel(/^Email/).fill('admin@example.com');
@@ -186,9 +191,6 @@ test('John reviews a discovered X reply and sees its fixture delivery in History
     await expect(page.getByLabel('X user access token')).toHaveAccessibleDescription(
       'Use a user token with tweet.read, tweet.write and users.read access.',
     );
-    await expect(
-      page.getByRole('checkbox', { name: 'X has approved this account for AI replies.' }),
-    ).toHaveAttribute('required', '');
     await page
       .getByRole('heading', { name: 'Channel permissions', exact: true })
       .scrollIntoViewIfNeeded();
@@ -225,7 +227,7 @@ test('John reviews a discovered X reply and sees its fixture delivery in History
 
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(origin!);
-    const activity = page.getByRole('region', { name: 'Follow-ups & replies' });
+    const activity = page.getByRole('region', { name: 'Follow-ups & outbound activity' });
     const outcome = activity.getByRole('listitem').filter({ hasText: 'Fixture X reply sent' });
     await expect(outcome.getByText('Reply ID 90001')).toBeVisible();
     await expect(outcome.getByRole('link', { name: 'View originating run' })).toHaveAttribute(
@@ -493,4 +495,176 @@ test('bulk limits and agent filters clear discarded edits without a hydration er
   await page.getByRole('button', { name: 'Bulk reject' }).click();
   await expect(page.getByText('50 proposals rejected.')).toBeVisible();
   expect(errors).toEqual([]);
+});
+
+test('two X accounts expose isolated settings and a Shadow preview', async ({ page }) => {
+  const priorDb = process.env.DATABASE_URL;
+  const priorKey = process.env.ORBIT_ENCRYPTION_KEY;
+  const priorInference = process.env.OPENROUTER_API_KEY;
+  process.env.DATABASE_URL = databaseUrl;
+  process.env.ORBIT_ENCRYPTION_KEY = 'a'.repeat(64);
+  process.env.OPENROUTER_API_KEY = 'fixture-inference';
+  const john = `/agents/${DEMO_AGENTS.john}?tab=access&access=approvals`;
+  const sarah = `/agents/${DEMO_AGENTS.sarah}?tab=access&access=approvals`;
+  try {
+    await runDemoSeed();
+    await sql`UPDATE x_reply_credentials SET revoked_at=NULL WHERE agent_id IN (${DEMO_AGENTS.john},${DEMO_AGENTS.sarah})`;
+    await sql`UPDATE agents SET budgets = budgets || '{"maxConcurrentRuns": 8}'::jsonb WHERE id=${DEMO_AGENTS.john}`;
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(john);
+    await preparePage(page, 'light');
+    await expect(page.getByText('@orbit_lantern · User token connected')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Enable X post' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Preview X post' })).toBeDisabled();
+    await page.getByRole('button', { name: 'Enable X post' }).click();
+    await expect(page.getByRole('button', { name: 'Preview X post' })).toBeEnabled();
+    await expect(page.getByRole('checkbox', { name: /prior written approval/ })).toHaveAttribute(
+      'required',
+      '',
+    );
+    await page.getByLabel('Posting interval (hours)').fill('24');
+    await page
+      .getByLabel('Approved public material')
+      .fill('Public changelogs explain what shipped and when.');
+    await page.getByLabel('Check for mentions every 15 minutes').check();
+    await page.getByRole('button', { name: 'Save X settings' }).click();
+    await expect(page.getByText('X settings saved.')).toBeVisible();
+    await page.getByRole('heading', { name: 'X account', exact: true }).scrollIntoViewIfNeeded();
+    await screenshotToArtifacts(page, 'x-lantern-desktop.png');
+
+    await page.getByRole('button', { name: 'Preview X post' }).click();
+    await expect(page.getByText('X post preview queued for the agent.')).toBeVisible();
+    const worker = 'browser-x-publication-fixture';
+    const [eventJob] = await claimJobs({ workerId: worker, types: [CHANNEL_EVENT_JOB] });
+    expect(eventJob?.payload.agentId).toBe(DEMO_AGENTS.john);
+    await processChannelEventJob(eventJob!);
+    await completeJob(eventJob!.id, worker);
+    const [source] =
+      await sql`SELECT run_id FROM source_events WHERE agent_id=${DEMO_AGENTS.john} AND payload->>'kind'='publication'`;
+    const draft = 'Share a changelog entry with the date, what shipped, and the audience it helps.';
+    const inference: ModelCall = Object.assign<ModelCall, Pick<ModelCall, 'quote'>>(
+      async ({ stage }) => ({
+        decision: {
+          relevant: true,
+          priority: 1,
+          reason: 'Share a public tip.',
+          actions: [
+            {
+              type: X_POST_ACTION,
+              draft: stage === 'main' ? draft : null,
+              reason: 'Publish a practical tip.',
+            },
+          ],
+        },
+        inputTokens: 1,
+        outputTokens: 1,
+        costMicros: 1,
+      }),
+      {
+        quote: async () => ({
+          upperBoundMicros: 1,
+          endpoint: 'fixture',
+          maxPrice: { prompt: 0, completion: 0, request: 0 },
+        }),
+      },
+    );
+    await processSimulationJob({ runId: source!.run_id }, () => inference);
+    const inbox = `/approvals?agent=${DEMO_AGENTS.john}&run=${source!.run_id}`;
+    await page.goto(inbox);
+    await expect(page.getByText(draft, { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Approve', exact: true })).toBeDisabled();
+    await screenshotToArtifacts(page, 'x-post-shadow-preview.png');
+
+    const [shadowDelivery] =
+      await sql`SELECT id FROM outbound_actions WHERE agent_id=${DEMO_AGENTS.john}`;
+    expect(shadowDelivery).toBeUndefined();
+    await page.goto(`/agents/${DEMO_AGENTS.john}?tab=access`);
+    await page.getByRole('button', { name: 'Set Live', exact: true }).click();
+    await expect(page.locator('#lifecycle .lifecycle-card.is-selected h3')).toHaveText('Live');
+    await sql`UPDATE controls SET paused=false WHERE id=1`;
+    await page.goto(inbox);
+    await page.getByRole('button', { name: 'Approve', exact: true }).click();
+    await expect(
+      page.getByText('Proposal approved and queued for send.', { exact: true }).first(),
+    ).toBeVisible();
+    const [sendJob] = await claimJobs({ workerId: worker, types: [CHANNEL_OUTBOUND_JOB] });
+    expect(sendJob?.payload.agentId).toBe(DEMO_AGENTS.john);
+    await processOutboundJob(sendJob!, new AbortController().signal, {
+      actionType: X_POST_ACTION,
+      async prepareDelivery(tx, _outbound, intent) {
+        const error = await validateXPublication(tx, intent);
+        if (error) return { error };
+        expect(intent.payload.accountId).toBe('50101');
+        return {
+          recipients: [],
+          send: () => Promise.resolve({ ok: true, id: '95001', raw: { fixture: true } }),
+        };
+      },
+    });
+    await completeJob(sendJob!.id, worker);
+    await page.goto(`/agents/${DEMO_AGENTS.john}?run=${source!.run_id}`);
+    const delivery = page.getByRole('region', { name: 'Follow-ups & outbound activity' });
+    await expect(delivery.getByText('X post sent', { exact: true })).toBeVisible();
+    await expect(delivery.getByText('Post ID 95001', { exact: true })).toBeVisible();
+    await expect(delivery.getByRole('link', { name: 'View published post on X' })).toHaveAttribute(
+      'href',
+      'https://x.com/i/web/status/95001',
+    );
+    await screenshotToArtifacts(page, 'x-post-fixture-activity.png');
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(sarah);
+    await preparePage(page, 'dark');
+    await expect(page.getByText('@orbit_compass · User token connected')).toBeVisible();
+    await expect(page.getByText('@orbit_lantern', { exact: false })).toHaveCount(0);
+    await expect(page.getByLabel('Posting interval (hours)')).toHaveValue('');
+    await expect(page.getByLabel('Check for mentions every 15 minutes')).not.toBeChecked();
+    const mobileCard = page.getByRole('heading', { name: 'X account', exact: true });
+    await mobileCard.scrollIntoViewIfNeeded();
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+    ).toBe(true);
+    const accountCard = page.locator('.access-card').filter({ has: mobileCard });
+    await accountCard.screenshot({ path: artifactPath('x-compass-mobile-dark.png') });
+    expect((await new AxeBuilder({ page }).include('.access-card').analyze()).violations).toEqual(
+      [],
+    );
+    await page.getByLabel('Posting interval (hours)').focus();
+    await page.keyboard.press('Tab');
+    await expect(page.getByLabel('Approved public material')).toBeFocused();
+    for (const width of [320, 768, 1024]) {
+      await page.setViewportSize({ width, height: 844 });
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+      ).toBe(true);
+    }
+
+    await page.route('https://x.com/i/oauth2/authorize**', (route) =>
+      route.fulfill({ body: 'Fixture authorization page' }),
+    );
+    await page.getByRole('button', { name: 'Reconnect with X', exact: true }).click();
+    await page.waitForURL('https://x.com/i/oauth2/authorize**');
+    const params = new URL(page.url()).searchParams;
+    expect(params.get('client_id')).toBe('fixture-web-client');
+    expect(params.get('code_challenge_method')).toBe('S256');
+    expect(params.get('code_challenge')).toMatch(/^[\w-]{43}$/);
+    const state = params.get('state');
+    expect(state).toMatch(/^[\w-]{43}$/);
+    const callback = new URL('/api/x/oauth/callback', 'http://127.0.0.1:3002');
+    callback.searchParams.set('state', state!);
+    callback.searchParams.set('error', 'access_denied');
+    await page.goto(callback.href);
+    await expect(
+      page.getByRole('status').filter({ hasText: 'X authorization cancelled.' }),
+    ).toBeVisible();
+    await expect(page.getByText('@orbit_compass · User token connected')).toBeVisible();
+    expect((await page.request.get(callback.href)).status()).toBe(400);
+  } finally {
+    if (priorDb === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = priorDb;
+    if (priorKey === undefined) delete process.env.ORBIT_ENCRYPTION_KEY;
+    else process.env.ORBIT_ENCRYPTION_KEY = priorKey;
+    if (priorInference === undefined) delete process.env.OPENROUTER_API_KEY;
+    else process.env.OPENROUTER_API_KEY = priorInference;
+  }
 });

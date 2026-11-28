@@ -73,6 +73,12 @@ export function channelAction(type: string) {
     .find(({ action }) => action.type === type);
 }
 
+export function channelActivityActions() {
+  return [...channels.values()].flatMap(({ actions }) =>
+    (actions ?? []).filter(({ activity }) => activity).map(({ type }) => type),
+  );
+}
+
 export function channelGrantOptions() {
   return [...channels.values()].flatMap((adapter) =>
     (adapter.actions ?? [])

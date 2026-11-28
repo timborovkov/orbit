@@ -12,7 +12,10 @@ export class MissingOpenRouterCredentialError extends Error {
  * instead of being persisted as a terminal simulation failure.
  */
 export class RetryableInfrastructureError extends Error {
-  constructor(message = 'Transient infrastructure failure; the job will retry.') {
+  constructor(
+    message = 'Transient infrastructure failure; the job will retry.',
+    readonly retryAt?: Date,
+  ) {
     super(message);
     this.name = 'RetryableInfrastructureError';
   }

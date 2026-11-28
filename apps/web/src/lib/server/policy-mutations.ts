@@ -20,6 +20,7 @@ import { INTRODUCTION_REVIEW } from '@/lib/runtime/introductions/types';
 import { enqueueOutbound } from '@/lib/runtime/outbound/dispatch';
 import { EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
 import { recordApprovalDecision } from '@/lib/runtime/telemetry';
+import { X_POST_ACTION } from '@/lib/runtime/x/publication-input';
 import { actionIntents, agents, audit, policyDecisions, recipientConsents } from '@/lib/schema';
 
 export async function persistConsentRequirements(
@@ -198,7 +199,9 @@ export async function reviewProposedAction(
       const ctx = await loadPolicyContext(agentId, actor, intent.runId, tx);
       if (!ctx) return { error: 'Agent not found.' };
       if (ctx.lifecycle === 'shadow' && channelAction(intent.actionType)?.action.reviewInShadow) {
-        return { error: 'Switch the agent to Live before approving this reply.' };
+        return {
+          error: `Switch the agent to Live before approving this ${intent.actionType === X_POST_ACTION ? 'post' : 'reply'}.`,
+        };
       }
       const consent = await recipientConsentFailure(
         tx,

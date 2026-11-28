@@ -17,7 +17,7 @@ type CompletedChannelRun = {
 
 type DeliveryOutcome =
   | { ok: true; id: string; raw: Record<string, unknown> }
-  | { ok: false; retryable: boolean; error: string; raw?: Record<string, unknown> };
+  | { ok: false; retryable: boolean; retryAt?: Date; error: string; raw?: Record<string, unknown> };
 
 export type OutboundRow = typeof outboundActions.$inferSelect;
 export type ActionIntent = typeof actionIntents.$inferSelect;
@@ -31,6 +31,11 @@ export interface ChannelAction {
   type: string;
   label?: string;
   provider: string;
+  activity?: {
+    providerIdLabel: string;
+    externalLabel: string;
+    fixtureProvider?: string;
+  };
   alwaysRequiresApproval: boolean;
   /** Keep editable proposals in Shadow for actions that can run automatically in Live. */
   reviewInShadow?: boolean;
@@ -49,6 +54,8 @@ export interface ChannelAction {
     intent: ActionIntent,
   ) => Partial<Pick<OutboundRow, 'emailMessageId' | 'threadId'>>;
   validateApproval?: (tx: Tx, intent: ActionIntent) => Promise<string | undefined>;
+  /** Commit rotated credentials before entering the provider write transaction. */
+  refreshCredentials?: (tx: Tx, outbound: OutboundRow) => Promise<void>;
   prepareDelivery: (
     tx: Tx,
     outbound: OutboundRow,
@@ -94,6 +101,12 @@ export interface ChannelAdapter {
       recipients: string[];
       payload: Record<string, unknown>;
     } | null>;
+  };
+  /** A provider's original publication opportunities use an isolated public context. */
+  publication?: {
+    actionType: string;
+    validateDraft: (draft: string | null) => boolean;
+    instruction: string;
   };
   actions?: readonly ChannelAction[];
   schedule?: (tx: Tx, agentId: string, config: AgentConfig) => Promise<unknown>;

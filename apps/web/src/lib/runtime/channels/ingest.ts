@@ -87,37 +87,46 @@ export async function ingestChannelEvent(input: z.input<typeof eventInput>) {
       .orderBy(desc(configurations.version))
       .limit(1);
     if (!config) return null;
-    const source = await persistChannelEvent(
-      tx,
-      {
-        agentId: event.agentId,
-        provider: event.channel,
-        providerEventId: event.externalId,
-        accountId: event.accountId,
-        threadId: event.threadId,
-        admissionStatus: 'pending',
-        text: event.text,
-        authorId: event.authorId,
-        authorUsername: event.authorUsername,
-        authorName: event.authorName,
-        providerCreatedAt: event.occurredAt,
-        payload: event.payload,
-      },
-      { isReply: event.isReply },
-    );
-    if (!source) return null;
-    const job = await enqueueJob(tx, {
-      type: CHANNEL_EVENT_JOB,
-      payload: {
-        agentId: event.agentId,
-        sourceId: source.id,
-        configurationId: config.id,
-        recipients: event.recipients,
-      },
-      idempotencyKey: `channel.event:${source.id}`,
-    });
-    return { sourceId: source.id, jobId: job.id };
+    return enqueueChannelEvent(tx, event, config.id);
   });
+}
+
+export async function enqueueChannelEvent(
+  tx: Tx,
+  input: z.input<typeof eventInput>,
+  configurationId: string,
+) {
+  const event = eventInput.parse(input);
+  const source = await persistChannelEvent(
+    tx,
+    {
+      agentId: event.agentId,
+      provider: event.channel,
+      providerEventId: event.externalId,
+      accountId: event.accountId,
+      threadId: event.threadId,
+      admissionStatus: 'pending',
+      text: event.text,
+      authorId: event.authorId,
+      authorUsername: event.authorUsername,
+      authorName: event.authorName,
+      providerCreatedAt: event.occurredAt,
+      payload: event.payload,
+    },
+    { isReply: event.isReply },
+  );
+  if (!source) return null;
+  const job = await enqueueJob(tx, {
+    type: CHANNEL_EVENT_JOB,
+    payload: {
+      agentId: event.agentId,
+      sourceId: source.id,
+      configurationId,
+      recipients: event.recipients,
+    },
+    idempotencyKey: `channel.event:${source.id}`,
+  });
+  return { sourceId: source.id, jobId: job.id };
 }
 
 const eventJob = z.object({

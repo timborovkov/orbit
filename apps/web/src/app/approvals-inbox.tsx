@@ -28,12 +28,14 @@ import { approvalReviewLimit } from '@/lib/approvals/rules';
 import { formatAge, formatUtcTimestamp } from '@/lib/format';
 import { INTRODUCTION_REVIEW } from '@/lib/runtime/introductions/types';
 import { EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
+import { X_POST_ACTION } from '@/lib/runtime/x/publication-input';
 import { X_REPLY_ACTION, xReplyDraftLength } from '@/lib/runtime/x/reply-input';
 import { cn } from '@/lib/utils';
 
 const actionLabels = {
   reply: 'Reply',
   [X_REPLY_ACTION]: 'X reply',
+  [X_POST_ACTION]: 'X post',
   like: 'Like',
   repost: 'Repost',
   follow: 'Follow',
@@ -156,7 +158,9 @@ function PendingDraftBlock({
             rows={3}
             readOnly={pendingUi}
             value={draft}
-            maxLength={item.actionType === X_REPLY_ACTION ? xReplyDraftLength : 8000}
+            maxLength={
+              [X_REPLY_ACTION, X_POST_ACTION].includes(item.actionType) ? xReplyDraftLength : 8000
+            }
             onChange={(event) => {
               onChangeDraft(event.target.value);
             }}

@@ -54,17 +54,29 @@ export async function prepareRunTools(options: {
   executionToken?: string;
   signal?: AbortSignal;
   maxToolSteps?: number;
+  publicContextOnly?: boolean;
   onCall?: (record: ToolCallRecord) => void | Promise<void>;
 }) {
+  const toolCalls: ToolCallRecord[] = [];
+  const toolSteps = createToolStepGate(
+    options.maxToolSteps ?? options.policy.budgets.maxToolStepsPerRun,
+  );
+  if (options.publicContextOnly) {
+    return {
+      skillCatalog: '',
+      skillVersions: [],
+      mcpConnections: [],
+      tools: {},
+      toolCalls,
+      toolSteps,
+      close: async () => {},
+    };
+  }
   const [attachedSkills, connections] = await Promise.all([
     loadAgentSkills(options.agentId),
     loadAgentMcpConnections(options.agentId),
   ]);
   const versions = skillVersionsAttached(attachedSkills);
-  const toolCalls: ToolCallRecord[] = [];
-  const toolSteps = createToolStepGate(
-    options.maxToolSteps ?? options.policy.budgets.maxToolStepsPerRun,
-  );
   const record = async (entry: ToolCallRecord) => {
     toolCalls.push(entry);
     await options.onCall?.(entry);

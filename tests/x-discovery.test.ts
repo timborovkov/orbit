@@ -1,11 +1,13 @@
 import { afterAll, expect, spyOn, test } from 'bun:test';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 import postgres from 'postgres';
 
 import { budgetDefaults } from '@/lib/budgets';
 import { db } from '@/lib/db';
-import { claimJobs, completeJob, failJob } from '@/lib/queue/jobs';
+import { claimJobs, completeJob, failJob, releaseClaim } from '@/lib/queue/jobs';
+import { CHANNEL_EVENT_JOB, processChannelEventJob } from '@/lib/runtime/channels/ingest';
+import { loadChannelThread } from '@/lib/runtime/channels/thread';
 import type { ChannelAction } from '@/lib/runtime/channels/types';
 import { processSimulationJob, processSimulationRunForOrigin } from '@/lib/runtime/execute';
 import { processOutboundJob } from '@/lib/runtime/outbound/process';
@@ -18,10 +20,18 @@ import {
   FIXTURE_X_POSTS,
   FIXTURE_X_REPLY_POST,
 } from '@/lib/runtime/x/fixture';
+import { getXUserToken } from '@/lib/runtime/x/oauth';
 import { ensureDiscoveryPollJob, processDiscoveryPoll } from '@/lib/runtime/x/poll';
+import { X_POST_ACTION } from '@/lib/runtime/x/publication-input';
 import { validateXReplyApproval, xReplySecretSubject } from '@/lib/runtime/x/reply';
 import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
-import { X_DISCOVERY_POLL_JOB, X_PROVIDER } from '@/lib/runtime/x/types';
+import {
+  X_DISCOVERY_POLL_JOB,
+  X_MENTIONS_JOB,
+  X_PROVIDER,
+  X_PUBLICATION_JOB,
+} from '@/lib/runtime/x/types';
+import { processXMentions, processXPublication } from '@/lib/runtime/x/work';
 import { createAgentFromTemplate } from '@/lib/server/agents-mutations';
 import { persistGlobalPause } from '@/lib/server/controls-mutations';
 import {
@@ -35,6 +45,14 @@ import {
   recordConsent,
   reviewProposedAction,
 } from '@/lib/server/policy-mutations';
+import {
+  connectXReplyAccount,
+  disconnectXReplyAccount,
+  finishXOAuth,
+  saveXPublishingSettings,
+} from '@/lib/server/x-reply-connection';
+
+import xAccountsFixture from './fixtures/x/agent-accounts.json';
 
 const databaseUrl =
   process.env.TEST_DATABASE_URL ??
@@ -762,8 +780,8 @@ test('the worker sends with the agent’s encrypted X token and records the prov
   try {
     const { agentId } = await discoverReply('live', true, async (id) => {
       const encrypted = encryptSecret(xReplySecretSubject(id), 'fixture-x-user-token');
-      await sql`INSERT INTO x_reply_credentials(agent_id,user_id,username,encrypted_token)
-        VALUES(${id},'12111','orbit_fixture',${encrypted})`;
+      await sql`INSERT INTO x_reply_credentials(agent_id,user_id,username,encrypted_token,ai_reply_approved_at,ai_reply_approved_by)
+        VALUES(${id},'12111','orbit_fixture',${encrypted},now(),'fixture-admin')`;
     });
     provider.mockImplementation(
       Object.assign(
@@ -846,4 +864,326 @@ test('recent engagement lookup is not truncated by thousands of unrelated intent
     loadRecentlyEngagedAuthorIds(tx, agentId, ['12001'], 720),
   );
   expect([...engaged]).toEqual(['12001']);
+});
+
+test('dedicated X accounts isolate scheduled posts, review, refresh, and mention replies', async () => {
+  const saved = {
+    ORBIT_ENCRYPTION_KEY: process.env.ORBIT_ENCRYPTION_KEY,
+    X_OAUTH_CLIENT_ID: process.env.X_OAUTH_CLIENT_ID,
+    X_OAUTH_CLIENT_SECRET: process.env.X_OAUTH_CLIENT_SECRET,
+    APP_URL: process.env.APP_URL,
+  };
+  Object.assign(process.env, {
+    ORBIT_ENCRYPTION_KEY: 'a'.repeat(64),
+    OPENROUTER_API_KEY: 'x-fixture-inference',
+    X_OAUTH_CLIENT_ID: 'fixture-client',
+    X_OAUTH_CLIENT_SECRET: 'fixture-secret',
+    APP_URL: 'http://127.0.0.1:3000',
+  });
+  const writes: { token: string | null; body: Record<string, unknown> }[] = [];
+  let rotate = 0;
+  let postStatus = 201;
+  const mention = { ...xAccountsFixture.mention, created_at: new Date().toISOString() };
+  const transport: typeof fetch = Object.assign(
+    async (resource: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const url = new URL(String(resource));
+      const token =
+        new Headers(init?.headers).get('authorization')?.replace(/^Bearer /, '') ?? null;
+      expect(url.origin).toBe('https://api.x.com');
+      if (url.pathname === '/2/users/me') {
+        const account = Object.entries(xAccountsFixture.accounts).find(
+          ([key]) => key === token,
+        )?.[1];
+        if (!account) throw new Error('Unexpected identity token');
+        return Response.json({ data: account });
+      }
+      if (url.pathname === '/2/oauth2/token') {
+        if (String(init?.body).includes('grant_type=authorization_code')) {
+          expect(String(init?.body)).toContain('code_verifier=fixture-pkce-verifier');
+          return Response.json({
+            access_token: 'fixture-token-compass',
+            refresh_token: 'compass-refresh',
+            expires_in: 1,
+            scope: 'tweet.read tweet.write users.read offline.access',
+          });
+        }
+        expect(String(init?.body)).toContain('grant_type=refresh_token');
+        if (String(init?.body).includes('refresh_token=revoked-refresh')) {
+          return Response.json({ error: 'invalid_grant' }, { status: 400 });
+        }
+        expect(String(init?.body)).toContain('refresh_token=compass-refresh');
+        rotate++;
+        return Response.json({
+          access_token: 'fixture-token-rotated',
+          refresh_token: 'compass-rotated-refresh',
+          expires_in: 7200,
+          scope: 'tweet.read tweet.write users.read offline.access',
+        });
+      }
+      if (url.pathname.endsWith('/mentions')) {
+        expect(url.searchParams.get('max_results')).toBe('10');
+        if (url.pathname.includes('50102')) expect(token).toBe('fixture-token-rotated');
+        return Response.json({
+          data: [mention],
+          includes: { users: [xAccountsFixture.author] },
+          meta: { result_count: 1 },
+        });
+      }
+      if (url.pathname === '/2/tweets' && init?.method === 'POST') {
+        writes.push({ token, body: JSON.parse(String(init.body)) });
+        return Response.json(
+          { data: { id: String(90000 + writes.length) } },
+          { status: postStatus },
+        );
+      }
+      throw new Error('Unexpected X fixture request');
+    },
+    { preconnect: fetch.preconnect },
+  );
+  const provider = spyOn(globalThis, 'fetch').mockImplementation(transport);
+  const postInference: ModelCall = Object.assign<ModelCall, Pick<ModelCall, 'quote'>>(
+    async ({ stage, system, tools }) => {
+      expect(system).toContain('single original public post');
+      expect(system).not.toContain('private fixture instructions');
+      expect(Object.keys(tools ?? {})).toHaveLength(0);
+      return {
+        decision: {
+          relevant: true,
+          priority: 1,
+          reason: 'Public changelog guidance supports the mission.',
+          actions: [
+            {
+              type: X_POST_ACTION,
+              reason: 'Share a practical tip.',
+              draft: stage === 'main' ? xAccountsFixture.postDraft : null,
+            },
+          ],
+        },
+        inputTokens: 1,
+        outputTokens: 1,
+        costMicros: 1,
+      };
+    },
+    { quote: replyInference.quote },
+  );
+  try {
+    await persistGlobalPause(admin, false);
+    const lantern = await createAgent('Lantern', '');
+    const compass = await createAgent('Compass', '', 'live');
+    const setup = async (agentId: string, suffix: string, automatic: boolean) => {
+      if (suffix === 'compass') {
+        const state = 'fixture-compass-oauth-state';
+        const binding = 'fixture-authorized-admin-session';
+        const stateHash = createHash('sha256').update(state).digest('base64url');
+        const verifier = encryptSecret(`x-oauth:${agentId}`, 'fixture-pkce-verifier');
+        await sql`INSERT INTO x_oauth_attempts(agent_id,state_hash,encrypted_verifier,admin_binding,expires_at)
+          VALUES(${agentId},${stateHash},${verifier},${binding},now()+interval '1 minute')`;
+        expect(await finishXOAuth(admin, 'different-session', state, 'fixture-code')).toBeNull();
+        expect(await finishXOAuth(admin, binding, state, 'fixture-code')).toEqual({
+          agentId,
+          status: 'connected',
+        });
+        expect(await finishXOAuth(admin, binding, state, 'fixture-code')).toBeNull();
+      } else {
+        expect(
+          await connectXReplyAccount(admin, agentId, `fixture-token-${suffix}`),
+        ).toHaveProperty('message');
+      }
+      const [connection] =
+        await sql`SELECT connection_id FROM x_reply_credentials WHERE agent_id=${agentId}`;
+      await sql`UPDATE agent_configurations SET config = config || '{"instructions": "private fixture instructions"}'::jsonb WHERE agent_id=${agentId}`;
+      await persistChannelGrant(admin, agentId, X_POST_ACTION, true);
+      await persistBudgets(admin, agentId, { ...budgetDefaults, maxConcurrentRuns: 4 });
+      expect(
+        await saveXPublishingSettings(admin, agentId, connection!.connection_id, {
+          mentionsEnabled: true,
+          postAutomatic: automatic,
+          postIntervalHours: 6,
+          postPublicMaterial: 'Public changelogs describe shipped changes.',
+        }),
+      ).toHaveProperty('message');
+    };
+    await setup(lantern, 'lantern', false);
+    await setup(compass, 'compass', true);
+    expect(
+      Array.from(
+        await sql`SELECT username FROM x_reply_credentials WHERE agent_id IN (${lantern}, ${compass}) ORDER BY username`,
+      ),
+    ).toEqual([{ username: 'orbit_compass' }, { username: 'orbit_lantern' }]);
+
+    const take = async (type: string, agentId: string) => {
+      await sql`UPDATE jobs SET available_at=now() - interval '1 second'
+        WHERE type=${type} AND status='pending' AND payload->>'agentId'=${agentId}`;
+      const pool = await claimJobs({ workerId, types: [type], limit: 50 });
+      const job = pool.find((item) => item.payload.agentId === agentId);
+      for (const other of pool) if (other.id !== job?.id) await releaseClaim(other.id, workerId);
+      expect(job).toBeDefined();
+      return job!;
+    };
+    const evaluate = async (agentId: string, inference: ModelCall) => {
+      const event = await take(CHANNEL_EVENT_JOB, agentId);
+      await processChannelEventJob(event);
+      await completeJob(event.id, workerId);
+      const [source] =
+        await sql`SELECT run_id FROM source_events WHERE id=${String(event.payload.sourceId)}`;
+      expect(source?.run_id).toBeTruthy();
+      await processSimulationJob({ runId: source!.run_id }, () => inference, signal);
+      return source!.run_id as string;
+    };
+    const opportunity = async (agentId: string) => {
+      const job = await take(X_PUBLICATION_JOB, agentId);
+      const result = await processXPublication(job);
+      expect(result?.deferUntil.getTime()).toBeGreaterThan(Date.now());
+      await processXPublication(job);
+      await releaseClaim(job.id, workerId, undefined, result!.deferUntil, job);
+      const run = await evaluate(agentId, postInference);
+      const [intent] =
+        await sql`SELECT * FROM action_intents WHERE run_id=${run} AND action_type=${X_POST_ACTION}`;
+      expect(intent).toBeDefined();
+      return intent!;
+    };
+    const dispatch = async (agentId: string, intentId: string) => {
+      const job = await take(CHANNEL_OUTBOUND_JOB, agentId);
+      expect(job.payload.intentId).toBe(intentId);
+      await processOutboundJob(job, signal);
+      await processOutboundJob(job, signal);
+      await completeJob(job.id, workerId);
+      return (
+        await sql`SELECT status,reason,provider_message_id,provider_result FROM outbound_actions WHERE intent_id=${intentId}`
+      )[0];
+    };
+    const shadow = await opportunity(lantern);
+    expect(shadow.review_status).toBe('pending');
+    expect(writes).toHaveLength(0);
+    await persistLifecycle(admin, lantern, 'live');
+    expect(await reviewProposedAction(admin, lantern, shadow.id, 'approved')).toHaveProperty(
+      'message',
+    );
+    expect(await dispatch(lantern, shadow.id)).toMatchObject({
+      status: 'sent',
+      provider_message_id: '90001',
+      provider_result: { url: 'https://x.com/i/web/status/90001' },
+    });
+    const automatic = await opportunity(compass);
+    expect(automatic.review_status).toBeNull();
+    const [automaticDelivery, concurrentToken] = await Promise.all([
+      dispatch(compass, automatic.id),
+      db().transaction((tx) => getXUserToken(tx, compass)),
+    ]);
+    expect(concurrentToken.token).toBe('fixture-token-rotated');
+    expect(automaticDelivery).toMatchObject({ status: 'sent', provider_message_id: '90002' });
+    expect(rotate).toBe(1);
+    expect(writes.map(({ token, body }) => [token, body.text, body.reply])).toEqual([
+      ['fixture-token-lantern', xAccountsFixture.postDraft, undefined],
+      ['fixture-token-rotated', xAccountsFixture.postDraft, undefined],
+    ]);
+
+    const poll = async (agentId: string) => {
+      const job = await take(X_MENTIONS_JOB, agentId);
+      const result = await processXMentions(job, signal, transport);
+      await releaseClaim(job.id, workerId, undefined, result!.deferUntil, job);
+    };
+    await poll(lantern);
+    await poll(compass);
+    await poll(compass);
+    const mentions = await sql`SELECT agent_id,account_id,thread_id,person_identity_id
+      FROM source_events WHERE provider_event_id='50201' AND agent_id IN (${lantern}, ${compass})`;
+    expect(Array.from(mentions)).toEqual([
+      {
+        agent_id: compass,
+        account_id: '50102',
+        thread_id: '50200',
+        person_identity_id: expect.any(String),
+      },
+    ]);
+    await sql`INSERT INTO source_events(agent_id,provider,provider_event_id,account_id,thread_id,text,payload,provider_created_at,ingested_at)
+      VALUES(${compass},'x','50200','50102','50200','Earlier public question about changelogs','{}',
+        now() - interval '10 minutes', now() - interval '10 minutes')`;
+    await persistChannelGrant(admin, compass, X_REPLY_ACTION, true);
+    await setXConsent(compass, true);
+    const replyRun = await evaluate(
+      compass,
+      Object.assign<ModelCall, Pick<ModelCall, 'quote'>>(
+        async (request) => {
+          const result = await replyInference(request);
+          return {
+            ...result,
+            decision: {
+              ...result.decision,
+              answer: null,
+              citations: [],
+              memoryCitations: [],
+              memoryCandidates: [],
+              relationshipNote: null,
+            },
+          };
+        },
+        { quote: replyInference.quote },
+      ),
+    );
+    expect(await loadChannelThread(compass, replyRun)).toEqual([
+      { author: null, text: 'Earlier public question about changelogs' },
+    ]);
+    const [reply] =
+      await sql`SELECT id,payload FROM action_intents WHERE run_id=${replyRun} AND action_type=${X_REPLY_ACTION}`;
+    expect(reply?.payload).toMatchObject({
+      xUserId: '50102',
+      draft: 'I can show you how The Timeline works.',
+    });
+    expect(await dispatch(compass, reply!.id)).toMatchObject({
+      status: 'blocked',
+      reason: expect.stringContaining('prior written X approval'),
+    });
+
+    const denied = await opportunity(compass);
+    postStatus = 403;
+    expect(await dispatch(compass, denied.id)).toMatchObject({
+      status: 'failed',
+      reason: expect.stringContaining('403'),
+    });
+    const ambiguous = await opportunity(compass);
+    postStatus = 503;
+    expect(await dispatch(compass, ambiguous.id)).toMatchObject({
+      status: 'failed',
+      reason: expect.stringContaining('could not be confirmed'),
+    });
+    expect(writes).toHaveLength(4);
+
+    const paused = await opportunity(compass);
+    await persistGlobalPause(admin, true);
+    expect(await dispatch(compass, paused.id)).toMatchObject({ status: 'blocked' });
+    await persistGlobalPause(admin, false);
+
+    const stale = await opportunity(compass);
+    expect(await connectXReplyAccount(admin, compass, 'fixture-token-replacement')).toHaveProperty(
+      'message',
+    );
+    expect(await dispatch(compass, stale.id)).toMatchObject({
+      status: 'blocked',
+      reason: expect.stringContaining('different or disconnected'),
+    });
+    const revokedRefresh = encryptSecret(
+      xReplySecretSubject(compass) + ':refresh',
+      'revoked-refresh',
+    );
+    await sql`UPDATE x_reply_credentials SET encrypted_refresh_token=${revokedRefresh}, expires_at=now() - interval '1 second' WHERE agent_id=${compass}`;
+    await db().transaction((tx) => getXUserToken(tx, compass));
+    const [revoked] =
+      await sql`SELECT revoked_at FROM x_reply_credentials WHERE agent_id=${compass}`;
+    expect(revoked?.revoked_at).toBeInstanceOf(Date);
+    await persistLifecycle(admin, lantern, 'live');
+    const pending = await opportunity(lantern);
+    expect(await reviewProposedAction(admin, lantern, pending.id, 'approved')).toHaveProperty(
+      'message',
+    );
+    await disconnectXReplyAccount(admin, lantern);
+    expect(await dispatch(lantern, pending.id)).toMatchObject({ status: 'blocked' });
+    expect(writes).toHaveLength(4);
+  } finally {
+    provider.mockRestore();
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
 });

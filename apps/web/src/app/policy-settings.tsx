@@ -4,18 +4,27 @@ import { TriangleAlert } from 'lucide-react';
 
 import { savePeopleGrant } from '@/actions/introductions';
 import { saveChannelGrant, saveConsent, saveConsentRequirements } from '@/actions/policy';
-import { saveXReplyConnection } from '@/actions/x-reply';
+import {
+  authorizeXAccount,
+  previewXPost,
+  saveXReplyConnection,
+  updateXPublishing,
+} from '@/actions/x-reply';
 import { ActionRequirementsForm } from '@/app/action-requirements-form';
 import { ApprovalToolsForm } from '@/app/approval-tools-form';
 import { WorkspaceField, WorkspaceSelect } from '@/app/workspace-field';
 import { WorkspaceForm } from '@/app/workspace-form';
+import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
 import type { ConsentScope } from '@/lib/policy/scopes';
 import { peopleGrants } from '@/lib/runtime/introductions/types';
+import { X_POST_ACTION } from '@/lib/runtime/x/publication-input';
 import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 import type { getAgentWorkspace } from '@/lib/server/workspace-queries';
+import type { getXReplyConnection } from '@/lib/server/x-reply-connection';
 
 type Workspace = NonNullable<Awaited<ReturnType<typeof getAgentWorkspace>>>;
 
@@ -46,7 +55,7 @@ export function ReviewSettings({
   approvalExpiresAfterHours: number | null;
   approvalOnReject: 'continue' | 'end';
   approvalSpendCents: number | null;
-  xAccount: string | null;
+  xAccount: Awaited<ReturnType<typeof getXReplyConnection>>;
   channelActions: {
     type: string;
     label: string;
@@ -54,6 +63,7 @@ export function ReviewSettings({
     alwaysRequiresApproval: boolean;
   }[];
 }) {
+  const { connection, connectionHealth, oauthConfigured, oauthStatus } = xAccount;
   return (
     <section className="access-workbench" data-testid="approval-settings">
       <div className="editor-section-heading">
@@ -119,15 +129,29 @@ export function ReviewSettings({
                 X account
               </CardTitle>
               <CardDescription>
-                {xAccount
-                  ? `Connected as @${xAccount}. In Live, eligible replies can send unless an approval rule applies.`
-                  : 'Connect an X user to deliver replies. In Live, eligible replies can send unless an approval rule applies.'}
+                {connection
+                  ? `@${connection.username} · ${connectionHealth}`
+                  : 'Connect the dedicated X account for this agent.'}
               </CardDescription>
             </CardHeader>
             <CardContent className="access-card-stack">
+              {oauthStatus === 'failed' && (
+                <p role="alert" className="form-error">
+                  X authorization could not be completed. Try connecting again.
+                </p>
+              )}
+              {oauthStatus === 'cancelled' && <p role="status">X authorization cancelled.</p>}
+              {oauthConfigured && (
+                <form action={authorizeXAccount}>
+                  <input type="hidden" name="agentId" value={agentId} />
+                  <Button type="submit">
+                    {connection ? 'Reconnect with X' : 'Connect with X'}
+                  </Button>
+                </form>
+              )}
               <WorkspaceForm
                 action={saveXReplyConnection}
-                label={xAccount ? 'Replace X token' : 'Connect X account'}
+                label={connection ? 'Replace X token' : 'Connect using token'}
               >
                 <input type="hidden" name="agentId" value={agentId} />
                 <FieldGroup className="gap-4">
@@ -146,20 +170,120 @@ export function ReviewSettings({
                       Use a user token with tweet.read, tweet.write and users.read access.
                     </FieldDescription>
                   </Field>
-                  <Field orientation="horizontal">
-                    <input
-                      type="checkbox"
-                      id="x-platform-approval"
-                      name="platformApproval"
-                      required
-                    />
-                    <FieldLabel htmlFor="x-platform-approval">
-                      X has approved this account for AI replies.
-                    </FieldLabel>
-                  </Field>
                 </FieldGroup>
               </WorkspaceForm>
-              {xAccount && (
+              {connection && (
+                <WorkspaceForm
+                  action={saveXReplyConnection}
+                  label={
+                    connection.aiReplyApprovedAt
+                      ? 'Remove X approval confirmation'
+                      : 'Record X approval'
+                  }
+                >
+                  <input type="hidden" name="agentId" value={agentId} />
+                  <input type="hidden" name="connectionId" value={connection.connectionId} />
+                  <input
+                    type="hidden"
+                    name="approval"
+                    value={connection.aiReplyApprovedAt ? 'remove' : 'confirm'}
+                  />
+                  {connection.aiReplyApprovedAt ? (
+                    <p>Written X approval confirmed.</p>
+                  ) : (
+                    <Field orientation="horizontal">
+                      <input
+                        id="x-record-approval"
+                        type="checkbox"
+                        name="platformApproval"
+                        required
+                      />
+                      <FieldLabel htmlFor="x-record-approval">
+                        I confirm prior written approval from X for AI replies on this account.
+                      </FieldLabel>
+                    </Field>
+                  )}
+                </WorkspaceForm>
+              )}
+              {connection && (
+                <>
+                  <WorkspaceForm
+                    key={connection.connectionId}
+                    action={updateXPublishing}
+                    label="Save X settings"
+                  >
+                    <input type="hidden" name="agentId" value={agentId} />
+                    <input type="hidden" name="connectionId" value={connection.connectionId} />
+                    <FieldGroup>
+                      <Field orientation="horizontal">
+                        <input
+                          id="x-mentions"
+                          name="mentionsEnabled"
+                          type="checkbox"
+                          defaultChecked={connection.mentionsEnabled}
+                        />
+                        <FieldLabel htmlFor="x-mentions">
+                          Check for mentions every 15 minutes
+                        </FieldLabel>
+                      </Field>
+                      <Field>
+                        <FieldLabel htmlFor="x-post-interval">Posting interval (hours)</FieldLabel>
+                        <Input
+                          id="x-post-interval"
+                          name="postIntervalHours"
+                          type="number"
+                          min={6}
+                          max={168}
+                          defaultValue={connection.postIntervalHours ?? ''}
+                          aria-describedby="x-interval-help"
+                        />
+                        <FieldDescription id="x-interval-help">
+                          Enter 6 to 168 hours. Leave blank to disable scheduling.
+                        </FieldDescription>
+                      </Field>
+                      <Field>
+                        <FieldLabel htmlFor="x-public-material">
+                          Approved public material
+                        </FieldLabel>
+                        <Textarea
+                          id="x-public-material"
+                          name="postPublicMaterial"
+                          maxLength={4000}
+                          defaultValue={connection.postPublicMaterial}
+                          aria-describedby="x-material-help"
+                        />
+                        <FieldDescription id="x-material-help">
+                          Only include information this agent can publish.
+                        </FieldDescription>
+                      </Field>
+                      <Field orientation="horizontal">
+                        <input
+                          id="x-auto-post"
+                          name="postAutomatic"
+                          type="checkbox"
+                          defaultChecked={connection.postAutomatic}
+                        />
+                        <FieldLabel htmlFor="x-auto-post">
+                          Allow automatic scheduled posts in Live
+                        </FieldLabel>
+                      </Field>
+                    </FieldGroup>
+                  </WorkspaceForm>
+                  <WorkspaceForm
+                    action={previewXPost}
+                    label="Preview X post"
+                    disabled={
+                      !channelActions.some(
+                        (action) => action.type === X_POST_ACTION && action.enabled,
+                      )
+                    }
+                  >
+                    <input type="hidden" name="agentId" value={agentId} />
+                    <p>Preview drafts go to Approvals.</p>
+                  </WorkspaceForm>
+                </>
+              )}
+              {connection && (
                 <WorkspaceForm action={saveXReplyConnection} label="Disconnect X account">
                   <input type="hidden" name="agentId" value={agentId} />
                   <input type="hidden" name="disconnect" value="true" />

@@ -34,6 +34,7 @@ import type { listAgentMemories } from '@/lib/server/memory-queries';
 import type { getWebResearchAccess, getWebResearchActivity } from '@/lib/server/research-queries';
 import type { listSkillSummaries } from '@/lib/server/skills-queries';
 import type { getAgentWorkspace } from '@/lib/server/workspace-queries';
+import type { getXReplyConnection } from '@/lib/server/x-reply-connection';
 import { storageConfigured } from '@/lib/storage/objects';
 
 type Workspace = NonNullable<Awaited<ReturnType<typeof getAgentWorkspace>>>;
@@ -96,7 +97,7 @@ export function AgentWorkspaceTabs({
   inbox: Awaited<ReturnType<typeof getEmailInbox>>;
   followUps: Awaited<ReturnType<typeof listFollowUpsForAgent>>;
   activityEvents: Awaited<ReturnType<typeof listActivityEventsForAgent>>;
-  xAccount: string | null;
+  xAccount: Awaited<ReturnType<typeof getXReplyConnection>>;
   memory: Awaited<ReturnType<typeof listAgentMemories>>;
   memoryPage: number;
   emailPage: number;

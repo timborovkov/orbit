@@ -148,6 +148,29 @@ export const xReplyCredentials = pgTable('x_reply_credentials', {
   userId: text('user_id').notNull().unique(),
   username: text('username').notNull(),
   encryptedToken: text('encrypted_token').notNull(),
+  encryptedRefreshToken: text('encrypted_refresh_token'),
+  expiresAt: timestamp('expires_at', { withTimezone: true }),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  aiReplyApprovedAt: timestamp('ai_reply_approved_at', { withTimezone: true }),
+  aiReplyApprovedBy: text('ai_reply_approved_by'),
+  connectionId: uuid('connection_id').defaultRandom().notNull(),
+  mentionsEnabled: boolean('mentions_enabled').default(false).notNull(),
+  mentionsSinceId: text('mentions_since_id'),
+  mentionsPageToken: text('mentions_page_token'),
+  mentionsHighWaterId: text('mentions_high_water_id'),
+  postIntervalHours: integer('post_interval_hours'),
+  postAutomatic: boolean('post_automatic').default(false).notNull(),
+  postPublicMaterial: text('post_public_material').default('').notNull(),
+});
+
+export const xOAuthAttempts = pgTable('x_oauth_attempts', {
+  agentId: uuid('agent_id')
+    .primaryKey()
+    .references(() => agents.id, { onDelete: 'cascade' }),
+  stateHash: text('state_hash').notNull().unique(),
+  encryptedVerifier: text('encrypted_verifier').notNull(),
+  adminBinding: text('admin_binding').notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
 });
 
 export const firecrawlCredentials = pgTable('agent_firecrawl_credentials', {

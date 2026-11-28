@@ -35,6 +35,7 @@ interface WorkspaceSearch {
   emailPage?: string;
   messagePage?: string;
   memoryPage?: string;
+  xConnection?: string;
 }
 
 function workspaceLocation(search: WorkspaceSearch) {
@@ -62,8 +63,9 @@ export default async function AgentWorkspace({
   const email = await requireAdmin();
   const { id } = await params;
   if (!z.uuid().safeParse(id).success) notFound();
+  const search = await searchParams;
   const { focusRunId, selectedThread, focusMessageId, emailPage, messagePage, memoryPage } =
-    workspaceLocation(await searchParams);
+    workspaceLocation(search);
   const workspace = await getAgentWorkspace(id, focusRunId);
   if (!workspace) notFound();
   const {
@@ -101,7 +103,10 @@ export default async function AgentWorkspace({
     getEmailInbox(id, selectedThread, emailPage, messagePage, focusMessageId),
     listFollowUpsForAgent(id),
     listActivityEventsForAgent(id),
-    getXReplyConnection(id),
+    getXReplyConnection(
+      id,
+      z.enum(['connected', 'cancelled', 'failed']).safeParse(search.xConnection).data,
+    ),
     listAgentMemories(id, memoryPage),
     getWebResearchActivity(
       id,
@@ -194,7 +199,7 @@ export default async function AgentWorkspace({
             inbox={inbox}
             followUps={followUps}
             activityEvents={activityEvents}
-            xAccount={xReplyConnection?.username ?? null}
+            xAccount={xReplyConnection}
             memory={memory}
             memoryPage={memoryPage}
             emailPage={emailPage}
