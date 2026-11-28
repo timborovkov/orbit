@@ -3,7 +3,9 @@ import { z } from 'zod';
 
 import type { Tx } from '@/lib/db';
 import type { ChannelAction } from '@/lib/runtime/channels/types';
+import { RetryableInfrastructureError } from '@/lib/runtime/errors';
 import { decryptSecret, encryptSecret } from '@/lib/runtime/secrets';
+import { xRetryAt } from '@/lib/runtime/x/reply-provider';
 import { actionIntents, xReplyCredentials } from '@/lib/schema';
 
 const scopes = ['tweet.read', 'tweet.write', 'users.read', 'offline.access'];
@@ -71,6 +73,13 @@ export async function exchangeXToken(
       redirect: 'error',
       signal: AbortSignal.timeout(8000),
     });
+    if (response.status === 429) {
+      return {
+        error: 'X rate-limited the token exchange.',
+        rateLimited: true,
+        retryAt: xRetryAt(response),
+      };
+    }
     const raw: unknown = await response.json().catch(() => null);
     if (!response.ok) {
       const rejected = z.object({ error: z.string() }).safeParse(raw);
@@ -117,7 +126,10 @@ export async function getXUserToken(tx: Tx, agentId: string, refresh = true) {
   if (!connection || connection.revokedAt) return { error: 'Connect or reconnect the X account.' };
   const subject = xReplySecretSubject(agentId);
   try {
-    if (!connection.expiresAt || connection.expiresAt.getTime() > Date.now() + 60_000) {
+    if (
+      !connection.expiresAt ||
+      connection.expiresAt.getTime() > Date.now() + (refresh ? 60_000 : 0)
+    ) {
       return { connection, token: decryptSecret(subject, connection.encryptedToken) };
     }
     if (!refresh || !connection.encryptedRefreshToken)
@@ -131,7 +143,7 @@ export async function getXUserToken(tx: Tx, agentId: string, refresh = true) {
           .update(xReplyCredentials)
           .set({ revokedAt: new Date() })
           .where(eq(xReplyCredentials.agentId, agentId));
-      return { error: result.error };
+      return { error: result.error, rateLimited: result.rateLimited, retryAt: result.retryAt };
     }
     const rotated = xTokenValues(agentId, result.tokens.access_token, result.tokens);
     await tx.update(xReplyCredentials).set(rotated).where(eq(xReplyCredentials.agentId, agentId));
@@ -170,5 +182,10 @@ export const refreshXOutboundCredential: NonNullable<ChannelAction['refreshCrede
       binding.payload.connectionId !== binding.connectionId)
   )
     return;
-  await getXUserToken(tx, outbound.agentId);
+  const credential = await getXUserToken(tx, outbound.agentId);
+  if (credential.rateLimited)
+    throw new RetryableInfrastructureError(
+      credential.error ?? 'X rate-limited the token refresh.',
+      credential.retryAt,
+    );
 };

@@ -9,6 +9,7 @@ import { claimJobs, completeJob, failJob, releaseClaim } from '@/lib/queue/jobs'
 import { CHANNEL_EVENT_JOB, processChannelEventJob } from '@/lib/runtime/channels/ingest';
 import { loadChannelThread } from '@/lib/runtime/channels/thread';
 import type { ChannelAction } from '@/lib/runtime/channels/types';
+import { isRetryableInfrastructureError, RetryableInfrastructureError } from '@/lib/runtime/errors';
 import { processSimulationJob, processSimulationRunForOrigin } from '@/lib/runtime/execute';
 import { processOutboundJob } from '@/lib/runtime/outbound/process';
 import { CHANNEL_OUTBOUND_JOB } from '@/lib/runtime/outbound/types';
@@ -49,6 +50,7 @@ import {
   connectXReplyAccount,
   disconnectXReplyAccount,
   finishXOAuth,
+  queueXPublicationPreview,
   saveXPublishingSettings,
 } from '@/lib/server/x-reply-connection';
 
@@ -882,6 +884,7 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
   });
   const writes: { token: string | null; body: Record<string, unknown> }[] = [];
   let rotate = 0;
+  let limitRefresh = false;
   let postStatus = 201;
   const mention = { ...xAccountsFixture.mention, created_at: new Date().toISOString() };
   const transport: typeof fetch = Object.assign(
@@ -912,6 +915,9 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
           return Response.json({ error: 'invalid_grant' }, { status: 400 });
         }
         expect(String(init?.body)).toContain('refresh_token=compass-refresh');
+        if (limitRefresh) {
+          return new Response(null, { status: 429, headers: { 'Retry-After': '120' } });
+        }
         rotate++;
         return Response.json({
           access_token: 'fixture-token-rotated',
@@ -941,31 +947,32 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
     { preconnect: fetch.preconnect },
   );
   const provider = spyOn(globalThis, 'fetch').mockImplementation(transport);
-  const postInference: ModelCall = Object.assign<ModelCall, Pick<ModelCall, 'quote'>>(
-    async ({ stage, system, tools }) => {
-      expect(system).toContain('single original public post');
-      expect(system).not.toContain('private fixture instructions');
-      expect(Object.keys(tools ?? {})).toHaveLength(0);
-      return {
-        decision: {
-          relevant: true,
-          priority: 1,
-          reason: 'Public changelog guidance supports the mission.',
-          actions: [
-            {
-              type: X_POST_ACTION,
-              reason: 'Share a practical tip.',
-              draft: stage === 'main' ? xAccountsFixture.postDraft : null,
-            },
-          ],
-        },
-        inputTokens: 1,
-        outputTokens: 1,
-        costMicros: 1,
-      };
-    },
-    { quote: replyInference.quote },
-  );
+  const postInference = (draft: string) =>
+    Object.assign<ModelCall, Pick<ModelCall, 'quote'>>(
+      async ({ stage, system, tools }) => {
+        expect(system).toContain('single original public post');
+        expect(system).not.toContain('private fixture instructions');
+        expect(Object.keys(tools ?? {})).toHaveLength(0);
+        return {
+          decision: {
+            relevant: true,
+            priority: 1,
+            reason: 'Public changelog guidance supports the mission.',
+            actions: [
+              {
+                type: X_POST_ACTION,
+                reason: 'Share a practical tip.',
+                draft: stage === 'main' ? draft : null,
+              },
+            ],
+          },
+          inputTokens: 1,
+          outputTokens: 1,
+          costMicros: 1,
+        };
+      },
+      { quote: replyInference.quote },
+    );
   try {
     await persistGlobalPause(admin, false);
     const lantern = await createAgent('Lantern', '');
@@ -986,7 +993,7 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
         expect(await finishXOAuth(admin, binding, state, 'fixture-code')).toBeNull();
       } else {
         expect(
-          await connectXReplyAccount(admin, agentId, `fixture-token-${suffix}`),
+          await connectXReplyAccount(admin, agentId, `fixture-token-${suffix}`, null),
         ).toHaveProperty('message');
       }
       const [connection] =
@@ -1002,9 +1009,10 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
           postPublicMaterial: 'Public changelogs describe shipped changes.',
         }),
       ).toHaveProperty('message');
+      return connection!.connection_id as string;
     };
-    await setup(lantern, 'lantern', false);
-    await setup(compass, 'compass', true);
+    const lanternConnection = await setup(lantern, 'lantern', false);
+    const compassConnection = await setup(compass, 'compass', true);
     expect(
       Array.from(
         await sql`SELECT username FROM x_reply_credentials WHERE agent_id IN (${lantern}, ${compass}) ORDER BY username`,
@@ -1030,13 +1038,13 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
       await processSimulationJob({ runId: source!.run_id }, () => inference, signal);
       return source!.run_id as string;
     };
-    const opportunity = async (agentId: string) => {
+    const opportunity = async (agentId: string, draft = xAccountsFixture.postDraft) => {
       const job = await take(X_PUBLICATION_JOB, agentId);
       const result = await processXPublication(job);
       expect(result?.deferUntil.getTime()).toBeGreaterThan(Date.now());
       await processXPublication(job);
       await releaseClaim(job.id, workerId, undefined, result!.deferUntil, job);
-      const run = await evaluate(agentId, postInference);
+      const run = await evaluate(agentId, postInference(draft));
       const [intent] =
         await sql`SELECT * FROM action_intents WHERE run_id=${run} AND action_type=${X_POST_ACTION}`;
       expect(intent).toBeDefined();
@@ -1066,6 +1074,28 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
     });
     const automatic = await opportunity(compass);
     expect(automatic.review_status).toBeNull();
+    limitRefresh = true;
+    const throttled = await take(CHANNEL_OUTBOUND_JOB, compass);
+    const refreshError = await processOutboundJob(throttled, signal).catch(
+      (error: unknown) => error,
+    );
+    expect(refreshError).toBeInstanceOf(RetryableInfrastructureError);
+    if (!isRetryableInfrastructureError(refreshError)) throw new Error('Expected a refresh retry');
+    expect(refreshError.retryAt?.getTime()).toBeGreaterThan(Date.now() + 110_000);
+    const [unattempted] =
+      await sql`SELECT status,dispatch_attempt FROM outbound_actions WHERE intent_id=${automatic.id}`;
+    expect(unattempted).toMatchObject({ status: 'queued', dispatch_attempt: null });
+    expect(writes).toHaveLength(1);
+    const retry = await failJob(
+      throttled.id,
+      workerId,
+      refreshError.message,
+      undefined,
+      throttled,
+      refreshError.retryAt,
+    );
+    expect(retry?.availableAt).toEqual(refreshError.retryAt);
+    limitRefresh = false;
     const [automaticDelivery, concurrentToken] = await Promise.all([
       dispatch(compass, automatic.id),
       db().transaction((tx) => getXUserToken(tx, compass)),
@@ -1135,29 +1165,72 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
       reason: expect.stringContaining('prior written X approval'),
     });
 
-    const denied = await opportunity(compass);
+    const duplicate = await opportunity(compass);
+    expect(await dispatch(compass, duplicate.id)).toMatchObject({
+      status: 'blocked',
+      reason: expect.stringContaining('Identical text'),
+    });
+
+    const denied = await opportunity(compass, 'Keep changelogs searchable by release date.');
     postStatus = 403;
     expect(await dispatch(compass, denied.id)).toMatchObject({
       status: 'failed',
       reason: expect.stringContaining('403'),
     });
-    const ambiguous = await opportunity(compass);
+    const uncertainText = 'Use concise headings to make release notes easier to scan.';
+    const ambiguous = await opportunity(compass, uncertainText);
     postStatus = 503;
     expect(await dispatch(compass, ambiguous.id)).toMatchObject({
       status: 'failed',
       reason: expect.stringContaining('could not be confirmed'),
     });
+    const repeatedUncertain = await opportunity(compass, uncertainText);
+    expect(await dispatch(compass, repeatedUncertain.id)).toMatchObject({
+      status: 'blocked',
+      reason: expect.stringContaining('Identical text'),
+    });
     expect(writes).toHaveLength(4);
 
-    const paused = await opportunity(compass);
+    const pendingText = 'Link each changelog entry to the relevant product documentation.';
+    const earlier = await opportunity(compass, pendingText);
+    const earlierJob = await take(CHANNEL_OUTBOUND_JOB, compass);
+    expect(earlierJob.payload.intentId).toBe(earlier.id);
+    await sql`UPDATE outbound_actions SET status='sending', dispatch_attempt=${earlierJob.attempts},
+      dispatched_at=now() - interval '1 second' WHERE intent_id=${earlier.id}`;
+    const overlapping = await opportunity(compass, pendingText);
+    expect(await dispatch(compass, overlapping.id)).toMatchObject({
+      status: 'blocked',
+      reason: expect.stringContaining('awaiting confirmation'),
+    });
+    expect(writes).toHaveLength(4);
+
+    const paused = await opportunity(compass, 'Describe the impact of each significant change.');
     await persistGlobalPause(admin, true);
     expect(await dispatch(compass, paused.id)).toMatchObject({ status: 'blocked' });
     await persistGlobalPause(admin, false);
 
+    const withdrawn = await opportunity(compass, 'Summarize each release in one sentence.');
+    await saveXPublishingSettings(admin, compass, compassConnection, {
+      mentionsEnabled: true,
+      postAutomatic: true,
+      postIntervalHours: 6,
+      postPublicMaterial: '',
+    });
+    expect(await dispatch(compass, withdrawn.id)).toMatchObject({
+      status: 'blocked',
+      reason: expect.stringContaining('public material changed'),
+    });
     const stale = await opportunity(compass);
-    expect(await connectXReplyAccount(admin, compass, 'fixture-token-replacement')).toHaveProperty(
-      'message',
+    expect(
+      await connectXReplyAccount(admin, compass, 'fixture-token-replacement', compassConnection),
+    ).toHaveProperty('message');
+    expect(await disconnectXReplyAccount(admin, compass, compassConnection)).toHaveProperty(
+      'error',
     );
+    expect(await queueXPublicationPreview(compass, compassConnection)).toHaveProperty('error');
+    expect(
+      await connectXReplyAccount(admin, compass, 'fixture-token-compass', compassConnection),
+    ).toHaveProperty('error');
     expect(await dispatch(compass, stale.id)).toMatchObject({
       status: 'blocked',
       reason: expect.stringContaining('different or disconnected'),
@@ -1172,11 +1245,22 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
       await sql`SELECT revoked_at FROM x_reply_credentials WHERE agent_id=${compass}`;
     expect(revoked?.revoked_at).toBeInstanceOf(Date);
     await persistLifecycle(admin, lantern, 'live');
+    const needsReview = await opportunity(lantern, 'Write release notes in everyday language.');
+    await saveXPublishingSettings(admin, lantern, lanternConnection, {
+      mentionsEnabled: true,
+      postAutomatic: false,
+      postIntervalHours: 6,
+      postPublicMaterial: 'New guidance for public changelogs.',
+    });
+    expect(await reviewProposedAction(admin, lantern, needsReview.id, 'approved')).toHaveProperty(
+      'error',
+      expect.stringContaining('public material changed'),
+    );
     const pending = await opportunity(lantern);
     expect(await reviewProposedAction(admin, lantern, pending.id, 'approved')).toHaveProperty(
       'message',
     );
-    await disconnectXReplyAccount(admin, lantern);
+    await disconnectXReplyAccount(admin, lantern, lanternConnection);
     expect(await dispatch(lantern, pending.id)).toMatchObject({ status: 'blocked' });
     expect(writes).toHaveLength(4);
   } finally {

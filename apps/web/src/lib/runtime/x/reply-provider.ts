@@ -139,7 +139,8 @@ export async function createXPost(
     }),
     signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
   });
-  if (response.status >= 500) throw new Error('X post outcome unconfirmed.');
+  if (response.status === 408 || response.status >= 500)
+    throw new Error('X post outcome unconfirmed.');
   if (!response.ok) {
     return {
       ok: false,

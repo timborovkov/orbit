@@ -54,7 +54,9 @@ X enforces its own reply eligibility at send time.
 · [X automation rules](https://help.x.com/en/rules-and-policies/x-automation).
 
 An uncertain provider write is recorded as failed with an unconfirmed
-outcome. Check the account on X for the post before taking further action.
+outcome. Check the account on X for the post. Orbit blocks identical text
+for the same agent and account after a confirmed or uncertain submission.
+Changing the approved public material invalidates earlier drafts.
 Orbit retries confirmed write rate limits within its queue retry limits.
 
 ## Adding another provider

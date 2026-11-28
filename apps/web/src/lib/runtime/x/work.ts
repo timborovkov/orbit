@@ -102,7 +102,7 @@ async function enqueueXPublication(
   );
 }
 
-export async function previewXPublication(tx: Tx, agentId: string) {
+export async function previewXPublication(tx: Tx, agentId: string, connectionId: string) {
   const agent = await lockApprovalAgent(tx, agentId);
   if (
     !agent ||
@@ -116,6 +116,8 @@ export async function previewXPublication(tx: Tx, agentId: string) {
   ]);
   if (!connection || connection.revokedAt || !config)
     return { error: 'Connect an X account first.' };
+  if (connection.connectionId !== connectionId)
+    return { error: 'The X connection has changed. Reload these settings.' };
   await enqueueXPublication(tx, connection, config, randomUUID(), true);
   return { message: 'X post preview queued for the agent.' };
 }
@@ -201,10 +203,16 @@ export async function processXMentions(job: JobRecord, signal: AbortSignal, fetc
     if (!work?.connection.mentionsEnabled) return;
     if (!canAcceptBackgroundWork(work.agent.lifecycle)) return { paused: true } as const;
     const credential = await getXUserToken(tx, work.agent.id);
-    return { connection: credential.connection ?? work.connection, token: credential.token };
+    return {
+      connection: credential.connection ?? work.connection,
+      token: credential.token,
+      retryAt: credential.retryAt,
+    };
   });
   if (!snapshot) return;
-  if ('paused' in snapshot || !snapshot.token) return defer();
+  if ('paused' in snapshot) return defer();
+  if (!snapshot.token)
+    return defer(Math.max(mentionInterval, (snapshot.retryAt?.getTime() ?? 0) - Date.now()));
   const { connection } = snapshot;
   const url = new URL(`https://api.x.com/2/users/${xPostId.parse(connection.userId)}/mentions`);
   url.search = new URLSearchParams({

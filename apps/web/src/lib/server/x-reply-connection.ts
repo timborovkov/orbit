@@ -129,13 +129,30 @@ async function saveConnection(
     .values({ actor, action: `Connected X account @${account.username} for ${name}` });
 }
 
-export async function connectXReplyAccount(actor: string, agentId: string, token: string) {
+const xConnectionChanged = 'The X connection has changed. Reload these settings.';
+
+async function matchesXConnection(tx: Tx, agentId: string, expectedConnectionId: string | null) {
+  const [connection] = await tx
+    .select({ id: xReplyCredentials.connectionId })
+    .from(xReplyCredentials)
+    .where(eq(xReplyCredentials.agentId, agentId));
+  return (connection?.id ?? null) === expectedConnectionId;
+}
+
+export async function connectXReplyAccount(
+  actor: string,
+  agentId: string,
+  token: string,
+  expectedConnectionId: string | null,
+) {
   const { account, error } = await identifyXReplyAccount(token);
   if (!account) return { error };
   try {
     return await db().transaction(async (tx) => {
       const agent = await lockApprovalAgent(tx, agentId);
       if (!agent) return { error: 'Agent not found.' };
+      if (!(await matchesXConnection(tx, agentId, expectedConnectionId)))
+        return { error: xConnectionChanged };
       await saveConnection(tx, agentId, agent.name, actor, account, xTokenValues(agentId, token));
       return { message: 'X account connected.' };
     });
@@ -147,7 +164,11 @@ export async function connectXReplyAccount(actor: string, agentId: string, token
   }
 }
 
-export async function startXOAuth(actor: string, agentId: string) {
+export async function startXOAuth(
+  actor: string,
+  agentId: string,
+  expectedConnectionId: string | null,
+) {
   const state = randomBytes(32).toString('base64url');
   const verifier = randomBytes(32).toString('base64url');
   const url = xAuthorizationUrl(state, hash(verifier));
@@ -163,6 +184,8 @@ export async function startXOAuth(actor: string, agentId: string) {
   };
   const result = await db().transaction(async (tx) => {
     if (!(await lockApprovalAgent(tx, agentId))) return { error: 'Agent not found.' };
+    if (!(await matchesXConnection(tx, agentId, expectedConnectionId)))
+      return { error: xConnectionChanged };
     await tx
       .insert(xOAuthAttempts)
       .values({ agentId, ...values })
@@ -250,10 +273,16 @@ export async function recordXReplyApproval(
   });
 }
 
-export async function disconnectXReplyAccount(actor: string, agentId: string) {
+export async function disconnectXReplyAccount(
+  actor: string,
+  agentId: string,
+  connectionId: string,
+) {
   return db().transaction(async (tx) => {
     const agent = await lockApprovalAgent(tx, agentId);
     if (!agent) return { error: 'Agent not found.' };
+    if (!(await matchesXConnection(tx, agentId, connectionId)))
+      return { error: xConnectionChanged };
     await tx.delete(xOAuthAttempts).where(eq(xOAuthAttempts.agentId, agentId));
     await cancelXWork(tx, agentId);
     await tx.delete(xReplyCredentials).where(eq(xReplyCredentials.agentId, agentId));
@@ -283,7 +312,7 @@ export async function saveXPublishingSettings(
         ),
       )
       .returning({ username: xReplyCredentials.username });
-    if (!connection) return { error: 'The X connection has changed. Reload these settings.' };
+    if (!connection) return { error: xConnectionChanged };
     if (canAcceptBackgroundWork(agent.lifecycle)) await scheduleXWork(tx, agentId, true);
     await tx
       .insert(audit)
@@ -292,6 +321,6 @@ export async function saveXPublishingSettings(
   });
 }
 
-export async function queueXPublicationPreview(agentId: string) {
-  return db().transaction((tx) => previewXPublication(tx, agentId));
+export async function queueXPublicationPreview(agentId: string, connectionId: string) {
+  return db().transaction((tx) => previewXPublication(tx, agentId, connectionId));
 }

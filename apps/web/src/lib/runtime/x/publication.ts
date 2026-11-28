@@ -1,12 +1,12 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNotNull, ne, or, sql } from 'drizzle-orm';
 
 import type { Tx } from '@/lib/db';
-import type { ActionIntent, ChannelAction } from '@/lib/runtime/channels/types';
+import type { ActionIntent, ChannelAction, OutboundRow } from '@/lib/runtime/channels/types';
 import { getXUserToken, markXTokenRevoked } from '@/lib/runtime/x/oauth';
-import { xOriginalPost } from '@/lib/runtime/x/publication-input';
+import { X_POST_ACTION, xOriginalPost } from '@/lib/runtime/x/publication-input';
 import { createXPost } from '@/lib/runtime/x/reply-provider';
 import { X_PROVIDER } from '@/lib/runtime/x/types';
-import { sourceEvents, xReplyCredentials } from '@/lib/schema';
+import { actionIntents, outboundActions, sourceEvents, xReplyCredentials } from '@/lib/schema';
 
 async function publicationConnection(tx: Tx, intent: ActionIntent) {
   if (!intent.runId || intent.recipients.length) return;
@@ -39,11 +39,55 @@ async function publicationConnection(tx: Tx, intent: ActionIntent) {
   return result;
 }
 
+/** The dispatch transaction holds the agent lock across this check and the X write. */
+async function hasPriorXPublication(
+  tx: Tx,
+  outbound: OutboundRow,
+  accountId: string,
+  body: string,
+) {
+  const [prior] = await tx
+    .select({ id: outboundActions.id })
+    .from(outboundActions)
+    .innerJoin(actionIntents, eq(actionIntents.id, outboundActions.intentId))
+    .where(
+      and(
+        eq(outboundActions.agentId, outbound.agentId),
+        eq(outboundActions.actionType, X_POST_ACTION),
+        eq(outboundActions.body, body),
+        ne(outboundActions.id, outbound.id),
+        sql`${actionIntents.payload}->>'accountId' = ${accountId}`,
+        or(
+          isNotNull(outboundActions.providerMessageId),
+          and(
+            eq(outboundActions.status, 'failed'),
+            isNotNull(outboundActions.dispatchAttempt),
+            sql`${outboundActions.providerResult}->>'status' IS NULL`,
+          ),
+          // Prefer the earlier reservation if two distinct jobs attempt the same
+          // text. A worker may have crashed after X accepted the earlier request.
+          and(
+            eq(outboundActions.status, 'sending'),
+            isNotNull(outboundActions.dispatchAttempt),
+            sql`(${outboundActions.dispatchedAt}, ${outboundActions.id})
+            < (${(outbound.dispatchedAt ?? outbound.createdAt).toISOString()}::timestamptz, ${outbound.id}::uuid)`,
+          ),
+        ),
+      ),
+    )
+    .limit(1);
+  return Boolean(prior);
+}
+
+const publicMaterialChanged = 'The approved public material changed. Request a fresh X draft.';
+
 export async function validateXPublication(tx: Tx, intent: ActionIntent) {
   if (!xOriginalPost.safeParse(intent.payload.draft).success)
     return 'Enter an original post of 1 to 280 characters without mentions.';
-  if (!(await publicationConnection(tx, intent)))
-    return 'This post needs the X connection that was active when it was drafted.';
+  const target = await publicationConnection(tx, intent);
+  if (!target) return 'This post needs the X connection that was active when it was drafted.';
+  if (target.source.payload.publicMaterial !== target.connection.postPublicMaterial)
+    return publicMaterialChanged;
 }
 
 export const prepareXPublication: ChannelAction['prepareDelivery'] = async (
@@ -53,6 +97,8 @@ export const prepareXPublication: ChannelAction['prepareDelivery'] = async (
 ) => {
   const target = await publicationConnection(tx, intent);
   if (!target) return { error: 'This post belongs to a different or disconnected X account.' };
+  if (target.source.payload.publicMaterial !== target.connection.postPublicMaterial)
+    return { error: publicMaterialChanged };
   if (
     intent.reviewStatus !== 'approved' &&
     (target.source.payload.requiresReview ||
@@ -63,6 +109,10 @@ export const prepareXPublication: ChannelAction['prepareDelivery'] = async (
   }
   const draft = xOriginalPost.safeParse(outbound.body);
   if (!draft.success) return { error: 'The saved X post is invalid.' };
+  if (await hasPriorXPublication(tx, outbound, target.connection.userId, draft.data))
+    return {
+      error: 'Identical text was already submitted or is awaiting confirmation on this X account.',
+    };
   const credentials = await getXUserToken(tx, outbound.agentId, false);
   if (!credentials.token) return { error: credentials.error ?? 'The X credential is unavailable.' };
   const token = credentials.token;

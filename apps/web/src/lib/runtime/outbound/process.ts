@@ -66,6 +66,8 @@ async function reserveNonIdempotentDelivery(
       status: 'sending',
       dispatchAttempt: job.attempts,
       dispatchedAt: new Date(),
+      // Any recorded rejection belonged to a preceding attempt.
+      providerResult: null,
     });
     return true;
   });
