@@ -51,7 +51,7 @@ test('lifecycle controls, budgets and run states on desktop and mobile', async (
   await openAccessSection(page, 'Lifecycle');
   await expect(page.getByRole('heading', { name: 'Lifecycle', exact: true })).toBeVisible();
   await expect(
-    page.getByText('Live sends still depend on the channel connection', { exact: false }),
+    page.locator('#lifecycle').getByText(/Live sends still need channel access and policy/),
   ).toBeVisible();
   const lifecycle = page.getByRole('list', { name: 'Agent lifecycle' });
   const pause = lifecycle.getByRole('button', { name: 'Set Paused', exact: true });
@@ -66,7 +66,7 @@ test('lifecycle controls, budgets and run states on desktop and mobile', async (
   await expect(page.locator('.agent-name-line .state-label')).toContainText('Live');
   await expect(page.locator('#lifecycle .lifecycle-card.is-selected h3')).toHaveText('Live');
   await expect(
-    page.getByText('Live sends still depend on the channel connection', { exact: false }),
+    page.locator('#lifecycle').getByText(/Live sends still need channel access and policy/),
   ).toBeVisible();
 
   await openAccessSection(page, 'Budgets');
@@ -86,7 +86,8 @@ test('lifecycle controls, budgets and run states on desktop and mobile', async (
   await capturePage(page, 'test-results/runtime-access-mobile.png');
 
   await openWorkspaceTab(page, 'History');
-  await expect(page.getByRole('heading', { name: 'Activity timeline', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Runs', exact: true })).toBeVisible();
+  await expect(page.getByText('No runs yet.', { exact: false })).toBeVisible();
   await page.setViewportSize({ width: 1440, height: 900 });
   await capturePage(page, 'test-results/runtime-history-desktop.png');
   await page.setViewportSize({ width: 390, height: 844 });
@@ -116,6 +117,8 @@ test('administrators control independent spend caps, consent and proposal review
   await introductionConsent.uncheck();
   await page.getByRole('button', { name: 'Save consent requirements', exact: true }).click();
   await expect(page.getByText('Consent requirements saved.')).toBeVisible();
+  await expect(introductionConsent).not.toBeChecked();
+  await expect(page.getByRole('checkbox', { name: 'Escalations', exact: true })).toBeChecked();
   const [consentPolicy] = await sql`SELECT consent_required_tools FROM agents WHERE id=${agent.id}`;
   expect(consentPolicy.consent_required_tools).toEqual(['escalate']);
   await page

@@ -107,9 +107,10 @@ test('template copies, independent versions, encrypted keys and durable manual r
   const version2 = (
     await sql`SELECT id FROM agent_configurations WHERE agent_id=${john.id} AND version=2`
   )[0].id;
-  await expect(page.getByLabel('Configuration version')).toContainText('Version 2 · John');
+  const versionPicker = page.getByRole('combobox', { name: 'Configuration version', exact: true });
+  await expect(versionPicker).toContainText('Version 2 · John');
   expect(version2).toBeTruthy();
-  await page.getByLabel('Configuration version').click();
+  await versionPicker.click();
   await page.getByRole('option', { name: 'Version 1 · John', exact: true }).click();
   await openWorkspaceTab(page, 'Playground');
   await page.getByLabel(/^Post or question/).fill(input);
@@ -120,20 +121,17 @@ test('template copies, independent versions, encrypted keys and durable manual r
       .getByText('No OpenRouter credential available.', { exact: false }),
   ).toBeVisible({ timeout: 15000 });
   await expect(page.getByText('Simulation queued. Watching for results…')).toBeHidden();
-  await expect(page.getByLabel('Configuration version')).toContainText('Version 1 · John');
+  await expect(versionPicker).toContainText('Version 1 · John');
   await openWorkspaceTab(page, /^History/);
-  await expect
-    .poll(async () => page.locator('#history .state-label').first().textContent(), {
-      timeout: 30000,
-    })
-    .toMatch(/failed|completed|interrupted/);
-  await page.locator('#history .run-detail > summary').click();
+  const runSummary = page.locator('#history .run-detail > summary').filter({ hasText: input });
+  await expect(runSummary.getByText('failed', { exact: true })).toBeVisible({ timeout: 30000 });
+  await runSummary.click();
   await expect(
     page.locator('#history').getByText('No OpenRouter credential available.', { exact: false }),
   ).toBeVisible();
   await page.reload();
   await openWorkspaceTab(page, /^History/);
-  await page.locator('#history .run-detail > summary').click();
+  await runSummary.click();
   await expect(
     page.locator('#history .run-content').getByText(input, { exact: true }),
   ).toBeVisible();

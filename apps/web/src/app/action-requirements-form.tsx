@@ -35,7 +35,7 @@ export function ActionRequirementsForm({
   const [checked, setChecked] = useState(() => new Set(selected));
 
   return (
-    <WorkspaceForm action={action} label={label}>
+    <WorkspaceForm action={action} label={label} preserveValues>
       <input type="hidden" name="agentId" value={agentId} />
       {options
         .filter(({ value }) => checked.has(value))

@@ -10,12 +10,14 @@ export function WorkspaceForm({
   children,
   label,
   saveState = false,
+  preserveValues = false,
   disabled = false,
 }: {
   action: (form: FormData) => Promise<{ error?: string; message?: string }>;
   children: React.ReactNode;
   label: string;
   saveState?: boolean;
+  preserveValues?: boolean;
   disabled?: boolean;
 }) {
   const [dirty, setDirty] = useState(false);
@@ -55,6 +57,15 @@ export function WorkspaceForm({
           }
         });
       }}
+      onResetCapture={
+        preserveValues
+          ? (event) => {
+              // Radix checkboxes also listen for reset on the form and restore their initial state.
+              event.preventDefault();
+              event.stopPropagation();
+            }
+          : undefined
+      }
       onInput={markDirty}
       onChange={markDirty}
       className="workspace-form"
