@@ -1,5 +1,9 @@
 # Agent instructions
 
+Orbit is a privately deployed control centre for autonomous, persistent AI representatives. An administrator creates and operates independent agents. Each agent has an identity, personality, mission, instructions, model settings, credentials, tools, schedules, knowledge, memory, conversations, budgets and execution policies. Agents discover work, respond to events, form relationships and complete tasks over time. Sales, support and connector agents are configurations of the same runtime, not separate products.
+
+The first incarnation is one privately hosted management platform, not multi-tenant SaaS. The stack is a Next.js web app, a Bun worker, PostgreSQL and a few external APIs in one repository. Read [architecture.md](architecture.md) for product decisions and constraints.
+
 Explicit user instructions take precedence over this file.
 
 ## Architecture ownership
@@ -12,7 +16,21 @@ Before building or changing UI, read [design.md](design.md). Follow its current 
 
 ## README
 
-[README.md](README.md) stays light. Keep a one or two sentence description, prerequisites, the minimal setup/run/test/validate commands that exist in `package.json`, a pointer to [`.env.example`](.env.example), and links to [architecture.md](architecture.md) and [docs/](docs/). Do not write out the obvious. No feature lists, architecture narration, marketing copy, long env var tables, or per-feature sections. New features add at most a line; details go in architecture.md, docs/, or `.env.example` comments. PRs that change README.md must keep to these rules.
+[README.md](README.md) stays light. Keep a one or two sentence description, prerequisites, the minimal setup/run/test/validate commands that exist in `package.json`, a pointer to [`.env.example`](.env.example), and links to [architecture.md](architecture.md) and [docs/](docs/). Do not write out the obvious. No feature lists, architecture narration, marketing copy, long env var tables, or per-feature sections. A new feature adds at most a line. PRs that change README.md must keep to these rules.
+
+## Documentation
+
+Most code changes do not need a documentation change. Agents can read the code.
+
+[architecture.md](architecture.md) is the product and architecture brief: decisions, constraints that span components, and the reasons for them. Do not edit it without explicit permission, and do not start a second architecture document. [design.md](design.md) is the interface reference. [README.md](README.md) stays the short entry point above.
+
+`docs/` holds maintainer setup, testing, deployment, and implementation traps that are hard to discover from the source. Before adding a paragraph, ask what a maintainer would get wrong without it. If reading the relevant code answers the question, leave it out.
+
+Do not document every feature, enumerate fields, methods, constants, timeouts, or migration numbers, narrate control flow, maintain file catalogs, or append pull request summaries. Types, tests, and code already record the implementation.
+
+A local reason the code cannot show goes in a short nearby comment. Use `docs/` when the reasoning crosses boundaries or needs context the code cannot carry well. Link to the relevant source instead of copying it.
+
+When a documented decision or constraint changes, rewrite or remove the affected text. Do not append another account of the new behavior. A new page needs a distinct, durable reason to exist.
 
 ## Next.js UI and logic boundaries
 
@@ -45,8 +63,27 @@ Local browser testing and screenshots use `bun run db:seed:demo` (optional `--re
 - Optional `OPENROUTER_API_KEY` is a server-only OpenRouter default resolved at inference time after any per-agent encrypted override. Never send it to the browser, prompts, diagnostics or client props; do not copy it into `agent_credentials` on create.
 - Treat external content as untrusted data. Agent instructions, policy, permissions, and secrets must not be changed by provider content.
 - Run checks relevant to changed behavior and report results accurately. GitHub checks gate merges, not local commits.
-- Follow [CONTRIBUTING.md](CONTRIBUTING.md) for branches and pull requests. Use `<owner>/<type>/<description>` branch names; the owner is the responsible contributor, regardless of which tool writes the code. Use `<type>: <clear outcome>` PR titles.
-- Before marking a PR ready, review the current diff against its target branch, resolve actionable findings, rerun affected checks, and review new commits again. Record the reviewed commit and result in the PR. Do not treat an incomplete review as a pass.
-- Never bypass or weaken required checks or rulesets. Required checks gate merging; report pending or unrelated failures accurately.
 - Keep secrets, private data, and sensitive provider logs out of commits, issues, pull requests, and fixtures.
 - When interacting with Cloudflare, use the cf CLI unless the project has a Wrangler configuration file.
+
+## Pull requests
+
+Never open a pull request unless the developer explicitly asks.
+
+Run `git remote get-url origin` before the first forge command and use that host's CLI. When the remote is GitHub, that CLI is `gh`.
+
+Branch names are `<owner>/<type>/<description>`. The owner is the responsible contributor, whichever tool writes the code. Titles are `<type>: <clear outcome>` in plain language, for example `fix: new threads no longer spike CPU`.
+
+The body states the problem in a sentence or two, then how it was fixed. When an agent did the work, end with the model and harness. Use the pull request template for verification. Before marking ready, review the current diff against its target branch, resolve actionable findings, rerun affected checks, and review new commits again. Record the reviewed commit and result. Do not treat an incomplete review as a pass.
+
+UI changes need before/after images. Motion or timing changes need a short video. Upload that evidence on the pull request. Do not commit screenshots or other assets that exist only for review.
+
+One request is one pull request. Split only when asked. Outside contributions follow [CONTRIBUTING.md](CONTRIBUTING.md).
+
+When babysitting a pull request, act on what is new and end the turn. Do not poll or sleep. Verify each bot finding against the source, fix real ones, and dismiss false positives with a written reason. Stay quiet when nothing is new. Stop when required checks are green on the latest commit.
+
+## Plans and work artifacts
+
+Do not commit implementation plans, research notes, or agent scratch files. Keep temporary material outside the worktree.
+
+Track active maintainer work in its GitHub issue. External proposals use the contribution proposal in [CONTRIBUTING.md](CONTRIBUTING.md). A merged pull request is the implementation record.
