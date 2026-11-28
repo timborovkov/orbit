@@ -220,8 +220,21 @@ test('automatic Live reply, no action, paused dispatch, uncertain echo and accou
     (await sql`SELECT status FROM x_dm_messages WHERE agent_id=${a.id} AND event_id='203'`)[0]
       ?.status,
   ).toBe('No action');
+  await poll(a, [msg(a.account, 204, 'confirm receipt')]);
+  await evaluate();
+  const accepted = await outbound();
+  expect(
+    await dispatch(accepted, async () =>
+      Response.json({ data: { dm_event_id: '9000', dm_conversation_id: a.account + '-999999' } }),
+    ),
+  ).toBe(1);
+  expect(
+    (
+      await sql`SELECT sender_id,body FROM x_dm_messages WHERE agent_id=${a.id} AND event_id='9000'`
+    )[0],
+  ).toMatchObject({ sender_id: a.account, body: replyText('Fixture response') });
   for (const [index, gate] of ['global', 'agent', 'budget', 'scope', 'account'].entries()) {
-    await poll(a, [msg(a.account, 204 + index, 'another question')]);
+    await poll(a, [msg(a.account, 205 + index, 'another question')]);
     await evaluate();
     const send = await outbound();
     if (gate === 'global') await sql`UPDATE controls SET paused=true WHERE id=1`;
@@ -246,4 +259,33 @@ test('automatic Live reply, no action, paused dispatch, uncertain echo and accou
     await sql`UPDATE agents SET lifecycle='live',budgets=${sql.json(budgetDefaults)} WHERE id=${a.id}`;
     await sql`UPDATE x_reply_credentials SET oauth_scopes=ARRAY['dm.read','dm.write'] WHERE agent_id=${a.id}`;
   }
+});
+
+test('poll respects rate resets, missing grants and a same-account reconnection', async () => {
+  const a = await agent('500005', 'disabled', true);
+  const reset = Math.ceil(Date.now() / 1000) + 3600;
+  const limited = await processDmPoll(
+    a.poll,
+    signal,
+    (async (_url: RequestInfo | URL) =>
+      new Response(null, {
+        status: 429,
+        headers: { 'x-rate-limit-reset': String(reset) },
+      })) as typeof fetch,
+  );
+  expect(limited?.deferUntil.getTime()).toBeGreaterThanOrEqual(reset * 1000 - 1);
+  await sql`UPDATE x_reply_credentials SET oauth_scopes=ARRAY['tweet.read','tweet.write','users.read'] WHERE agent_id=${a.id}`;
+  let calls = 0;
+  const lookup = (async (_url: RequestInfo | URL) => {
+    calls++;
+    return Response.json({ data: [msg(a.account, 301, 'fixture')], meta: {} });
+  }) as typeof fetch;
+  await processDmPoll(a.poll, signal, lookup);
+  expect(calls).toBe(0);
+  await sql`UPDATE x_reply_credentials SET oauth_scopes=ARRAY['dm.read','dm.write'] WHERE agent_id=${a.id}`;
+  await processDmPoll(a.poll, signal, lookup);
+  expect(calls).toBe(1);
+  expect((await sql`SELECT status FROM x_dm_messages WHERE agent_id=${a.id}`)[0]?.status).toBe(
+    'History',
+  );
 });

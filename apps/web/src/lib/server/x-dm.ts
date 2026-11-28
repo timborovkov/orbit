@@ -51,17 +51,15 @@ export async function saveDmSettings(
       .set({ enabledTools: [...grants] })
       .where(eq(agents.id, agentId));
     if (Boolean(c.dmEnabledAt) !== enabled) await scheduleXWork(tx, agentId, true, DM_POLL);
-    await tx
-      .insert(audit)
-      .values({
-        actor,
-        action:
-          'Updated X DM inbox and reply mode for @' +
-          c.username +
-          ' (' +
-          (enabled ? mode : 'off') +
-          ')',
-      });
+    await tx.insert(audit).values({
+      actor,
+      action:
+        'Updated X DM inbox and reply mode for @' +
+        c.username +
+        ' (' +
+        (enabled ? mode : 'off') +
+        ')',
+    });
     return { message: 'DM settings saved.' };
   });
 }

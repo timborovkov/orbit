@@ -13,6 +13,7 @@ const event = z.object({
 });
 export const dmPage = z.object({
   data: z.array(event).max(100).default([]),
+  errors: z.array(z.unknown()).max(0).optional(),
   includes: z
     .object({ users: z.array(z.object({ id: xPostId, username: z.string().max(50) })).optional() })
     .optional(),
@@ -24,7 +25,7 @@ export async function sendDm(
   conversation: string,
   text: string,
   signal: AbortSignal,
-  fetchImpl = fetch,
+  fetchImpl: (input: URL | string, init: RequestInit) => Promise<Response> = fetch,
 ) {
   const response = await fetchImpl(
     'https://api.x.com/2/dm_conversations/' + conversation + '/messages',

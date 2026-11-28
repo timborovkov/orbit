@@ -50,7 +50,7 @@ test('DM write uses the conversation endpoint, validates the echo and retries on
     expect(init?.body).toBe('{"text":"fixture"}');
     return Response.json({ data: { dm_event_id: '123', dm_conversation_id: '1-2' } });
   };
-  expect(await sendDm('token', '1-2', 'fixture', signal, transport as typeof fetch)).toMatchObject({
+  expect(await sendDm('token', '1-2', 'fixture', signal, transport)).toMatchObject({
     ok: true,
     id: '123',
   });
@@ -60,17 +60,10 @@ test('DM write uses the conversation endpoint, validates the echo and retries on
       '1-2',
       'fixture',
       signal,
-      (async () =>
-        new Response(null, { status: 429, headers: { 'retry-after': '60' } })) as typeof fetch,
+      async () => new Response(null, { status: 429, headers: { 'retry-after': '60' } }),
     ),
   ).toMatchObject({ ok: false, retryable: true });
   await expect(
-    sendDm(
-      'token',
-      '1-2',
-      'fixture',
-      signal,
-      (async () => new Response(null, { status: 503 })) as typeof fetch,
-    ),
+    sendDm('token', '1-2', 'fixture', signal, async () => new Response(null, { status: 503 })),
   ).rejects.toThrow();
 });

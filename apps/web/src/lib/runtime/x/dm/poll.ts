@@ -70,11 +70,23 @@ export async function processDmPoll(job: JobRecord, signal: AbortSignal, fetchIm
     if (!work?.connection.dmEnabledAt) return;
     if (!canAcceptBackgroundWork(work.agent.lifecycle) || !dmReady(work.connection.oauthScopes))
       return { wait: true } as const;
-    return getXUserToken(tx, work.agent.id);
+    const token = await getXUserToken(tx, work.agent.id);
+    if (!token.token) {
+      await tx
+        .update(xReplyCredentials)
+        .set({
+          dmPollResult: token.retryable
+            ? 'X authorization temporarily unavailable. Orbit will retry.'
+            : 'X authorization failed. Reconnect the account.',
+        })
+        .where(eq(xReplyCredentials.agentId, work.agent.id));
+    }
+    return token;
   });
   if (!snapshot) return;
-  if ('wait' in snapshot || !snapshot.token || !dmReady(snapshot.connection.oauthScopes))
-    return defer();
+  if ('wait' in snapshot) return defer();
+  if (!snapshot.token || !dmReady(snapshot.connection.oauthScopes))
+    return defer(Math.max(interval, (snapshot.retryAt?.getTime() ?? 0) - Date.now()));
   const c = snapshot.connection;
   const url = new URL('https://api.x.com/2/dm_events');
   url.search = new URLSearchParams({
@@ -123,6 +135,17 @@ export async function processDmPoll(job: JobRecord, signal: AbortSignal, fetchIm
     const ids = page.data.map((e) => BigInt(e.id));
     const reached = Boolean(c.dmWatermark && ids.some((id) => id <= BigInt(c.dmWatermark!)));
     const next = reached ? null : (page.meta.next_token ?? null);
+    if (next && next === c.dmPageToken) {
+      await tx
+        .update(xReplyCredentials)
+        .set({
+          dmPageToken: null,
+          dmHighWater: null,
+          dmPollResult: 'Repeated X pagination token. Restarting the sync.',
+        })
+        .where(where);
+      return defer();
+    }
     const highest = ids
       .reduce((a, b) => (a > b ? a : b), BigInt(c.dmHighWater ?? c.dmWatermark ?? '0'))
       .toString();
