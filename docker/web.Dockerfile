@@ -14,10 +14,7 @@ ARG NEXT_PUBLIC_SENTRY_DSN=
 ARG NEXT_PUBLIC_SENTRY_TRACES_SAMPLE_RATE=
 ENV NEXT_PUBLIC_SENTRY_DSN=$NEXT_PUBLIC_SENTRY_DSN \
     NEXT_PUBLIC_SENTRY_TRACES_SAMPLE_RATE=$NEXT_PUBLIC_SENTRY_TRACES_SAMPLE_RATE
-ARG SENTRY_ORG
-ARG SENTRY_PROJECT
-RUN --mount=type=secret,id=sentry_auth_token,env=SENTRY_AUTH_TOKEN \
-    bun run --filter @orbit/web build \
+RUN bun run --filter @orbit/web build \
     && rm -rf apps/web/.next/standalone/node_modules apps/web/.next/standalone/apps/web/node_modules
 
 FROM manifests AS runtime
