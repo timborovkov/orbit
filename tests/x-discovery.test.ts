@@ -1056,10 +1056,16 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
     };
     const opportunity = async (agentId: string, draft = xAccountsFixture.postDraft) => {
       const job = await take(X_PUBLICATION_JOB, agentId);
-      const result = await processXPublication(job);
-      expect(result?.deferUntil.getTime()).toBeGreaterThan(Date.now());
       await processXPublication(job);
-      await releaseClaim(job.id, workerId, undefined, result!.deferUntil, job);
+      const [rescheduled] = await sql`SELECT status, available_at FROM jobs WHERE id=${job.id}`;
+      expect(rescheduled?.status).toBe('pending');
+      expect(rescheduled?.available_at.getTime()).toBeGreaterThan(Date.now());
+      // The first event has committed. Simulate a failure in the worker's
+      // post-handler finalization and replay the old lease.
+      expect(
+        await failJob(job.id, workerId, 'Fixture finalization failure', undefined, job),
+      ).toBeNull();
+      await processXPublication(job);
       const run = await evaluate(agentId, postInference(draft));
       const [intent] =
         await sql`SELECT * FROM action_intents WHERE run_id=${run} AND action_type=${X_POST_ACTION}`;

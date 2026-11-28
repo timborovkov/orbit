@@ -5,7 +5,7 @@ import { z } from 'zod';
 
 import { db, type Tx } from '@/lib/db';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
-import { activeJobClaim, enqueueJob } from '@/lib/queue/jobs';
+import { activeJobClaim, enqueueJob, releaseClaim } from '@/lib/queue/jobs';
 import type { JobRecord } from '@/lib/queue/types';
 import { lockApprovalAgent } from '@/lib/runtime/approval-work';
 import { enqueueChannelEvent } from '@/lib/runtime/channels/ingest';
@@ -148,6 +148,11 @@ export async function processXPublication(job: JobRecord) {
     const work = await lockWork(tx, job);
     const interval = work?.connection.postIntervalHours;
     if (!work || !interval) return;
+    // Advance the recurrence in the same transaction as the event. A worker
+    // finalization error can no longer retry a committed opportunity.
+    const next = new Date(Date.now() + interval * 3600_000);
+    if (!(await releaseClaim(job.id, job.claimedBy ?? '', tx, next, job))) return;
+
     if (
       canAcceptBackgroundWork(work.agent.lifecycle) &&
       work.agent.enabledTools.includes(X_POST_ACTION) &&
@@ -161,7 +166,6 @@ export async function processXPublication(job: JobRecord) {
         false,
       );
     }
-    return { deferUntil: new Date(Date.now() + interval * 3600_000) };
   });
 }
 
