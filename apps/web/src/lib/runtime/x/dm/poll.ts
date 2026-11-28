@@ -16,13 +16,19 @@ type Connection = typeof xReplyCredentials.$inferSelect;
 const interval = 15 * 60_000;
 const defer = (delay = interval) => ({ deferUntil: new Date(Date.now() + delay) });
 
-async function persistPage(tx: Tx, connection: Connection, page: typeof dmPage._output) {
+async function persistPage(
+  tx: Tx,
+  connection: Connection,
+  page: typeof dmPage._output,
+  shadow: boolean,
+) {
+  const handles = new Map(page.includes?.users?.map((user) => [user.id, user.username]));
   for (const event of page.data) {
     const peer = dmPeer(event.dm_conversation_id, connection.userId, event.sender_id);
     if (!peer || event.event_type !== 'MessageCreate' || !event.text?.trim()) continue;
     const inbound = event.sender_id === peer;
     const stop = inbound && dmOptOut(event.text);
-    const handle = page.includes?.users?.find((user) => user.id === peer)?.username;
+    const handle = handles.get(peer);
     const [thread] = await tx.execute<{ id: string }>(sql`
       INSERT INTO x_dm_threads(agent_id, account_id, conversation_id, peer_id, identity_id,
         last_message_at, peer_handle, opted_out_event_id)
@@ -38,9 +44,9 @@ async function persistPage(tx: Tx, connection: Connection, page: typeof dmPage._
       connection.dmRepliesSince &&
       Date.parse(event.created_at) >= connection.dmRepliesSince.getTime();
     await tx.execute(sql`INSERT INTO x_dm_messages(thread_id, agent_id, account_id, connection_id,
-      event_id,sender_id,occurred_at,body,status) VALUES (${thread.id},${connection.agentId},
+      event_id,sender_id,occurred_at,body,review_required,status) VALUES (${thread.id},${connection.agentId},
       ${connection.userId},${connection.connectionId},${event.id},${event.sender_id},${event.created_at},
-      ${event.text},${stop ? 'Opted out' : eligible ? 'received' : 'History'})
+      ${event.text},${shadow || connection.dmReplyMode !== 'automatic'},${stop ? 'Opted out' : eligible ? 'received' : 'History'})
       ON CONFLICT(agent_id,account_id,event_id) DO NOTHING`);
   }
 }
@@ -131,7 +137,7 @@ export async function processDmPoll(job: JobRecord, signal: AbortSignal, fetchIm
       );
     }
     const page = parsed.data;
-    await persistPage(tx, current, page);
+    await persistPage(tx, current, page, work.agent.lifecycle === 'shadow');
     const ids = page.data.map((e) => BigInt(e.id));
     const reached = Boolean(c.dmWatermark && ids.some((id) => id <= BigInt(c.dmWatermark!)));
     const next = reached ? null : (page.meta.next_token ?? null);

@@ -15,8 +15,9 @@ async function target(tx: Tx, intent: ActionIntent) {
     conversation_id: string;
     account_id: string;
     mode: string;
+    syncing: boolean;
   }>(sql`
-    SELECT m.draft,t.peer_id,t.conversation_id,m.account_id,c.dm_reply_mode AS mode
+    SELECT m.draft,t.peer_id,t.conversation_id,m.account_id,c.dm_reply_mode AS mode,c.dm_page_token IS NOT NULL AS syncing
     FROM x_dm_messages m JOIN x_dm_threads t ON t.id=m.thread_id
     JOIN x_reply_credentials c ON c.agent_id=m.agent_id AND c.user_id=m.account_id AND c.connection_id=m.connection_id
     WHERE m.agent_id=${intent.agentId} AND m.id::text=${String(p.messageId)} AND m.intent_id=${intent.id}
@@ -24,7 +25,7 @@ async function target(tx: Tx, intent: ActionIntent) {
       AND m.connection_id::text=${String(p.connectionId)} AND t.conversation_id=${String(p.conversationId)}
       AND t.id::text=${String(p.threadId)} AND m.sender_id=t.peer_id AND m.sender_id<>m.account_id
       AND t.opted_out_event_id IS NULL AND c.revoked_at IS NULL AND c.dm_enabled_at IS NOT NULL
-      AND c.dm_page_token IS NULL AND c.dm_replies_since<=m.occurred_at AND c.dm_reply_mode<>'disabled'
+      AND c.dm_replies_since<=m.occurred_at AND c.dm_reply_mode<>'disabled'
       AND c.ai_reply_approved_at IS NOT NULL AND c.ai_reply_approved_by IS NOT NULL
       AND c.oauth_scopes @> ARRAY['dm.read','dm.write']::text[]`);
   return m &&
@@ -46,6 +47,11 @@ export const prepareDmDelivery: ChannelAction['prepareDelivery'] = async (tx, ou
   const message = await target(tx, intent);
   if (!message || (message.mode !== 'automatic' && intent.reviewStatus !== 'approved'))
     return { error: unavailable };
+  if (message.syncing)
+    return {
+      error: 'Waiting for DM history to finish syncing.',
+      deferUntil: new Date(Date.now() + 60_000),
+    };
   const credential = await getXUserToken(tx, outbound.agentId, false);
   if (!credential.token || !dmReady(credential.connection.oauthScopes))
     return { error: unavailable };

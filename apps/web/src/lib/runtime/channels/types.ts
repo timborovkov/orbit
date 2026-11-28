@@ -60,7 +60,7 @@ export interface ChannelAction {
     tx: Tx,
     outbound: OutboundRow,
     intent: ActionIntent,
-  ) => Promise<PreparedDelivery | { error: string }>;
+  ) => Promise<PreparedDelivery | { error: string; deferUntil?: Date }>;
 }
 
 export type ChannelJobHandler = (

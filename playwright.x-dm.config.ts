@@ -25,8 +25,9 @@ export default defineConfig({
       APP_URL: baseURL,
       PORT: '3027',
       HOSTNAME: '127.0.0.1',
-      X_OAUTH_CLIENT_ID: 'fixture',
-      X_OAUTH_CLIENT_SECRET: 'fixture',
+      BUN_OPTIONS: `--preload=${require.resolve('./tests/fixtures/x/playwright-transport.ts')}`,
+      X_OAUTH_CLIENT_ID: 'fixture-web-client',
+      X_OAUTH_CLIENT_SECRET: 'fixture-web-secret',
     },
   },
 });

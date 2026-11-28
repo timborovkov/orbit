@@ -597,6 +597,10 @@ chronological plain-text messages, opt-outs, draft review and delivery status.
 Keep the recipient and original conversation fixed during review. Link global
 approval entries to the owning private thread and link the sender to People.
 
+Headless Chromium verified login, DM enablement, reconnect readiness, and the
+private review link. At 390px it opened the thread by keyboard, edited and
+queued the draft, and checked horizontal overflow with visual capture disabled.
+
 ### Evaluations
 
 Global Evaluations navigation lists saved cases and comparisons. Cases come

@@ -35,6 +35,7 @@ CREATE TABLE x_dm_messages (
   body text NOT NULL,
   occurred_at timestamptz NOT NULL,
   status text NOT NULL,
+  review_required boolean NOT NULL DEFAULT false,
   draft text,
   intent_id uuid UNIQUE REFERENCES action_intents(id) ON DELETE SET NULL,
   FOREIGN KEY (thread_id, agent_id, account_id) REFERENCES x_dm_threads(id,agent_id,account_id) ON DELETE CASCADE,

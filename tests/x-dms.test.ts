@@ -289,3 +289,42 @@ test('poll respects rate resets, missing grants and a same-account reconnection'
     'History',
   );
 });
+
+test('worker recovery never repeats a paid DM call and resumes a saved decision', async () => {
+  const a = await agent('500006', 'automatic', true);
+  await poll(a, [msg(a.account, 401, 'question')]);
+  const [job] = await claimJobs({ workerId: worker, types: [DM_EVALUATE], limit: 1 });
+  let calls = 0;
+  const interrupted = fixture(() => {
+    calls++;
+    throw new Error('provider outcome unknown');
+  });
+  await expect(processDmEvaluation(job!, signal, interrupted)).rejects.toThrow(
+    'DM evaluation failed',
+  );
+  await processDmEvaluation(job!, signal, interrupted);
+  expect(calls).toBe(1);
+  const [row] =
+    await sql`SELECT status FROM x_dm_messages WHERE agent_id=${a.id} AND event_id='401'`;
+  expect(row?.status).toBe('Evaluation unconfirmed');
+  await completeJob(job!.id, worker, undefined, job);
+  await poll(a, [msg(a.account, 402, 'second question')]);
+  // A previous worker durably saved its answer but stopped before authorization.
+  await sql`UPDATE x_dm_messages SET status='Evaluated',draft=${replyText('Saved answer')} WHERE agent_id=${a.id} AND event_id='402'`;
+  await evaluate(() => {
+    throw Error('unexpected paid inference');
+  });
+  const send = await outbound();
+  await poll(a, [msg(a.account, 403, 'account context', true)], 'next-page');
+  expect(await processOutboundJob(send, signal)).toHaveProperty('deferUntil');
+  expect(
+    (await sql`SELECT status FROM outbound_actions WHERE id=${String(send.payload.outboundId)}`)[0]
+      ?.status,
+  ).toBe('queued');
+  await poll(a, [msg(a.account, 402, 'second question')]);
+  expect(
+    await dispatch(send, async () =>
+      Response.json({ data: { dm_event_id: '404', dm_conversation_id: a.account + '-999999' } }),
+    ),
+  ).toBe(1);
+});

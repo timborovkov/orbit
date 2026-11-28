@@ -158,6 +158,15 @@ export async function processOutboundJob(
     }
     const delivery = await prepare(tx, row, intent);
     if ('error' in delivery) {
+      if (delivery.deferUntil) {
+        await markOutboundStatus(tx, row.id, {
+          status: 'queued',
+          reason: delivery.error,
+          dispatchAttempt: null,
+          dispatchedAt: null,
+        });
+        return { deferUntil: delivery.deferUntil };
+      }
       await tx.insert(policyDecisions).values({
         agentId: row.agentId,
         actionType: row.actionType,
@@ -283,6 +292,7 @@ export async function processOutboundJob(
     });
     return null;
   });
+  if (dispatch?.deferUntil) return { deferUntil: dispatch.deferUntil };
   if (dispatch?.retryable)
     throw new RetryableInfrastructureError(dispatch.retryable, dispatch.retryAt);
 }

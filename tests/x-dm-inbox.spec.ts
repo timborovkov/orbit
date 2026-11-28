@@ -46,14 +46,32 @@ test('authenticated account settings and mobile private thread review', async ({
   await page.getByLabel(/^Email/).fill(actor);
   await page.getByLabel(/^Password/).fill('test-only-password-123456');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
   await page.goto(settings);
   await page.getByLabel('Enable DM inbox').check();
   await page.getByLabel('DM replies', { exact: true }).selectOption('approval');
   await page.getByRole('button', { name: 'Save DM settings' }).click();
   await expect(page.getByText('Reconnect with X to grant DM access')).toBeVisible();
-  // Fixture the callback's saved grants. This suite runs a web process only.
-  await sql`UPDATE x_reply_credentials SET oauth_scopes=ARRAY['dm.read','dm.write'],dm_replies_since=now()-interval '1 day' WHERE agent_id=${id}`;
-  await page.reload();
+  await page.route('https://x.com/i/oauth2/authorize**', async (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    expect(params.get('scope')?.split(' ')).toEqual(
+      expect.arrayContaining(['dm.read', 'dm.write', 'tweet.write']),
+    );
+    const callback = new URL('/api/x/oauth/callback', 'http://127.0.0.1:3027');
+    callback.search = new URLSearchParams({
+      state: params.get('state')!,
+      code: 'fixture-dm-' + params.get('code_challenge'),
+    }).toString();
+    await route.fulfill({
+      contentType: 'text/html',
+      body: '<a href="' + callback.href.replaceAll('&', '&amp;') + '">Authorize fixture inbox</a>',
+    });
+  });
+  await page.getByRole('button', { name: 'Reconnect with X' }).click();
+  await page.getByRole('link', { name: 'Authorize fixture inbox' }).click();
+  await expect(page).toHaveURL(/xConnection=connected/);
+  // The synthetic inbound event belongs to the newly enabled reply interval.
+  await sql`UPDATE x_dm_messages SET occurred_at=now() WHERE id=${message}`;
   await expect(page.getByText('DM access ready')).toBeVisible();
   await page.goto('/approvals');
   await expect(page.getByText('Private browser fixture question')).toHaveCount(0);
