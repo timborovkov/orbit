@@ -1,12 +1,14 @@
-import {
-  evaluateDiscoveryFilters,
-  formatFilterSkipReason,
-} from '@/lib/runtime/x/discovery-filters/engine';
+import { formatFilterSkipReason } from '@/lib/runtime/x/discovery-filters/engine';
 import { snapshotFromSearchPost } from '@/lib/runtime/x/discovery-filters/snapshot';
 import type {
   DiscoveryFilterDecision,
   DiscoveryFilters,
 } from '@/lib/runtime/x/discovery-filters/types';
+import {
+  evaluateXQueryMatch,
+  matchedXQueries,
+  type XSearchQuery,
+} from '@/lib/runtime/x/search-query';
 import type { XSearchPost } from '@/lib/runtime/x/types';
 
 export type DiscoveryFilterOutcome = {
@@ -17,6 +19,7 @@ export type DiscoveryFilterOutcome = {
 
 export type DiscoveryFilterContext = {
   filters: DiscoveryFilters;
+  querySettings?: XSearchQuery[];
   now?: Date;
   /** Author IDs (provider ids) the agent engaged recently. */
   recentlyEngagedAuthorIds?: ReadonlySet<string>;
@@ -38,7 +41,12 @@ export function applyDiscoveryFilters(
       snapshot.authorRecentlyEngaged =
         context.recentlyEngagedAuthorIds?.has(post.authorId) === true;
     }
-    const decision = evaluateDiscoveryFilters(snapshot, context.filters, now);
+    const decision = evaluateXQueryMatch(
+      snapshot,
+      context.filters,
+      context.querySettings && matchedXQueries(post.raw, context.querySettings),
+      now,
+    );
     const outcome: DiscoveryFilterOutcome = {
       post,
       decision,

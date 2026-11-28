@@ -25,6 +25,7 @@ export default defineConfig({
       ORBIT_ADMIN_EMAIL: 'admin@example.com',
       ORBIT_ADMIN_PASSWORD: 'test-only-password-123456',
       OPENROUTER_API_KEY: '',
+      X_BEARER_TOKEN: '',
       X_OAUTH_CLIENT_ID: 'fixture-web-client',
       X_OAUTH_CLIENT_SECRET: 'fixture-web-secret',
       ORBIT_ENCRYPTION_KEY: 'a'.repeat(64),

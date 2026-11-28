@@ -84,7 +84,12 @@ function newestAmong(posts: XSearchPost[], fallback: string | null): string | nu
  * restarts can be proven without network access.
  */
 export function createFixtureXSearchAdapter(
-  posts: XSearchPost[] = FIXTURE_X_POSTS,
+  posts: XSearchPost[] = FIXTURE_X_POSTS.map((post) => {
+    const createdAt = new Date(
+      Date.now() - (FIXTURE_LOADED_AT - Date.parse(post.createdAt!)),
+    ).toISOString();
+    return { ...post, createdAt, raw: { ...post.raw, created_at: createdAt } };
+  }),
 ): XSearchAdapter {
   const ordered = [...posts].sort((a, b) => compareSnowflake(a.id, b.id));
   return {
@@ -95,12 +100,14 @@ export function createFixtureXSearchAdapter(
       const query = request.query.trim().toLowerCase();
       const matched = ordered.filter((post) => {
         if (request.sinceId && compareSnowflake(post.id, request.sinceId) <= 0) return false;
+        if (request.untilId && compareSnowflake(post.id, request.untilId) >= 0) return false;
         if (!query) return true;
         return post.text.toLowerCase().includes(query) || query === '*';
       });
-      const limited = matched.slice(0, request.maxResults ?? 10);
+      const limited = matched.slice(-(request.maxResults ?? 10));
       return Promise.resolve({
         posts: limited,
+        hasMore: limited.length < matched.length,
         newestId: newestAmong(limited, request.sinceId ?? null),
       });
     },

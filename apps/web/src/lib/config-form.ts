@@ -21,6 +21,15 @@ export function parseConfigForm(form: FormData, overrides: Record<string, unknow
     .filter(Boolean)
     .slice(0, 10);
 
+  const settings = form.get('xSearchQuerySettings');
+  let xSearchQuerySettings: unknown;
+  if (typeof settings === 'string') {
+    try {
+      xSearchQuerySettings = JSON.parse(settings);
+    } catch {
+      xSearchQuerySettings = null;
+    }
+  }
   const pausedRaw = form.get('xDiscoveryPaused');
   const maxRaw = form.get('xDiscoveryMaxPostsPerPoll');
   const maxPosts =
@@ -32,6 +41,7 @@ export function parseConfigForm(form: FormData, overrides: Record<string, unknow
   return configSchema.safeParse({
     ...entries,
     ...overrides,
+    xSearchQuerySettings,
     xSearchQueries: queries,
     xSearchQuery: queries[0] ?? '',
     xDiscoveryPaused:

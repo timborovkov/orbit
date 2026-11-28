@@ -4,10 +4,11 @@ import { type ReactNode, useState } from 'react';
 
 import { Cpu, Fingerprint, Radar, SlidersHorizontal } from 'lucide-react';
 
-import { DiscoveryFields } from '@/app/discovery-fields';
+import { XSearchFields } from '@/app/discovery-fields';
 import { WorkspaceField } from '@/app/workspace-field';
 import { TermHint } from '@/components/term-hint';
 import { type AgentConfig, configFields, discoverySettings } from '@/lib/runtime/config';
+import { configuredXQueries } from '@/lib/runtime/x/search-query';
 
 const shortFields = new Set(['name', 'role', 'mainModel', 'evaluatorModel']);
 const requiredFields = new Set(['name', 'mainModel', 'evaluatorModel']);
@@ -34,7 +35,6 @@ const groups = [
     id: 'discovery',
     title: 'Discovery',
     icon: Radar,
-    description: 'Proactive X search. Read-only in shadow.',
     fields: [] as string[],
   },
   {
@@ -66,9 +66,11 @@ export function ConfigFields({
       onInvalidCapture={(event) => {
         const field = event.target;
         if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement)) return;
-        const group = groups.find((group) => group.fields.includes(field.name));
+        const group = field.closest<HTMLElement>('[data-config-section]')?.dataset.configSection;
         if (group) {
-          setActive(group.id);
+          const details = field.closest('details');
+          if (details) details.open = true;
+          setActive(group);
           requestAnimationFrame(() => {
             field.focus();
           });
@@ -94,27 +96,22 @@ export function ConfigFields({
         {groups.map((group) => (
           <section
             key={group.id}
+            data-config-section={group.id}
             className="config-field-panel"
             hidden={active !== group.id}
             aria-labelledby={`${prefix}-${group.id}-title`}
           >
             <div className="editor-section-heading">
               <h2 id={`${prefix}-${group.id}-title`}>{group.title}</h2>
-              <p className="muted">{group.description}</p>
+              {group.description && <p className="muted">{group.description}</p>}
             </div>
             {group.id === 'identity' && identityContent}
             {group.id === 'discovery' ? (
-              <DiscoveryFields
-                key={[
-                  discovery.queries.join('\u0001'),
-                  String(discovery.paused),
-                  String(discovery.maxPosts),
-                  String(discovery.filters.maxPostAgeHours),
-                  String(discovery.filters.rules.length),
-                ].join('|')}
+              <XSearchFields
+                key={JSON.stringify([discovery, config.xSearchQuerySettings])}
                 agentId={agentId}
                 prefix={prefix}
-                initialQueries={discovery.queries}
+                initialQueries={configuredXQueries(config)}
                 initialPaused={discovery.paused}
                 initialMaxPosts={discovery.maxPosts}
                 initialFilters={discovery.filters}

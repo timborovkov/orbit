@@ -132,6 +132,49 @@ async function openAccessApprovals(page: Page) {
   await expect(page.getByTestId('approval-settings')).toBeVisible();
 }
 
+test('Discovery keeps preview results with the tested query and reveals invalid polling limits', async ({
+  page,
+}) => {
+  const originalDatabaseUrl = process.env.DATABASE_URL;
+  process.env.DATABASE_URL = databaseUrl;
+  try {
+    await runDemoSeed();
+  } finally {
+    if (originalDatabaseUrl === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = originalDatabaseUrl;
+  }
+  await page.goto(`/agents/${DEMO_AGENTS.john}?tab=configure`);
+  await page.getByRole('button', { name: 'Discovery', exact: true }).click();
+  const source = page.getByRole('region', { name: 'X search', exact: true });
+  const editor = page.locator('.config-editor:visible');
+  await expect(source.getByLabel('Posts per poll')).toBeHidden();
+  await editor.screenshot({ path: artifactPath('x-discovery-settings.png') });
+
+  await source.getByRole('textbox', { name: 'Search query 1' }).fill('work-history');
+  await source.getByRole('button', { name: 'Add query' }).click();
+  const second = source.getByRole('group', { name: 'Search query 2', exact: true });
+  await second.getByRole('textbox').fill('work-history');
+  await second.getByLabel('Max age (hours)').fill('0.25');
+  await second.getByRole('button', { name: 'Test query' }).click();
+  await expect(second.getByText('Filtered', { exact: true })).toBeVisible();
+  await expect(second.getByRole('link', { name: /Open on X/ })).toHaveAttribute('target', '_blank');
+  await expect(
+    source.getByRole('group', { name: 'Search query 1', exact: true }).getByRole('listitem'),
+  ).toHaveCount(0);
+  await second.screenshot({ path: artifactPath('x-discovery-inline-results.png') });
+  await second.getByRole('textbox').fill('delivery');
+  await expect(second.getByRole('heading', { name: 'Test results' })).toBeHidden();
+
+  const limits = source.locator('summary').filter({ hasText: 'Polling limits' });
+  await limits.click();
+  const cap = source.getByLabel('Posts per poll');
+  await cap.fill('51');
+  await limits.click();
+  await page.getByRole('button', { name: 'Identity', exact: true }).click();
+  await page.getByRole('button', { name: 'Save configuration', exact: true }).click();
+  await expect(cap).toBeFocused();
+});
+
 test('John reviews a discovered X reply and sees its fixture delivery in History', async ({
   page,
 }) => {
@@ -421,7 +464,9 @@ test('Playground sends a suspended run to Approvals and resumes with no repeat i
     await expect(
       page.getByText('Awaiting approval', { exact: false }).filter({ visible: true }),
     ).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Stop', exact: true })).not.toBeVisible();
+    await expect(
+      page.getByRole('button', { name: 'Stop watching', exact: true }),
+    ).not.toBeVisible();
     const [waiting] = await sql`
       SELECT r.id, r.job_id, j.status AS job_status, j.claim_expires_at
       FROM simulation_runs r JOIN jobs j ON j.id=r.job_id
@@ -447,7 +492,9 @@ test('Playground sends a suspended run to Approvals and resumes with no repeat i
     worker = startWorker();
     await history.getByRole('link', { name: 'View originating run' }).click();
     const run = page.locator(`#run-${waiting.id}`);
-    await expect(run.locator('.state-label').first()).toHaveText('completed');
+    await expect(
+      run.locator(':scope > summary').getByText('completed', { exact: true }),
+    ).toBeVisible();
     await expect(run).toContainText('Approved in the browser');
     const [completed] =
       await sql`SELECT job_id, result FROM simulation_runs WHERE id=${waiting.id}`;
@@ -497,7 +544,9 @@ test('bulk limits and agent filters clear discarded edits without a hydration er
   await page.getByRole('checkbox', { name: 'Select up to 50 pending approvals' }).check();
   await expect(page.getByText('50 selected')).toBeVisible();
   await page.getByRole('button', { name: 'Bulk reject' }).click();
-  await expect(page.getByText('50 proposals rejected.')).toBeVisible();
+  await expect(
+    page.getByTestId('approvals-page').getByText('50 proposals rejected.', { exact: true }),
+  ).toBeVisible();
   expect(errors).toEqual([]);
 });
 

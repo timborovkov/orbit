@@ -5,6 +5,7 @@ import { orbitTestWebServer } from './playwright.config';
 const baseURL = 'http://127.0.0.1:3027';
 export default defineConfig({
   testDir: './tests',
+  outputDir: './test-results/x-dm',
   testMatch: 'x-dm-inbox.spec.ts',
   workers: 1,
   use: {

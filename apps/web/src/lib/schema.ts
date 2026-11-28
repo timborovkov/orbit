@@ -955,6 +955,8 @@ export const discoveryCursors = pgTable(
       .notNull()
       .references(() => agents.id, { onDelete: 'cascade' }),
     provider: text('provider').$type<SourceEventProvider>().notNull(),
+    untilId: text('until_id'),
+    highWaterId: text('high_water_id'),
     sinceId: text('since_id'),
     lastPolledAt: timestamp('last_polled_at', { withTimezone: true }),
     lastStatus: text('last_status').notNull().default('idle'),

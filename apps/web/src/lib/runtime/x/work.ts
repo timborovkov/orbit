@@ -11,11 +11,12 @@ import { lockApprovalAgent, recordApprovalReviews } from '@/lib/runtime/approval
 import { enqueueChannelEvent } from '@/lib/runtime/channels/ingest';
 import { DM_ACTION, DM_EVALUATE, DM_POLL } from '@/lib/runtime/x/dm/input';
 import { compareSnowflake } from '@/lib/runtime/x/fixture';
-import { loadConfirmedXParents, xThreadPost } from '@/lib/runtime/x/mention-context';
+import { loadConfirmedXParents } from '@/lib/runtime/x/mention-context';
 import { getXUserToken } from '@/lib/runtime/x/oauth';
 import { X_POST_ACTION } from '@/lib/runtime/x/publication-input';
 import { X_REPLY_ACTION, xPostId } from '@/lib/runtime/x/reply-input';
 import { xRetryAt } from '@/lib/runtime/x/reply-provider';
+import { xThreadPost } from '@/lib/runtime/x/thread-context';
 import { X_MENTIONS_JOB, X_PROVIDER, X_PUBLICATION_JOB } from '@/lib/runtime/x/types';
 import { actionIntents, agents, configurations, jobs, xReplyCredentials } from '@/lib/schema';
 

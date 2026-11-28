@@ -102,6 +102,7 @@ test('saved Skills and authenticated MCP grants reach the worker and run history
     await page.getByRole('checkbox', { name: 'Release check' }).check();
     await page.getByRole('button', { name: 'Save skill selection' }).click();
     await expect(page.getByText('Attached 1 skill.')).toBeVisible();
+    await expect(page.getByRole('checkbox', { name: 'Release check' })).toBeChecked();
     await openAccessSection(page, 'MCP');
     for (const transport of ['http', 'sse'] as const) {
       await page.getByRole('checkbox', { name: `${transport}-fixture` }).check();

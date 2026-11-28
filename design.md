@@ -271,11 +271,19 @@ so drafts survive navigation.
 ### Configuration and identity
 
 Use one editor and one save bar. Identity, Behaviour, Discovery and Models
-each expose one field group. Discovery holds admin-authored X search queries,
-poll controls, and deterministic discovery filters (2h max post age and
-English-only by default, plus engagement skip and field/operator/value rules
-as a compact list). Blank queries disable polling. Test query shows which
-sample posts pass or fail filters and why.
+each expose one field group. Discovery groups each source under its own heading.
+Keep the polling switch beside **X search**. Lead with queries. Each query keeps
+its expression, post type, optional max age and **Test query** together. Show
+sample results inside the tested query, with the decision, reason and an
+**Open on X** link for each post. Preview uses unsaved settings.
+
+Keep shared filters and polling limits in disclosures beneath the queries.
+Show the current settings in their summaries. A blank query age inherits the
+agent default. On narrow screens, wrap the post type, age and test action
+within their query. In Approvals, label the matched reply and group its saved
+ancestors and conversation under **Reply context**. Mark partial threads in
+the summary and show the missing evidence beside the available posts.
+
 The section navigator is 192px wide and reduces to 156px at 900px and narrower.
 At 600px and narrower it becomes a horizontal row and identity fields stack.
 

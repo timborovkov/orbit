@@ -1,5 +1,4 @@
 import 'server-only';
-
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 
 import { requireAdmin } from '@/lib/auth';
@@ -12,6 +11,7 @@ import { openRouterKeySource } from '@/lib/runtime/openrouter-key';
 import { EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
 import { latestPersistedRun } from '@/lib/runtime/playground-ui';
 import { isExpiredSimulationRun } from '@/lib/runtime/simulation-watch';
+import { readXThreadContext } from '@/lib/runtime/x/thread-context';
 import {
   actionIntents,
   agentMcpConnections,
@@ -39,6 +39,7 @@ const approvalPostSelection = {
   authorUsername: sourceEvents.authorUsername,
   authorName: sourceEvents.authorName,
   text: sourceEvents.text,
+  thread: sql<unknown>`${sourceEvents.payload}->'discoveryThread'`,
 };
 
 const approvalRunId = sql<
@@ -54,6 +55,7 @@ function describeApprovalPost(
   post: {
     id: string;
     provider: string;
+    thread: unknown;
     authorUsername: string | null;
     authorName: string | null;
     text: string;
@@ -65,6 +67,7 @@ function describeApprovalPost(
     author: post.authorUsername ? `@${post.authorUsername}` : post.authorName,
     text: post.text,
     href: channelItemHref(post.provider, post.id),
+    thread: readXThreadContext(post.thread),
   };
 }
 

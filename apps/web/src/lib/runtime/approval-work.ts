@@ -271,7 +271,7 @@ export async function expireApproval(
 }
 
 const discoveryExpiredReason =
-  'Pending reply expired because the original post exceeded the agent’s max post age.';
+  'Pending reply expired because the matched post exceeded its max post age.';
 
 /**
  * Auto-expire pending X reply proposals whose source posts are past maxPostAge.

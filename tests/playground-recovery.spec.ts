@@ -58,7 +58,9 @@ test('Playground recovers a queued simulation and shows its persisted result', a
   await page.getByRole('link', { name: 'Open run in History', exact: true }).click();
   const historyRun = page.locator(`#run-${run.id}`);
   await expect(historyRun.locator('.run-content')).toBeVisible();
-  await expect(historyRun.locator('.state-label')).toHaveText('queued');
+  await expect(
+    historyRun.locator(':scope > summary').getByText('queued', { exact: true }),
+  ).toBeVisible();
 
   // Verify the History link survives a workspace refresh before reloading the pending run.
   await page.waitForResponse(
