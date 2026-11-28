@@ -4,6 +4,7 @@ import { db, type Tx } from '@/lib/db';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
 import { activeJobClaim } from '@/lib/queue/jobs';
 import type { JobRecord } from '@/lib/queue/types';
+import { receivedEmailSender } from '@/lib/runtime/email/headers';
 import type { fetchReceivedEmail } from '@/lib/runtime/email/provider';
 import { EMAIL_ACTOR, EMAIL_RECEIVE_JOB } from '@/lib/runtime/email/settings';
 import { admitRun } from '@/lib/runtime/execute';
@@ -76,10 +77,12 @@ async function storeMessage(tx: Tx, message: Message, received: Received) {
       .set({ provisional: parentIds.length > 0 })
       .where(and(eq(emailThreads.agentId, agentId), eq(emailThreads.id, threadId)));
   }
-  const personClaim = message.personIdentityId ? emailXClaim(received.body) : null;
+  const { fromHeader, ...content } = received;
+  const sender = receivedEmailSender(message.sender, fromHeader);
+  const personClaim = message.personIdentityId ? emailXClaim(content.body) : null;
   await tx
     .update(emailMessages)
-    .set({ ...received, threadId, personClaim })
+    .set({ ...content, sender, threadId, personClaim })
     .where(eq(emailMessages.id, message.id));
   if (personClaim) await reconcilePeople(tx);
   const mergedIds = [
@@ -113,7 +116,10 @@ async function storeMessage(tx: Tx, message: Message, received: Received) {
             and(
               eq(emailMessages.agentId, agentId),
               eq(emailMessages.messageId, received.messageId),
-              eq(emailMessages.sender, message.sender),
+              or(
+                eq(emailMessages.sender, sender),
+                sql`person_email_key(${emailMessages.sender}) = person_email_key(${sender})`,
+              ),
               ne(emailMessages.id, message.id),
               isNotNull(emailMessages.body),
             ),
