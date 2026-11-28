@@ -468,6 +468,13 @@ Show each person’s display name and blurb beside the name of the person who
 would receive them. Record an explicit decision and evidence reference for
 each person. Keep a revocation action available after agreement.
 
+Offer **Dismiss proposal** on unsent introductions, including those awaiting
+an email. Confirm the action in an alert dialog. Keep the proposal in the list
+with a Dismissed label and show who dismissed it and when on the detail page.
+Keep existing consent and approval history visible after dismissal.
+Chromium checked dialog cancellation and focus return, dismissal, and the
+retained decisions on the 390px detail page.
+
 For an X-only founder, show the saved post and its source link beside the
 Scout’s rationale. When an eligible address is missing, show the pending
 state, a selectable private opt-in message with a copy button, and a link to

@@ -3,6 +3,7 @@ import { z } from 'zod';
 export const PEOPLE_SEARCH = 'people.search';
 export const PEOPLE_INTRODUCE = 'people.introduce';
 export const INTRODUCTION_REVIEW = 'people.introduction.review';
+export const INTRODUCTION_DISMISSED_REASON = 'An administrator dismissed this introduction.';
 
 export const peopleGrants = [
   {

@@ -14,7 +14,10 @@ import {
   introductionDraft,
   introductionParties,
 } from '@/lib/runtime/introductions/disclosure';
-import { introductionEmailAddress } from '@/lib/runtime/introductions/types';
+import {
+  INTRODUCTION_DISMISSED_REASON,
+  introductionEmailAddress,
+} from '@/lib/runtime/introductions/types';
 import { lockPeople } from '@/lib/runtime/people/identity';
 import {
   emailMailboxes,
@@ -115,6 +118,7 @@ async function validatedIntroduction(store: Db | Tx, intent: ReviewDraft) {
   if (!proposal || proposal.disclosureVersion !== 2) {
     return { error: 'Email introductions require fresh consent to the email disclosure.' };
   }
+  if (proposal.dismissedAt) return { error: INTRODUCTION_DISMISSED_REASON };
   const failure = await introductionBindingFailure(store, proposal);
   if (failure) return { error: failure };
   const disclosure = await introductionEmailDisclosure(store, proposal);

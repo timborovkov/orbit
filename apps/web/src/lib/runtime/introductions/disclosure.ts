@@ -3,12 +3,27 @@ import { and, eq } from 'drizzle-orm';
 import type { Db, Tx } from '@/lib/db';
 import { observedProfiles } from '@/lib/runtime/introductions/profiles';
 import { loadIntroductionRecipient } from '@/lib/runtime/introductions/recipient';
-import { INTRODUCTION_REVIEW } from '@/lib/runtime/introductions/types';
+import {
+  INTRODUCTION_DISMISSED_REASON,
+  INTRODUCTION_REVIEW,
+} from '@/lib/runtime/introductions/types';
 import { lockPeople } from '@/lib/runtime/people/identity';
-import { type actionIntents, introductionProposals, recipientConsents } from '@/lib/schema';
+import {
+  type actionIntents,
+  introductionProposals,
+  type outboundActions,
+  recipientConsents,
+} from '@/lib/schema';
 
 type Proposal = typeof introductionProposals.$inferSelect;
 type Intent = typeof actionIntents.$inferSelect;
+
+export function introductionDelivered(
+  delivery:
+    Pick<typeof outboundActions.$inferSelect, 'status' | 'providerMessageId'> | null | undefined,
+) {
+  return delivery?.status === 'sent' || Boolean(delivery?.providerMessageId);
+}
 
 export function introductionParties(proposal: Proposal) {
   return [
@@ -134,6 +149,7 @@ export async function introductionDisclosureFailure(tx: Tx, intent: Intent) {
   if (!proposal || !matchesRecipients(proposal, intent.recipients)) {
     return 'The introduction recipients do not match the proposal.';
   }
+  if (proposal.dismissedAt) return INTRODUCTION_DISMISSED_REASON;
   const draft = introductionDraft(proposal);
   if (intent.payload.introductionId !== proposal.id || intent.payload.draft !== draft) {
     return 'The introduction draft or recipients changed after consent.';

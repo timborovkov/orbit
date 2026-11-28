@@ -9,6 +9,7 @@ import { introductionEmailState } from '@/lib/runtime/email/introduction';
 import {
   introductionBindingFailure,
   introductionConsents,
+  introductionDelivered,
   introductionParties,
 } from '@/lib/runtime/introductions/disclosure';
 import { INTRODUCTION_REVIEW } from '@/lib/runtime/introductions/types';
@@ -34,6 +35,7 @@ export async function listIntroductions(page: number) {
       second: introductionProposals.secondDisclosure,
       agentName: agents.name,
       createdAt: introductionProposals.createdAt,
+      dismissedAt: introductionProposals.dismissedAt,
     })
     .from(introductionProposals)
     .innerJoin(agents, eq(agents.id, introductionProposals.agentId))
@@ -141,7 +143,9 @@ export async function getIntroduction(id: string) {
       const negative = parties.find(
         ({ decision }) => decision === 'declined' || decision === 'revoked',
       );
-      if (negative) {
+      if (proposal.dismissedAt) {
+        status = 'Dismissed';
+      } else if (negative) {
         status = delivery?.status === 'sent' ? 'Consent revoked after send' : 'Blocked';
         blockedReason =
           negative.decision === 'revoked'
@@ -183,7 +187,12 @@ export async function getIntroduction(id: string) {
         runId: proposal.runId,
         rationale: proposal.rationale,
         identitiesCurrent: !bindingFailure,
-        canAgree: proposal.disclosureVersion === 1 || Boolean(disclosure && !changed),
+        canAgree:
+          !proposal.dismissedAt &&
+          (proposal.disclosureVersion === 1 || Boolean(disclosure && !changed)),
+        canDismiss: !proposal.dismissedAt && !introductionDelivered(delivery),
+        dismissedAt: proposal.dismissedAt,
+        dismissedBy: proposal.dismissedBy,
         disclosureDigest: changed ? null : disclosure?.digest,
         emailPreview:
           approval &&

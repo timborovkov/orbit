@@ -5,6 +5,7 @@ import { z } from 'zod';
 
 import { saveIntroductionConsent } from '@/actions/introductions';
 import { CopyOptInMessage } from '@/app/copy-opt-in-message';
+import { DismissIntroductionButton } from '@/app/dismiss-introduction-button';
 import { WorkspaceField, WorkspaceSelect } from '@/app/workspace-field';
 import { WorkspaceForm } from '@/app/workspace-form';
 import { ExternalLink } from '@/components/external-link';
@@ -29,6 +30,7 @@ function PartyConsent({
   counterpart,
   identitiesCurrent,
   canAgree,
+  dismissed,
   disclosureDigest,
 }: {
   introductionId: string;
@@ -36,12 +38,14 @@ function PartyConsent({
   counterpart: string;
   identitiesCurrent: boolean;
   canAgree: boolean;
+  dismissed: boolean;
   disclosureDigest?: string | null;
 }) {
   const decisionId = `decision-${party.personId}`;
   const evidenceId = `evidence-${party.personId}`;
   const canRecord =
-    party.decision === 'agreed' || (party.decision === 'waiting' && identitiesCurrent);
+    !dismissed &&
+    (party.decision === 'agreed' || (party.decision === 'waiting' && identitiesCurrent));
   return (
     <section
       className="rounded-lg border border-border p-4 space-y-4"
@@ -51,7 +55,11 @@ function PartyConsent({
         <h3 id={`party-${party.personId}`}>
           <Link href={personHref(party.personId)}>{party.name}</Link>
         </h3>
-        <Badge variant="secondary">{consentLabels[party.decision]}</Badge>
+        <Badge variant="secondary">
+          {dismissed && party.decision === 'waiting'
+            ? 'No decision recorded'
+            : consentLabels[party.decision]}
+        </Badge>
       </div>
       <div className="space-y-1">
         <p className="muted">Would share with {counterpart}</p>
@@ -147,6 +155,19 @@ function IntroductionSource({ introduction }: { introduction: Introduction }) {
   );
 }
 
+function Dismissal({ introduction }: { introduction: Introduction }) {
+  if (introduction.dismissedAt) {
+    return (
+      <p className="muted wrap-break-word">
+        Dismissed by {introduction.dismissedBy} · {formatUtcTimestamp(introduction.dismissedAt)}
+      </p>
+    );
+  }
+  return introduction.canDismiss ? (
+    <DismissIntroductionButton introductionId={introduction.id} />
+  ) : null;
+}
+
 export default async function IntroductionPage({ params }: { params: Promise<{ id: string }> }) {
   const parsed = z.uuid().safeParse((await params).id);
   if (!parsed.success) notFound();
@@ -168,6 +189,7 @@ export default async function IntroductionPage({ params }: { params: Promise<{ i
         </Badge>
       </div>
       {introduction.blockedReason && <p>{introduction.blockedReason}</p>}
+      <Dismissal introduction={introduction} />
       <IntroductionSource introduction={introduction} />
       <section className="space-y-4" aria-labelledby="introduction-scope">
         <h2 id="introduction-scope">Disclosure and consent</h2>
@@ -192,6 +214,7 @@ export default async function IntroductionPage({ params }: { params: Promise<{ i
               counterpart={introduction.parties[1 - i].name}
               identitiesCurrent={introduction.identitiesCurrent}
               canAgree={introduction.canAgree}
+              dismissed={Boolean(introduction.dismissedAt)}
               disclosureDigest={introduction.disclosureDigest}
               introductionId={introduction.id}
             />

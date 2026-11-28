@@ -51,6 +51,11 @@ sender configuration before sending. Removing or replacing the assignment,
 invalidating the selected email, or withdrawing consent blocks an unsent
 introduction.
 
+An administrator can dismiss an unsent proposal from its detail page, including
+one awaiting a founder email. Dismissal closes linking, consent, and approval,
+and blocks queued delivery. Orbit keeps the proposal and records the operator’s
+dismissal alongside any earlier decisions.
+
 The proposal and the agent’s **History → Activity** show the delivery
 outcome and the Resend message ID upon provider acceptance. Retries reuse the
 same provider idempotency key while Resend can still deduplicate the request.

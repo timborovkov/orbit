@@ -3,18 +3,17 @@ import 'server-only';
 import { and, desc, eq, sql } from 'drizzle-orm';
 
 import { db, type Tx } from '@/lib/db';
-import { lockApprovalAgent } from '@/lib/runtime/approval-work';
 import { introductionEmailState } from '@/lib/runtime/email/introduction';
 import {
   introductionBindingFailure,
   introductionConsents,
 } from '@/lib/runtime/introductions/disclosure';
+import { INTRODUCTION_DISMISSED_REASON } from '@/lib/runtime/introductions/types';
 import { identityPair, lockPeople, moveIdentity } from '@/lib/runtime/people/identity';
 import { X_PROVIDER } from '@/lib/runtime/x/types';
 import {
   audit,
   emailMessages,
-  introductionProposals,
   people,
   personContacts,
   personEmailConfirmations,
@@ -24,6 +23,7 @@ import {
   personLinkRejections,
   sourceEvents,
 } from '@/lib/schema';
+import { lockIntroductionForChange } from '@/lib/server/introduction-mutations';
 
 type Identity = typeof personIdentities.$inferSelect;
 type IdentityInput = { id: string; sourceId: string; revision: number };
@@ -235,13 +235,10 @@ export async function linkIntroductionFounderEmail(
   input: { introductionId: string; personId: string; address: string; reason: string },
 ) {
   return db().transaction(async (tx) => {
-    const [proposal] = await tx
-      .select()
-      .from(introductionProposals)
-      .where(eq(introductionProposals.id, input.introductionId));
-    if (!proposal || !(await lockApprovalAgent(tx, proposal.agentId))) {
-      return { error: 'Introduction not found.' };
-    }
+    const locked = await lockIntroductionForChange(tx, input.introductionId);
+    if (!locked) return { error: 'Introduction not found.' };
+    const { proposal } = locked;
+    if (proposal.dismissedAt) return { error: INTRODUCTION_DISMISSED_REASON };
     await lockPeople(tx);
     const founder = proposal.firstDisclosure;
     if (

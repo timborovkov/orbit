@@ -6,7 +6,11 @@ import { z } from 'zod';
 
 import { checkOrigin, requireAdmin } from '@/lib/auth';
 import { introductionDecision, peopleGrant } from '@/lib/runtime/introductions/types';
-import { persistPeopleGrant, recordIntroductionConsent } from '@/lib/server/introduction-mutations';
+import {
+  dismissIntroduction,
+  persistPeopleGrant,
+  recordIntroductionConsent,
+} from '@/lib/server/introduction-mutations';
 import { persistIntroductionRecipient } from '@/lib/server/introduction-recipient-mutations';
 
 export async function saveIntroductionRecipient(form: FormData) {
@@ -52,6 +56,21 @@ export async function savePeopleGrant(form: FormData) {
   const { agentId, type, enabled } = parsed.data;
   const result = await persistPeopleGrant(actor, agentId, type, enabled === 'true');
   revalidatePath(`/agents/${agentId}`);
+  return result;
+}
+
+export async function dismissIntroductionProposal(form: FormData) {
+  await checkOrigin();
+  const actor = await requireAdmin();
+  const id = z.uuid().safeParse(form.get('introductionId'));
+  if (!id.success) return { error: 'Choose a valid introduction.' };
+  const result = await dismissIntroduction(actor, id.data);
+  if (!result.error) {
+    revalidatePath('/people/introductions');
+    revalidatePath(`/people/introductions/${id.data}`);
+    revalidatePath('/approvals');
+    revalidatePath('/agents/[id]', 'page');
+  }
   return result;
 }
 

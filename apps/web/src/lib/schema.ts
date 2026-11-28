@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import {
   bigint,
   boolean,
+  check,
   date,
   foreignKey,
   index,
@@ -469,9 +470,15 @@ export const introductionProposals = pgTable(
     reviewIntentId: uuid('review_intent_id')
       .unique()
       .references(() => actionIntents.id, { onDelete: 'set null' }),
+    dismissedAt: timestamp('dismissed_at', { withTimezone: true }),
+    dismissedBy: text('dismissed_by'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
+    check(
+      'introduction_proposals_dismissal_pair',
+      sql`(${table.dismissedAt} IS NULL) = (${table.dismissedBy} IS NULL)`,
+    ),
     unique().on(table.id, table.agentId),
     foreignKey({
       columns: [table.agentId, table.runId],

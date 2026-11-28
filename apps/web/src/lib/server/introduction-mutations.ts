@@ -9,9 +9,11 @@ import {
   hasBothAgreements,
   introductionBindingFailure,
   introductionConsents,
+  introductionDelivered,
   introductionDraft,
 } from '@/lib/runtime/introductions/disclosure';
 import {
+  INTRODUCTION_DISMISSED_REASON,
   INTRODUCTION_REVIEW,
   type IntroductionDecision,
   type PeopleGrant,
@@ -23,9 +25,88 @@ import {
   agents,
   audit,
   introductionProposals,
+  outboundActions,
   policyDecisions,
   recipientConsents,
 } from '@/lib/schema';
+
+/** Serialize introduction changes with consent, approval and the provider call. */
+export async function lockIntroductionForChange(tx: Tx, introductionId: string) {
+  const [owner] = await tx
+    .select({ agentId: introductionProposals.agentId })
+    .from(introductionProposals)
+    .where(eq(introductionProposals.id, introductionId));
+  const agent = owner && (await lockApprovalAgent(tx, owner.agentId));
+  if (!agent) return null;
+  const [proposal] = await tx
+    .select()
+    .from(introductionProposals)
+    .where(
+      and(
+        eq(introductionProposals.id, introductionId),
+        eq(introductionProposals.agentId, agent.id),
+      ),
+    )
+    .for('update');
+  return proposal ? { agent, proposal } : null;
+}
+
+export async function dismissIntroduction(actor: string, introductionId: string) {
+  return db().transaction(async (tx) => {
+    const locked = await lockIntroductionForChange(tx, introductionId);
+    if (!locked) return { error: 'Introduction not found.' };
+    const { agent, proposal } = locked;
+    if (proposal.dismissedAt) return { message: 'Introduction already dismissed.' };
+
+    const [review] = proposal.reviewIntentId
+      ? await tx
+          .select({
+            intent: actionIntents,
+            delivery: {
+              status: outboundActions.status,
+              providerMessageId: outboundActions.providerMessageId,
+            },
+          })
+          .from(actionIntents)
+          .leftJoin(
+            outboundActions,
+            and(
+              eq(outboundActions.intentId, actionIntents.id),
+              eq(outboundActions.agentId, agent.id),
+              eq(outboundActions.actionType, EMAIL_INTRODUCTION_ACTION),
+            ),
+          )
+          .where(
+            and(
+              eq(actionIntents.id, proposal.reviewIntentId),
+              eq(actionIntents.agentId, agent.id),
+              inArray(actionIntents.actionType, [INTRODUCTION_REVIEW, EMAIL_INTRODUCTION_ACTION]),
+            ),
+          )
+      : [];
+    if (introductionDelivered(review?.delivery))
+      return { error: 'This introduction was already delivered.' };
+
+    const now = new Date();
+    await tx
+      .update(introductionProposals)
+      .set({ dismissedAt: now, dismissedBy: actor })
+      .where(eq(introductionProposals.id, proposal.id));
+    await tx.insert(audit).values({ actor, action: `Dismissed introduction ${proposal.id}` });
+    if (review?.intent.reviewStatus === 'pending') {
+      await recordApprovalReviews(tx, [review.intent], {
+        actor,
+        agentName: agent.name,
+        status: 'rejected',
+        reason: INTRODUCTION_DISMISSED_REASON,
+        note: INTRODUCTION_DISMISSED_REASON,
+        now,
+      });
+    }
+    // Queued deliveries check dismissal under this same lock and record the outbound outcome.
+    return { message: 'Introduction dismissed.' };
+  });
+}
 
 export async function persistPeopleGrant(
   actor: string,
@@ -105,24 +186,11 @@ export async function recordIntroductionConsent(input: {
   disclosureDigest?: string;
 }) {
   return db().transaction(async (tx) => {
-    const [owner] = await tx
-      .select({ agentId: introductionProposals.agentId })
-      .from(introductionProposals)
-      .where(eq(introductionProposals.id, input.introductionId));
-    const agent = owner && (await lockApprovalAgent(tx, owner.agentId));
-    if (!agent) return { error: 'Introduction not found.' };
-
-    const [proposal] = await tx
-      .select()
-      .from(introductionProposals)
-      .where(
-        and(
-          eq(introductionProposals.id, input.introductionId),
-          eq(introductionProposals.agentId, agent.id),
-        ),
-      )
-      .for('update');
-    if (!proposal || ![proposal.firstPersonId, proposal.secondPersonId].includes(input.personId)) {
+    const locked = await lockIntroductionForChange(tx, input.introductionId);
+    if (!locked) return { error: 'Introduction not found.' };
+    const { agent, proposal } = locked;
+    if (proposal.dismissedAt) return { error: INTRODUCTION_DISMISSED_REASON };
+    if (![proposal.firstPersonId, proposal.secondPersonId].includes(input.personId)) {
       return { error: 'Choose a person on this introduction.' };
     }
 

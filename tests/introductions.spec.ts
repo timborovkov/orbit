@@ -196,6 +196,23 @@ test('Scout setup, private opt-in and People linking continue the same proposal'
     await page.getByRole('link', { name: 'View in Approvals' }).click();
     await expect(page.getByText(/introduction recipient was removed or changed/)).toBeVisible();
     await expect(page.getByRole('button', { name: 'Approve', exact: true })).toBeDisabled();
+
+    await page.goto(proposalUrl);
+    const dismiss = page.getByRole('button', { name: 'Dismiss proposal', exact: true });
+    await dismiss.click();
+    const dialog = page.getByRole('alertdialog', { name: 'Dismiss this proposal?' });
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dismiss).toBeFocused();
+    await dismiss.click();
+    await dialog.getByRole('button', { name: 'Dismiss proposal', exact: true }).click();
+    await expect(page.getByText('Dismissed', { exact: true })).toBeVisible();
+    await expect(page.getByText(/Dismissed by admin@example.com/)).toBeVisible();
+    await expect(ada.getByText('Agreed', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Record revocation' })).toHaveCount(0);
+    await page.getByRole('link', { name: 'Back to Introductions' }).click();
+    await expect(
+      page.getByRole('link', { name: /Ada Founder and Tim Browser Fixture.*Dismissed/ }),
+    ).toBeVisible();
   } finally {
     await store.end();
   }
