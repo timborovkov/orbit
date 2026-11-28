@@ -7,6 +7,22 @@ export function extractEmailAddress(sender: string): string | null {
   return candidate;
 }
 
+/** The fetched header can add a display name to Resend's webhook address. */
+export function receivedEmailSender(sender: string, fromHeader: string | undefined): string {
+  const address = extractEmailAddress(sender);
+  if (!fromHeader || !address || sender.trim().toLowerCase() !== address) return sender;
+  const match = /^([^<>]+)<([^<>]+)>$/u.exec(fromHeader.trim());
+  if (!match || extractEmailAddress(match[2].trim()) !== address) return sender;
+  const name = match[1]
+    .trim()
+    .replace(/^"(.*)"$/u, '$1')
+    .trim();
+  if (name.length > 100 || !/\p{L}/u.test(name) || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}@]/u.test(name)) {
+    return sender;
+  }
+  return `${name} <${address}>`;
+}
+
 export function replySubject(subject: string): string {
   const trimmed = subject.trim() || '(No subject)';
   return /^re:\s/i.test(trimmed) ? trimmed : `Re: ${trimmed}`;
