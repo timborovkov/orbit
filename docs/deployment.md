@@ -91,7 +91,8 @@ these settings from the root `.env`.
 
 For optional Sentry source map uploads, set `SENTRY_ORG`, `SENTRY_PROJECT`
 and `SENTRY_AUTH_TOKEN` in the root `.env` for Compose. For a direct Docker
-build, export the values and add the following flags to the web build command.
+build with source map uploads, export the values, use `-f docker/web.sentry.Dockerfile`,
+and add the following flags to the web build command.
 
 ```sh
 --build-arg SENTRY_ORG --build-arg SENTRY_PROJECT \
@@ -99,10 +100,10 @@ build, export the values and add the following flags to the web build command.
 ```
 
 Use `--no-cache` when enabling uploads or rotating the token so the build step
-runs with the new secret. Railway's Dockerfile builder supplies build arguments
-and skips source map uploads because it does not pass BuildKit secrets. To
-upload source maps for a Railway deployment, build with BuildKit and deploy the
-resulting image.
+runs with the new secret. Railway builds with `docker/web.Dockerfile`, which
+omits the Sentry upload step because Railway's builder rejects secret mounts.
+To upload source maps for a Railway deployment, build with BuildKit and deploy
+the resulting image.
 
 See [architecture.md](../architecture.md) §12 and the Phase 2 observability
 decision for tracing behaviour, redaction and evaluations.

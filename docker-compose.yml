@@ -40,7 +40,7 @@ services:
     profiles: ['app']
     build:
       context: .
-      dockerfile: docker/web.Dockerfile
+      dockerfile: docker/web.sentry.Dockerfile
       args:
         NEXT_PUBLIC_SENTRY_DSN: ${NEXT_PUBLIC_SENTRY_DSN:-}
         NEXT_PUBLIC_SENTRY_TRACES_SAMPLE_RATE: ${NEXT_PUBLIC_SENTRY_TRACES_SAMPLE_RATE:-}
