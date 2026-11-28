@@ -463,14 +463,17 @@ each person. Keep a revocation action available after agreement.
 For email introductions, put both visible To addresses, the subject and the
 full body above the consent cards. Explain that each recipient will see both
 addresses. Show the same read-only email in Approvals with a link back to
-the consent evidence. Show delivery state, any blocking reason and the Resend
+the consent evidence. When a proposal originates from an external post,
+show the saved post and its permalink in both approval views.
+Show delivery state, any blocking reason and the Resend
 message ID on the introduction and in Activity. Keep revocation available
 after approval and preserve the decision in history. Label earlier proposals
 as review only. See [consent-based introductions](docs/introductions.md).
 
 Playwright recorded the first agreement at 1440px, then exercised drafting,
 approval, and revocation at 390px. It checked for horizontal overflow and ran
-automated accessibility checks on the draft view at 390px.
+automated accessibility checks on the draft view at 390px. It verified the
+original X permalink in both approval views for an introduction from discovery.
 A live-mode run used OpenRouter to generate Maya’s proposal for synthetic
 participants. The browser recorded both decisions, approval, and revocation.
 Both saved-case replays completed with live inference and left the proposal

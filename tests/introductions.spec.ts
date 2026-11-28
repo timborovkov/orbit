@@ -5,6 +5,8 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page, test } from '@playwright/test';
 import postgres from 'postgres';
 
+import { DEMO_AGENTS, DEMO_RUNS, DEMO_SOURCE_EVENTS } from '@/lib/seed/ids';
+
 import { openAccessSection, openWorkspaceTab } from './workspace-nav';
 
 const databaseUrl = 'postgres://orbit:orbit_dev@localhost:5432/orbit_test';
@@ -29,6 +31,24 @@ test('Maya’s introduction waits for both people and revocation blocks an appro
 }) => {
   test.setTimeout(60_000);
   seedDemo();
+  const store = postgres(databaseUrl);
+  let originalPostHref: string;
+  try {
+    const [post] = await store.begin(async (tx) => {
+      await tx`
+        update simulation_runs set origin = 'discovery', channel = 'x'
+        where id = ${DEMO_RUNS.mayaSucceeded}
+      `;
+      return tx<{ provider_event_id: string }[]>`
+        update source_events set run_id = ${DEMO_RUNS.mayaSucceeded}
+        where id = ${DEMO_SOURCE_EVENTS.mayaAlex}
+        returning provider_event_id
+      `;
+    });
+    originalPostHref = `https://x.com/i/web/status/${post.provider_event_id}`;
+  } finally {
+    await store.end();
+  }
   await page.setViewportSize({ width: 1440, height: 900 });
   await signIn(page);
 
@@ -71,6 +91,9 @@ test('Maya’s introduction waits for both people and revocation blocks an appro
   const draft = page
     .locator('li.approvals-card')
     .filter({ hasText: 'Hello Alex Chen and Priya Patel' });
+  const originalPost = { name: /^View original post on X/ };
+  await expect(draft.getByRole('link', originalPost)).toHaveAttribute('href', originalPostHref);
+  await expect(draft.getByRole('link', originalPost)).toHaveAttribute('target', '_blank');
   await expect(draft.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
   await draft.getByRole('button', { name: 'Approve', exact: true }).click();
   await expect(draft.getByText('approved', { exact: true })).toBeVisible();
@@ -93,6 +116,15 @@ test('Maya’s introduction waits for both people and revocation blocks an appro
   await expect(grant).toBeVisible();
   await grant.click();
   await expect(revokeGrant).toBeVisible();
+  await page.goto(`/agents/${DEMO_AGENTS.maya}?tab=approvals`);
+  const proposalReview = page
+    .getByRole('region', { name: 'Proposal review' })
+    .getByRole('listitem')
+    .filter({ has: page.getByRole('link', { name: 'View disclosure and consent' }) });
+  await expect(proposalReview.getByRole('link', originalPost)).toHaveAttribute(
+    'href',
+    originalPostHref,
+  );
 });
 
 test('the same visible addresses, subject and body appear in consent and read-only approval', async ({

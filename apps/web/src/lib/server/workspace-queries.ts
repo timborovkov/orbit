@@ -39,8 +39,12 @@ const approvalPostSelection = {
   text: sourceEvents.text,
 };
 
+const approvalRunId = sql<
+  string | null
+>`coalesce(${actionIntents.runId}, ${introductionProposals.runId})`;
+
 const approvalPostJoin = and(
-  eq(sourceEvents.runId, actionIntents.runId),
+  eq(sourceEvents.runId, approvalRunId),
   eq(sourceEvents.agentId, actionIntents.agentId),
 );
 
@@ -117,7 +121,7 @@ export async function getApprovalsInbox(filterAgentId?: string, filterRunId?: st
         agentId: actionIntents.agentId,
         agentName: agents.name,
         agentLifecycle: agents.lifecycle,
-        runId: sql<string | null>`coalesce(${actionIntents.runId}, ${introductionProposals.runId})`,
+        runId: approvalRunId,
         introductionId: introductionProposals.id,
         actionType: actionIntents.actionType,
         draft: sql<string | null>`${actionIntents.payload}->>'draft'`,
