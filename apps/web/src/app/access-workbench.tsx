@@ -206,7 +206,6 @@ export function AccessWorkbench({
           research.scopes.join('\n'),
           research.seeds.queries.join('\u0001'),
           research.seeds.sources.join('\u0001'),
-          research.keySource,
         ].join('|')}
         agentId={agentId}
         {...research}
