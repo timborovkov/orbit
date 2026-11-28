@@ -51,6 +51,8 @@ import {
 export type PolicyDecision = 'allow' | 'deny' | 'needs-approval' | 'suppressed';
 
 export interface CandidateAction {
+  /** A trusted channel run may require review for an individual opportunity. */
+  requiresReview?: boolean;
   type: string;
   payload?: Record<string, unknown>;
   idempotencyKey: string;
@@ -403,6 +405,7 @@ export function evaluateCandidate(
         actionType: action.type,
         preliminary: action.preliminary,
         requiredByAdapter:
+          action.requiresReview ||
           registered?.action.alwaysRequiresApproval ||
           (ctx.lifecycle === 'shadow' && registered?.action.reviewInShadow),
         approvalTools: ctx.approvalTools,

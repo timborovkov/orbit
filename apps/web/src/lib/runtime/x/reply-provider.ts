@@ -28,6 +28,16 @@ function headers(token: string) {
   return { Authorization: `Bearer ${token}`, Accept: 'application/json' };
 }
 
+export function xRetryAt(response: Response) {
+  if (response.status !== 429) return undefined;
+  const now = Date.now();
+  const reset = Number(response.headers.get('x-rate-limit-reset')) * 1000;
+  const retryAfter = response.headers.get('retry-after') ?? '';
+  const retry = /^\d+$/.test(retryAfter) ? now + Number(retryAfter) * 1000 : Date.parse(retryAfter);
+  const future = Math.max(Number.isFinite(reset) ? reset : 0, Number.isFinite(retry) ? retry : 0);
+  return future > now ? new Date(Math.min(future, now + 24 * 3600_000)) : undefined;
+}
+
 export async function identifyXReplyAccount(token: string, fetchImpl: typeof fetch = fetch) {
   try {
     const response = await fetchImpl(api + 'users/me', {
@@ -76,7 +86,9 @@ export async function deliverXReply({
     return {
       ok: false,
       retryable: lookup.status === 429 || lookup.status >= 500,
+      retryAt: xRetryAt(lookup),
       error: `X post lookup failed (HTTP ${lookup.status}).`,
+      raw: { status: lookup.status },
     } as const;
   }
   const result = postLookup.safeParse(await lookup.json().catch(() => null));
@@ -105,23 +117,46 @@ export async function deliverXReply({
   if (bounded.aborted) {
     return { ok: false, retryable: true, error: 'X reply stopped before delivery.' } as const;
   }
-  // A thrown request or an invalid success response leaves the creation outcome unknown.
+  return createXPost(token, text, bounded, fetchImpl, postId);
+}
+
+export async function createXPost(
+  token: string,
+  text: string,
+  signal: AbortSignal,
+  fetchImpl: typeof fetch = fetch,
+  replyTo?: string,
+) {
+  // A thrown request or an invalid success response leaves creation unconfirmed.
   const response = await fetchImpl(api + 'tweets', {
     method: 'POST',
     headers: { ...headers(token), 'Content-Type': 'application/json' },
     redirect: 'error',
-    body: JSON.stringify({ text, reply: { in_reply_to_tweet_id: postId }, made_with_ai: true }),
-    signal: bounded,
+    body: JSON.stringify({
+      text,
+      ...(replyTo ? { reply: { in_reply_to_tweet_id: replyTo } } : {}),
+      made_with_ai: true,
+    }),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
   });
-  if (response.status >= 500) throw new Error('X reply outcome unconfirmed.');
+  if (response.status === 408 || response.status >= 500)
+    throw new Error('X post outcome unconfirmed.');
   if (!response.ok) {
     return {
       ok: false,
       retryable: response.status === 429,
-      error: `X rejected the reply (HTTP ${response.status}).`,
+      retryAt: xRetryAt(response),
+      error: `X rejected the ${replyTo ? 'reply' : 'post'} (HTTP ${response.status}).`,
       raw: { status: response.status },
     } as const;
   }
   const parsed = sent.parse(await response.json());
-  return { ok: true, id: parsed.data.id, raw: { status: response.status } } as const;
+  return {
+    ok: true,
+    id: parsed.data.id,
+    raw: {
+      status: response.status,
+      ...(replyTo ? {} : { url: `https://x.com/i/web/status/${parsed.data.id}` }),
+    },
+  } as const;
 }

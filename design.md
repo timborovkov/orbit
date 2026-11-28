@@ -566,6 +566,28 @@ It checks that the source remains visible after review. The flow also covers
 editing in Shadow, approving in Live, the fixture outcome in History, and
 horizontal overflow on mobile.
 
+### X account settings
+
+Keep per-agent X settings in **Access → Approval rules**. Show the verified
+handle and connection health together. Offer OAuth connection and reconnection
+when configured and keep the user token entry masked. After X returns to Orbit,
+the callback page automatically returns the administrator to the agent's
+settings and provides a **Return to Orbit** link. Require explicit
+confirmation of written X approval on the connected account. Provide separate
+controls for mention polling, the posting interval, approved public material
+and automatic Live posting. Preview creates a reviewable draft through the
+same execution path as scheduled opportunities. Activity links the original
+post to X once the provider confirms delivery.
+
+Chromium verified two distinct seeded accounts, enabling the X post grant,
+saving a schedule and public material, the Shadow preview in Approvals, and
+the fixture post ID and outbound link in Activity. The cross-site OAuth
+fixture returned to authenticated settings after authorization and cancellation.
+The mobile Dark view
+passed the Access card accessibility scan and keyboard focus check. Checked
+horizontal overflow at 320, 390, 768 and 1024px. Captures are in
+`test-results/approvals-artifacts/` with the `x-` prefix.
+
 ### Evaluations
 
 Global Evaluations navigation lists saved cases and comparisons. Cases come

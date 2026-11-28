@@ -4,12 +4,15 @@ import { and, asc, desc, eq, inArray, not, sql } from 'drizzle-orm';
 
 import { requireAdmin } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { channelItemHref, channelLabel } from '@/lib/runtime/channels/registry';
+import {
+  channelAction,
+  channelActivityActions,
+  channelItemHref,
+  channelLabel,
+} from '@/lib/runtime/channels/registry';
 import { mergeFollowUpListViews } from '@/lib/runtime/follow-ups/list';
 import { pendingFollowUpStatuses } from '@/lib/runtime/follow-ups/types';
 import { EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
-import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
-import { X_PROVIDER } from '@/lib/runtime/x/types';
 import {
   actionIntents,
   agentActivityEvents,
@@ -119,7 +122,10 @@ export async function listActivityEventsForAgent(agentId: string, limit = 50) {
       .where(
         and(
           eq(outboundActions.agentId, agentId),
-          inArray(outboundActions.actionType, [X_REPLY_ACTION, EMAIL_INTRODUCTION_ACTION]),
+          inArray(outboundActions.actionType, [
+            ...channelActivityActions(),
+            EMAIL_INTRODUCTION_ACTION,
+          ]),
         ),
       )
       .orderBy(desc(outboundActions.updatedAt), desc(outboundActions.id))
@@ -129,11 +135,11 @@ export async function listActivityEventsForAgent(agentId: string, limit = 50) {
     ...events,
     ...deliveries.map((delivery) => {
       const email = delivery.actionType === EMAIL_INTRODUCTION_ACTION;
-      const label = email
-        ? 'Email introduction'
-        : delivery.provider === 'x-fixture'
-          ? 'Fixture X reply'
-          : 'X reply';
+      const registered = channelAction(delivery.actionType);
+      const activity = registered?.action.activity;
+      const fixture = delivery.provider && delivery.provider === activity?.fixtureProvider;
+      const action = registered?.action.label ?? delivery.actionType;
+      const label = email ? 'Email introduction' : fixture ? `Fixture ${action}` : action;
       const link =
         email && delivery.introductionId
           ? { label: 'View introduction', href: `/people/introductions/${delivery.introductionId}` }
@@ -143,23 +149,23 @@ export async function listActivityEventsForAgent(agentId: string, limit = 50) {
                 href: `/agents/${agentId}?run=${delivery.runId}#run-${delivery.runId}`,
               }
             : null;
-      const replyHref =
-        !email && delivery.status === 'sent' && delivery.provider !== 'x-fixture'
-          ? channelItemHref(X_PROVIDER, delivery.providerMessageId)
+      const externalHref =
+        activity && !fixture && delivery.status === 'sent'
+          ? channelItemHref(registered.channel, delivery.providerMessageId)
           : null;
       return {
         id: delivery.id,
         summary: `${label} ${delivery.status}`,
         detail: delivery.providerMessageId
-          ? `${email ? 'Resend message ID' : 'Reply ID'} ${delivery.providerMessageId}`
+          ? `${email ? 'Resend message ID' : (activity?.providerIdLabel ?? 'Provider ID')} ${delivery.providerMessageId}`
           : delivery.reason,
         createdAt: delivery.updatedAt,
         dueAt: null,
-        channel: channelLabel(email ? 'email' : X_PROVIDER),
+        channel: registered ? channelLabel(registered.channel) : null,
         replyExcerpt: null,
         links: [
-          ...(replyHref
-            ? [{ label: 'View sent reply on X', href: replyHref, external: true }]
+          ...(externalHref && activity
+            ? [{ label: activity.externalLabel, href: externalHref, external: true }]
             : []),
           ...(link ? [link] : []),
         ],

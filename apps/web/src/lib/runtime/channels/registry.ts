@@ -73,6 +73,12 @@ export function channelAction(type: string) {
     .find(({ action }) => action.type === type);
 }
 
+export function channelActivityActions() {
+  return [...channels.values()].flatMap(({ actions }) =>
+    (actions ?? []).filter(({ activity }) => activity).map(({ type }) => type),
+  );
+}
+
 export function channelGrantOptions() {
   return [...channels.values()].flatMap((adapter) =>
     (adapter.actions ?? [])
@@ -121,5 +127,19 @@ export async function scheduleChannelWork(tx: Tx, agentId: string, config: Agent
     [...channels.values()].flatMap(({ schedule }) =>
       schedule ? [schedule(tx, agentId, config)] : [],
     ),
+  );
+}
+
+export function channelProposalTypes(
+  adapter: ChannelAdapter | undefined,
+  sourceKind: unknown,
+  enabledTools: readonly string[],
+) {
+  if (adapter?.run.mode !== 'evaluate') return undefined;
+  return (
+    adapter.run.selectProposalTypes?.(sourceKind, enabledTools) ??
+    adapter.run.proposalTypes ??
+    adapter.actions?.map(({ type }) => type) ??
+    []
   );
 }

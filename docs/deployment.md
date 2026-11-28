@@ -108,17 +108,19 @@ the resulting image.
 See [architecture.md](../architecture.md) §12 and the Phase 2 observability
 decision for tracing behaviour, redaction and evaluations.
 
-## X discovery and replies
+## X discovery and agent accounts
 
 Set the server-only `X_BEARER_TOKEN` on both Railway services for live X search.
 The web service uses it for **Test query**, and the worker uses it for scheduled
 discovery polling. Both services can reference the same Railway shared variable.
 For a local Compose deployment, set it in the root `.env`.
 
-For replies, configure the same `ORBIT_ENCRYPTION_KEY` on web and worker and
-connect a separate X user token in the agent’s Access settings. See
-[X replies](x-discovery-replies.md) for provider authorization and the hosted
-delivery check.
+For agent accounts, configure the same `ORBIT_ENCRYPTION_KEY` on web and
+worker. Set `X_OAUTH_CLIENT_ID` and `X_OAUTH_CLIENT_SECRET` on both services
+for OAuth connection and refresh. Compose reads them from the root `.env`.
+Use the web service's public `APP_URL` when registering the callback URI.
+See [X agent accounts](x-agent-accounts.md) for setup and
+[X replies](x-discovery-replies.md) for authorization and fixture checks.
 
 ## Email (inbound and approved outbound replies)
 

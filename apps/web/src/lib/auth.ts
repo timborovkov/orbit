@@ -20,13 +20,16 @@ export async function checkOrigin() {
 
 /** Resolve the admin session without redirecting — for Route Handlers and APIs. */
 export async function getAdminEmail(): Promise<string | null> {
+  return getAdminEmailForSession((await cookies()).get('orbit-session')?.value);
+}
+
+export async function getAdminEmailForSession(token: string | undefined): Promise<string | null> {
   const config = env();
   if (config.AUTH_DISABLED) {
     const host = (await headers()).get('host');
     if (host !== new URL(config.APP_URL).host) return null;
     return config.AUTH_LOCAL_ADMIN_EMAIL;
   }
-  const token = (await cookies()).get('orbit-session')?.value;
   if (!token) return null;
   const found = await db()
     .select()

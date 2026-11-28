@@ -19,7 +19,7 @@ import { CHANNEL_OUTBOUND_JOB } from '@/lib/runtime/outbound/types';
 import { actionIntents, controls, jobs, outboundActions, policyDecisions } from '@/lib/schema';
 
 const uncertainDelivery =
-  'Delivery could not be confirmed. Check the original post before taking further action.';
+  'Delivery could not be confirmed. Check the provider account before taking further action.';
 
 async function lockOwnedJob(tx: Tx, job: JobRecord, outboundId: string) {
   const [row] = await tx.select().from(jobs).where(eq(jobs.id, job.id)).for('update');
@@ -38,6 +38,7 @@ async function lockOwnedJob(tx: Tx, job: JobRecord, outboundId: string) {
 async function reserveNonIdempotentDelivery(
   job: JobRecord,
   outbound: typeof outboundActions.$inferSelect,
+  refreshCredentials?: ChannelAction['refreshCredentials'],
 ) {
   return db().transaction(async (tx) => {
     await lockApprovalAgent(tx, outbound.agentId);
@@ -60,10 +61,13 @@ async function reserveNonIdempotentDelivery(
       return false;
     }
     if (row.status !== 'queued') return false;
+    await refreshCredentials?.(tx, row);
     await markOutboundStatus(tx, row.id, {
       status: 'sending',
       dispatchAttempt: job.attempts,
       dispatchedAt: new Date(),
+      // Any recorded rejection belonged to a preceding attempt.
+      providerResult: null,
     });
     return true;
   });
@@ -86,7 +90,15 @@ export async function processOutboundJob(
   const prepare = override?.prepareDelivery ?? handler?.prepareDelivery;
   const nonIdempotent = handler?.requiresDispatchMarker;
   // Commit before attempting a provider call whose outcome can be ambiguous.
-  if (nonIdempotent && !(await reserveNonIdempotentDelivery(job, outbound))) return;
+  if (
+    nonIdempotent &&
+    !(await reserveNonIdempotentDelivery(
+      job,
+      outbound,
+      override ? undefined : handler?.refreshCredentials,
+    ))
+  )
+    return;
 
   // Agent and controls locks serialize the final policy check with pause/stop.
   const dispatch = await db().transaction(async (tx) => {
@@ -260,7 +272,7 @@ export async function processOutboundJob(
           dispatchedAt: null,
         });
       }
-      return { retryable: outcome.error };
+      return { retryable: outcome.error, retryAt: outcome.retryAt };
     }
     await markOutboundStatus(tx, row.id, {
       status: 'failed',
@@ -271,7 +283,8 @@ export async function processOutboundJob(
     });
     return null;
   });
-  if (dispatch?.retryable) throw new RetryableInfrastructureError(dispatch.retryable);
+  if (dispatch?.retryable)
+    throw new RetryableInfrastructureError(dispatch.retryable, dispatch.retryAt);
 }
 
 function exhaustedOutboundMessage(reason: string) {

@@ -12,6 +12,10 @@ export const xReplyDraft = z
   .refine((draft) => !/@[a-z0-9_]/i.test(draft));
 export const xUserAccessToken = z.string().trim().min(1).max(4096).regex(/^\S+$/);
 
-export function xReplyKey(actorId: string, postId: string) {
-  return `${X_REPLY_ACTION}:${actorId}:${postId}`;
+export function xReplyKey(agentId: string, userId: string | null, postId: string) {
+  return `${X_REPLY_ACTION}:${agentId}:${userId ?? 'unbound'}:${postId}`;
+}
+
+export function legacyXReplyKey(agentId: string, postId: string) {
+  return `${X_REPLY_ACTION}:${agentId}:${postId}`;
 }
