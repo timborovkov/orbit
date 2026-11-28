@@ -13,10 +13,10 @@ import { compareSnowflake } from '@/lib/runtime/x/fixture';
 import { loadConfirmedXParents, xThreadPost } from '@/lib/runtime/x/mention-context';
 import { getXUserToken } from '@/lib/runtime/x/oauth';
 import { X_POST_ACTION } from '@/lib/runtime/x/publication-input';
-import { xPostId } from '@/lib/runtime/x/reply-input';
+import { X_REPLY_ACTION, xPostId } from '@/lib/runtime/x/reply-input';
 import { xRetryAt } from '@/lib/runtime/x/reply-provider';
 import { X_MENTIONS_JOB, X_PROVIDER, X_PUBLICATION_JOB } from '@/lib/runtime/x/types';
-import { configurations, jobs, xReplyCredentials } from '@/lib/schema';
+import { actionIntents, configurations, jobs, xReplyCredentials } from '@/lib/schema';
 
 const mentionInterval = 15 * 60_000;
 type Connection = typeof xReplyCredentials.$inferSelect;
@@ -402,6 +402,22 @@ export async function processXMentions(job: JobRecord, signal: AbortSignal, fetc
 }
 
 export async function cancelXWork(tx: Tx, agentId: string) {
+  // Preserve the original binding of replies saved before connection IDs existed.
+  await tx
+    .update(actionIntents)
+    .set({
+      payload: sql`${actionIntents.payload} || jsonb_build_object('connectionId', ${xReplyCredentials.connectionId})`,
+    })
+    .from(xReplyCredentials)
+    .where(
+      and(
+        eq(actionIntents.agentId, agentId),
+        eq(actionIntents.agentId, xReplyCredentials.agentId),
+        eq(actionIntents.actionType, X_REPLY_ACTION),
+        sql`${actionIntents.payload}->>'xUserId' = ${xReplyCredentials.userId}`,
+        sql`NOT (${actionIntents.payload} ? 'connectionId')`,
+      ),
+    );
   await tx
     .update(jobs)
     .set({ status: 'cancelled', finishedAt: new Date(), idempotencyKey: null })

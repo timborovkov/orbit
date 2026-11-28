@@ -6,7 +6,11 @@ import postgres from 'postgres';
 import { budgetDefaults } from '@/lib/budgets';
 import { db } from '@/lib/db';
 import { claimJobs, completeJob, failJob, releaseClaim } from '@/lib/queue/jobs';
-import { CHANNEL_EVENT_JOB, processChannelEventJob } from '@/lib/runtime/channels/ingest';
+import {
+  CHANNEL_EVENT_JOB,
+  ingestChannelEvent,
+  processChannelEventJob,
+} from '@/lib/runtime/channels/ingest';
 import { loadChannelThread } from '@/lib/runtime/channels/thread';
 import type { ChannelAction } from '@/lib/runtime/channels/types';
 import { isRetryableInfrastructureError, RetryableInfrastructureError } from '@/lib/runtime/errors';
@@ -25,7 +29,7 @@ import { getXUserToken } from '@/lib/runtime/x/oauth';
 import { ensureDiscoveryPollJob, processDiscoveryPoll } from '@/lib/runtime/x/poll';
 import { X_POST_ACTION } from '@/lib/runtime/x/publication-input';
 import { validateXReplyApproval, xReplySecretSubject } from '@/lib/runtime/x/reply';
-import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
+import { legacyXReplyKey, X_REPLY_ACTION, xReplyKey } from '@/lib/runtime/x/reply-input';
 import {
   X_DISCOVERY_POLL_JOB,
   X_MENTIONS_JOB,
@@ -51,6 +55,7 @@ import {
   disconnectXReplyAccount,
   finishXOAuth,
   queueXPublicationPreview,
+  recordXReplyApproval,
   saveXPublishingSettings,
 } from '@/lib/server/x-reply-connection';
 
@@ -776,53 +781,203 @@ test('confirmed X rate limits can retry and an interrupted write cannot', async 
   });
 });
 
-test('the worker sends with the agent’s encrypted X token and records the provider reply ID', async () => {
-  const originalEncryptionKey = process.env.ORBIT_ENCRYPTION_KEY;
-  process.env.ORBIT_ENCRYPTION_KEY = 'a'.repeat(64);
-  const provider = spyOn(globalThis, 'fetch');
-  try {
-    const { agentId } = await discoverReply('live', true, async (id) => {
-      const encrypted = encryptSecret(xReplySecretSubject(id), 'fixture-x-user-token');
-      await sql`INSERT INTO x_reply_credentials(agent_id,user_id,username,encrypted_token,ai_reply_approved_at,ai_reply_approved_by)
-        VALUES(${id},'12111','orbit_fixture',${encrypted},now(),'fixture-admin')`;
-    });
-    provider.mockImplementation(
-      Object.assign(
-        (url: Parameters<typeof fetch>[0], init: Parameters<typeof fetch>[1]) => {
-          const address = String(url);
-          expect(new Headers(init?.headers).get('Authorization')).toBe(
-            'Bearer fixture-x-user-token',
-          );
-          if (address.startsWith('https://api.x.com/2/tweets/1001?')) {
-            return Promise.resolve(
-              Response.json({
-                data: { id: '1001', author_id: '12001', entities: { mentions: [{ id: '12111' }] } },
-              }),
+test.each(['scoped', 'legacy'])(
+  'the worker sends a %s reply with the agent’s encrypted X token and records the reply ID',
+  async (format) => {
+    const originalEncryptionKey = process.env.ORBIT_ENCRYPTION_KEY;
+    process.env.ORBIT_ENCRYPTION_KEY = 'a'.repeat(64);
+    const provider = spyOn(globalThis, 'fetch');
+    const userId = format === 'legacy' ? '12112' : '12111';
+    try {
+      const { agentId, intent } = await discoverReply('live', true, async (id) => {
+        const encrypted = encryptSecret(xReplySecretSubject(id), 'fixture-x-user-token');
+        await sql`INSERT INTO x_reply_credentials(agent_id,user_id,username,encrypted_token,ai_reply_approved_at,ai_reply_approved_by)
+        VALUES(${id},${userId},'orbit_fixture',${encrypted},now(),'fixture-admin')`;
+      });
+      if (format === 'legacy') {
+        await sql`UPDATE action_intents SET idempotency_key=${legacyXReplyKey(agentId, FIXTURE_X_REPLY_POST.id)},
+        payload=payload-'connectionId' WHERE id=${intent.id}`;
+      }
+      provider.mockImplementation(
+        Object.assign(
+          (url: Parameters<typeof fetch>[0], init: Parameters<typeof fetch>[1]) => {
+            const address = String(url);
+            expect(new Headers(init?.headers).get('Authorization')).toBe(
+              'Bearer fixture-x-user-token',
             );
+            if (address.startsWith('https://api.x.com/2/tweets/1001?')) {
+              return Promise.resolve(
+                Response.json({
+                  data: {
+                    id: '1001',
+                    author_id: '12001',
+                    entities: { mentions: [{ id: userId }] },
+                  },
+                }),
+              );
+            }
+            expect(address).toBe('https://api.x.com/2/tweets');
+            expect(init?.method).toBe('POST');
+            return Promise.resolve(Response.json({ data: { id: '12002' } }, { status: 201 }));
+          },
+          { preconnect: fetch.preconnect },
+        ),
+      );
+      const job = await claimXReply(agentId);
+      await processOutboundJob(job, signal);
+      await processOutboundJob(job, signal);
+      await completeJob(job.id, workerId);
+      expect(provider).toHaveBeenCalledTimes(2);
+      expect(await outboundFor(agentId)).toMatchObject({
+        status: 'sent',
+        provider: 'x-api',
+        provider_message_id: '12002',
+      });
+    } finally {
+      provider.mockRestore();
+      if (originalEncryptionKey === undefined) delete process.env.ORBIT_ENCRYPTION_KEY;
+      else process.env.ORBIT_ENCRYPTION_KEY = originalEncryptionKey;
+    }
+  },
+);
+
+test.each(['scoped', 'legacy'])(
+  'a %s X reply dedupes across discovery and mentions only for the same sending account',
+  async (format) => {
+    const priorEncryptionKey = process.env.ORBIT_ENCRYPTION_KEY;
+    process.env.ORBIT_ENCRYPTION_KEY = 'a'.repeat(64);
+    const writes: string[] = [];
+    let fixtureAgentId: string | undefined;
+    const provider = spyOn(globalThis, 'fetch').mockImplementation(
+      Object.assign(
+        async (url: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+          const token = new Headers(init?.headers).get('Authorization')?.replace('Bearer ', '');
+          const account =
+            xAccountsFixture.accounts[token as keyof typeof xAccountsFixture.accounts];
+          expect(account).toBeDefined();
+          const address = new URL(String(url));
+          expect(address.origin).toBe('https://api.x.com');
+          if (address.pathname === '/2/users/me') return Response.json({ data: account });
+          expect(account.id).toBe('50103');
+          if (address.pathname === '/2/tweets/1001') {
+            return Response.json({
+              data: { id: '1001', author_id: '12001', entities: { mentions: [{ id: '50103' }] } },
+            });
           }
-          expect(address).toBe('https://api.x.com/2/tweets');
+          expect(address.pathname).toBe('/2/tweets');
           expect(init?.method).toBe('POST');
-          return Promise.resolve(Response.json({ data: { id: '12002' } }, { status: 201 }));
+          expect(JSON.parse(String(init?.body)).reply).toEqual({ in_reply_to_tweet_id: '1001' });
+          writes.push(account.id);
+          return Response.json({ data: { id: '12003' } }, { status: 201 });
         },
         { preconnect: fetch.preconnect },
       ),
     );
-    const job = await claimXReply(agentId);
-    await processOutboundJob(job, signal);
-    await processOutboundJob(job, signal);
-    await completeJob(job.id, workerId);
-    expect(provider).toHaveBeenCalledTimes(2);
-    expect(await outboundFor(agentId)).toMatchObject({
-      status: 'sent',
-      provider: 'x-api',
-      provider_message_id: '12002',
-    });
-  } finally {
-    provider.mockRestore();
-    if (originalEncryptionKey === undefined) delete process.env.ORBIT_ENCRYPTION_KEY;
-    else process.env.ORBIT_ENCRYPTION_KEY = originalEncryptionKey;
-  }
-});
+    try {
+      const accountA = '50102';
+      const accountB = '50103';
+      const post = FIXTURE_X_REPLY_POST;
+      const { agentId, intent } = await discoverReply('shadow', true, async (id) => {
+        fixtureAgentId = id;
+        expect(await connectXReplyAccount(admin, id, 'fixture-token-compass', null)).toHaveProperty(
+          'message',
+        );
+        await sql`UPDATE agents SET budgets=budgets || '{"maxConcurrentRuns": 8}'::jsonb WHERE id=${id}`;
+      });
+      const getConnection = async () => {
+        const [row] =
+          await sql`SELECT connection_id FROM x_reply_credentials WHERE agent_id=${agentId}`;
+        return row!.connection_id as string;
+      };
+      const connectionA = await getConnection();
+      if (format === 'legacy') {
+        await sql`UPDATE action_intents SET idempotency_key=${legacyXReplyKey(agentId, post.id)},
+          payload=payload-'connectionId' WHERE id=${intent.id}`;
+      }
+      const evaluateMention = async (accountId: string) => {
+        const event = await ingestChannelEvent({
+          agentId,
+          channel: X_PROVIDER,
+          externalId: post.id,
+          accountId,
+          threadId: post.id,
+          text: post.text,
+          authorId: post.authorId,
+          authorUsername: post.authorUsername,
+          recipients: ['x:12001'],
+          payload: { kind: 'mention', connectionId: await getConnection() },
+        });
+        const [job] = await claimJobs({ workerId, types: [CHANNEL_EVENT_JOB], limit: 1 });
+        expect(job?.id).toBe(event!.jobId);
+        await processChannelEventJob(job!);
+        await completeJob(job!.id, workerId);
+        const [source] = await sql`SELECT run_id FROM source_events WHERE id=${event!.sourceId}`;
+        expect(source?.run_id).toBeTruthy();
+        await processSimulationJob({ runId: source!.run_id }, () => replyInference, signal);
+        const [run] = await sql`SELECT result FROM simulation_runs WHERE id=${source!.run_id}`;
+        return run!.result.actions.find(
+          (action: { type: string }) => action.type === X_REPLY_ACTION,
+        );
+      };
+      expect(await evaluateMention(accountA)).toMatchObject({ intentId: intent.id });
+      expect(
+        await sql`SELECT id FROM action_intents WHERE agent_id=${agentId} AND action_type=${X_REPLY_ACTION}`,
+      ).toHaveLength(1);
+      await persistLifecycle(admin, agentId, 'live');
+      expect(await reviewProposedAction(admin, agentId, intent.id, 'approved')).toHaveProperty(
+        'message',
+      );
+      const staleJob = await claimXReply(agentId);
+      expect(
+        await connectXReplyAccount(admin, agentId, 'fixture-token-replacement', connectionA),
+      ).toHaveProperty('message');
+      const connectionB = await getConnection();
+      expect(await recordXReplyApproval(admin, agentId, connectionB, true)).toHaveProperty(
+        'message',
+      );
+      const actionB = await evaluateMention(accountB);
+      expect(actionB).toMatchObject({ intentId: expect.any(String), policy: 'allow' });
+      expect(actionB.intentId).not.toBe(intent.id);
+      const [intentB] =
+        await sql`SELECT idempotency_key,payload FROM action_intents WHERE id=${actionB.intentId}`;
+      expect(intentB).toMatchObject({
+        idempotency_key: xReplyKey(agentId, accountB, post.id),
+        payload: { xUserId: accountB, connectionId: connectionB },
+      });
+      const jobB = await claimXReply(agentId);
+      expect(jobB.payload.intentId).toBe(actionB.intentId);
+      await processOutboundJob(jobB, signal);
+      await processOutboundJob(jobB, signal);
+      await completeJob(jobB.id, workerId);
+      const [deliveryB] =
+        await sql`SELECT status,provider_message_id FROM outbound_actions WHERE intent_id=${actionB.intentId}`;
+      expect(deliveryB).toMatchObject({ status: 'sent', provider_message_id: '12003' });
+
+      // Returning to the original account must still reject the original queued reply.
+      expect(
+        await connectXReplyAccount(admin, agentId, 'fixture-token-compass', connectionB),
+      ).toHaveProperty('message');
+      expect(
+        await recordXReplyApproval(admin, agentId, await getConnection(), true),
+      ).toHaveProperty('message');
+      await processOutboundJob(staleJob, signal);
+      await completeJob(staleJob.id, workerId);
+      const [deliveryA] =
+        await sql`SELECT status,reason FROM outbound_actions WHERE intent_id=${intent.id}`;
+      expect(deliveryA).toMatchObject({
+        status: 'blocked',
+        reason: expect.stringContaining('different X connection'),
+      });
+      expect(writes).toEqual([accountB]);
+    } finally {
+      provider.mockRestore();
+      if (fixtureAgentId)
+        await sql`DELETE FROM x_reply_credentials WHERE agent_id=${fixtureAgentId}`;
+      if (priorEncryptionKey === undefined) delete process.env.ORBIT_ENCRYPTION_KEY;
+      else process.env.ORBIT_ENCRYPTION_KEY = priorEncryptionKey;
+    }
+  },
+);
 
 test('deferred events are re-filtered against current rules before admission', async () => {
   const agentId = await createAgent('Deferred filter', '*');

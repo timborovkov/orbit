@@ -4,10 +4,16 @@ import type { Db, Tx } from '@/lib/db';
 import type { ActionIntent, ChannelAction } from '@/lib/runtime/channels/types';
 import { discoveryApprovalBlockReason } from '@/lib/runtime/x/discovery-filters/server';
 import { getXUserToken, markXTokenRevoked } from '@/lib/runtime/x/oauth';
-import { xPostId, xReplyDraft, xReplyKey } from '@/lib/runtime/x/reply-input';
+import {
+  legacyXReplyKey,
+  X_REPLY_ACTION,
+  xPostId,
+  xReplyDraft,
+  xReplyKey,
+} from '@/lib/runtime/x/reply-input';
 import { deliverXReply } from '@/lib/runtime/x/reply-provider';
 import { X_PROVIDER } from '@/lib/runtime/x/types';
-import { sourceEvents, xReplyCredentials } from '@/lib/schema';
+import { actionIntents, sourceEvents, xReplyCredentials } from '@/lib/schema';
 
 export async function loadXReplyTarget(store: Db | Tx, agentId: string, runId: string) {
   const [event] = await store
@@ -48,6 +54,29 @@ export async function loadXReplyTarget(store: Db | Tx, agentId: string, runId: s
 
 export { xReplySecretSubject } from '@/lib/runtime/x/oauth';
 
+/** The caller holds the agent lock shared with policy and account changes. */
+export async function resolveXReplyKey(
+  tx: Tx,
+  agentId: string,
+  userId: string | null,
+  postId: string,
+) {
+  const legacyKey = legacyXReplyKey(agentId, postId);
+  const [legacy] = await tx
+    .select({ payload: actionIntents.payload })
+    .from(actionIntents)
+    .where(
+      and(
+        eq(actionIntents.agentId, agentId),
+        eq(actionIntents.actionType, X_REPLY_ACTION),
+        eq(actionIntents.idempotencyKey, legacyKey),
+      ),
+    );
+  return legacy && (legacy.payload.xUserId ?? null) === userId
+    ? legacyKey
+    : xReplyKey(agentId, userId, postId);
+}
+
 export async function validateXReplyApproval(tx: Tx, intent: ActionIntent) {
   if (!xReplyDraft.safeParse(intent.payload.draft).success) {
     return 'Enter an X reply of 1 to 280 characters without additional mentions.';
@@ -57,7 +86,8 @@ export async function validateXReplyApproval(tx: Tx, intent: ActionIntent) {
     !target ||
     intent.recipients.length !== 1 ||
     intent.recipients[0] !== target.recipient ||
-    intent.idempotencyKey !== xReplyKey(intent.agentId, target.postId)
+    (intent.idempotencyKey !== xReplyKey(intent.agentId, target.userId, target.postId) &&
+      intent.idempotencyKey !== legacyXReplyKey(intent.agentId, target.postId))
   ) {
     return 'X replies require a matching source post and author.';
   }

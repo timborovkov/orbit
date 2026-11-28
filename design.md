@@ -543,7 +543,9 @@ horizontal overflow on mobile.
 
 Keep per-agent X settings in **Access → Approval rules**. Show the verified
 handle and connection health together. Offer OAuth connection and reconnection
-when configured and keep the user token entry masked. Require explicit
+when configured and keep the user token entry masked. After X returns to Orbit,
+the callback page automatically returns the administrator to the agent's
+settings and provides a **Return to Orbit** link. Require explicit
 confirmation of written X approval on the connected account. Provide separate
 controls for mention polling, the posting interval, approved public material
 and automatic Live posting. Preview creates a reviewable draft through the

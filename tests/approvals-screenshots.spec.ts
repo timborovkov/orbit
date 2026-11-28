@@ -652,26 +652,57 @@ test('two X accounts expose isolated settings and a Shadow preview', async ({ pa
       ).toBe(true);
     }
 
-    await page.route('https://x.com/i/oauth2/authorize**', (route) =>
-      route.fulfill({ body: 'Fixture authorization page' }),
-    );
+    await page.route('https://x.com/i/oauth2/authorize**', async (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      expect(params.get('client_id')).toBe('fixture-web-client');
+      expect(params.get('code_challenge_method')).toBe('S256');
+      const challenge = params.get('code_challenge');
+      const state = params.get('state');
+      expect(challenge).toMatch(/^[\w-]{43}$/);
+      expect(state).toMatch(/^[\w-]{43}$/);
+      const callback = new URL('/api/x/oauth/callback', 'http://127.0.0.1:3002');
+      expect(params.get('redirect_uri')).toBe(callback.href);
+      callback.search = new URLSearchParams({
+        state: state!,
+        code: `fixture-${challenge}`,
+      }).toString();
+      const cancellation = new URL(callback);
+      cancellation.search = new URLSearchParams({
+        state: state!,
+        error: 'access_denied',
+      }).toString();
+      await route.fulfill({
+        contentType: 'text/html',
+        body: `<a href="${callback.href.replaceAll('&', '&amp;')}">Authorize Orbit</a>
+<a href="${cancellation.href.replaceAll('&', '&amp;')}">Cancel authorization</a>`,
+      });
+    });
     await page.getByRole('button', { name: 'Reconnect with X', exact: true }).click();
     await page.waitForURL('https://x.com/i/oauth2/authorize**');
-    const params = new URL(page.url()).searchParams;
-    expect(params.get('client_id')).toBe('fixture-web-client');
-    expect(params.get('code_challenge_method')).toBe('S256');
-    expect(params.get('code_challenge')).toMatch(/^[\w-]{43}$/);
-    const state = params.get('state');
-    expect(state).toMatch(/^[\w-]{43}$/);
-    const callback = new URL('/api/x/oauth/callback', 'http://127.0.0.1:3002');
-    callback.searchParams.set('state', state!);
-    callback.searchParams.set('error', 'access_denied');
-    await page.goto(callback.href);
+    const callback = page.waitForRequest('**/api/x/oauth/callback?**');
+    const completed = page.waitForRequest(`**${sarah}&xConnection=connected`);
+    await page.getByRole('link', { name: 'Authorize Orbit', exact: true }).click();
+    const callbackRequest = await callback;
+    const callbackHeaders = await callbackRequest.allHeaders();
+    expect(callbackHeaders['sec-fetch-site']).toBe('cross-site');
+    expect(callbackHeaders.cookie).toContain('orbit-x-oauth=');
+    expect(callbackHeaders.cookie).not.toContain('orbit-session=');
+    expect((await callbackRequest.response())?.status()).toBe(200);
+    const completedRequest = await completed;
+    expect(await completedRequest.headerValue('cookie')).toContain('orbit-session=');
+    expect(await completedRequest.headerValue('referer')).toBeNull();
+    await expect(page).toHaveURL(`${sarah}&xConnection=connected`);
+    await expect(page.getByText('@orbit_spare · OAuth connected')).toBeVisible();
+    await expect(page.getByText(/@orbit_lantern|@orbit_compass/)).toHaveCount(0);
+    expect((await page.request.get(callbackRequest.url())).status()).toBe(400);
+
+    await page.getByRole('button', { name: 'Reconnect with X', exact: true }).click();
+    await page.getByRole('link', { name: 'Cancel authorization', exact: true }).click();
+    await expect(page).toHaveURL(`${sarah}&xConnection=cancelled`);
     await expect(
       page.getByRole('status').filter({ hasText: 'X authorization cancelled.' }),
     ).toBeVisible();
-    await expect(page.getByText('@orbit_compass · User token connected')).toBeVisible();
-    expect((await page.request.get(callback.href)).status()).toBe(400);
+    await expect(page.getByText('@orbit_spare · OAuth connected')).toBeVisible();
   } finally {
     if (priorDb === undefined) delete process.env.DATABASE_URL;
     else process.env.DATABASE_URL = priorDb;

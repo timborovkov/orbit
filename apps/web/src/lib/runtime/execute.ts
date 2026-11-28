@@ -78,8 +78,8 @@ import {
 import { createRunTelemetry, reportFailure } from '@/lib/runtime/telemetry';
 import { nativeTools } from '@/lib/runtime/tools/native';
 import { retrievalTools } from '@/lib/runtime/tools/retrieval';
-import { loadXReplyTarget } from '@/lib/runtime/x/reply';
-import { X_REPLY_ACTION, xReplyDraft, xReplyKey } from '@/lib/runtime/x/reply-input';
+import { loadXReplyTarget, resolveXReplyKey } from '@/lib/runtime/x/reply';
+import { X_REPLY_ACTION, xReplyDraft } from '@/lib/runtime/x/reply-input';
 import { X_PROVIDER } from '@/lib/runtime/x/types';
 import {
   actionIntents,
@@ -1265,8 +1265,8 @@ async function processSimulationRun(
                       lifecycle: agent.lifecycle,
                     },
                     async () =>
-                      retryableStore(() =>
-                        authorizeAction(ctx, {
+                      retryableStore(() => {
+                        const candidate = {
                           type: actionType,
                           recipients: publication
                             ? []
@@ -1291,20 +1291,31 @@ async function processSimulationRun(
                                 }
                               : {}),
                           },
-                          idempotencyKey:
-                            xReplyLive && target
-                              ? xReplyKey(run.agentId, target.postId)
-                              : publication
-                                ? `${publication.actionType}:${run.agentId}:${run.id}`
-                                : actionIdempotencyKey({
-                                    runId: run.id,
-                                    stage,
-                                    actionType: action.type,
-                                    index,
-                                    reason: action.reason,
-                                  }),
-                        }),
-                      ),
+                        };
+                        if (xReplyLive && target) {
+                          return db().transaction(async (tx) => {
+                            if (!(await lockApprovalAgent(tx, run.agentId)))
+                              throw new BudgetError('cancelled');
+                            const idempotencyKey = await resolveXReplyKey(
+                              tx,
+                              run.agentId,
+                              target.userId,
+                              target.postId,
+                            );
+                            return authorizeAction(ctx, { ...candidate, idempotencyKey }, tx);
+                          });
+                        }
+                        const idempotencyKey = publication
+                          ? `${publication.actionType}:${run.agentId}:${run.id}`
+                          : actionIdempotencyKey({
+                              runId: run.id,
+                              stage,
+                              actionType: action.type,
+                              index,
+                              reason: action.reason,
+                            });
+                        return authorizeAction(ctx, { ...candidate, idempotencyKey });
+                      }),
                   );
                   await telemetry.withSpan(
                     'orbit.tool',
