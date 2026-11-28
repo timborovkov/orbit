@@ -32,6 +32,7 @@ import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 import { cn } from '@/lib/utils';
 
 const actionLabels = {
+  'x_dm.reply': 'X DM reply',
   reply: 'Reply',
   [X_REPLY_ACTION]: 'X reply',
   [X_POST_ACTION]: 'X post',
@@ -48,6 +49,7 @@ const actionLabels = {
 
 export interface ApprovalItem {
   id: string;
+  dmThreadId?: string | null;
   agentId: string;
   agentName: string;
   agentLifecycle?: string;
@@ -466,6 +468,14 @@ function PendingList({
       </div>
       <ul className="approvals-card-list" aria-label="Pending approvals">
         {pending.map((item) => {
+          if (item.actionType === 'x_dm.reply')
+            return (
+              <li key={item.id} className="approvals-card">
+                <Link href={'/agents/' + item.agentId + '?tab=x-dms&dmThread=' + item.dmThreadId}>
+                  Review private X DM reply for {item.agentName}
+                </Link>
+              </li>
+            );
           const key = keyFor(item);
           return (
             <PendingCard
@@ -542,7 +552,10 @@ export function ApprovalsInbox({
   const selectAllId = useId();
 
   const keyFor = (item: ApprovalItem) => `${item.agentId}:${item.id}`;
-  const pendingKeys = useMemo(() => pending.map(keyFor), [pending]);
+  const pendingKeys = useMemo(
+    () => pending.filter((item) => item.actionType !== 'x_dm.reply').map(keyFor),
+    [pending],
+  );
   const pendingKeySet = useMemo(() => new Set(pendingKeys), [pendingKeys]);
   // Derive against the current filter so stale keys from a previous agent filter are ignored.
   const visibleSelected = useMemo(

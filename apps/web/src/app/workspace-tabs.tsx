@@ -18,6 +18,7 @@ const linkableTabs = new Set([
   'approvals',
   'access',
   'email',
+  'x-dms',
   'memory',
   'history',
 ]);
@@ -55,6 +56,9 @@ export function WorkspaceTabs({
         'emailPage',
         'messagePage',
         'memoryPage',
+        'dmThread',
+        'dmPage',
+        'dmMessagePage',
       ]) {
         url.searchParams.delete(key);
       }

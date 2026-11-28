@@ -1,0 +1,75 @@
+import { randomUUID } from 'node:crypto';
+
+import { expect, test } from '@playwright/test';
+import postgres from 'postgres';
+
+const sql = postgres(
+  process.env.TEST_DATABASE_URL ?? 'postgres://orbit:orbit_dev@localhost:5432/orbit_test',
+);
+const id = randomUUID(),
+  thread = randomUUID(),
+  connection = randomUUID(),
+  intent = randomUUID(),
+  message = randomUUID();
+const actor = 'admin@example.com';
+let paused: boolean;
+test.beforeAll(async () => {
+  const [controls] = await sql`SELECT paused FROM controls WHERE id=1`;
+  paused = controls!.paused;
+  await sql`UPDATE controls SET paused=false WHERE id=1`;
+  await sql`INSERT INTO agents(id,name,mission,lifecycle,enabled_tools) VALUES(${id},'DM browser fixture','fixture','live','["x_dm.reply"]')`;
+  await sql`INSERT INTO agent_configurations(agent_id,version,config,actor) SELECT ${id},1,config||'{"name":"DM browser fixture"}'::jsonb,${actor} FROM templates WHERE id='sales'`;
+  await sql`INSERT INTO x_reply_credentials(agent_id,user_id,username,connection_id,encrypted_token,ai_reply_approved_at,ai_reply_approved_by) VALUES(${id},'610001','fixture_inbox',${connection},'fixture',now(),${actor})`;
+  await sql`INSERT INTO x_dm_threads(id,agent_id,account_id,conversation_id,peer_id,identity_id,peer_handle,last_message_at) VALUES(${thread},${id},'610001','610001-610002','610002',observe_person_identity('x','610002'),'fixture_peer',now())`;
+  await sql`INSERT INTO action_intents(id,agent_id,action_type,recipients,payload,review_status,decision,idempotency_key) VALUES(${intent},${id},'x_dm.reply','["x:610002"]',${sql.json({ connectionId: connection, messageId: message, eventId: '101', accountId: '610001', conversationId: '610001-610002', threadId: thread })},'pending','needs-approval',${'x_dm.reply:' + message})`;
+  await sql`INSERT INTO x_dm_messages(id,agent_id,account_id,connection_id,thread_id,event_id,sender_id,occurred_at,body,status,draft,intent_id) VALUES(${message},${id},'610001',${connection},${thread},'101','610002',now(),'Private browser fixture question','Draft','A synthetic answer.\n\nReply STOP to opt out.',${intent})`;
+});
+test.afterAll(async () => {
+  await sql`DELETE FROM jobs WHERE payload->>'agentId'=${id}`;
+  for (const table of [
+    'policy_decisions',
+    'outbound_actions',
+    'action_intents',
+    'agent_configurations',
+  ])
+    await sql`DELETE FROM ${sql(table)} WHERE agent_id=${id}`;
+  await sql`DELETE FROM agents WHERE id=${id}`;
+  await sql`UPDATE controls SET paused=${paused} WHERE id=1`;
+  await sql.end();
+});
+
+test('authenticated account settings and mobile private thread review', async ({ page }) => {
+  test.setTimeout(90000);
+  const settings = '/agents/' + id + '?tab=access&access=approvals';
+  await page.goto(settings);
+  await expect(page).toHaveURL(/login/);
+  await page.getByLabel(/^Email/).fill(actor);
+  await page.getByLabel(/^Password/).fill('test-only-password-123456');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.goto(settings);
+  await page.getByLabel('Enable DM inbox').check();
+  await page.getByLabel('DM replies', { exact: true }).selectOption('approval');
+  await page.getByRole('button', { name: 'Save DM settings' }).click();
+  await expect(page.getByText('Reconnect with X to grant DM access')).toBeVisible();
+  // Fixture the callback's saved grants. This suite runs a web process only.
+  await sql`UPDATE x_reply_credentials SET oauth_scopes=ARRAY['dm.read','dm.write'],dm_replies_since=now()-interval '1 day' WHERE agent_id=${id}`;
+  await page.reload();
+  await expect(page.getByText('DM access ready')).toBeVisible();
+  await page.goto('/approvals');
+  await expect(page.getByText('Private browser fixture question')).toHaveCount(0);
+  await page
+    .getByRole('link', { name: 'Review private X DM reply for DM browser fixture' })
+    .click();
+  await expect(page.getByRole('heading', { name: 'X DMs · @fixture_inbox' })).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('link', { name: '@fixture_peer', exact: true }).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Private browser fixture question', { exact: true })).toBeVisible();
+  await page.getByLabel('Edit reply').fill('Updated fixture reply');
+  await page.getByRole('button', { name: 'Approve and queue' }).click();
+  await expect(page.getByText(/Received · .* · queued/)).toBeVisible();
+  expect((await sql`SELECT draft FROM x_dm_messages WHERE id=${message}`)[0]?.draft).toContain(
+    'Updated fixture reply',
+  );
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});

@@ -1,0 +1,27 @@
+import { z } from 'zod';
+
+export const DM_ACTION = 'x_dm.reply';
+export const DM_POLL = 'x_dm.poll';
+export const DM_EVALUATE = 'x_dm.evaluate';
+export const dmMode = z.enum(['disabled', 'approval', 'automatic']);
+export const dmFooter = 'Reply STOP to opt out.';
+export const dmBody = z.string().trim().min(1).max(8000);
+export function replyText(draft: string) {
+  return draft.endsWith(dmFooter) ? draft : draft.trim() + '\n\n' + dmFooter;
+}
+export function dmReady(scopes: string[]) {
+  return scopes.includes('dm.read') && scopes.includes('dm.write');
+}
+
+export function dmPeer(conversation: string, account: string, sender: string) {
+  const ids = /^([1-9]\d{0,19})-([1-9]\d{0,19})$/.exec(conversation);
+  if (!ids || BigInt(ids[1]) >= BigInt(ids[2])) return null;
+  if (![ids[1], ids[2]].includes(account) || ![ids[1], ids[2]].includes(sender)) return null;
+  return ids[1] === account ? ids[2] : ids[1];
+}
+
+export function dmOptOut(text: string) {
+  return /^(?:please\s+)?(?:stop|unsubscribe|opt[ -]?out)\b|\b(?:do not|don['’]?t|never)\s+(?:contact|message|dm|text|reply to)\s+me\b|\b(?:stop|quit)\s+(?:messaging|contacting|texting|sending)\b|\bleave me alone\b|\bno more (?:messages|dms|replies)\b/i.test(
+    text.trim(),
+  );
+}

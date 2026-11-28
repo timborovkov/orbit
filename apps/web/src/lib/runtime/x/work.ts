@@ -9,6 +9,7 @@ import { activeJobClaim, enqueueJob, releaseClaim } from '@/lib/queue/jobs';
 import type { JobRecord } from '@/lib/queue/types';
 import { lockApprovalAgent } from '@/lib/runtime/approval-work';
 import { enqueueChannelEvent } from '@/lib/runtime/channels/ingest';
+import { DM_EVALUATE, DM_POLL } from '@/lib/runtime/x/dm/input';
 import { compareSnowflake } from '@/lib/runtime/x/fixture';
 import { loadConfirmedXParents, xThreadPost } from '@/lib/runtime/x/mention-context';
 import { getXUserToken } from '@/lib/runtime/x/oauth';
@@ -39,10 +40,11 @@ async function currentConfiguration(tx: Tx, agentId: string) {
   return config?.id;
 }
 
-export async function scheduleXWork(tx: Tx, agentId: string, reset = false) {
+export async function scheduleXWork(tx: Tx, agentId: string, reset = false, only?: string) {
   const connection = await loadConnection(tx, agentId);
   if (!connection) return;
   const schedules = [
+    [DM_POLL, connection.dmEnabledAt ? 0 : null],
     [X_MENTIONS_JOB, connection.mentionsEnabled ? 0 : null],
     [
       X_PUBLICATION_JOB,
@@ -51,6 +53,8 @@ export async function scheduleXWork(tx: Tx, agentId: string, reset = false) {
   ] as const;
   await Promise.all(
     schedules.map(async ([type, delay]) => {
+      if (only && type !== only) return;
+      if (reset && !only && type === DM_POLL) return;
       const key = `${type}:${agentId}:${connection.connectionId}`;
       const [existing] = await tx.select().from(jobs).where(eq(jobs.idempotencyKey, key));
       if (existing) {
@@ -125,7 +129,7 @@ export async function previewXPublication(tx: Tx, agentId: string, connectionId:
 
 const workPayload = z.object({ agentId: z.uuid(), connectionId: z.uuid() });
 
-async function lockWork(tx: Tx, job: JobRecord) {
+export async function lockXWork(tx: Tx, job: JobRecord) {
   const { agentId, connectionId } = workPayload.parse(job.payload);
   const agent = await lockApprovalAgent(tx, agentId);
   if (!agent) return;
@@ -145,7 +149,7 @@ async function lockWork(tx: Tx, job: JobRecord) {
 
 export async function processXPublication(job: JobRecord) {
   return db().transaction(async (tx) => {
-    const work = await lockWork(tx, job);
+    const work = await lockXWork(tx, job);
     const interval = work?.connection.postIntervalHours;
     if (!work || !interval) return;
     // Advance the recurrence in the same transaction as the event. A worker
@@ -242,7 +246,7 @@ function mentionParent(
 export async function processXMentions(job: JobRecord, signal: AbortSignal, fetchImpl = fetch) {
   const defer = (ms = mentionInterval) => ({ deferUntil: new Date(Date.now() + ms) });
   const snapshot = await db().transaction(async (tx) => {
-    const work = await lockWork(tx, job);
+    const work = await lockXWork(tx, job);
     if (!work?.connection.mentionsEnabled) return;
     if (!canAcceptBackgroundWork(work.agent.lifecycle)) return { paused: true } as const;
     const credential = await getXUserToken(tx, work.agent.id);
@@ -288,7 +292,7 @@ export async function processXMentions(job: JobRecord, signal: AbortSignal, fetc
     ? mentionPage.safeParse(await response.json().catch(() => null))
     : null;
   return db().transaction(async (tx) => {
-    const work = await lockWork(tx, job);
+    const work = await lockXWork(tx, job);
     if (!work?.connection.mentionsEnabled) return;
     if (!canAcceptBackgroundWork(work.agent.lifecycle)) return defer();
     const current = work.connection;
@@ -423,7 +427,7 @@ export async function cancelXWork(tx: Tx, agentId: string) {
     .set({ status: 'cancelled', finishedAt: new Date(), idempotencyKey: null })
     .where(
       and(
-        inArray(jobs.type, [X_MENTIONS_JOB, X_PUBLICATION_JOB]),
+        inArray(jobs.type, [X_MENTIONS_JOB, X_PUBLICATION_JOB, DM_POLL, DM_EVALUATE]),
         inArray(jobs.status, ['pending', 'claimed']),
         sql`${jobs.payload}->>'agentId' = ${agentId}`,
       ),

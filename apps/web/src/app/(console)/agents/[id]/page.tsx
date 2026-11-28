@@ -9,6 +9,7 @@ import { AgentWorkspaceTabs } from '@/app/agent-workspace-tabs';
 import { ApprovalPendingNotice } from '@/app/approval-pending-notice';
 import { LoadingStatus } from '@/app/loading-status';
 import { PendingRunRefresh } from '@/app/pending-run-refresh';
+import { DmInbox } from '@/app/x-dm-inbox';
 import { requireAdmin } from '@/lib/auth';
 import { env } from '@/lib/env';
 import { canEnqueueSimulation } from '@/lib/lifecycle';
@@ -27,6 +28,7 @@ import { listAgentMemories } from '@/lib/server/memory-queries';
 import { getWebResearchAccess, getWebResearchActivity } from '@/lib/server/research-queries';
 import { listSkillSummaries } from '@/lib/server/skills-queries';
 import { getAgentWorkspace } from '@/lib/server/workspace-queries';
+import { getDmInbox } from '@/lib/server/x-dm';
 import { getXReplyConnection } from '@/lib/server/x-reply-connection';
 
 interface WorkspaceSearch {
@@ -37,6 +39,9 @@ interface WorkspaceSearch {
   messagePage?: string;
   memoryPage?: string;
   xConnection?: string;
+  dmThread?: string;
+  dmPage?: string;
+  dmMessagePage?: string;
 }
 
 function workspaceLocation(search: WorkspaceSearch) {
@@ -67,6 +72,9 @@ export default async function AgentWorkspace({
   const search = await searchParams;
   const { focusRunId, selectedThread, focusMessageId, emailPage, messagePage, memoryPage } =
     workspaceLocation(search);
+  const page = z.coerce.number().int().min(1).max(100000);
+  const dmPage = page.safeParse(search.dmPage).data ?? 1;
+  const dmMessagePage = page.safeParse(search.dmMessagePage).data ?? 1;
   const workspace = await getAgentWorkspace(id, focusRunId);
   if (!workspace) notFound();
   const {
@@ -97,6 +105,7 @@ export default async function AgentWorkspace({
     webResearch,
     webResearchAccess,
     recipientSettings,
+    dmInbox,
   ] = await Promise.all([
     listKnowledgeDocuments(id),
     listGrantedKnowledgeLibraries(id),
@@ -116,6 +125,7 @@ export default async function AgentWorkspace({
     ),
     getWebResearchAccess(id),
     getIntroductionRecipientSettings(id),
+    getDmInbox(id, z.uuid().safeParse(search.dmThread).data, dmPage, dmMessagePage),
   ]);
   const lifecycle = agent.lifecycle;
   const canSimulate = canEnqueueSimulation(lifecycle);
@@ -200,6 +210,16 @@ export default async function AgentWorkspace({
             sharedLibraries={sharedLibraries}
             librarySkills={librarySkills}
             libraryMcp={libraryMcp}
+            dmInbox={
+              <DmInbox
+                agentId={id}
+                inbox={dmInbox}
+                username={xReplyConnection.connection?.username}
+                canApprove={lifecycle === 'live' && !globalPaused}
+                page={dmPage}
+                messagesPage={dmMessagePage}
+              />
+            }
             inbox={inbox}
             followUps={followUps}
             activityEvents={activityEvents}

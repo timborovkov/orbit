@@ -2,6 +2,7 @@
 
 import { useId, useState, useTransition } from 'react';
 
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 
 import { reviewProposal } from '@/actions/policy';
@@ -28,6 +29,7 @@ export function ProposalReviewCard({
   agentId: string;
   proposal: {
     id: string;
+    dmThreadId?: string | null;
     actionType: string;
     draft: string | null;
     status: string | null;
@@ -83,6 +85,12 @@ export function ProposalReviewCard({
     });
   }
 
+  if (proposal.actionType === 'x_dm.reply')
+    return (
+      <Link href={'/agents/' + agentId + '?tab=x-dms&dmThread=' + proposal.dmThreadId}>
+        Review in X DMs
+      </Link>
+    );
   const approveDisabled =
     pending || Boolean(blockReason) || invalidOriginalDraft(proposal.actionType, draft);
   const approveButton = (

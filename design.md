@@ -588,6 +588,15 @@ passed the Access card accessibility scan and keyboard focus check. Checked
 horizontal overflow at 320, 390, 768 and 1024px. Captures are in
 `test-results/approvals-artifacts/` with the `x-` prefix.
 
+### X direct messages
+
+Keep inbox enablement, DM permission readiness and reply mode in the connected
+X account card. Disabled replies leave the enabled inbox available for reading.
+Show the connected handle in the **X DMs** task, with conversation navigation,
+chronological plain-text messages, opt-outs, draft review and delivery status.
+Keep the recipient and original conversation fixed during review. Link global
+approval entries to the owning private thread and link the sender to People.
+
 ### Evaluations
 
 Global Evaluations navigation lists saved cases and comparisons. Cases come

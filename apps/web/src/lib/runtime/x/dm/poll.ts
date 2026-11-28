@@ -1,0 +1,150 @@
+import { eq, sql } from 'drizzle-orm';
+
+import { db, type Tx } from '@/lib/db';
+import { canAcceptBackgroundWork } from '@/lib/lifecycle';
+import { enqueueJob } from '@/lib/queue/jobs';
+import type { JobRecord } from '@/lib/queue/types';
+import { DM_EVALUATE, dmOptOut, dmPeer, dmReady } from '@/lib/runtime/x/dm/input';
+import { dmPage } from '@/lib/runtime/x/dm/provider';
+import { reconcileDmDelivery } from '@/lib/runtime/x/dm/reconcile';
+import { getXUserToken } from '@/lib/runtime/x/oauth';
+import { xRetryAt } from '@/lib/runtime/x/reply-provider';
+import { lockXWork } from '@/lib/runtime/x/work';
+import { xReplyCredentials } from '@/lib/schema';
+
+type Connection = typeof xReplyCredentials.$inferSelect;
+const interval = 15 * 60_000;
+const defer = (delay = interval) => ({ deferUntil: new Date(Date.now() + delay) });
+
+async function persistPage(tx: Tx, connection: Connection, page: typeof dmPage._output) {
+  for (const event of page.data) {
+    const peer = dmPeer(event.dm_conversation_id, connection.userId, event.sender_id);
+    if (!peer || event.event_type !== 'MessageCreate' || !event.text?.trim()) continue;
+    const inbound = event.sender_id === peer;
+    const stop = inbound && dmOptOut(event.text);
+    const handle = page.includes?.users?.find((user) => user.id === peer)?.username;
+    const [thread] = await tx.execute<{ id: string }>(sql`
+      INSERT INTO x_dm_threads(agent_id, account_id, conversation_id, peer_id, identity_id,
+        last_message_at, peer_handle, opted_out_event_id)
+      VALUES (${connection.agentId}, ${connection.userId}, ${event.dm_conversation_id}, ${peer},
+        observe_person_identity('x',${peer}), ${event.created_at}, ${handle ?? null}, ${stop ? event.id : null})
+      ON CONFLICT(agent_id,account_id,conversation_id) DO UPDATE SET
+        last_message_at=greatest(x_dm_threads.last_message_at,excluded.last_message_at),
+        peer_handle=coalesce(excluded.peer_handle,x_dm_threads.peer_handle),
+        opted_out_event_id=coalesce(x_dm_threads.opted_out_event_id,excluded.opted_out_event_id)
+      RETURNING id`);
+    const eligible =
+      inbound &&
+      connection.dmRepliesSince &&
+      Date.parse(event.created_at) >= connection.dmRepliesSince.getTime();
+    await tx.execute(sql`INSERT INTO x_dm_messages(thread_id, agent_id, account_id, connection_id,
+      event_id,sender_id,occurred_at,body,status) VALUES (${thread.id},${connection.agentId},
+      ${connection.userId},${connection.connectionId},${event.id},${event.sender_id},${event.created_at},
+      ${event.text},${stop ? 'Opted out' : eligible ? 'received' : 'History'})
+      ON CONFLICT(agent_id,account_id,event_id) DO NOTHING`);
+  }
+}
+
+async function releaseEvaluations(tx: Tx, c: Connection) {
+  const rows = await tx.execute<{ id: string; eligible: boolean }>(sql`
+    SELECT m.id, (t.opted_out_event_id IS NULL AND m.occurred_at >= ${c.dmRepliesSince?.toISOString() ?? null}::timestamptz) IS TRUE AS eligible
+    FROM x_dm_messages m JOIN x_dm_threads t ON t.id=m.thread_id
+    WHERE m.agent_id=${c.agentId} AND m.connection_id=${c.connectionId} AND m.status='received'
+    ORDER BY m.occurred_at,m.event_id::numeric`);
+  for (const row of rows) {
+    await tx.execute(
+      sql`UPDATE x_dm_messages SET status=${row.eligible ? 'Queued for evaluation' : 'History'} WHERE id=${row.id}`,
+    );
+    if (row.eligible)
+      await enqueueJob(tx, {
+        type: DM_EVALUATE,
+        payload: { agentId: c.agentId, connectionId: c.connectionId, messageId: row.id },
+        idempotencyKey: DM_EVALUATE + ':' + row.id,
+      });
+  }
+}
+
+export async function processDmPoll(job: JobRecord, signal: AbortSignal, fetchImpl = fetch) {
+  const snapshot = await db().transaction(async (tx) => {
+    const work = await lockXWork(tx, job);
+    if (!work?.connection.dmEnabledAt) return;
+    if (!canAcceptBackgroundWork(work.agent.lifecycle) || !dmReady(work.connection.oauthScopes))
+      return { wait: true } as const;
+    return getXUserToken(tx, work.agent.id);
+  });
+  if (!snapshot) return;
+  if ('wait' in snapshot || !snapshot.token || !dmReady(snapshot.connection.oauthScopes))
+    return defer();
+  const c = snapshot.connection;
+  const url = new URL('https://api.x.com/2/dm_events');
+  url.search = new URLSearchParams({
+    event_types: 'MessageCreate',
+    max_results: '100',
+    'dm_event.fields': 'created_at,sender_id,dm_conversation_id',
+    expansions: 'sender_id',
+    ...(c.dmPageToken ? { pagination_token: c.dmPageToken } : {}),
+  }).toString();
+  const response = await fetchImpl(url, {
+    headers: { Authorization: 'Bearer ' + snapshot.token },
+    redirect: 'error',
+    signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
+  }).catch(() => null);
+  const parsed = response?.ok && dmPage.safeParse(await response.json().catch(() => null));
+  return db().transaction(async (tx) => {
+    const work = await lockXWork(tx, job);
+    if (!work?.connection.dmEnabledAt) return;
+    const current = work.connection;
+    if (
+      current.dmPageToken !== c.dmPageToken ||
+      current.dmWatermark !== c.dmWatermark ||
+      current.encryptedToken !== c.encryptedToken ||
+      !canAcceptBackgroundWork(work.agent.lifecycle)
+    )
+      return defer();
+    const where = eq(xReplyCredentials.agentId, c.agentId);
+    if (!parsed || !parsed.success) {
+      const status = response?.status;
+      await tx
+        .update(xReplyCredentials)
+        .set({
+          dmPollResult:
+            status === 401 || status === 403
+              ? 'X denied DM access. Check app access and reconnect.'
+              : 'DM lookup failed. Orbit will retry.',
+          ...(status === 400 && c.dmPageToken ? { dmPageToken: null, dmHighWater: null } : {}),
+        })
+        .where(where);
+      return defer(
+        Math.max(interval, ((response && xRetryAt(response)?.getTime()) || 0) - Date.now()),
+      );
+    }
+    const page = parsed.data;
+    await persistPage(tx, current, page);
+    const ids = page.data.map((e) => BigInt(e.id));
+    const reached = Boolean(c.dmWatermark && ids.some((id) => id <= BigInt(c.dmWatermark!)));
+    const next = reached ? null : (page.meta.next_token ?? null);
+    const highest = ids
+      .reduce((a, b) => (a > b ? a : b), BigInt(c.dmHighWater ?? c.dmWatermark ?? '0'))
+      .toString();
+    if (!next) {
+      await reconcileDmDelivery(tx, c.agentId, c.userId, c.connectionId);
+      await releaseEvaluations(tx, current);
+    }
+    const gap = c.dmPolledAt && Date.now() - c.dmPolledAt.getTime() > 30 * 86400_000;
+    await tx
+      .update(xReplyCredentials)
+      .set({
+        dmPageToken: next,
+        dmWatermark: next ? c.dmWatermark : highest,
+        dmHighWater: next ? highest : null,
+        dmPolledAt: next ? c.dmPolledAt : new Date(),
+        dmPollResult: next
+          ? 'Syncing message history.'
+          : gap
+            ? 'Synced. X history before the last 30 days is unavailable.'
+            : 'DM inbox up to date.',
+      })
+      .where(where);
+    return defer(next ? 1000 : interval);
+  });
+}

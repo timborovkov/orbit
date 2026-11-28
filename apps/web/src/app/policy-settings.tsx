@@ -4,6 +4,7 @@ import { TriangleAlert } from 'lucide-react';
 
 import { savePeopleGrant } from '@/actions/introductions';
 import { saveChannelGrant, saveConsent, saveConsentRequirements } from '@/actions/policy';
+import { updateDmSettings } from '@/actions/x-dm';
 import {
   authorizeXAccount,
   previewXPost,
@@ -242,6 +243,49 @@ function XAccountSettings({
         )}
         {connection && (
           <>
+            <WorkspaceForm
+              key={'dm-' + connection.connectionId}
+              action={updateDmSettings}
+              label="Save DM settings"
+            >
+              <input type="hidden" name="agentId" value={agentId} />
+              <input type="hidden" name="connectionId" value={connection.connectionId} />
+              <FieldGroup>
+                <Field orientation="horizontal">
+                  <input
+                    type="checkbox"
+                    name="enabled"
+                    id="dm-enabled"
+                    defaultChecked={Boolean(connection.dmEnabledAt)}
+                  />
+                  <FieldLabel htmlFor="dm-enabled">Enable DM inbox</FieldLabel>
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="dm-mode">DM replies</FieldLabel>
+                  <select name="mode" id="dm-mode" defaultValue={connection.dmReplyMode}>
+                    <option value="disabled">Disabled</option>
+                    <option value="approval">Require approval</option>
+                    <option value="automatic">Automatic</option>
+                  </select>
+                  <FieldDescription>
+                    Automatic sends replies to incoming DMs in Live. Shadow prepares drafts.
+                  </FieldDescription>
+                </Field>
+              </FieldGroup>
+              <p>
+                {!connection.dmEnabledAt
+                  ? 'DM inbox off'
+                  : connection.revokedAt || !connection.dmScopes
+                    ? 'Reconnect with X to grant DM access'
+                    : 'DM access ready'}
+              </p>
+              {connection.dmPollResult && (
+                <p>
+                  {connection.dmPolledAt?.toISOString().slice(0, 16).replace('T', ' ')}{' '}
+                  {connection.dmPollResult}
+                </p>
+              )}
+            </WorkspaceForm>
             <WorkspaceForm
               key={connection.connectionId}
               action={updateXPublishing}
