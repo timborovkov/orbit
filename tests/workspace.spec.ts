@@ -220,7 +220,8 @@ test('template copies, independent versions, encrypted keys and durable manual r
   const support = page
     .locator('details')
     .filter({ has: page.locator('summary', { hasText: 'Customer Support' }) });
-  await support.locator('summary').click();
+  const templateSummary = support.locator(':scope > summary');
+  await templateSummary.click();
   const [originalTemplate] = await sql`SELECT revision FROM templates WHERE id='support'`;
   const original = await support.getByLabel('Personality', { exact: true }).inputValue();
   for (const mode of ['Light', 'Dark']) {
@@ -244,9 +245,7 @@ test('template copies, independent versions, encrypted keys and durable manual r
   try {
     await support.getByLabel('Personality', { exact: true }).fill('New template voice');
     await support.getByRole('button', { name: 'Save template defaults' }).click();
-    await expect(support.locator('summary')).toContainText(
-      `Revision ${originalTemplate.revision + 1}`,
-    );
+    await expect(templateSummary).toContainText(`Revision ${originalTemplate.revision + 1}`);
     const [sarah] =
       await sql`SELECT c.config FROM agent_configurations c JOIN agents a ON a.id=c.agent_id WHERE a.name='Sarah'`;
     expect(sarah.config.personality).toBe(original);
