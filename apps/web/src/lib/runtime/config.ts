@@ -9,6 +9,7 @@ import {
   discoveryFiltersSchema,
   normalizeDiscoveryFilters,
 } from '@/lib/runtime/x/discovery-filters';
+import { xSearchQuerySchema } from '@/lib/runtime/x/search-query';
 
 const prose = z.string().trim().max(12000);
 const model = z
@@ -30,7 +31,14 @@ function normalizeDiscoveryConfig(raw: unknown): unknown {
   const input = raw as Record<string, unknown>;
   const next: Record<string, unknown> = { ...input };
 
-  if (!Array.isArray(next.xSearchQueries)) {
+  if (Array.isArray(next.xSearchQuerySettings)) {
+    next.xSearchQueries =
+      z
+        .array(xSearchQuerySchema)
+        .max(10)
+        .safeParse(next.xSearchQuerySettings)
+        .data?.map((row) => row.query) ?? [];
+  } else if (!Array.isArray(next.xSearchQueries)) {
     const legacy = typeof next.xSearchQuery === 'string' ? next.xSearchQuery.trim() : '';
     next.xSearchQueries = legacy ? [legacy] : [];
   } else {
@@ -73,6 +81,7 @@ export const configSchema = z.preprocess(
      * Admin-authored X recent-search queries (up to 10).
      * Empty list disables discovery polling. Legacy single `xSearchQuery` is mapped in.
      */
+    xSearchQuerySettings: z.array(xSearchQuerySchema).max(10).optional(),
     xSearchQueries: z.array(searchQuery).max(10).default([]),
     /** Derived first query for compatibility with templates and older snapshots. */
     xSearchQuery: z.string().trim().max(512).default(''),

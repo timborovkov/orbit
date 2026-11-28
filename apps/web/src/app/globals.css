@@ -3002,6 +3002,18 @@ fieldset[aria-disabled='true'] textarea {
   align-items: flex-end;
   gap: 12px;
 }
+.discovery-query-row {
+  flex-wrap: wrap;
+}
+.discovery-query-row > :first-child {
+  flex-basis: 100%;
+}
+.discovery-query-age {
+  max-width: 150px;
+}
+.discovery-query-row .discovery-filter-op {
+  width: auto;
+}
 .discovery-query-actions {
   display: flex;
   flex-wrap: wrap;

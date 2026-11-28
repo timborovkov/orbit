@@ -78,9 +78,11 @@ import {
 import { createRunTelemetry, reportFailure } from '@/lib/runtime/telemetry';
 import { nativeTools } from '@/lib/runtime/tools/native';
 import { retrievalTools } from '@/lib/runtime/tools/retrieval';
+import { discoveryRunBlockReason } from '@/lib/runtime/x/discovery-filters/staleness';
 import { loadXReplyTarget, resolveXReplyKey } from '@/lib/runtime/x/reply';
 import { X_REPLY_ACTION, xReplyDraft } from '@/lib/runtime/x/reply-input';
-import { X_PROVIDER } from '@/lib/runtime/x/types';
+import { readXThreadContext } from '@/lib/runtime/x/thread-context';
+import { X_DISCOVERY_ACTOR, X_PROVIDER } from '@/lib/runtime/x/types';
 import {
   actionIntents,
   agents,
@@ -798,6 +800,26 @@ async function processSimulationRun(
               ),
           )
         : [];
+    if (origin === 'discovery' && run.actor === X_DISCOVERY_ACTOR && !sourceEvent?.accountId) {
+      const reason = await retryableStore(() =>
+        db().transaction((tx) => discoveryRunBlockReason(tx, run.agentId, run.id)),
+      );
+      if (reason) {
+        await retryableStore(() =>
+          updateIfOwned(run.id, executionToken, {
+            status: 'interrupted',
+            finishedAt: new Date(),
+            result: {
+              ...checkpointed,
+              steps: checkpointed?.steps ?? [],
+              actions: checkpointed?.actions ?? [],
+              error: reason,
+            },
+          }),
+        );
+        return;
+      }
+    }
     const publication =
       sourceEvent?.payload.kind === 'publication' &&
       sourceEvent.externalId.startsWith('publication:')
@@ -818,8 +840,16 @@ async function processSimulationRun(
       !publication && memoryCaptureOrigin(run.origin)
         ? await retryableStore(() => memoryRunSource(run))
         : null;
-    const channelThread =
-      source?.sourceKind === 'event'
+    const discoveryThread = readXThreadContext(sourceEvent?.payload.discoveryThread);
+    const channelThread = discoveryThread
+      ? [
+          ...discoveryThread.posts.map((post) => ({
+            author: `${post.role} · X user ${post.author} · post ${post.id}`,
+            text: post.text,
+          })),
+          ...discoveryThread.notes.map((text) => ({ author: 'Thread availability', text })),
+        ]
+      : source?.sourceKind === 'event'
         ? await retryableStore(() => loadChannelThread(run.agentId, run.id))
         : undefined;
     const recallQuery = source?.text.join('\n') ?? replay?.recallQuery ?? run.input;

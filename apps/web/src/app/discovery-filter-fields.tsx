@@ -130,7 +130,7 @@ export function DiscoveryFilterFields({
             className="max-w-[140px]"
           />
           <FieldDescription>
-            Replies to older posts are skipped and cannot be approved.
+            Default for queries without a max age. Older matched posts are skipped.
           </FieldDescription>
         </Field>
 

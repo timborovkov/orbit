@@ -95,12 +95,14 @@ export function createFixtureXSearchAdapter(
       const query = request.query.trim().toLowerCase();
       const matched = ordered.filter((post) => {
         if (request.sinceId && compareSnowflake(post.id, request.sinceId) <= 0) return false;
+        if (request.untilId && compareSnowflake(post.id, request.untilId) >= 0) return false;
         if (!query) return true;
         return post.text.toLowerCase().includes(query) || query === '*';
       });
-      const limited = matched.slice(0, request.maxResults ?? 10);
+      const limited = matched.slice(-(request.maxResults ?? 10));
       return Promise.resolve({
         posts: limited,
+        hasMore: limited.length < matched.length,
         newestId: newestAmong(limited, request.sinceId ?? null),
       });
     },

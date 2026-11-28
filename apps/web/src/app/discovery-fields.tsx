@@ -1,35 +1,28 @@
 'use client';
 
-import { useMemo, useState, useTransition } from 'react';
+import { useState, useTransition } from 'react';
 
 import { Loader, Plus, Radar, Trash2 } from 'lucide-react';
 
 import { previewXDiscoveryQuery } from '@/actions/discovery';
 import { DiscoveryFilterFields } from '@/app/discovery-filter-fields';
+import { DiscoveryPreviewList } from '@/app/discovery-preview-list';
 import { Button } from '@/components/ui/button';
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { discoveryCostHint } from '@/lib/runtime/x/discovery-cost';
 import type { DiscoveryFilters } from '@/lib/runtime/x/discovery-filters';
+import type { XSearchQuery } from '@/lib/runtime/x/search-query';
+import type { DiscoveryPreviewPost } from '@/lib/server/discovery-preview';
 
-type QueryRow = { id: string; value: string };
+type QueryRow = XSearchQuery & { id: string };
 
-type PreviewPost = {
-  id: string;
-  text: string;
-  authorUsername?: string;
-  relevant: boolean;
-  matchedTerms: string[];
-  filterPass: boolean;
-  filterReasons: string[];
-};
-
-function newRow(value = ''): QueryRow {
-  return { id: crypto.randomUUID(), value };
+function newRow(query?: XSearchQuery): QueryRow {
+  return { id: crypto.randomUUID(), query: '', postType: 'both', ...query };
 }
 
-export function DiscoveryFields({
+export function XSearchFields({
   agentId,
   initialQueries,
   initialPaused,
@@ -38,39 +31,41 @@ export function DiscoveryFields({
   prefix,
 }: {
   agentId?: string;
-  initialQueries: string[];
+  initialQueries: XSearchQuery[];
   initialPaused: boolean;
   initialMaxPosts: number;
   initialFilters: DiscoveryFilters;
   prefix: string;
 }) {
   const [queries, setQueries] = useState<QueryRow[]>(() =>
-    (initialQueries.length ? initialQueries : ['']).map((value) => newRow(value)),
+    initialQueries.length ? initialQueries.map(newRow) : [newRow()],
   );
   const [paused, setPaused] = useState(initialPaused);
   const [maxPosts, setMaxPosts] = useState(initialMaxPosts);
   const [previewQuery, setPreviewQuery] = useState('');
-  const [preview, setPreview] = useState<PreviewPost[] | null>(null);
+  const [preview, setPreview] = useState<DiscoveryPreviewPost[] | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [previewMeta, setPreviewMeta] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
-  const filledQueries = useMemo(
-    () => queries.map((row) => row.value.trim()).filter(Boolean),
-    [queries],
-  );
+  const filledQueries = queries
+    .filter((row) => row.query.trim())
+    .map(({ query, postType, maxAgeHours }) => ({ query: query.trim(), postType, maxAgeHours }));
+  function updateRow(id: string, changes: Partial<XSearchQuery>) {
+    setQueries((current) => current.map((row) => (row.id === id ? { ...row, ...changes } : row)));
+  }
   const costHint = discoveryCostHint({
     queryCount: filledQueries.length,
     maxPostsPerPoll: maxPosts,
     paused,
   });
 
-  function runPreview(query: string) {
+  function runPreview(row: QueryRow, editor: HTMLFormElement | null) {
     if (!agentId) {
       setPreviewError('Save the agent first, then test a query.');
       return;
     }
-    const trimmed = query.trim();
+    const trimmed = row.query.trim();
     if (!trimmed) {
       setPreviewError('Enter a query to preview.');
       return;
@@ -81,13 +76,16 @@ export function DiscoveryFields({
     setPreviewMeta(null);
     startTransition(async () => {
       const form = new FormData();
+      const editorData = editor && new FormData(editor);
+      for (const name of ['xDiscoveryFilters', 'mission', 'engagementCriteria']) {
+        const value = editorData?.get(name);
+        if (typeof value === 'string') form.set(name, value);
+      }
+      form.set('postType', row.postType);
+      if (row.maxAgeHours !== undefined) form.set('maxAgeHours', String(row.maxAgeHours));
       form.set('agentId', agentId);
       form.set('query', trimmed);
       form.set('maxPosts', String(maxPosts));
-      const filtersField = document.querySelector<HTMLInputElement>(
-        `input[name="xDiscoveryFilters"]`,
-      );
-      if (filtersField?.value) form.set('xDiscoveryFilters', filtersField.value);
       const result = await previewXDiscoveryQuery(form);
       if (result.error) {
         setPreviewError(result.error);
@@ -99,11 +97,10 @@ export function DiscoveryFields({
   }
 
   return (
-    <div className="discovery-fields">
+    <section className="discovery-fields" aria-labelledby={`${prefix}-x-search-title`}>
+      <h3 id={`${prefix}-x-search-title`}>X search</h3>
       <input type="hidden" name="xDiscoveryPaused" value={paused ? 'true' : 'false'} />
-      {filledQueries.map((query) => (
-        <input key={`hidden-${query}`} type="hidden" name="xSearchQuery" value={query} />
-      ))}
+      <input type="hidden" name="xSearchQuerySettings" value={JSON.stringify(filledQueries)} />
 
       <Field
         orientation="horizontal"
@@ -154,16 +151,44 @@ export function DiscoveryFields({
               </FieldLabel>
               <Input
                 id={`${prefix}-x-query-${row.id}`}
-                value={row.value}
+                value={row.query}
                 maxLength={512}
                 placeholder='e.g. "product launch" OR founder -is:retweet lang:en'
                 onChange={(event) => {
-                  const value = event.target.value;
-                  setQueries((current) =>
-                    current.map((entry) => (entry.id === row.id ? { ...entry, value } : entry)),
-                  );
+                  updateRow(row.id, { query: event.target.value });
                 }}
               />
+            </Field>
+            <Field className="discovery-query-age">
+              <FieldLabel htmlFor={`${prefix}-age-${row.id}`}>Max age (hours)</FieldLabel>
+              <Input
+                id={`${prefix}-age-${row.id}`}
+                type="number"
+                min={0.25}
+                max={168}
+                step="any"
+                placeholder="Agent default"
+                value={row.maxAgeHours ?? ''}
+                onChange={(event) =>
+                  updateRow(row.id, {
+                    maxAgeHours: event.target.value ? Number(event.target.value) : undefined,
+                  })
+                }
+              />
+            </Field>
+            <Field className="discovery-filter-op">
+              <FieldLabel htmlFor={`${prefix}-type-${row.id}`}>Post type</FieldLabel>
+              <select
+                id={`${prefix}-type-${row.id}`}
+                value={row.postType}
+                onChange={(event) =>
+                  updateRow(row.id, { postType: event.target.value as XSearchQuery['postType'] })
+                }
+              >
+                <option value="both">Both</option>
+                <option value="original">Original posts</option>
+                <option value="reply">Replies</option>
+              </select>
             </Field>
             <div className="discovery-query-actions">
               {agentId && (
@@ -171,12 +196,12 @@ export function DiscoveryFields({
                   type="button"
                   size="sm"
                   variant="outline"
-                  disabled={pending || !row.value.trim()}
-                  onClick={() => {
-                    runPreview(row.value);
+                  disabled={pending || !row.query.trim()}
+                  onClick={(event) => {
+                    runPreview(row, event.currentTarget.form);
                   }}
                 >
-                  {pending && previewQuery === row.value.trim() ? (
+                  {pending && previewQuery === row.query.trim() ? (
                     <Loader size={14} className="animate-spin" aria-hidden="true" />
                   ) : (
                     <Radar size={14} aria-hidden="true" />
@@ -235,48 +260,7 @@ export function DiscoveryFields({
           {previewMeta}
         </p>
       )}
-      {preview && (
-        <div className="discovery-preview" aria-live="polite">
-          <h3>Preview (not saved)</h3>
-          {!preview.length ? (
-            <p className="muted">No sample matches for this query right now.</p>
-          ) : (
-            <ul>
-              {preview.map((post) => {
-                const status = !post.filterPass
-                  ? 'Filtered'
-                  : post.relevant
-                    ? 'Would evaluate'
-                    : 'Would skip';
-                return (
-                  <li
-                    key={post.id}
-                    data-relevant={post.filterPass && post.relevant ? true : undefined}
-                    data-filtered={!post.filterPass ? true : undefined}
-                  >
-                    <div className="discovery-preview-meta">
-                      <span>{post.authorUsername ? `@${post.authorUsername}` : post.id}</span>
-                      <span className="state-label">{status}</span>
-                    </div>
-                    <p>{post.text}</p>
-                    {!post.filterPass && post.filterReasons.length > 0 && (
-                      <p className="muted">Filter: {post.filterReasons.join(' ')}</p>
-                    )}
-                    {post.filterPass && post.matchedTerms.length > 0 && (
-                      <p className="muted">Matched: {post.matchedTerms.join(', ')}</p>
-                    )}
-                    {post.filterPass && !post.relevant && (
-                      <p className="muted">
-                        Relevance: no overlap with mission or engagement criteria.
-                      </p>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </div>
-      )}
-    </div>
+      {preview && <DiscoveryPreviewList preview={preview} />}
+    </section>
   );
 }

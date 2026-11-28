@@ -22,16 +22,24 @@ import {
   type DiscoveryFilterOutcome,
   normalizeDiscoveryFilters,
 } from '@/lib/runtime/x/discovery-filters';
-import {
-  evaluateDiscoveryFilters,
-  formatFilterSkipReason,
-} from '@/lib/runtime/x/discovery-filters/engine';
+import { formatFilterSkipReason } from '@/lib/runtime/x/discovery-filters/engine';
 import { loadRecentlyEngagedAuthorIds } from '@/lib/runtime/x/discovery-filters/server';
-import { snapshotFromSourceEvent } from '@/lib/runtime/x/discovery-filters/snapshot';
+import {
+  snapshotFromSearchPost,
+  snapshotFromSourceEvent,
+} from '@/lib/runtime/x/discovery-filters/snapshot';
 import type { DiscoveryFilters } from '@/lib/runtime/x/discovery-filters/types';
 import { compareSnowflake } from '@/lib/runtime/x/fixture';
-import { capDiscoveryPosts, prefilterDiscoveryPosts } from '@/lib/runtime/x/relevance-prefilter';
+import { capDiscoveryPosts, scoreDiscoveryRelevance } from '@/lib/runtime/x/relevance-prefilter';
 import { xPostId } from '@/lib/runtime/x/reply-input';
+import {
+  configuredXQueries,
+  evaluateXQueryMatch,
+  matchedXQueries,
+  xQueryRequest,
+  type XSearchQuery,
+} from '@/lib/runtime/x/search-query';
+import { mergeSearchWindow } from '@/lib/runtime/x/search-window';
 import {
   X_DISCOVERY_ACTOR,
   X_DISCOVERY_POLL_INTERVAL_MS,
@@ -148,6 +156,8 @@ async function upsertCursor(
   agentId: string,
   values: {
     sinceId: string | null;
+    untilId?: string | null;
+    highWaterId?: string | null;
     lastStatus: string;
     lastError: string | null;
     lastPolledAt: Date;
@@ -159,6 +169,8 @@ async function upsertCursor(
     .values({
       agentId,
       provider: X_PROVIDER,
+      untilId: values.untilId,
+      highWaterId: values.highWaterId,
       sinceId: values.sinceId,
       lastStatus: values.lastStatus,
       lastError: values.lastError,
@@ -168,6 +180,8 @@ async function upsertCursor(
     .onConflictDoUpdate({
       target: [discoveryCursors.agentId, discoveryCursors.provider],
       set: {
+        untilId: values.untilId,
+        highWaterId: values.highWaterId,
         sinceId: values.sinceId,
         lastStatus: values.lastStatus,
         lastError: values.lastError,
@@ -279,6 +293,7 @@ async function rejectPendingEventsByFilters(
   agentId: string,
   events: (typeof sourceEvents.$inferSelect)[],
   filters: DiscoveryFilters,
+  queries: XSearchQuery[],
   now: Date,
 ) {
   if (!events.length) return events;
@@ -298,7 +313,12 @@ async function rejectPendingEventsByFilters(
     if (filters.skipRecentlyEngagedAuthors && event.authorId) {
       snapshot.authorRecentlyEngaged = engaged.has(event.authorId);
     }
-    const decision = evaluateDiscoveryFilters(snapshot, filters, now);
+    const decision = evaluateXQueryMatch(
+      snapshot,
+      filters,
+      matchedXQueries(event.payload, queries),
+      now,
+    );
     if (decision.pass) kept.push(event);
     else rejected.push({ event, reason: formatFilterSkipReason(decision.reasons) });
   }
@@ -329,6 +349,7 @@ async function listUnevaluatedEvents(tx: Tx, agentId: string) {
       and(
         eq(sourceEvents.agentId, agentId),
         eq(sourceEvents.provider, X_PROVIDER),
+        isNull(sourceEvents.accountId),
         isNull(sourceEvents.runId),
         or(isNull(sourceEvents.admissionStatus), ne(sourceEvents.admissionStatus, 'rejected')),
       ),
@@ -538,6 +559,7 @@ export async function processDiscoveryPoll(
       version,
       config,
       queries,
+      cursor,
       sinceId: cursor?.sinceId ?? null,
     };
   });
@@ -545,33 +567,31 @@ export async function processDiscoveryPoll(
   if (prep.kind === 'done') return prep.result;
 
   const maxPosts = clampDiscoveryMaxPosts(prep.config.xDiscoveryMaxPostsPerPoll);
-  const merged = new Map<string, XSearchPost>();
-  let newestId = prep.sinceId;
+  const querySettings = configuredXQueries(prep.config);
+  const filters = normalizeDiscoveryFilters(prep.config.xDiscoveryFilters);
+  let window: ReturnType<typeof mergeSearchWindow>;
   try {
-    // Queries are independent; search in parallel then merge/cap.
-    const searches = await Promise.all(
-      prep.queries.map((query) =>
-        adapter.searchRecent({
-          query,
-          sinceId: prep.sinceId,
+    const results = await Promise.all(
+      querySettings.map(async (query) => ({
+        query,
+        result: await adapter.searchRecent({
+          ...xQueryRequest(query, filters, now, prep.sinceId),
+          untilId: prep.cursor?.untilId ?? undefined,
           maxResults: Math.min(Math.max(maxPosts, 10), 100),
           maxPosts,
           maxPages: X_DISCOVERY_PAGES_PER_QUERY,
           signal,
         }),
-      ),
+      })),
     );
-    for (const search of searches) {
-      for (const post of search.posts) merged.set(post.id, post);
-      if (search.newestId && (!newestId || compareSnowflake(search.newestId, newestId) > 0)) {
-        newestId = search.newestId;
-      }
-    }
+    window = mergeSearchWindow(results, prep.cursor?.highWaterId ?? prep.sinceId);
   } catch (error) {
     const message = error instanceof Error ? error.message : 'X search failed.';
     return await db().transaction(async (tx) => {
+      await tx.select({ id: agents.id }).from(agents).where(eq(agents.id, agentId)).for('update');
+      const current = await readCursor(tx, agentId);
       await upsertCursor(tx, agentId, {
-        sinceId: prep.sinceId,
+        sinceId: current?.sinceId ?? null,
         lastStatus: 'error',
         lastError: message.slice(0, 2000),
         lastPolledAt: now,
@@ -580,7 +600,7 @@ export async function processDiscoveryPoll(
         tx,
         agentId,
         {
-          ...emptyResult('error', prep.sinceId),
+          ...emptyResult('error', current?.sinceId),
           deferUntil: nextPoll,
           error: message,
         },
@@ -590,14 +610,8 @@ export async function processDiscoveryPoll(
     });
   }
 
-  const ordered = [...merged.values()].sort((a, b) => compareSnowflake(a.id, b.id));
-  const filters = normalizeDiscoveryFilters(prep.config.xDiscoveryFilters);
-
-  return await db().transaction(async (tx) => {
-    // Re-lock agent so pause/stop between prep and persist still stops evaluation.
-    const agent = (await tx.select().from(agents).where(eq(agents.id, agentId)).for('update')).at(
-      0,
-    );
+  const ordered = window.posts;
+  const filtered = await db().transaction(async (tx) => {
     const authorIds = ordered
       .map((post) => post.authorId)
       .filter((id): id is string => Boolean(id));
@@ -610,35 +624,75 @@ export async function processDiscoveryPoll(
           now,
         )
       : new Set<string>();
-    const filtered = applyDiscoveryFilters(ordered, {
+    return applyDiscoveryFilters(ordered, {
+      querySettings,
       filters,
       now,
       recentlyEngagedAuthorIds,
     });
-    await persistFilteredOutPosts(tx, agentId, filtered.rejected);
-
-    const { kept } = prefilterDiscoveryPosts(filtered.kept, {
-      mission: prep.config.mission,
-      engagementCriteria: prep.config.engagementCriteria,
-      hints: prep.queries,
+  });
+  const kept = filtered.kept.filter(
+    (post) =>
+      scoreDiscoveryRelevance(post.text, {
+        mission: prep.config.mission,
+        engagementCriteria: prep.config.engagementCriteria,
+        hints: matchedXQueries(post.raw, querySettings)?.map((q) => q.query),
+      }).relevant,
+  );
+  const posts = capDiscoveryPosts(kept, maxPosts);
+  const untilId = kept.length > posts.length ? posts[posts.length - 1].id : window.untilId;
+  const sinceId = untilId ? prep.sinceId : window.highWater;
+  // Fetch only selected replies, outside the database lock. Context is nested in
+  // the matched event and never passed to ingestion as an independent post.
+  for (const post of posts) {
+    if (snapshotFromSearchPost(post).isReply) {
+      post.raw.discoveryThread = (await adapter.threadContext?.(post, signal)) ?? {
+        notes: ['Thread context unavailable.'],
+        posts: [],
+      };
+    }
+  }
+  return db().transaction(async (tx) => {
+    const [agent] = await tx.select().from(agents).where(eq(agents.id, agentId)).for('update');
+    const current = await readCursor(tx, agentId);
+    const [version] = await tx
+      .select({ id: configurations.id })
+      .from(configurations)
+      .where(eq(configurations.agentId, agentId))
+      .orderBy(desc(configurations.version))
+      .limit(1);
+    if (
+      !agent ||
+      version?.id !== prep.version.id ||
+      current?.sinceId !== prep.cursor?.sinceId ||
+      current?.untilId !== prep.cursor?.untilId ||
+      current?.highWaterId !== prep.cursor?.highWaterId
+    ) {
+      return resolvePollContinuation(
+        tx,
+        agentId,
+        emptyResult('superseded', current?.sinceId),
+        nextPoll,
+        jobId,
+      );
+    }
+    await persistFilteredOutPosts(
+      tx,
+      agentId,
+      filtered.rejected.filter(({ post }) => !untilId || compareSnowflake(post.id, untilId) >= 0),
+    );
+    const inserted = await persistPosts(tx, agentId, posts);
+    const active = canAcceptBackgroundWork(agent.lifecycle);
+    const status = active ? 'ok' : `skipped_${agent.lifecycle}`;
+    await upsertCursor(tx, agentId, {
+      sinceId,
+      untilId: untilId ?? null,
+      highWaterId: untilId ? window.highWater : null,
+      lastStatus: status,
+      lastError: null,
+      lastPolledAt: now,
     });
-    const posts = capDiscoveryPosts(kept, maxPosts);
-
-    if (!agent || !canAcceptBackgroundWork(agent.lifecycle)) {
-      const status = !agent ? 'agent_missing' : `skipped_${agent.lifecycle}`;
-      // Persist fetched posts even when lifecycle flipped — they stay unevaluated
-      // until a later poll admits them; advance since_id so we do not re-fetch.
-      const inserted = await persistPosts(tx, agentId, posts);
-      let sinceId = prep.sinceId;
-      if (newestId && (!sinceId || compareSnowflake(newestId, sinceId) > 0)) {
-        sinceId = newestId;
-      }
-      await upsertCursor(tx, agentId, {
-        sinceId,
-        lastStatus: status,
-        lastError: null,
-        lastPolledAt: now,
-      });
+    if (!active) {
       const pending = (await listUnevaluatedEvents(tx, agentId)).length;
       return resolvePollContinuation(
         tx,
@@ -648,23 +702,6 @@ export async function processDiscoveryPoll(
         jobId,
       );
     }
-
-    const inserted = await persistPosts(tx, agentId, posts);
-
-    let sinceId = prep.sinceId;
-    if (newestId) {
-      if (!sinceId || compareSnowflake(newestId, sinceId) > 0) {
-        sinceId = newestId;
-      }
-    }
-
-    await upsertCursor(tx, agentId, {
-      sinceId,
-      lastStatus: 'ok',
-      lastError: null,
-      lastPolledAt: now,
-    });
-
     // Admit every unevaluated event (new + prior capacity rejects), not just this poll.
     const pendingEvents = evaluate
       ? await rejectPendingEventsByFilters(
@@ -672,7 +709,8 @@ export async function processDiscoveryPoll(
           agentId,
           await listUnevaluatedEvents(tx, agentId),
           filters,
-          now,
+          querySettings,
+          options.now ?? new Date(),
         )
       : [];
     const admission = evaluate

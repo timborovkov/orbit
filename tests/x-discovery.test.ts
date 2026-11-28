@@ -25,6 +25,7 @@ import {
   FIXTURE_X_POSTS,
   FIXTURE_X_REPLY_POST,
 } from '@/lib/runtime/x/fixture';
+import { createLiveXSearchAdapter } from '@/lib/runtime/x/live';
 import { getXUserToken } from '@/lib/runtime/x/oauth';
 import { ensureDiscoveryPollJob, processDiscoveryPoll } from '@/lib/runtime/x/poll';
 import { X_POST_ACTION } from '@/lib/runtime/x/publication-input';
@@ -39,6 +40,7 @@ import {
 import { processXMentions, processXPublication } from '@/lib/runtime/x/work';
 import { createAgentFromTemplate } from '@/lib/server/agents-mutations';
 import { persistGlobalPause } from '@/lib/server/controls-mutations';
+import { previewDiscoveryQuery } from '@/lib/server/discovery-preview';
 import {
   persistApprovalTools,
   persistBudgets,
@@ -678,6 +680,132 @@ test('Live X grant queues the reply once and replay adds no write or approval', 
     WHERE agent_id=${agentId} AND review_status='pending'`;
   expect(row?.count).toBe(0);
   expect(await outboundFor(agentId)).toMatchObject({ status: 'sent' });
+});
+
+test('preview uses unsaved filters and each model stage receives the saved reply evidence', async () => {
+  const agentId = await createAgent('Reply context', 'audit');
+  const previousBearer = process.env.X_BEARER_TOKEN;
+  process.env.X_BEARER_TOKEN = 'fixture-app-token';
+  process.env.OPENROUTER_API_KEY = 'fixture';
+  const query = { query: 'audit', postType: 'reply' as const, maxAgeHours: 6 };
+  const matched = {
+    id: '3103',
+    author_id: '12001',
+    conversation_id: '3100',
+    text: 'Could you explain the audit?',
+    lang: 'en',
+    created_at: new Date(Date.now() - 3 * 3_600_000).toISOString(),
+    referenced_tweets: [{ type: 'replied_to', id: '3101' }],
+  };
+  const original = { ...matched, id: '3104', referenced_tweets: [] };
+  const provider = spyOn(globalThis, 'fetch').mockImplementation((async (input, init) => {
+    const url = new URL(String(input));
+    expect(url.origin).toBe('https://api.x.com');
+    expect(new Headers(init?.headers).get('authorization')).toBe('Bearer fixture-app-token');
+    if (url.pathname === '/2/tweets')
+      return Response.json({
+        data: [
+          { ...matched, id: '3100', text: 'Root evidence', created_at: '2025-01-01T00:00:00Z' },
+        ],
+      });
+    if (url.searchParams.get('query') === 'conversation_id:3100')
+      return new Response(null, { status: 403 });
+    expect(url.searchParams.get('query')).toBe('(audit) is:reply');
+    return Response.json({ data: [original, matched], meta: { newest_id: '3104' } });
+  }) as typeof fetch);
+  try {
+    const preview = await previewDiscoveryQuery({ agentId, query });
+    expect(preview.posts?.map((p) => [p.id, p.postType, p.filterPass])).toEqual([
+      ['3103', 'reply', true],
+      ['3104', 'original', false],
+    ]);
+    expect(await sql`SELECT id FROM source_events WHERE agent_id=${agentId}`).toHaveLength(0);
+    expect(
+      await sql`SELECT agent_id FROM discovery_cursors WHERE agent_id=${agentId}`,
+    ).toHaveLength(0);
+    await sql`UPDATE agent_configurations SET config=config || ${sql.json({ xSearchQuerySettings: [query] })}::jsonb WHERE agent_id=${agentId}`;
+    await persistChannelGrant(admin, agentId, X_REPLY_ACTION, true);
+    await setXConsent(agentId, true);
+    const adapter = createLiveXSearchAdapter('fixture-app-token');
+    expect(await processDiscoveryPoll({ payload: { agentId } }, signal, { adapter })).toMatchObject(
+      { inserted: 1, evaluated: 1 },
+    );
+  } finally {
+    provider.mockRestore();
+    if (previousBearer === undefined) delete process.env.X_BEARER_TOKEN;
+    else process.env.X_BEARER_TOKEN = previousBearer;
+  }
+  const rows =
+    await sql`SELECT run_id,provider_event_id,payload FROM source_events WHERE agent_id=${agentId} ORDER BY provider_event_id`;
+  expect(rows.map((r) => r.provider_event_id)).toEqual(['3103', '3104']);
+  const { run_id, payload } = rows[0]!;
+  expect(payload.discoveryThread).toEqual({
+    posts: [{ id: '3100', role: 'Root', author: '12001', text: 'Root evidence' }],
+    notes: ['Direct parent unavailable.', 'Conversation search unavailable.'],
+  });
+  const stages: string[] = [];
+  const inference: ModelCall = Object.assign(
+    async (request: Parameters<ModelCall>[0]) => {
+      stages.push(request.stage ?? 'unknown');
+      const prompt = JSON.parse(request.input);
+      expect(prompt.untrustedChannelThread.map((p: { text: string }) => p.text)).toEqual([
+        'Root evidence',
+        ...payload.discoveryThread.notes,
+      ]);
+      if (request.stage === 'evaluator')
+        expect(prompt.untrustedMemorySource).toEqual([matched.text]);
+      return replyInference(request);
+    },
+    { quote: replyInference.quote },
+  );
+  await processSimulationJob({ runId: run_id }, () => inference, signal);
+  expect(stages).toEqual(['evaluator', 'main']);
+  expect(
+    await sql`SELECT run_id FROM action_intents WHERE agent_id=${agentId} AND review_status='pending'`,
+  ).toMatchObject([{ run_id }]);
+});
+
+test('changed query type blocks a queued discovery evaluation, approval and fixture send', async () => {
+  async function repliesOnly(agentId: string) {
+    await sql`UPDATE agent_configurations SET config = config || '{"xSearchQuerySettings":[{"query":"work-history","postType":"reply"}]}'::jsonb WHERE agent_id=${agentId}`;
+  }
+  const queued = await createAgent('Queued eligibility', 'work-history');
+  await processDiscoveryPoll({ payload: { agentId: queued } }, signal, {
+    adapter: createFixtureXSearchAdapter(),
+  });
+  await repliesOnly(queued);
+  const [run] = await sql`SELECT id FROM simulation_runs WHERE agent_id=${queued}`;
+  let called = false;
+  process.env.OPENROUTER_API_KEY = 'fixture';
+  await processSimulationJob({ runId: run!.id }, () =>
+    Object.assign(
+      async (request: Parameters<ModelCall>[0]) => {
+        called = true;
+        return replyInference(request);
+      },
+      { quote: replyInference.quote },
+    ),
+  );
+  expect(called).toBe(false);
+  const [finished] = await sql`SELECT status,result FROM simulation_runs WHERE id=${run!.id}`;
+  expect(finished?.result.error).toContain('Post type');
+  const review = await discoverReply('shadow');
+  await persistLifecycle(admin, review.agentId, 'live');
+  await repliesOnly(review.agentId);
+  expect(
+    await reviewProposedAction(admin, review.agentId, review.intent.id, 'approved'),
+  ).toMatchObject({ error: expect.stringContaining('Post type') });
+  const live = await discoverReply();
+  const job = await claimXReply(live.agentId);
+  await repliesOnly(live.agentId);
+  const fixture = fixtureXDelivery();
+  await processOutboundJob(job, signal, fixture.override);
+  await completeJob(job.id, workerId);
+  expect(fixture.sent).toEqual([]);
+  expect(await outboundFor(live.agentId)).toMatchObject({
+    status: 'blocked',
+    reason: expect.stringContaining('Post type'),
+  });
 });
 
 test('a global pause after approval blocks the reviewed reply before sending', async () => {
@@ -1502,4 +1630,59 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
       else process.env[name] = value;
     }
   }
+});
+
+test('overlapping queries drain capped pages across restarts and persist only matched replies', async () => {
+  const agentId = await createAgent('Overlapping queries', '*');
+  const querySettings = [
+    { query: 'audit', maxAgeHours: 0.25, postType: 'original' },
+    { query: 'work', maxAgeHours: 6, postType: 'reply' },
+  ];
+  await sql`UPDATE agent_configurations SET config=config || ${sql.json({ xSearchQuerySettings: querySettings, xDiscoveryMaxPostsPerPoll: 3 })}::jsonb WHERE agent_id=${agentId}`;
+  const createdAt = new Date(Date.now() - 3 * 3_600_000).toISOString();
+  const posts = Array.from({ length: 13 }, (_, i) => ({
+    id: String(2000 + i),
+    text: 'audit work',
+    conversationId: '1500',
+    createdAt,
+    lang: 'en',
+    raw: {
+      created_at: createdAt,
+      lang: 'en',
+      referenced_tweets: [{ type: 'replied_to', id: '1501' }],
+    },
+  }));
+  const evidence = {
+    posts: [{ id: '1500', role: 'Root' as const, author: '123', text: 'Older root evidence' }],
+    notes: ['Direct parent unavailable.'],
+  };
+  const adapter = { ...createFixtureXSearchAdapter(posts), threadContext: async () => evidence };
+  const poll = () =>
+    processDiscoveryPoll({ payload: { agentId } }, signal, { adapter, evaluate: false });
+  expect(await poll()).toMatchObject({ sinceId: null, inserted: 3 });
+  const [cursor] =
+    await sql`SELECT since_id,high_water_id,until_id FROM discovery_cursors WHERE agent_id=${agentId}`;
+  expect(cursor).toMatchObject({ since_id: null, high_water_id: '2012', until_id: '2010' });
+  const failed = await processDiscoveryPoll({ payload: { agentId } }, signal, {
+    adapter: {
+      ...adapter,
+      searchRecent: async () => {
+        throw new Error('fixture unavailable');
+      },
+    },
+  });
+  expect(failed.status).toBe('error');
+  for (let i = 0; i < 3; i++) expect(await poll()).toMatchObject({ sinceId: null, inserted: 3 });
+  expect(await poll()).toMatchObject({ sinceId: '2012', inserted: 1 });
+  expect(await poll()).toMatchObject({ sinceId: '2012', inserted: 0 });
+  const events =
+    await sql`SELECT provider_event_id,payload,admission_status FROM source_events WHERE agent_id=${agentId}`;
+  expect(events).toHaveLength(posts.length);
+  for (const row of events) {
+    expect(posts.some((p) => p.id === row.provider_event_id)).toBe(true);
+    expect(row.admission_status).not.toBe('rejected');
+    expect(row.payload.discoveryQueries).toEqual(['audit', 'work']);
+    expect(row.payload.discoveryThread).toEqual(evidence);
+  }
+  expect(await sql`SELECT id FROM action_intents WHERE agent_id=${agentId}`).toHaveLength(0);
 });

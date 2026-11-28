@@ -13,6 +13,7 @@ export async function loadRecentlyEngagedAuthorIds(
   authorIds: string[],
   withinHours: number,
   now = new Date(),
+  excludeRunId?: string,
 ): Promise<Set<string>> {
   const wanted = new Set(authorIds.filter(Boolean));
   if (!wanted.size) return new Set();
@@ -25,6 +26,7 @@ export async function loadRecentlyEngagedAuthorIds(
     .where(
       and(
         eq(actionIntents.agentId, agentId),
+        excludeRunId ? sql`${actionIntents.runId} is distinct from ${excludeRunId}` : undefined,
         gte(actionIntents.createdAt, since),
         sql`jsonb_exists_any(${actionIntents.recipients}, array[${sql.join(wantedRecipients, sql`, `)}]::text[])`,
       ),

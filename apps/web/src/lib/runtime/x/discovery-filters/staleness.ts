@@ -1,21 +1,20 @@
 import { and, desc, eq } from 'drizzle-orm';
 
 import type { Tx } from '@/lib/db';
-import {
-  evaluateDiscoveryFilters,
-  formatFilterSkipReason,
-  isPostPastMaxAge,
-  postAgeExpiryAt,
-} from '@/lib/runtime/x/discovery-filters/engine';
+import { loadRecentlyEngagedAuthorIds } from '@/lib/runtime/x/discovery-filters/engagement';
+import { formatFilterSkipReason, postAgeExpiryAt } from '@/lib/runtime/x/discovery-filters/engine';
 import { normalizeDiscoveryFilters } from '@/lib/runtime/x/discovery-filters/schema';
 import { snapshotFromSourceEvent } from '@/lib/runtime/x/discovery-filters/snapshot';
-import type { DiscoveryFilters } from '@/lib/runtime/x/discovery-filters/types';
 import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
+import {
+  configuredXQueries,
+  evaluateXQueryMatch,
+  matchedXQueries,
+} from '@/lib/runtime/x/search-query';
 import { X_PROVIDER } from '@/lib/runtime/x/types';
 import { actionIntents, configurations, sourceEvents } from '@/lib/schema';
 
-export const DISCOVERY_STALE_APPROVAL_REASON =
-  'This reply can no longer be approved because the original post is older than the agent’s max post age.';
+export const DISCOVERY_STALE_APPROVAL_REASON = 'The matched X post exceeds its max post age.';
 
 /** Load the discovery source event tied to a run. */
 async function loadDiscoverySourceEvent(tx: Tx, agentId: string, runId: string) {
@@ -43,11 +42,10 @@ async function latestFilters(tx: Tx, agentId: string) {
       .orderBy(desc(configurations.version))
       .limit(1)
   ).at(0);
-  return normalizeDiscoveryFilters(
-    version && typeof version.config === 'object' && version.config
-      ? (version.config as Record<string, unknown>).xDiscoveryFilters
-      : undefined,
-  );
+  return {
+    filters: normalizeDiscoveryFilters(version?.config.xDiscoveryFilters),
+    queries: configuredXQueries(version?.config ?? {}),
+  };
 }
 
 /**
@@ -60,27 +58,43 @@ export async function discoveryApprovalBlockReason(
   now = new Date(),
 ): Promise<string | null> {
   if (intent.actionType !== X_REPLY_ACTION || !intent.runId) return null;
-  const event = await loadDiscoverySourceEvent(tx, intent.agentId, intent.runId);
+  return discoveryRunBlockReason(tx, intent.agentId, intent.runId, now);
+}
+
+export async function discoveryRunBlockReason(
+  tx: Tx,
+  agentId: string,
+  runId: string,
+  now = new Date(),
+): Promise<string | null> {
+  const event = await loadDiscoverySourceEvent(tx, agentId, runId);
   if (!event) return 'X discovery post is unavailable.';
 
   if (event.accountId && event.payload.kind === 'mention') return null;
-  const filters = await latestFilters(tx, intent.agentId);
-  if (isPostPastMaxAge(event.providerCreatedAt, filters.maxPostAgeHours, now)) {
-    return DISCOVERY_STALE_APPROVAL_REASON;
-  }
-
-  // Recently-engaged is a poll-time gate; the pending proposal itself is engagement.
-  const approvalFilters: DiscoveryFilters = {
-    ...filters,
-    skipRecentlyEngagedAuthors: false,
-  };
+  const { filters, queries } = await latestFilters(tx, agentId);
   const snapshot = snapshotFromSourceEvent(event);
-  const decision = evaluateDiscoveryFilters(snapshot, approvalFilters, now);
+  if (filters.skipRecentlyEngagedAuthors && event.authorId) {
+    const engaged = await loadRecentlyEngagedAuthorIds(
+      tx,
+      agentId,
+      [event.authorId],
+      filters.recentlyEngagedWithinHours,
+      now,
+      runId,
+    );
+    snapshot.authorRecentlyEngaged = engaged.has(event.authorId);
+  }
+  const decision = evaluateXQueryMatch(
+    snapshot,
+    filters,
+    matchedXQueries(event.payload, queries),
+    now,
+  );
   if (!decision.pass) {
     if (decision.reasons.some((reason) => /max age/i.test(reason))) {
       return DISCOVERY_STALE_APPROVAL_REASON;
     }
-    return `This reply no longer passes discovery filters: ${formatFilterSkipReason(decision.reasons)}`;
+    return `The matched X post no longer passes discovery filters: ${formatFilterSkipReason(decision.reasons)}`;
   }
   return null;
 }
@@ -116,7 +130,7 @@ export async function listStaleDiscoveryApprovals(
   now = new Date(),
 ): Promise<StaleDiscoveryIntent[]> {
   const stale: StaleDiscoveryIntent[] = [];
-  const filtersByAgent = new Map<string, Promise<DiscoveryFilters>>();
+  const filtersByAgent = new Map<string, ReturnType<typeof latestFilters>>();
   const filtersFor = (agentId: string) => {
     let cached = filtersByAgent.get(agentId);
     if (!cached) {
@@ -151,8 +165,14 @@ export async function listStaleDiscoveryApprovals(
         if (!intent.runId) return null;
         const event = await loadDiscoverySourceEvent(tx, intent.agentId, intent.runId);
         if (!event || (event.accountId && event.payload.kind === 'mention')) return null;
-        const filters = await filtersFor(intent.agentId);
-        return isPostPastMaxAge(event.providerCreatedAt, filters.maxPostAgeHours, now)
+        const { filters, queries } = await filtersFor(intent.agentId);
+        const decision = evaluateXQueryMatch(
+          snapshotFromSourceEvent(event),
+          filters,
+          matchedXQueries(event.payload, queries),
+          now,
+        );
+        return decision.reasons.some((reason) => !decision.pass && /max age/i.test(reason))
           ? intent
           : null;
       }),

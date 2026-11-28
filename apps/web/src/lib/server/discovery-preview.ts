@@ -1,5 +1,4 @@
 import 'server-only';
-
 import { desc, eq } from 'drizzle-orm';
 
 import { db } from '@/lib/db';
@@ -15,18 +14,21 @@ import {
   normalizeDiscoveryFilters,
 } from '@/lib/runtime/x/discovery-filters';
 import { loadRecentlyEngagedAuthorIds } from '@/lib/runtime/x/discovery-filters/server';
+import { snapshotFromSearchPost } from '@/lib/runtime/x/discovery-filters/snapshot';
 import { createFixtureXSearchAdapter } from '@/lib/runtime/x/fixture';
 import {
   prefilterDiscoveryPosts,
   scoreDiscoveryRelevance,
 } from '@/lib/runtime/x/relevance-prefilter';
+import { xQueryRequest, type XSearchQuery } from '@/lib/runtime/x/search-query';
 import { resolveXBearerToken } from '@/lib/runtime/x/settings';
 import { agents, configurations } from '@/lib/schema';
 
-type DiscoveryPreviewPost = {
+export type DiscoveryPreviewPost = {
   id: string;
   text: string;
   authorUsername?: string;
+  postType: 'original' | 'reply' | 'quote' | 'retweet';
   relevant: boolean;
   matchedTerms: string[];
   filterPass: boolean;
@@ -42,7 +44,9 @@ export type DiscoveryPreviewResult = {
 /** Sample a query against X without persisting events, cursors or runs. */
 export async function previewDiscoveryQuery(input: {
   agentId: string;
-  query: string;
+  query: XSearchQuery;
+  mission?: string;
+  engagementCriteria?: string;
   maxPosts?: number;
   /** Optional unsaved filters from the Configuration form. */
   filters?: DiscoveryFilters;
@@ -73,31 +77,17 @@ export async function previewDiscoveryQuery(input: {
   const adapter = usingFixture ? createFixtureXSearchAdapter() : live;
 
   try {
+    const now = new Date();
     const search = await adapter.searchRecent({
-      query: input.query,
+      ...xQueryRequest(input.query, filters, now),
       maxResults: Math.min(Math.max(maxPosts, 10), 100),
       maxPosts,
       maxPages: X_DISCOVERY_PAGES_PER_QUERY,
     });
-    // Fixture posts use fixed historical timestamps; refresh them in Test query so
-    // age defaults do not hide every sample when X is unavailable.
-    const now = Date.now();
-    const capped = search.posts.slice(0, maxPosts).map((post, index) => {
-      const createdAt = usingFixture
-        ? new Date(now - index * 60_000).toISOString()
-        : (post.createdAt ?? new Date(now - index * 60_000).toISOString());
-      const lang = post.lang ?? 'en';
-      return {
-        ...post,
-        createdAt,
-        lang,
-        raw: {
-          ...post.raw,
-          created_at: createdAt,
-          lang,
-        },
-      };
-    });
+    const capped = search.posts.slice(0, maxPosts).map((post) => ({
+      ...post,
+      raw: { ...post.raw, discoveryQueries: [input.query.query] },
+    }));
     const authorIds = capped.flatMap((post) => (post.authorId ? [post.authorId] : []));
     const recentlyEngagedAuthorIds = filters.skipRecentlyEngagedAuthors
       ? await store.transaction((tx) =>
@@ -109,20 +99,27 @@ export async function previewDiscoveryQuery(input: {
           ),
         )
       : undefined;
-    const filtered = applyDiscoveryFilters(capped, { filters, recentlyEngagedAuthorIds });
+    const filtered = applyDiscoveryFilters(capped, {
+      filters,
+      querySettings: [input.query],
+      now,
+      recentlyEngagedAuthorIds,
+    });
     const criteria = {
-      mission: config?.mission,
-      engagementCriteria: config?.engagementCriteria,
-      hints: [input.query],
+      mission: input.mission ?? config?.mission,
+      engagementCriteria: input.engagementCriteria ?? config?.engagementCriteria,
+      hints: [input.query.query],
     };
     const { dropped } = prefilterDiscoveryPosts(filtered.kept, criteria);
-    const posts = filtered.outcomes.map((outcome) => {
+    const posts = filtered.outcomes.map<DiscoveryPreviewPost>((outcome) => {
       const decision = outcome.decision.pass
         ? scoreDiscoveryRelevance(outcome.post.text, criteria)
         : { relevant: false, matchedTerms: [] as string[] };
+      const snapshot = snapshotFromSearchPost(outcome.post);
       return {
         id: outcome.post.id,
         text: outcome.post.text,
+        postType: snapshot.isReply ? 'reply' : snapshot.type,
         authorUsername: outcome.post.authorUsername,
         relevant: outcome.decision.pass && decision.relevant,
         matchedTerms: decision.matchedTerms,
