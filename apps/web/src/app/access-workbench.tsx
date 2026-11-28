@@ -37,6 +37,7 @@ import type { ConsentScope } from '@/lib/policy/scopes';
 import { commitmentGrants, type CommitmentTool } from '@/lib/runtime/follow-ups/types';
 import type { OpenRouterKeySource } from '@/lib/runtime/openrouter-key';
 import { accessSectionPanelHidden } from '@/lib/runtime/playground-ui';
+import type { getIntroductionRecipientSettings } from '@/lib/server/introduction-recipient-queries';
 import type { getAgentWorkspace } from '@/lib/server/workspace-queries';
 import type { getXReplyConnection } from '@/lib/server/x-reply-connection';
 import { cn } from '@/lib/utils';
@@ -72,6 +73,7 @@ export function AccessWorkbench({
   enabledCommitmentTools,
   consentRequiredTools,
   consents,
+  recipientSettings,
   hasAgentCredential,
   keySource,
   skills,
@@ -96,6 +98,7 @@ export function AccessWorkbench({
   channelActions: Parameters<typeof ReviewSettings>[0]['channelActions'];
   consentRequiredTools: ConsentScope[];
   consents: Workspace['consents'];
+  recipientSettings: Awaited<ReturnType<typeof getIntroductionRecipientSettings>>;
   hasAgentCredential: boolean;
   keySource: OpenRouterKeySource;
   skills: { id: string; name: string; title: string; description: string; version: number }[];
@@ -183,6 +186,7 @@ export function AccessWorkbench({
         agentId={agentId}
         consentRequiredTools={consentRequiredTools}
         consents={consents}
+        recipientSettings={recipientSettings}
         enabledTools={enabledTools}
       />
     ),

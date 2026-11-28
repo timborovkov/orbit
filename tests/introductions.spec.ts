@@ -5,7 +5,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page, test } from '@playwright/test';
 import postgres from 'postgres';
 
-import { DEMO_AGENTS, DEMO_RUNS, DEMO_SOURCE_EVENTS } from '@/lib/seed/ids';
+import { DEMO_AGENTS, DEMO_CONFIGS, DEMO_RUNS, DEMO_SOURCE_EVENTS } from '@/lib/seed/ids';
 
 import { openAccessSection, openWorkspaceTab } from './workspace-nav';
 
@@ -25,6 +25,198 @@ async function signIn(page: Page) {
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
 }
+
+test('Scout setup, private opt-in and People linking continue the same proposal', async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(60_000);
+  page.setDefaultTimeout(10_000);
+  seedDemo();
+  const scout = DEMO_AGENTS.scout;
+  const email = `tim-${randomUUID()}@example.test`;
+  const founderEmail = `ada-${randomUUID()}@example.test`;
+  const rationale =
+    'Ada is building an agent platform in Helsinki and Tim connects Nordic builders.';
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await signIn(page);
+
+  await page.goto('/people');
+  await page.locator('summary').filter({ hasText: 'Add internal contact' }).click();
+  await page.getByLabel('Display name').fill('Tim Browser Fixture');
+  await page.getByRole('textbox', { name: 'Email address', exact: true }).fill(email);
+  await page.getByLabel('I confirm this email address belongs to this person.').check();
+  await page.getByRole('button', { name: 'Add internal contact', exact: true }).last().click();
+  await expect(page.getByText(email, { exact: true })).toBeVisible();
+
+  await page.goto(`/agents/${scout}?tab=access&access=consent`);
+  const settings = page.getByRole('region', { name: 'Introduction recipient' });
+  await settings.getByRole('combobox', { name: 'Person and confirmed email' }).click();
+  await page.getByRole('option', { name: `Tim Browser Fixture · ${email}` }).click();
+  await settings.getByRole('button', { name: 'Assign recipient', exact: true }).click();
+  await expect(settings.getByRole('link', { name: 'Tim Browser Fixture' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Enable introduction proposals' })).toBeVisible();
+
+  const store = postgres(databaseUrl);
+  const proposalId = randomUUID();
+  try {
+    // The PostgreSQL acceptance test generates the same proposal through the worker with stubbed inference.
+    await store.begin(async (tx) => {
+      const [founder] = await tx`
+        select event.id, event.text, identity.person_id, identity.revision, identity.id as identity_id
+        from source_events event join person_identities identity on identity.id = event.person_identity_id
+        where event.agent_id = ${scout} and event.provider_event_id = '9000063'`;
+      const [recipient] = await tx`
+        select assignment.id, assignment.person_id, identity.id as identity_id, identity.revision
+        from agent_introduction_recipients assignment join person_identities identity on identity.id = assignment.identity_id
+        where assignment.agent_id = ${scout}`;
+      const [run] = await tx`
+        insert into simulation_runs (agent_id, configuration_id, origin, channel, status, input, actor, expires_at, result)
+        values (${scout}, ${DEMO_CONFIGS.scoutV1}, 'discovery', 'x', 'completed', ${founder.text},
+          'orbit-demo-seed', now(), ${tx.json({ steps: [], actions: [], error: null })})
+        returning id`;
+      await tx`update source_events set run_id = ${run.id} where id = ${founder.id}`;
+      await tx`insert into action_intents (id, agent_id, run_id, action_type, decision, idempotency_key)
+        values (${proposalId}, ${scout}, ${run.id}, 'people.introduce', 'allow', ${`orbit-demo:${proposalId}`})`;
+      const first = {
+        name: 'Ada Founder',
+        blurb: 'Builds an evaluation platform.',
+        sourceKind: 'event',
+        sourceId: founder.id,
+        identityId: founder.identity_id,
+        identityRevision: founder.revision,
+      };
+      const second = {
+        name: 'Tim Browser Fixture',
+        blurb: 'Connects Nordic agent builders.',
+        sourceKind: 'assignment',
+        sourceId: recipient.id,
+        identityId: recipient.identity_id,
+        identityRevision: recipient.revision,
+      };
+      await tx`insert into introduction_proposals
+          (id, agent_id, run_id, first_person_id, second_person_id, first_disclosure, second_disclosure, rationale, disclosure_version)
+        values (${proposalId}, ${scout}, ${run.id}, ${founder.person_id}, ${recipient.person_id},
+          ${tx.json(first)}, ${tx.json(second)}, ${rationale}, 2)`;
+    });
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    const proposalUrl = `/people/introductions/${proposalId}`;
+    await page.goto(proposalUrl);
+    await expect(page.getByText('Awaiting founder email', { exact: true })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Original X post' })).toContainText(
+      'platform in Helsinki',
+    );
+    await expect(page.getByRole('link', { name: 'View original X post' })).toHaveAttribute(
+      'href',
+      'https://x.com/i/web/status/9000063',
+    );
+    await expect(page.getByRole('link', { name: 'View original X post' })).toHaveAttribute(
+      'target',
+      '_blank',
+    );
+    await expect(page.getByText(rationale)).toBeVisible();
+    const ada = page.getByRole('region', { name: 'Ada Founder' });
+    await ada.getByRole('combobox', { name: 'Decision' }).click();
+    await expect(page.getByRole('option', { name: 'Agreed', exact: true })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Copy private opt-in message' }).click();
+    await expect(page.getByText('Copied', { exact: true })).toBeVisible();
+    const message = await page.evaluate(() => navigator.clipboard.readText());
+    expect(message).toContain('open to an email introduction to Tim Browser Fixture');
+    expect(message).toContain('scout-intro@inbound.example.test');
+    expect(message).not.toContain(email);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+    expect(
+      (await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze())
+        .violations,
+    ).toEqual([]);
+
+    await page.getByRole('link', { name: 'Link eligible email' }).click();
+    await page.getByLabel('Founder email address').fill(founderEmail);
+    await page
+      .getByLabel('Reason for linking')
+      .fill('Ada replied privately and sent email from this address.');
+    await page.getByRole('button', { name: 'Link email and return' }).click();
+    await expect(page.locator('form').getByRole('alert')).toContainText('matching inbound email');
+    const [thread] =
+      await store`insert into email_threads (agent_id) values (${scout}) returning id`;
+    await store`insert into email_messages (agent_id, resend_email_id, event, sender, subject, received_at, thread_id)
+      values (${scout}, ${randomUUID()}, '{}', ${`Ada Founder <${founderEmail}>`}, 'Synthetic opt-in reply', now(), ${thread.id})`;
+    await page.getByRole('button', { name: 'Link email and return' }).click();
+    await expect(page).toHaveURL(new RegExp(`${proposalUrl}$`));
+    await expect(page.getByText(`To ${founderEmail}, ${email}`)).toBeVisible();
+    await expect(page.getByText('Waiting for consent', { exact: true })).toBeVisible();
+    expect(await store`select id from simulation_runs where agent_id = ${scout}`).toHaveLength(1);
+
+    for (const name of ['Ada Founder', 'Tim Browser Fixture']) {
+      const party = page.getByRole('region', { name });
+      await party
+        .getByLabel('Evidence reference')
+        .fill('Agreed to this exact email and both addresses.');
+      await party.getByRole('combobox', { name: 'Decision' }).click();
+      await page.getByRole('option', { name: 'Agreed', exact: true }).click();
+      await party.getByRole('button', { name: 'Record decision' }).click();
+      await expect(party.getByRole('button', { name: 'Record revocation' })).toBeVisible();
+      await expect(party.getByText('Agreed', { exact: true })).toBeVisible();
+    }
+    await expect(page.getByText('Ready for review', { exact: true })).toBeVisible();
+    const accessUrl = `/agents/${scout}?tab=access&access=consent`;
+    await page.goto(accessUrl);
+    await settings.getByRole('link', { name: 'Tim Browser Fixture' }).click();
+    await page.getByRole('button', { name: 'Revoke email confirmation' }).click();
+    await expect(page.getByText('Confirmed internal email', { exact: true })).toHaveCount(0);
+    await page.goto(accessUrl);
+    await expect(settings.getByText(/selected email confirmation changed/)).toBeVisible();
+
+    await settings.getByRole('link', { name: 'Tim Browser Fixture' }).click();
+    await page.locator('summary').filter({ hasText: 'Confirm internal email' }).click();
+    const replacement = `tim-replacement-${randomUUID()}@example.test`;
+    await page.getByRole('textbox', { name: 'Email address', exact: true }).fill(replacement);
+    await page.getByLabel('I confirm this email address belongs to this person.').check();
+    await page.getByRole('button', { name: 'Confirm email', exact: true }).click();
+    await expect(page.getByText('Confirmed internal email', { exact: true })).toBeVisible();
+    await page.goto(accessUrl);
+    await settings.getByRole('combobox', { name: 'Person and confirmed email' }).click();
+    await page.getByRole('option', { name: `Tim Browser Fixture · ${replacement}` }).click();
+    await settings.getByRole('button', { name: 'Save recipient change' }).click();
+    await expect(settings.getByText(replacement, { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+    await settings.getByRole('button', { name: 'Remove recipient' }).click();
+    await expect(
+      settings.getByRole('button', { name: 'Assign recipient', exact: true }),
+    ).toBeVisible();
+    await page.goto(proposalUrl);
+    await expect(page.getByText(/introduction recipient was removed or changed/)).toBeVisible();
+    await page.getByRole('link', { name: 'View in Approvals' }).click();
+    await expect(page.getByText(/introduction recipient was removed or changed/)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Approve', exact: true })).toBeDisabled();
+
+    await page.goto(proposalUrl);
+    const dismiss = page.getByRole('button', { name: 'Dismiss proposal', exact: true });
+    await dismiss.click();
+    const dialog = page.getByRole('alertdialog', { name: 'Dismiss this proposal?' });
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dismiss).toBeFocused();
+    await dismiss.click();
+    await dialog.getByRole('button', { name: 'Dismiss proposal', exact: true }).click();
+    await expect(page.getByText('Dismissed', { exact: true })).toBeVisible();
+    await expect(page.getByText(/Dismissed by admin@example.com/)).toBeVisible();
+    await expect(ada.getByText('Agreed', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Record revocation' })).toHaveCount(0);
+    await page.getByRole('link', { name: 'Back to Introductions' }).click();
+    await expect(
+      page.getByRole('link', { name: /Ada Founder and Tim Browser Fixture.*Dismissed/ }),
+    ).toBeVisible();
+  } finally {
+    await store.end();
+  }
+});
 
 test('Maya’s introduction waits for both people and revocation blocks an approved draft', async ({
   page,

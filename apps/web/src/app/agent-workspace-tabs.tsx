@@ -25,6 +25,7 @@ import type {
   listActivityEventsForAgent,
   listFollowUpsForAgent,
 } from '@/lib/server/follow-up-queries';
+import type { getIntroductionRecipientSettings } from '@/lib/server/introduction-recipient-queries';
 import type {
   listGrantedKnowledgeLibraries,
   listKnowledgeDocuments,
@@ -51,6 +52,7 @@ export function AgentWorkspaceTabs({
   skillIds,
   mcpSelections,
   consents,
+  recipientSettings,
   hasAgentCredential,
   keySource,
   canSimulate,
@@ -85,6 +87,7 @@ export function AgentWorkspaceTabs({
   skillIds: Workspace['skillIds'];
   mcpSelections: Workspace['mcpSelections'];
   consents: Workspace['consents'];
+  recipientSettings: Awaited<ReturnType<typeof getIntroductionRecipientSettings>>;
   hasAgentCredential: boolean;
   keySource: OpenRouterKeySource;
   canSimulate: boolean;
@@ -270,6 +273,7 @@ export function AgentWorkspaceTabs({
                 consentRequiredTools={agent.consentRequiredTools}
                 enabledTools={agent.enabledTools}
                 consents={consents}
+                recipientSettings={recipientSettings}
                 hasAgentCredential={hasAgentCredential}
                 keySource={keySource}
                 skills={librarySkills}

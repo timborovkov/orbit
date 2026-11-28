@@ -68,6 +68,7 @@ export async function fetchReceivedEmail(
     const headers = new Map(
       Object.entries(email.headers ?? {}).map(([name, value]) => [name.toLowerCase(), value]),
     );
+    const fromHeader = headers.get('from');
     const text = email.text?.trim() ?? '';
     const body =
       text ||
@@ -86,6 +87,7 @@ export async function fetchReceivedEmail(
         emailHeaderIds(headers.get('message-id')).at(0) ??
         emailHeaderIds(email.message_id).at(0) ??
         null,
+      ...(fromHeader && { fromHeader }),
       inReplyTo: emailHeaderIds(headers.get('in-reply-to')),
       referenceIds: emailHeaderIds(headers.get('references')),
     };

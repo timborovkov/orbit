@@ -7,7 +7,9 @@ import { budgetViolationMessage, parseBudgets } from '@/lib/budgets';
 import { db } from '@/lib/db';
 import { ACTIVE_CRAWL_STATES } from '@/lib/research';
 import { channelForRun, channelItemHref, channelLabel } from '@/lib/runtime/channels/registry';
+import { emailIntroductionReviewFailure } from '@/lib/runtime/email/introduction';
 import { openRouterKeySource } from '@/lib/runtime/openrouter-key';
+import { EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
 import { latestPersistedRun } from '@/lib/runtime/playground-ui';
 import { isExpiredSimulationRun } from '@/lib/runtime/simulation-watch';
 import {
@@ -123,6 +125,8 @@ export async function getApprovalsInbox(filterAgentId?: string, filterRunId?: st
         agentLifecycle: agents.lifecycle,
         runId: approvalRunId,
         introductionId: introductionProposals.id,
+        assignedIntroduction: sql<boolean>`${introductionProposals.secondDisclosure}->>'sourceKind' = 'assignment'`,
+        payload: actionIntents.payload,
         actionType: actionIntents.actionType,
         draft: sql<string | null>`${actionIntents.payload}->>'draft'`,
         subject: sql<string | null>`${actionIntents.payload}->>'subject'`,
@@ -154,10 +158,18 @@ export async function getApprovalsInbox(filterAgentId?: string, filterRunId?: st
   const agentStates = Object.fromEntries(team.map((agent) => [agent.id, agent.lifecycle]));
   return {
     team: team.map(({ id, name }) => ({ id, name })),
-    items: items.map(({ sourcePost, ...item }) => ({
-      ...item,
-      sourcePost: describeApprovalPost(sourcePost),
-    })),
+    items: await Promise.all(
+      items.map(async ({ assignedIntroduction, payload, sourcePost, ...item }) => ({
+        ...item,
+        sourcePost: describeApprovalPost(sourcePost),
+        blockedReason:
+          assignedIntroduction &&
+          item.status === 'pending' &&
+          item.actionType === EMAIL_INTRODUCTION_ACTION
+            ? await emailIntroductionReviewFailure(db(), { ...item, payload })
+            : undefined,
+      })),
+    ),
     pendingCount: pending[0]?.count ?? 0,
     totalPendingCount: pendingTotal,
     globalPaused: controlRows[0]?.paused ?? true,

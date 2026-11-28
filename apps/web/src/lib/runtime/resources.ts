@@ -83,7 +83,7 @@ export async function prepareRunTools(options: {
   };
 
   const tools: Record<string, Tool> = options.executionToken
-    ? introductionTools({
+    ? await introductionTools({
         policy: options.policy,
         executionToken: options.executionToken,
         signal: options.signal,

@@ -28,6 +28,7 @@ export default async function IntroductionsPage({
                 <strong>{row.names.join(' and ')}</strong>
                 <span className="muted">
                   {row.agentName} · {formatUtcTimestamp(row.createdAt)}
+                  {row.dismissedAt && ' · Dismissed'}
                 </span>
               </Link>
             </li>

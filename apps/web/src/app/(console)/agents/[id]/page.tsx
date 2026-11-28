@@ -17,6 +17,7 @@ import { followUpWorkspaceRefresh } from '@/lib/runtime/follow-ups/refresh';
 import { openRouterConnectionLabel } from '@/lib/runtime/openrouter-key';
 import { getEmailInbox } from '@/lib/server/email-queries';
 import { listActivityEventsForAgent, listFollowUpsForAgent } from '@/lib/server/follow-up-queries';
+import { getIntroductionRecipientSettings } from '@/lib/server/introduction-recipient-queries';
 import {
   listGrantedKnowledgeLibraries,
   listKnowledgeDocuments,
@@ -95,6 +96,7 @@ export default async function AgentWorkspace({
     memory,
     webResearch,
     webResearchAccess,
+    recipientSettings,
   ] = await Promise.all([
     listKnowledgeDocuments(id),
     listGrantedKnowledgeLibraries(id),
@@ -113,6 +115,7 @@ export default async function AgentWorkspace({
       history.map(({ id: runId }) => runId),
     ),
     getWebResearchAccess(id),
+    getIntroductionRecipientSettings(id),
   ]);
   const lifecycle = agent.lifecycle;
   const canSimulate = canEnqueueSimulation(lifecycle);
@@ -177,6 +180,7 @@ export default async function AgentWorkspace({
         >
           <AgentWorkspaceTabs
             id={id}
+            recipientSettings={recipientSettings}
             agent={agent}
             current={current}
             versions={versions}

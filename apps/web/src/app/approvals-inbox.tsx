@@ -59,6 +59,7 @@ export interface ApprovalItem {
   draft: string | null;
   subject?: string | null;
   reason: string | null;
+  blockedReason?: string;
   status: 'pending' | 'approved' | 'rejected' | 'expired' | null;
   createdAt: Date | string;
   reviewedBy: string | null;
@@ -532,6 +533,7 @@ export function ApprovalsInbox({
   const [messageTone, setMessageTone] = useState<'status' | 'error'>('status');
   const [pendingUi, startTransition] = useTransition();
   const blockFor = (item: ApprovalItem) =>
+    item.blockedReason ??
     approvalBlockReason({
       lifecycle: item.agentLifecycle ?? agentStates[item.agentId] ?? 'shadow',
       globalPaused,
