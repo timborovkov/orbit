@@ -1,4 +1,4 @@
-import { fileURLToPath } from 'node:url';
+import { resolve } from 'node:path';
 
 import { defineConfig } from '@playwright/test';
 
@@ -17,7 +17,7 @@ export default defineConfig({
     timeout: 180000,
     reuseExistingServer: false,
     env: {
-      BUN_OPTIONS: `--preload=${fileURLToPath(new URL('./tests/fixtures/x/playwright-transport.ts', import.meta.url))}`,
+      BUN_OPTIONS: `--preload=${resolve(__dirname, 'tests/fixtures/x/playwright-transport.ts')}`,
       NODE_ENV: 'production',
       PORT: '3002',
       DATABASE_URL: 'postgres://orbit:orbit_dev@127.0.0.1:5432/orbit_test',

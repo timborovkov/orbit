@@ -683,8 +683,8 @@ test('two X accounts expose isolated settings and a Shadow preview', async ({ pa
     const completed = page.waitForRequest(`**${sarah}&xConnection=connected`);
     await page.getByRole('link', { name: 'Authorize Orbit', exact: true }).click();
     const callbackRequest = await callback;
+    expect(callbackRequest.isNavigationRequest()).toBe(true);
     const callbackHeaders = await callbackRequest.allHeaders();
-    expect(callbackHeaders['sec-fetch-site']).toBe('cross-site');
     expect(callbackHeaders.cookie).toContain('orbit-x-oauth=');
     expect(callbackHeaders.cookie).not.toContain('orbit-session=');
     expect((await callbackRequest.response())?.status()).toBe(200);

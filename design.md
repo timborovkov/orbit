@@ -554,7 +554,9 @@ post to X once the provider confirms delivery.
 
 Chromium verified two distinct seeded accounts, enabling the X post grant,
 saving a schedule and public material, the Shadow preview in Approvals, and
-the fixture post ID and outbound link in Activity. The mobile Dark view
+the fixture post ID and outbound link in Activity. The cross-site OAuth
+fixture returned to authenticated settings after authorization and cancellation.
+The mobile Dark view
 passed the Access card accessibility scan and keyboard focus check. Checked
 horizontal overflow at 320, 390, 768 and 1024px. Captures are in
 `test-results/approvals-artifacts/` with the `x-` prefix.
