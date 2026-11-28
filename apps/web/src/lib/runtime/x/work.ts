@@ -7,9 +7,9 @@ import { db, type Tx } from '@/lib/db';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
 import { activeJobClaim, enqueueJob, releaseClaim } from '@/lib/queue/jobs';
 import type { JobRecord } from '@/lib/queue/types';
-import { lockApprovalAgent } from '@/lib/runtime/approval-work';
+import { lockApprovalAgent, recordApprovalReviews } from '@/lib/runtime/approval-work';
 import { enqueueChannelEvent } from '@/lib/runtime/channels/ingest';
-import { DM_EVALUATE, DM_POLL } from '@/lib/runtime/x/dm/input';
+import { DM_ACTION, DM_EVALUATE, DM_POLL } from '@/lib/runtime/x/dm/input';
 import { compareSnowflake } from '@/lib/runtime/x/fixture';
 import { loadConfirmedXParents, xThreadPost } from '@/lib/runtime/x/mention-context';
 import { getXUserToken } from '@/lib/runtime/x/oauth';
@@ -17,7 +17,7 @@ import { X_POST_ACTION } from '@/lib/runtime/x/publication-input';
 import { X_REPLY_ACTION, xPostId } from '@/lib/runtime/x/reply-input';
 import { xRetryAt } from '@/lib/runtime/x/reply-provider';
 import { X_MENTIONS_JOB, X_PROVIDER, X_PUBLICATION_JOB } from '@/lib/runtime/x/types';
-import { actionIntents, configurations, jobs, xReplyCredentials } from '@/lib/schema';
+import { actionIntents, agents, configurations, jobs, xReplyCredentials } from '@/lib/schema';
 
 const mentionInterval = 15 * 60_000;
 type Connection = typeof xReplyCredentials.$inferSelect;
@@ -405,7 +405,33 @@ export async function processXMentions(job: JobRecord, signal: AbortSignal, fetc
   });
 }
 
-export async function cancelXWork(tx: Tx, agentId: string) {
+export async function cancelXWork(tx: Tx, agentId: string, agentName: string, actor: string) {
+  const pending = await tx
+    .select({
+      id: actionIntents.id,
+      agentId: actionIntents.agentId,
+      runId: actionIntents.runId,
+      actionType: actionIntents.actionType,
+    })
+    .from(actionIntents)
+    .where(
+      and(
+        eq(actionIntents.agentId, agentId),
+        eq(actionIntents.actionType, DM_ACTION),
+        eq(actionIntents.reviewStatus, 'pending'),
+      ),
+    );
+  await recordApprovalReviews(tx, pending, {
+    actor,
+    agentName,
+    status: 'rejected',
+    reason: 'The original X DM connection was removed.',
+    now: new Date(),
+  });
+  await tx
+    .update(agents)
+    .set({ enabledTools: sql`${agents.enabledTools} - ${DM_ACTION}::text` })
+    .where(eq(agents.id, agentId));
   // Preserve the original binding of replies saved before connection IDs existed.
   await tx
     .update(actionIntents)

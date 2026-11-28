@@ -21,7 +21,17 @@ export function dmPeer(conversation: string, account: string, sender: string) {
 }
 
 export function dmOptOut(text: string) {
-  return /^(?:please\s+)?(?:stop|unsubscribe|opt[ -]?out)\b|\b(?:do not|don['’]?t|never)\s+(?:contact|message|dm|text|reply to)\s+me\b|\b(?:stop|quit)\s+(?:messaging|contacting|texting|sending)\b|\b(?:do not|don['’]?t|never)\s+(?:send|write)\s+(?:me|to me)\b|\b(?:remove|take) me (?:from|off) (?:your|this|the) (?:contact |mailing |message )?list\b|\b(?:want|wish|like) to (?:unsubscribe|opt[ -]?out)\b|\bleave me alone\b|\bno more (?:messages|dms|replies)\b/i.test(
+  return /^(?:please\s+)?(?:stop(?!\s+by\b)|unsubscribe|opt[ -]?out)\b|\b(?:unsubscribe|opt[ -]?out) me\b|\b(?:do not|don['’]?t|never)\s+(?:contact|message|dm|text|reply to)\s+me\b|\b(?:stop|quit)\s+(?:messaging|contacting|texting|sending)\b|\b(?:do not|don['’]?t|never)\s+(?:send|write)\s+(?:me|to me)\b|\b(?:remove|take) me (?:from|off) (?:your|this|the) (?:contact |mailing |message )?list\b|\b(?:want|wish|like) to (?:unsubscribe|opt[ -]?out)\b|\bleave me alone\b|\bno more (?:messages|dms|replies)\b/i.test(
     text.trim(),
   );
+}
+
+export function dmReviewHref(
+  agentId: string,
+  threadId: string | null | undefined,
+  intentId: string,
+) {
+  const params = new URLSearchParams({ tab: 'x-dms', dmIntent: intentId });
+  if (threadId) params.set('dmThread', threadId);
+  return `/agents/${agentId}?${params.toString()}#dm-${intentId}`;
 }

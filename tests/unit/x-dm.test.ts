@@ -1,6 +1,7 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 
 import { dmOptOut, dmPeer, dmReady, replyText } from '@/lib/runtime/x/dm/input';
+import { inspectDmThread } from '@/lib/runtime/x/dm/preflight';
 import { sendDm } from '@/lib/runtime/x/dm/provider';
 import { xAuthorizationUrl } from '@/lib/runtime/x/oauth';
 
@@ -16,8 +17,11 @@ test('DM identity, opt-out, and permission boundaries', () => {
     'Please do not contact me again',
     'Leave me alone',
     'Please stop messaging me',
+    'Could you unsubscribe me?',
+    'STOP please',
   ])
     expect(dmOptOut(text)).toBe(true);
+  expect(dmOptOut('Stop by tomorrow?')).toBe(false);
   expect(dmOptOut('When does the bus stop?')).toBe(false);
   expect(dmReady(['tweet.read', 'dm.read'])).toBe(false);
   expect(replyText(replyText('hello'))).toBe(replyText('hello'));
@@ -66,4 +70,36 @@ test('DM write uses the conversation endpoint, validates the echo and retries on
   await expect(
     sendDm('token', '1-2', 'fixture', signal, async () => new Response(null, { status: 503 })),
   ).rejects.toThrow();
+});
+
+test('conversation preflight honors a newer opt-out and can retry a read timeout', async () => {
+  const signal = new AbortController().signal;
+  const transport = spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(new Response(null, { status: 408 }))
+    .mockResolvedValueOnce(
+      Response.json({
+        meta: {},
+        data: ['STOP', 'question'].map((text, i) => ({
+          id: String(12 - i),
+          text,
+          dm_conversation_id: '1-2',
+          event_type: 'MessageCreate',
+          created_at: '2026-01-01T00:00:00Z',
+          sender_id: '2',
+        })),
+      }),
+    );
+  try {
+    expect(await inspectDmThread('fixture', '1-2', '2', '11', signal)).toMatchObject({
+      ok: false,
+      retryable: true,
+    });
+    expect(await inspectDmThread('fixture', '1-2', '2', '11', signal)).toMatchObject({
+      ok: false,
+      retryable: false,
+      optOut: '12',
+    });
+  } finally {
+    transport.mockRestore();
+  }
 });

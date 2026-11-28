@@ -27,6 +27,7 @@ import { approvalReviewLimit } from '@/lib/approvals/rules';
 import { formatAge, formatUtcTimestamp } from '@/lib/format';
 import { INTRODUCTION_REVIEW } from '@/lib/runtime/introductions/types';
 import { EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
+import { dmReviewHref } from '@/lib/runtime/x/dm/input';
 import { X_POST_ACTION, xOriginalPost } from '@/lib/runtime/x/publication-input';
 import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 import { cn } from '@/lib/utils';
@@ -471,7 +472,7 @@ function PendingList({
           if (item.actionType === 'x_dm.reply')
             return (
               <li key={item.id} className="approvals-card">
-                <Link href={'/agents/' + item.agentId + '?tab=x-dms&dmThread=' + item.dmThreadId}>
+                <Link href={dmReviewHref(item.agentId, item.dmThreadId, item.id)}>
                   Review private X DM reply for {item.agentName}
                 </Link>
               </li>

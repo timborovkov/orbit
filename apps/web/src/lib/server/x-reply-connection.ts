@@ -106,7 +106,7 @@ async function saveConnection(
     .from(xReplyCredentials)
     .where(eq(xReplyCredentials.agentId, agentId));
   const sameAccount = current?.userId === account.id;
-  if (!sameAccount) await cancelXWork(tx, agentId);
+  if (current && !sameAccount) await cancelXWork(tx, agentId, name, actor);
   const values = {
     ...credentials,
     connectionId: sameAccount ? current.connectionId : randomUUID(),
@@ -307,7 +307,7 @@ export async function disconnectXReplyAccount(
     if (!(await matchesXConnection(tx, agentId, connectionId)))
       return { error: xConnectionChanged };
     await tx.delete(xOAuthAttempts).where(eq(xOAuthAttempts.agentId, agentId));
-    await cancelXWork(tx, agentId);
+    await cancelXWork(tx, agentId, agent.name, actor);
     await tx.delete(xReplyCredentials).where(eq(xReplyCredentials.agentId, agentId));
     await tx
       .insert(audit)

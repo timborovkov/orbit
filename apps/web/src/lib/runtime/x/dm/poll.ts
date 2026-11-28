@@ -1,4 +1,5 @@
 import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
 
 import { db, type Tx } from '@/lib/db';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
@@ -13,6 +14,10 @@ import { lockXWork } from '@/lib/runtime/x/work';
 import { xReplyCredentials } from '@/lib/schema';
 
 type Connection = typeof xReplyCredentials.$inferSelect;
+const partialPage = z.object({
+  errors: z.array(z.unknown()).nonempty(),
+  data: z.array(z.unknown()),
+});
 const interval = 15 * 60_000;
 const defer = (delay = interval) => ({ deferUntil: new Date(Date.now() + delay) });
 
@@ -102,12 +107,22 @@ export async function processDmPoll(job: JobRecord, signal: AbortSignal, fetchIm
     expansions: 'sender_id',
     ...(c.dmPageToken ? { pagination_token: c.dmPageToken } : {}),
   }).toString();
-  const response = await fetchImpl(url, {
-    headers: { Authorization: 'Bearer ' + snapshot.token },
-    redirect: 'error',
-    signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
-  }).catch(() => null);
-  const parsed = response?.ok && dmPage.safeParse(await response.json().catch(() => null));
+  const lookup = () =>
+    fetchImpl(url, {
+      headers: { Authorization: 'Bearer ' + snapshot.token },
+      redirect: 'error',
+      signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
+    }).catch(() => null);
+  let response = await lookup();
+  let body: unknown = response?.ok ? await response.json().catch(() => null) : null;
+  // An unavailable sender expansion can produce partial data and errors together.
+  // Refetch only the events before advancing the cursor or releasing any replies.
+  if (partialPage.safeParse(body).success) {
+    url.searchParams.delete('expansions');
+    response = await lookup();
+    body = response?.ok ? await response.json().catch(() => null) : null;
+  }
+  const parsed = response?.ok && dmPage.safeParse(body);
   return db().transaction(async (tx) => {
     const work = await lockXWork(tx, job);
     if (!work?.connection.dmEnabledAt) return;

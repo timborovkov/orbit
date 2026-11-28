@@ -57,11 +57,13 @@ export function WorkspaceTabs({
         'messagePage',
         'memoryPage',
         'dmThread',
+        'dmIntent',
         'dmPage',
         'dmMessagePage',
       ]) {
         url.searchParams.delete(key);
       }
+      if (url.hash.startsWith('#dm-')) url.hash = '';
       window.history.replaceState(null, '', url);
       openedHistoryRun.current = null;
     }

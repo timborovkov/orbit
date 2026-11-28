@@ -15,6 +15,7 @@ import { DM_ACTION, DM_EVALUATE, DM_POLL, replyText } from '@/lib/runtime/x/dm/i
 import { processDmPoll } from '@/lib/runtime/x/dm/poll';
 import { reviewProposedAction } from '@/lib/server/policy-mutations';
 import { saveDmSettings } from '@/lib/server/x-dm';
+import { disconnectXReplyAccount } from '@/lib/server/x-reply-connection';
 
 const sql = postgres(
   process.env.TEST_DATABASE_URL ??
@@ -327,4 +328,98 @@ test('worker recovery never repeats a paid DM call and resumes a saved decision'
       Response.json({ data: { dm_event_id: '404', dm_conversation_id: a.account + '-999999' } }),
     ),
   ).toBe(1);
+});
+
+test('an unconfirmed DM holds the last budget slot and reconciliation charges the dispatch day', async () => {
+  const a = await agent('500007', 'automatic', true);
+  await sql`UPDATE agents SET budgets=jsonb_set(budgets,'{dailyOutboundActions}','1') WHERE id=${a.id}`;
+  await poll(a, [msg(a.account, 501, 'first')]);
+  await evaluate();
+  await poll(a, [msg(a.account, 502, 'second')]);
+  await evaluate();
+  const first = await outbound();
+  await dispatch(first, async () => {
+    throw Error('uncertain write');
+  });
+  const waiting = await outbound();
+  const network = spyOn(globalThis, 'fetch').mockRejectedValue(
+    new Error('unexpected network call'),
+  );
+  try {
+    expect(await processOutboundJob(waiting, signal)).toHaveProperty('deferUntil');
+    expect(network).not.toHaveBeenCalled();
+  } finally {
+    network.mockRestore();
+  }
+  const [prior] = await sql`UPDATE outbound_actions SET dispatched_at=now()-interval '1 day'
+    WHERE id=${String(first.payload.outboundId)} RETURNING dispatched_at`;
+  await poll(a, [
+    {
+      ...msg(a.account, 503, replyText('Fixture response'), true),
+      created_at: new Date(prior!.dispatched_at.getTime() + 1000).toISOString(),
+    },
+  ]);
+  const [charged] =
+    await sql`SELECT period_start::text FROM usage_counters WHERE agent_id=${a.id} AND period='day' AND outbound_actions=1`;
+  expect(charged?.period_start).toBe(prior!.dispatched_at.toISOString().slice(0, 10));
+  expect(
+    await dispatch(waiting, async () =>
+      Response.json({ data: { dm_event_id: '504', dm_conversation_id: a.account + '-999999' } }),
+    ),
+  ).toBe(1);
+});
+
+test('automatic dispatch requires the original enablement and disconnect retires private approvals', async () => {
+  const a = await agent('500008', 'automatic', true);
+  await poll(a, [msg(a.account, 601, 'queued automatically')]);
+  await evaluate();
+  const waiting = await outbound();
+  await saveDmSettings(actor, a.id, a.connection, true, 'approval');
+  await saveDmSettings(actor, a.id, a.connection, true, 'automatic');
+  expect(
+    await dispatch(waiting, async () => {
+      throw Error('obsolete automatic reply');
+    }),
+  ).toBe(0);
+  expect(
+    (
+      await sql`SELECT status FROM outbound_actions WHERE id=${String(waiting.payload.outboundId)}`
+    )[0]?.status,
+  ).toBe('blocked');
+  await saveDmSettings(actor, a.id, a.connection, true, 'approval');
+  await poll(a, [msg(a.account, 602, 'needs review')]);
+  await evaluate();
+  expect(
+    (await sql`SELECT id FROM action_intents WHERE agent_id=${a.id} AND review_status='pending'`)
+      .length,
+  ).toBe(1);
+  await disconnectXReplyAccount(actor, a.id, a.connection);
+  expect(
+    (
+      await sql`SELECT review_status FROM action_intents WHERE agent_id=${a.id} AND review_status IS NOT NULL`
+    )[0]?.review_status,
+  ).toBe('rejected');
+  expect(
+    (await sql`SELECT enabled_tools FROM agents WHERE id=${a.id}`)[0]?.enabled_tools,
+  ).not.toContain(DM_ACTION);
+});
+
+test('lookup retries an incomplete sender expansion and retains a long Unicode text DM', async () => {
+  const a = await agent('500009', 'disabled', true);
+  const event = msg(a.account, 701, '🟦'.repeat(10000));
+  const pages: string[] = [];
+  await processDmPoll(a.poll, signal, (async (url: URL) => {
+    pages.push(url.toString());
+    const data = { data: [event], meta: {} };
+    return Response.json(
+      url.searchParams.has('expansions')
+        ? { ...data, errors: [{ title: 'Unavailable user' }] }
+        : data,
+    );
+  }) as typeof fetch);
+  expect(pages).toHaveLength(2);
+  expect(pages[1]).not.toContain('expansions');
+  expect((await sql`SELECT body FROM x_dm_messages WHERE agent_id=${a.id}`)[0]?.body).toBe(
+    event.text,
+  );
 });

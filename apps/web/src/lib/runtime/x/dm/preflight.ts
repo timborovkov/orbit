@@ -27,7 +27,12 @@ export async function inspectDmThread(
     if (!page?.success)
       return {
         ok: false as const,
-        retryable: !response || response.ok || response.status === 429 || response.status >= 500,
+        retryable:
+          !response ||
+          response.ok ||
+          response.status === 408 ||
+          response.status === 429 ||
+          response.status >= 500,
         retryAt: response ? xRetryAt(response) : undefined,
         error: 'X could not verify the original DM conversation.',
       };

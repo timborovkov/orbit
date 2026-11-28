@@ -69,8 +69,24 @@ export async function getDmInbox(
   threadId?: string,
   threadPage = 1,
   messagePage = 1,
+  focusIntentId?: string,
 ) {
   await requireAdmin();
+  if (focusIntentId && threadId) {
+    const [focus] = await db().execute<{ thread_page: number; message_page: number }>(sql`
+      SELECT 1+(SELECT count(*)::int/30 FROM x_dm_threads other
+        WHERE other.agent_id=t.agent_id AND other.account_id=t.account_id AND
+          (other.last_message_at>t.last_message_at OR (other.last_message_at=t.last_message_at AND other.id<t.id))) AS thread_page,
+        1+(SELECT count(*)::int/50 FROM x_dm_messages newer WHERE newer.thread_id=m.thread_id
+          AND (newer.occurred_at,newer.event_id::numeric)>(m.occurred_at,m.event_id::numeric)) AS message_page
+      FROM x_dm_messages m JOIN x_dm_threads t ON t.id=m.thread_id
+      JOIN x_reply_credentials c ON c.agent_id=m.agent_id AND c.user_id=m.account_id
+      WHERE m.agent_id=${agentId} AND m.thread_id=${threadId} AND m.intent_id=${focusIntentId}`);
+    if (focus) {
+      threadPage = focus.thread_page;
+      messagePage = focus.message_page;
+    }
+  }
   const threads = await db().execute<{
     id: string;
     peer: string;
@@ -102,7 +118,8 @@ export async function getDmInbox(
         WHEN m.status='Queued for evaluation' AND j.status='cancelled' THEN 'Evaluation cancelled'
         ELSE coalesce(o.status,i.review_status,m.status) END AS status,m.occurred_at,m.intent_id,
       o.provider_message_id AS provider_id,o.reason,
-      (i.review_status='pending' AND c.connection_id=m.connection_id AND t.opted_out_event_id IS NULL AND c.dm_replies_since<=m.occurred_at AND c.dm_reply_mode<>'disabled') IS TRUE AS can_review
+      (i.review_status='pending' AND c.revoked_at IS NULL AND c.ai_reply_approved_at IS NOT NULL AND c.ai_reply_approved_by IS NOT NULL
+      AND c.oauth_scopes @> ARRAY['dm.read','dm.write']::text[] AND c.connection_id=m.connection_id AND t.opted_out_event_id IS NULL AND c.dm_replies_since<=m.occurred_at AND c.dm_reply_mode<>'disabled') IS TRUE AS can_review
     FROM x_dm_messages m JOIN x_reply_credentials c ON c.agent_id=m.agent_id AND c.user_id=m.account_id
     JOIN x_dm_threads t ON t.id=m.thread_id LEFT JOIN action_intents i ON i.id=m.intent_id
     LEFT JOIN outbound_actions o ON o.intent_id=i.id LEFT JOIN jobs j ON j.idempotency_key='x_dm.evaluate:'||m.id::text
@@ -113,6 +130,8 @@ export async function getDmInbox(
     threads: threads.slice(0, 30),
     messages: messages.slice(0, 50).reverse(),
     selected,
+    threadPage,
+    messagePage,
     moreThreads: threads.length > 30,
     moreMessages: messages.length > 50,
   };

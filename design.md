@@ -601,6 +601,8 @@ Headless Chromium verified login, DM enablement, reconnect readiness, and the
 private review link. At 390px it opened the thread by keyboard, edited and
 queued the draft, and checked horizontal overflow with visual capture disabled.
 
+Approval links open the page containing the selected private reply and anchor to its message, including in long conversations. The headless inbox fixture covers this path with more than 50 messages.
+
 ### Evaluations
 
 Global Evaluations navigation lists saved cases and comparisons. Cases come

@@ -91,7 +91,10 @@ The dispatcher verifies the conversation again before sending. Provider
 timeouts or interrupted writes appear as **Delivery unconfirmed**. Subsequent
 polls match a unique account-sent echo against the original thread, exact text
 and two-minute dispatch window. Missing or ambiguous matches require inspection
-on X. Orbit does not automatically repeat an uncertain write. X may limit
+on X. An unconfirmed write holds a slot in the agent’s outbound budget for
+the original UTC day and month. Removing the account closes its pending reviews.
+Turning Automatic back on applies to newly received DMs. Orbit does not
+automatically repeat an uncertain write. X may limit
 lookup or sending separately, and Orbit cannot recover events outside the
 provider's lookup window.
 [X automation rules](https://help.x.com/en/rules-and-policies/x-automation#C.-Automated-Direct-Messages).

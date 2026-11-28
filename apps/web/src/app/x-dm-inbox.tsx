@@ -70,7 +70,11 @@ export function DmInbox({
         <Link href={href(inbox.selected, page, messagesPage + 1)}>Older messages</Link>
       )}
       {inbox.messages.map((m) => (
-        <article className="rounded-md border p-3 space-y-2 break-words" key={m.id}>
+        <article
+          id={m.intent_id ? 'dm-' + m.intent_id : undefined}
+          className="rounded-md border p-3 space-y-2 break-words"
+          key={m.id}
+        >
           <p>
             {m.self ? 'Sent' : 'Received'} ·{' '}
             {new Date(m.occurred_at).toISOString().slice(0, 16).replace('T', ' ')} UTC · {m.status}

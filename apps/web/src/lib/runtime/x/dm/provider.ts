@@ -9,7 +9,7 @@ const event = z.object({
   dm_conversation_id: z.string(),
   sender_id: xPostId,
   created_at: z.iso.datetime({ offset: true }),
-  text: z.string().max(16000).optional(),
+  text: z.string().max(20000).optional(),
 });
 export const dmPage = z.object({
   data: z.array(event).max(100).default([]),

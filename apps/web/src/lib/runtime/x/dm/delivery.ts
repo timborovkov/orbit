@@ -14,10 +14,10 @@ async function target(tx: Tx, intent: ActionIntent) {
     peer_id: string;
     conversation_id: string;
     account_id: string;
-    mode: string;
+    automatic: boolean;
     syncing: boolean;
   }>(sql`
-    SELECT m.draft,t.peer_id,t.conversation_id,m.account_id,c.dm_reply_mode AS mode,c.dm_page_token IS NOT NULL AS syncing
+    SELECT m.draft,t.peer_id,t.conversation_id,m.account_id,(c.dm_reply_mode='automatic' AND c.dm_automatic_since<=m.occurred_at AND NOT m.review_required) IS TRUE AS automatic,c.dm_page_token IS NOT NULL AS syncing
     FROM x_dm_messages m JOIN x_dm_threads t ON t.id=m.thread_id
     JOIN x_reply_credentials c ON c.agent_id=m.agent_id AND c.user_id=m.account_id AND c.connection_id=m.connection_id
     WHERE m.agent_id=${intent.agentId} AND m.id::text=${String(p.messageId)} AND m.intent_id=${intent.id}
@@ -45,7 +45,7 @@ export async function validateDmApproval(tx: Tx, intent: ActionIntent) {
 }
 export const prepareDmDelivery: ChannelAction['prepareDelivery'] = async (tx, outbound, intent) => {
   const message = await target(tx, intent);
-  if (!message || (message.mode !== 'automatic' && intent.reviewStatus !== 'approved'))
+  if (!message || (!message.automatic && intent.reviewStatus !== 'approved'))
     return { error: unavailable };
   if (message.syncing)
     return {

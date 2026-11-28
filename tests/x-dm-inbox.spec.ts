@@ -73,6 +73,9 @@ test('authenticated account settings and mobile private thread review', async ({
   // The synthetic inbound event belongs to the newly enabled reply interval.
   await sql`UPDATE x_dm_messages SET occurred_at=now() WHERE id=${message}`;
   await expect(page.getByText('DM access ready')).toBeVisible();
+  await sql`INSERT INTO x_dm_messages(thread_id,agent_id,account_id,connection_id,event_id,sender_id,occurred_at,body,status)
+    SELECT ${thread},${id},'610001',${connection},n::text,'610001',now()+interval '1 minute','Later synthetic message','History'
+    FROM generate_series(200,250) n`;
   await page.goto('/approvals');
   await expect(page.getByText('Private browser fixture question')).toHaveCount(0);
   await page
@@ -80,8 +83,10 @@ test('authenticated account settings and mobile private thread review', async ({
     .click();
   await expect(page.getByRole('heading', { name: 'X DMs · @fixture_inbox' })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole('link', { name: '@fixture_peer', exact: true }).focus();
+  await expect(page.getByRole('link', { name: 'Newer messages' })).toBeVisible();
+  await page.getByRole('link', { name: 'Newer messages' }).focus();
   await page.keyboard.press('Enter');
+  await page.getByRole('link', { name: 'Older messages' }).click();
   await expect(page.getByText('Private browser fixture question', { exact: true })).toBeVisible();
   await page.getByLabel('Edit reply').fill('Updated fixture reply');
   await page.getByRole('button', { name: 'Approve and queue' }).click();

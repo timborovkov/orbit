@@ -40,6 +40,7 @@ interface WorkspaceSearch {
   memoryPage?: string;
   xConnection?: string;
   dmThread?: string;
+  dmIntent?: string;
   dmPage?: string;
   dmMessagePage?: string;
 }
@@ -125,7 +126,13 @@ export default async function AgentWorkspace({
     ),
     getWebResearchAccess(id),
     getIntroductionRecipientSettings(id),
-    getDmInbox(id, z.uuid().safeParse(search.dmThread).data, dmPage, dmMessagePage),
+    getDmInbox(
+      id,
+      z.uuid().safeParse(search.dmThread).data,
+      dmPage,
+      dmMessagePage,
+      z.uuid().safeParse(search.dmIntent).data,
+    ),
   ]);
   const lifecycle = agent.lifecycle;
   const canSimulate = canEnqueueSimulation(lifecycle);
@@ -216,8 +223,8 @@ export default async function AgentWorkspace({
                 inbox={dmInbox}
                 username={xReplyConnection.connection?.username}
                 canApprove={lifecycle === 'live' && !globalPaused}
-                page={dmPage}
-                messagesPage={dmMessagePage}
+                page={dmInbox.threadPage}
+                messagesPage={dmInbox.messagePage}
               />
             }
             inbox={inbox}
