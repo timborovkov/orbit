@@ -30,7 +30,7 @@ docker build -f docker/worker.Dockerfile -t orbit-worker .
 
 The web image includes the self-hosted fonts, favicon and brand assets. `/health` checks the web process; authenticated pages require a working database. The worker heartbeats queue leases, recovers expired claims, and drains in-flight work on SIGTERM. Set the same `DATABASE_URL`, optional `ORBIT_ENCRYPTION_KEY` and optional `OPENROUTER_API_KEY` on the worker as on the web service.
 
-The Dockerfiles use the base image's trust store for dependency installation. Railway's Docker builder does not support BuildKit secret mounts.
+The Dockerfiles use the base image's trust store for dependency installation.
 
 Production web builds use webpack. The web image installs locked production dependencies in its runtime stage so server instrumentation is available when the standalone server starts.
 
@@ -82,10 +82,28 @@ Observability is optional. The variables, including sample rates and prompt
 capture, are listed in [`.env.example`](../.env.example). Unset, the web app and
 worker make no exporter network calls.
 
-Create one Sentry project (web and worker can share it) and one Langfuse
-project, plus an optional development Langfuse project — not a project per
-agent. Browser capture needs `NEXT_PUBLIC_SENTRY_DSN` at web image build, as
-above. Source map upload needs `SENTRY_AUTH_TOKEN` and is skipped without it.
+Create one Sentry project and one Langfuse project for web and worker, with an
+optional development Langfuse project. Set `LANGFUSE_PUBLIC_KEY` and
+`LANGFUSE_SECRET_KEY` on both services, along with any overrides for
+`LANGFUSE_BASE_URL` and `LANGFUSE_CAPTURE_CONTENT`. The worker reports agent
+traces and scores, and web reports manual approval decisions. Compose reads
+these settings from the root `.env`.
+
+For optional Sentry source map uploads, set `SENTRY_ORG`, `SENTRY_PROJECT`
+and `SENTRY_AUTH_TOKEN` in the root `.env` for Compose. For a direct Docker
+build, export the values and add the following flags to the web build command.
+
+```sh
+--build-arg SENTRY_ORG --build-arg SENTRY_PROJECT \
+  --secret id=sentry_auth_token,env=SENTRY_AUTH_TOKEN
+```
+
+Use `--no-cache` when enabling uploads or rotating the token so the build step
+runs with the new secret. Railway's Dockerfile builder supplies build arguments
+and skips source map uploads because it does not pass BuildKit secrets. To
+upload source maps for a Railway deployment, build with BuildKit and deploy the
+resulting image.
+
 See [architecture.md](../architecture.md) §12 and the Phase 2 observability
 decision for tracing behaviour, redaction and evaluations.
 
@@ -107,18 +125,19 @@ Inbound and outbound email schema lives in `apps/web/drizzle/0014_inbound_email.
 and `apps/web/drizzle/0015_outbound_email.sql`; Railway applies pending migrations on
 deploy and startup. Deploy the worker with `RESEND_API_KEY` for the Resend Receiving API
 and outbound sends, then deploy the web service with `RESEND_INBOUND_DOMAIN` and
-`RESEND_WEBHOOK_SECRET`. Optional `RESEND_SENDING_DOMAIN` on the worker constrains
-From addresses to that verified domain. All of these variables are optional for
-deployments without email. The API key belongs on the worker only.
+`RESEND_WEBHOOK_SECRET`. All of these variables are optional for deployments
+without email. The API key belongs on the worker only.
 
-In Resend, enable receiving for a dedicated subdomain and verify the MX record shown
-for that domain. Verify the same domain (or a dedicated sending domain) for outbound
-mail. Create a webhook for `email.received` at
+In Resend, enable receiving for the `RESEND_INBOUND_DOMAIN` subdomain and verify
+its MX record. Verify that same subdomain for outbound mail. Orbit uses the
+agent mailbox address as the sender for replies and introductions. If you set
+`RESEND_SENDING_DOMAIN` on the worker, it must match the domain of the mailboxes
+that send. Create a webhook for `email.received` at
 `https://<app-host>/api/webhooks/resend` and use that webhook’s signing secret.
 Turn on delivery after the worker and web service are ready (migrations already ran
 on deploy/start). Store credentials as runtime secrets. Old mailbox addresses keep
-their original domain if the environment value changes, so keep receiving configured
-for those addresses.
+their original domain if the environment value changes. Keep receiving and sending
+configured for those addresses while they are in use.
 
 Enable email for Sarah in Orbit and send a message and a reply to the displayed
 address. Check the Email tab for a single thread, local drafts, citations when
@@ -135,10 +154,10 @@ and the stored mail. Older worker builds ignore unknown job types.
 ## Firecrawl web research
 
 Set the same server-only `FIRECRAWL_API_ORIGIN` and optional
-`FIRECRAWL_API_KEY` on web and worker. The origin defaults to
-`https://api.firecrawl.dev`. For Firecrawl Local, use a trusted HTTP(S) origin
-reachable from the worker. `http://127.0.0.1:3002` works when Firecrawl Local
-listens in the worker’s network namespace.
+`FIRECRAWL_API_KEY` on web and worker. Compose reads both from the root `.env`.
+The origin defaults to `https://api.firecrawl.dev`. For Firecrawl Local, use a
+trusted HTTP(S) origin reachable from the worker. `http://127.0.0.1:3002` works
+when Firecrawl Local listens in the worker’s network namespace.
 
 In **Access → Web research**, independently enable search, page reads or
 crawls. An encrypted Firecrawl key saved there takes precedence over the
