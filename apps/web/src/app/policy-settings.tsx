@@ -135,6 +135,22 @@ export function ReviewSettings({
   );
 }
 
+function XMentionPollStatus({
+  connection,
+}: {
+  connection: NonNullable<Awaited<ReturnType<typeof getXReplyConnection>>['connection']>;
+}) {
+  if (!connection.mentionsEnabled) return null;
+  const { mentionsPolledAt, mentionsPollResult } = connection;
+  return (
+    <FieldDescription>
+      {mentionsPolledAt
+        ? `${mentionsPolledAt.toISOString().slice(0, 16).replace('T', ' ')} UTC · ${mentionsPollResult}`
+        : 'Waiting for the first mention poll.'}
+    </FieldDescription>
+  );
+}
+
 function XAccountSettings({
   agentId,
   xAccount,
@@ -241,6 +257,7 @@ function XAccountSettings({
                   />
                   <FieldLabel htmlFor="x-mentions">Check for mentions every 15 minutes</FieldLabel>
                 </Field>
+                <XMentionPollStatus connection={connection} />
                 <Field>
                   <FieldLabel htmlFor="x-post-interval">Posting interval (hours)</FieldLabel>
                   <Input

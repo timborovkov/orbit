@@ -59,7 +59,7 @@ export async function persistChannelEvent(
         accountId: source.accountId,
         conversationId: source.threadId,
       },
-      { kind: 'event', id: source.id },
+      { kind: 'event', id: source.id, occurredAt: source.providerCreatedAt },
     );
   }
   return source;

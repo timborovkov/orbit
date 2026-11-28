@@ -129,3 +129,17 @@ export async function scheduleChannelWork(tx: Tx, agentId: string, config: Agent
     ),
   );
 }
+
+export function channelProposalTypes(
+  adapter: ChannelAdapter | undefined,
+  sourceKind: unknown,
+  enabledTools: readonly string[],
+) {
+  if (adapter?.run.mode !== 'evaluate') return undefined;
+  return (
+    adapter.run.selectProposalTypes?.(sourceKind, enabledTools) ??
+    adapter.run.proposalTypes ??
+    adapter.actions?.map(({ type }) => type) ??
+    []
+  );
+}

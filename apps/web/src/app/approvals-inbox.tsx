@@ -8,6 +8,7 @@ import { useRouter } from 'next/navigation';
 import { Inbox, Pencil } from 'lucide-react';
 
 import { reviewProposal, reviewProposalsBulk } from '@/actions/policy';
+import { ApprovalDraftField } from '@/app/approval-draft-field';
 import { type ApprovalPost, ApprovalSourcePost } from '@/app/approval-source-post';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -19,8 +20,6 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from '@/components/ui/empty';
-import { Field, FieldLabel } from '@/components/ui/field';
-import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/components/ui/toast';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { approvalBlockReason, clarifyApprovalError } from '@/lib/approvals/block-reason';
@@ -28,8 +27,8 @@ import { approvalReviewLimit } from '@/lib/approvals/rules';
 import { formatAge, formatUtcTimestamp } from '@/lib/format';
 import { INTRODUCTION_REVIEW } from '@/lib/runtime/introductions/types';
 import { EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
-import { X_POST_ACTION } from '@/lib/runtime/x/publication-input';
-import { X_REPLY_ACTION, xReplyDraftLength } from '@/lib/runtime/x/reply-input';
+import { X_POST_ACTION, xOriginalPost } from '@/lib/runtime/x/publication-input';
+import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 import { cn } from '@/lib/utils';
 
 const actionLabels = {
@@ -149,23 +148,16 @@ function PendingDraftBlock({
   onStartEdit: () => void;
 }) {
   if (editing) {
+    const isPost = item.actionType === X_POST_ACTION;
     return (
       <div className="approvals-draft-block">
-        <Field>
-          <FieldLabel htmlFor={draftId}>Draft</FieldLabel>
-          <Textarea
-            id={draftId}
-            rows={3}
-            readOnly={pendingUi}
-            value={draft}
-            maxLength={
-              [X_REPLY_ACTION, X_POST_ACTION].includes(item.actionType) ? xReplyDraftLength : 8000
-            }
-            onChange={(event) => {
-              onChangeDraft(event.target.value);
-            }}
-          />
-        </Field>
+        <ApprovalDraftField
+          id={draftId}
+          actionType={item.actionType}
+          draft={draft}
+          readOnly={pendingUi}
+          onChange={onChangeDraft}
+        />
         <div className="approvals-draft-toolbar">
           <Button type="button" size="sm" variant="ghost" onClick={onCancel}>
             Cancel
@@ -173,7 +165,11 @@ function PendingDraftBlock({
           <Button
             type="button"
             size="sm"
-            disabled={pendingUi || Boolean(approveBlockedReason)}
+            disabled={
+              pendingUi ||
+              Boolean(approveBlockedReason) ||
+              (isPost && !xOriginalPost.safeParse(draft).success)
+            }
             title={approveBlockedReason ?? undefined}
             onClick={onSaveApprove}
           >

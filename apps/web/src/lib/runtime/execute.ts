@@ -27,7 +27,12 @@ import {
   recordApprovalReviews,
   settleApprovalRun,
 } from '@/lib/runtime/approval-work';
-import { channelAction, channelForRun, channelRunJobTypes } from '@/lib/runtime/channels/registry';
+import {
+  channelAction,
+  channelForRun,
+  channelProposalTypes,
+  channelRunJobTypes,
+} from '@/lib/runtime/channels/registry';
 import { loadChannelThread } from '@/lib/runtime/channels/thread';
 import {
   isRetryableInfrastructureError,
@@ -73,7 +78,6 @@ import {
 import { createRunTelemetry, reportFailure } from '@/lib/runtime/telemetry';
 import { nativeTools } from '@/lib/runtime/tools/native';
 import { retrievalTools } from '@/lib/runtime/tools/retrieval';
-import { xEvaluateActionTypes } from '@/lib/runtime/x/evaluate-actions';
 import { loadXReplyTarget } from '@/lib/runtime/x/reply';
 import { X_REPLY_ACTION, xReplyDraft, xReplyKey } from '@/lib/runtime/x/reply-input';
 import { X_PROVIDER } from '@/lib/runtime/x/types';
@@ -776,7 +780,7 @@ async function processSimulationRun(
     }
 
     const [sourceEvent] =
-      adapter?.publication && origin !== 'replay'
+      adapter && (adapter.publication || profile?.selectProposalTypes) && origin !== 'replay'
         ? await retryableStore(() =>
             db()
               .select({
@@ -799,7 +803,6 @@ async function processSimulationRun(
       sourceEvent.externalId.startsWith('publication:')
         ? adapter?.publication
         : undefined;
-    const mentionRun = sourceEvent?.payload.kind === 'mention';
     const publicMaterial =
       publication && typeof sourceEvent?.payload.publicMaterial === 'string'
         ? sourceEvent.payload.publicMaterial
@@ -985,15 +988,7 @@ async function processSimulationRun(
             replyCommitments,
             actionTypes: publication
               ? [publication.actionType]
-              : mentionRun && !xReplyEnabled
-                ? []
-                : channelMode === 'evaluate'
-                  ? xEvaluateActionTypes(
-                      xChannel,
-                      xReplyEnabled,
-                      profile?.proposalTypes ?? adapter?.actions?.map(({ type }) => type) ?? [],
-                    )
-                  : undefined,
+              : channelProposalTypes(adapter, sourceEvent?.payload.kind, basePolicy.enabledTools),
             memoryCapture: source
               ? {
                   source: source.text,

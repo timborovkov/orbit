@@ -10,6 +10,7 @@ import type { JobRecord } from '@/lib/queue/types';
 import { lockApprovalAgent } from '@/lib/runtime/approval-work';
 import { enqueueChannelEvent } from '@/lib/runtime/channels/ingest';
 import { compareSnowflake } from '@/lib/runtime/x/fixture';
+import { loadConfirmedXParents, xThreadPost } from '@/lib/runtime/x/mention-context';
 import { getXUserToken } from '@/lib/runtime/x/oauth';
 import { X_POST_ACTION } from '@/lib/runtime/x/publication-input';
 import { xPostId } from '@/lib/runtime/x/reply-input';
@@ -174,6 +175,7 @@ const mentionPage = z.object({
         conversation_id: xPostId,
         created_at: z.iso.datetime({ offset: true }),
         in_reply_to_user_id: xPostId.optional(),
+        referenced_tweets: z.array(z.object({ id: xPostId, type: z.string() })).optional(),
         entities: z
           .object({ mentions: z.array(z.object({ id: xPostId.optional() })).optional() })
           .optional(),
@@ -183,6 +185,7 @@ const mentionPage = z.object({
     .default([]),
   includes: z
     .object({
+      tweets: z.array(xThreadPost).optional(),
       users: z.array(
         z.object({
           id: xPostId,
@@ -196,6 +199,42 @@ const mentionPage = z.object({
   meta: z.object({ next_token: z.string().max(2048).optional() }),
 });
 
+function mentionPollFailure(response: Response | null) {
+  if (!response) return 'X did not respond. Orbit will retry.';
+  if (response.ok)
+    return 'X returned an invalid mentions response. Orbit will retry without advancing the cursor.';
+  if (response.status === 401) return 'X declined authorization. Reconnect the account.';
+  if (response.status === 403)
+    return 'X denied mention access. Check app permissions and API access.';
+  if (response.status === 429) return 'X rate-limited mentions. Orbit will retry.';
+  return 'X mention polling failed. Check app access if this continues.';
+}
+
+type MentionPage = z.infer<typeof mentionPage>;
+
+function mentionParent(
+  page: MentionPage,
+  post: MentionPage['data'][number],
+  confirmed: Map<string | null, string>,
+  accountName: string,
+  replyTo: string | undefined,
+) {
+  for (const id of [replyTo, post.conversation_id]) {
+    if (!id || id === post.id) continue;
+    const text = confirmed.get(id);
+    if (text) return { id, author: accountName, text: text.slice(0, 1000) };
+    const parent = page.includes?.tweets?.find(
+      (item) =>
+        item.id === id &&
+        item.conversation_id === post.conversation_id &&
+        Date.parse(item.created_at) <= Date.parse(post.created_at),
+    );
+    const author = parent && page.includes?.users.find(({ id }) => id === parent.author_id);
+    if (parent && author && !author.protected)
+      return { id, author: author.username, text: parent.text.slice(0, 1000) };
+  }
+}
+
 export async function processXMentions(job: JobRecord, signal: AbortSignal, fetchImpl = fetch) {
   const defer = (ms = mentionInterval) => ({ deferUntil: new Date(Date.now() + ms) });
   const snapshot = await db().transaction(async (tx) => {
@@ -203,6 +242,17 @@ export async function processXMentions(job: JobRecord, signal: AbortSignal, fetc
     if (!work?.connection.mentionsEnabled) return;
     if (!canAcceptBackgroundWork(work.agent.lifecycle)) return { paused: true } as const;
     const credential = await getXUserToken(tx, work.agent.id);
+    if (!credential.token) {
+      await tx
+        .update(xReplyCredentials)
+        .set({
+          mentionsPolledAt: new Date(),
+          mentionsPollResult: credential.retryable
+            ? 'X authorization is temporarily unavailable. Orbit will retry.'
+            : 'X authorization failed. Check or reconnect the account.',
+        })
+        .where(eq(xReplyCredentials.agentId, work.agent.id));
+    }
     return {
       connection: credential.connection ?? work.connection,
       token: credential.token,
@@ -217,8 +267,9 @@ export async function processXMentions(job: JobRecord, signal: AbortSignal, fetc
   const url = new URL(`https://api.x.com/2/users/${xPostId.parse(connection.userId)}/mentions`);
   url.search = new URLSearchParams({
     max_results: '10',
-    'tweet.fields': 'author_id,conversation_id,created_at,entities,in_reply_to_user_id',
-    expansions: 'author_id',
+    'tweet.fields':
+      'author_id,conversation_id,created_at,entities,in_reply_to_user_id,referenced_tweets',
+    expansions: 'author_id,referenced_tweets.id,referenced_tweets.id.author_id',
     'user.fields': 'protected',
     ...(connection.mentionsSinceId ? { since_id: connection.mentionsSinceId } : {}),
     ...(connection.mentionsPageToken ? { pagination_token: connection.mentionsPageToken } : {}),
@@ -228,11 +279,8 @@ export async function processXMentions(job: JobRecord, signal: AbortSignal, fetc
     redirect: 'error',
     signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
   }).catch(() => null);
-  if (!response) return defer();
-  const retry = xRetryAt(response);
-  if (retry)
-    return { deferUntil: new Date(Math.max(retry.getTime(), Date.now() + mentionInterval)) };
-  const parsed = response.ok
+  const retry = response ? xRetryAt(response) : undefined;
+  const parsed = response?.ok
     ? mentionPage.safeParse(await response.json().catch(() => null))
     : null;
   return db().transaction(async (tx) => {
@@ -249,17 +297,35 @@ export async function processXMentions(job: JobRecord, signal: AbortSignal, fetc
       eq(xReplyCredentials.agentId, current.agentId),
       eq(xReplyCredentials.connectionId, current.connectionId),
     );
-    if (response.status === 401 && current.encryptedToken === connection.encryptedToken) {
+    const poll = { mentionsPolledAt: new Date() };
+    if (response?.status === 401 && current.encryptedToken === connection.encryptedToken) {
       await tx.update(xReplyCredentials).set({ revokedAt: new Date() }).where(where);
     }
-    if (response.status === 400 && current.mentionsPageToken) {
+    if (response?.status === 400 && current.mentionsPageToken) {
       await tx
         .update(xReplyCredentials)
         .set({ mentionsPageToken: null, mentionsHighWaterId: null })
         .where(where);
     }
-    if (!parsed?.success) return defer();
+    if (!parsed?.success) {
+      await tx
+        .update(xReplyCredentials)
+        .set({
+          ...poll,
+          mentionsPollResult: mentionPollFailure(response),
+        })
+        .where(where);
+      return defer(Math.max(mentionInterval, (retry?.getTime() ?? 0) - Date.now()));
+    }
     const page = parsed.data;
+    const parentIds = page.data.flatMap((post) => [
+      post.conversation_id,
+      ...(post.referenced_tweets ?? [])
+        .filter(({ type }) => type === 'replied_to')
+        .map(({ id }) => id),
+    ]);
+    const confirmed = await loadConfirmedXParents(tx, current.agentId, current.userId, parentIds);
+    const confirmedTexts = new Map(confirmed.map(({ id, text }) => [id, text]));
     let highest = current.mentionsHighWaterId ?? current.mentionsSinceId;
     // Persist replies in each thread in chronological order so the earliest
     // reply can resolve a waiting commitment. Independent threads can overlap.
@@ -278,6 +344,8 @@ export async function processXMentions(job: JobRecord, signal: AbortSignal, fetc
         )
       )
         continue;
+      const replyTo = post.referenced_tweets?.find(({ type }) => type === 'replied_to')?.id;
+      const parent = mentionParent(page, post, confirmedTexts, current.username, replyTo);
       const previous = threadWork.get(post.conversation_id) ?? Promise.resolve();
       threadWork.set(
         post.conversation_id,
@@ -297,7 +365,11 @@ export async function processXMentions(job: JobRecord, signal: AbortSignal, fetc
               text: post.text,
               isReply: post.in_reply_to_user_id === current.userId,
               recipients: [`x:${post.author_id}`],
-              payload: { kind: 'mention', connectionId: current.connectionId },
+              payload: {
+                kind: 'mention',
+                connectionId: current.connectionId,
+                ...(parent ? { threadParent: parent } : {}),
+              },
             },
             work.configurationId,
           ),
@@ -312,6 +384,10 @@ export async function processXMentions(job: JobRecord, signal: AbortSignal, fetc
     await tx
       .update(xReplyCredentials)
       .set({
+        ...poll,
+        mentionsPollResult: page.data.length
+          ? 'Mentions checked successfully.'
+          : 'No new mentions.',
         mentionsSinceId: next ? current.mentionsSinceId : highest,
         mentionsPageToken: next,
         mentionsHighWaterId: next ? highest : null,

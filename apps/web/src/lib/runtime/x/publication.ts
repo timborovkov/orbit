@@ -83,7 +83,7 @@ const publicMaterialChanged = 'The approved public material changed. Request a f
 
 export async function validateXPublication(tx: Tx, intent: ActionIntent) {
   if (!xOriginalPost.safeParse(intent.payload.draft).success)
-    return 'Enter an original post of 1 to 280 characters without mentions.';
+    return 'Enter an original post of up to 280 weighted characters without mentions.';
   const target = await publicationConnection(tx, intent);
   if (!target) return 'This post needs the X connection that was active when it was drafted.';
   if (target.source.payload.publicMaterial !== target.connection.postPublicMaterial)

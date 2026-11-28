@@ -22,3 +22,7 @@ ALTER TABLE x_reply_credentials
   ADD COLUMN post_interval_hours integer CHECK (post_interval_hours BETWEEN 6 AND 168),
   ADD COLUMN post_automatic boolean NOT NULL DEFAULT false,
   ADD COLUMN post_public_material text NOT NULL DEFAULT '';
+
+ALTER TABLE x_reply_credentials
+  ADD COLUMN mentions_polled_at timestamptz,
+  ADD COLUMN mentions_poll_result text;

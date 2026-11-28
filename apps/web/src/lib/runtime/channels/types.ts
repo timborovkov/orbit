@@ -81,6 +81,10 @@ export interface ChannelAdapter {
   run: {
     mode: ChannelRunMode;
     proposalTypes?: readonly string[];
+    selectProposalTypes?: (
+      sourceKind: unknown,
+      enabledTools: readonly string[],
+    ) => readonly string[];
     jobType?: string;
     allowContentCapture?: boolean;
     knowledgeQuery?: (input: string) => string;

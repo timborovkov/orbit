@@ -75,6 +75,7 @@ afterAll(async () => {
     else process.env.OPENROUTER_API_KEY = originalKey;
     await sql`UPDATE controls SET paused=${initialControls!.paused} WHERE id=1`;
     for (const id of ids) {
+      await sql`DELETE FROM follow_ups WHERE agent_id=${id}`;
       await sql`DELETE FROM source_events WHERE agent_id=${id}`;
       await sql`DELETE FROM discovery_cursors WHERE agent_id=${id}`;
       await sql`DELETE FROM policy_decisions WHERE agent_id=${id}`;
@@ -884,9 +885,16 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
   });
   const writes: { token: string | null; body: Record<string, unknown> }[] = [];
   let rotate = 0;
-  let limitRefresh = false;
+  let ambiguousRefreshes = 0;
+  let refreshStatus: 429 | 503 | null = null;
+  let mentionMode: 403 | 'invalid' | 'empty' | null = null;
   let postStatus = 201;
-  const mention = { ...xAccountsFixture.mention, created_at: new Date().toISOString() };
+  let mention = {
+    ...xAccountsFixture.mention,
+    conversation_id: '90002',
+    referenced_tweets: [{ type: 'replied_to', id: '90002' }],
+    created_at: new Date(Date.now() - 60_000).toISOString(),
+  };
   const transport: typeof fetch = Object.assign(
     async (resource: Parameters<typeof fetch>[0], init?: RequestInit) => {
       const url = new URL(String(resource));
@@ -911,12 +919,16 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
           });
         }
         expect(String(init?.body)).toContain('grant_type=refresh_token');
+        if (String(init?.body).includes('refresh_token=ambiguous-refresh')) {
+          ambiguousRefreshes++;
+          return Response.json({ access_token: 'possibly-new-token' });
+        }
         if (String(init?.body).includes('refresh_token=revoked-refresh')) {
           return Response.json({ error: 'invalid_grant' }, { status: 400 });
         }
         expect(String(init?.body)).toContain('refresh_token=compass-refresh');
-        if (limitRefresh) {
-          return new Response(null, { status: 429, headers: { 'Retry-After': '120' } });
+        if (refreshStatus) {
+          return new Response(null, { status: refreshStatus, headers: { 'Retry-After': '120' } });
         }
         rotate++;
         return Response.json({
@@ -929,6 +941,10 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
       if (url.pathname.endsWith('/mentions')) {
         expect(url.searchParams.get('max_results')).toBe('10');
         if (url.pathname.includes('50102')) expect(token).toBe('fixture-token-rotated');
+        if (mentionMode === 403)
+          return Response.json({ secret: 'provider-secret' }, { status: 403 });
+        if (mentionMode === 'invalid') return Response.json({ data: 'provider-secret' });
+        if (mentionMode === 'empty') return Response.json({ meta: { result_count: 0 } });
         return Response.json({
           data: [mention],
           includes: { users: [xAccountsFixture.author] },
@@ -1074,7 +1090,7 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
     });
     const automatic = await opportunity(compass);
     expect(automatic.review_status).toBeNull();
-    limitRefresh = true;
+    refreshStatus = 429;
     const throttled = await take(CHANNEL_OUTBOUND_JOB, compass);
     const refreshError = await processOutboundJob(throttled, signal).catch(
       (error: unknown) => error,
@@ -1095,7 +1111,20 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
       refreshError.retryAt,
     );
     expect(retry?.availableAt).toEqual(refreshError.retryAt);
-    limitRefresh = false;
+    await sql`UPDATE x_reply_credentials SET expires_at=now()-interval '1 second' WHERE agent_id=${compass}`;
+    refreshStatus = 503;
+    const unavailable = await take(CHANNEL_OUTBOUND_JOB, compass);
+    await expect(processOutboundJob(unavailable, signal)).rejects.toThrow(
+      'temporarily unavailable',
+    );
+    expect(
+      (
+        await sql`SELECT status, dispatch_attempt FROM outbound_actions WHERE intent_id=${automatic.id}`
+      )[0],
+    ).toMatchObject({ status: 'queued', dispatch_attempt: null });
+    expect(writes).toHaveLength(1);
+    await failJob(unavailable.id, workerId, 'Temporary X token failure', undefined, unavailable);
+    refreshStatus = null;
     const [automaticDelivery, concurrentToken] = await Promise.all([
       dispatch(compass, automatic.id),
       db().transaction((tx) => getXUserToken(tx, compass)),
@@ -1113,22 +1142,42 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
       const result = await processXMentions(job, signal, transport);
       await releaseClaim(job.id, workerId, undefined, result!.deferUntil, job);
     };
+    mention = { ...mention, created_at: new Date().toISOString() };
     await poll(lantern);
+    const [wait] = await sql`
+      INSERT INTO follow_ups (agent_id, source, created_by, subject, due_at, wait_for_event, channel, account_id, conversation_id)
+      VALUES (${compass}, 'agent', ${admin}, 'Wait for a new reply', now()+interval '5 minutes',
+        'reply', 'x', '50102', '90002') RETURNING id
+    `;
+    for (const [mode, reason] of [
+      [403, 'denied mention access'],
+      ['invalid', 'invalid mentions response'],
+      ['empty', 'No new mentions.'],
+    ] as const) {
+      mentionMode = mode;
+      await poll(compass);
+      const [record] =
+        await sql`SELECT mentions_poll_result, mentions_since_id FROM x_reply_credentials WHERE agent_id=${compass}`;
+      expect(record?.mentions_poll_result).toContain(reason);
+      expect(record?.mentions_poll_result).not.toContain('provider-secret');
+      expect(record?.mentions_since_id).toBeNull();
+    }
+    mentionMode = null;
     await poll(compass);
     await poll(compass);
+    expect((await sql`SELECT status FROM follow_ups WHERE id=${wait!.id}`)[0]?.status).toBe(
+      'scheduled',
+    );
     const mentions = await sql`SELECT agent_id,account_id,thread_id,person_identity_id
       FROM source_events WHERE provider_event_id='50201' AND agent_id IN (${lantern}, ${compass})`;
     expect(Array.from(mentions)).toEqual([
       {
         agent_id: compass,
         account_id: '50102',
-        thread_id: '50200',
+        thread_id: '90002',
         person_identity_id: expect.any(String),
       },
     ]);
-    await sql`INSERT INTO source_events(agent_id,provider,provider_event_id,account_id,thread_id,text,payload,provider_created_at,ingested_at)
-      VALUES(${compass},'x','50200','50102','50200','Earlier public question about changelogs','{}',
-        now() - interval '10 minutes', now() - interval '10 minutes')`;
     await persistChannelGrant(admin, compass, X_REPLY_ACTION, true);
     await setXConsent(compass, true);
     const replyRun = await evaluate(
@@ -1152,7 +1201,7 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
       ),
     );
     expect(await loadChannelThread(compass, replyRun)).toEqual([
-      { author: null, text: 'Earlier public question about changelogs' },
+      { author: 'orbit_compass', text: xAccountsFixture.postDraft },
     ]);
     const [reply] =
       await sql`SELECT id,payload FROM action_intents WHERE run_id=${replyRun} AND action_type=${X_REPLY_ACTION}`;
@@ -1221,6 +1270,16 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
       reason: expect.stringContaining('public material changed'),
     });
     const stale = await opportunity(compass);
+    mention = { ...mention, id: '50202', created_at: new Date().toISOString() };
+    await poll(compass);
+    const [resolvedWait] = await sql`
+      SELECT f.outcome_kind, s.provider_event_id FROM follow_ups f JOIN source_events s ON s.id=f.reply_event_id
+      WHERE f.id=${wait!.id}
+    `;
+    expect(resolvedWait).toMatchObject({
+      outcome_kind: 'reply_received',
+      provider_event_id: '50202',
+    });
     expect(
       await connectXReplyAccount(admin, compass, 'fixture-token-replacement', compassConnection),
     ).toHaveProperty('message');
@@ -1244,6 +1303,18 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
     const [revoked] =
       await sql`SELECT revoked_at FROM x_reply_credentials WHERE agent_id=${compass}`;
     expect(revoked?.revoked_at).toBeInstanceOf(Date);
+    const ambiguousToken = encryptSecret(
+      xReplySecretSubject(compass) + ':refresh',
+      'ambiguous-refresh',
+    );
+    await sql`UPDATE x_reply_credentials SET encrypted_refresh_token=${ambiguousToken},
+      revoked_at=NULL, expires_at=now()-interval '1 second' WHERE agent_id=${compass}`;
+    expect(await db().transaction((tx) => getXUserToken(tx, compass))).toHaveProperty('error');
+    expect(await db().transaction((tx) => getXUserToken(tx, compass))).toMatchObject({
+      error: 'Connect or reconnect the X account.',
+    });
+    expect(ambiguousRefreshes).toBe(1);
+
     await persistLifecycle(admin, lantern, 'live');
     const needsReview = await opportunity(lantern, 'Write release notes in everyday language.');
     await saveXPublishingSettings(admin, lantern, lanternConnection, {

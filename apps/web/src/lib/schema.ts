@@ -158,6 +158,8 @@ export const xReplyCredentials = pgTable('x_reply_credentials', {
   mentionsSinceId: text('mentions_since_id'),
   mentionsPageToken: text('mentions_page_token'),
   mentionsHighWaterId: text('mentions_high_water_id'),
+  mentionsPolledAt: timestamp('mentions_polled_at', { withTimezone: true }),
+  mentionsPollResult: text('mentions_poll_result'),
   postIntervalHours: integer('post_interval_hours'),
   postAutomatic: boolean('post_automatic').default(false).notNull(),
   postPublicMaterial: text('post_public_material').default('').notNull(),

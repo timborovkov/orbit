@@ -21,6 +21,7 @@ import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 import { runDemoSeed } from '@/lib/seed';
 import { DEMO_AGENTS, DEMO_INTENTS } from '@/lib/seed/ids';
 
+import { truncateWorkspaceFixtures } from './fixture-cleanup';
 import { openAccessSection, openWorkspaceTab } from './workspace-nav';
 
 const databaseUrl = 'postgres://orbit:orbit_dev@127.0.0.1:5432/orbit_test';
@@ -57,7 +58,10 @@ async function screenshotToArtifacts(
 }
 
 test.beforeEach(async ({ page }) => {
-  await sql`TRUNCATE web_citations, web_crawls, agent_firecrawl_credentials, agent_memory_evidence_revisions, agent_memories, person_relationship_notes, person_identity_changes, person_link_rejections, person_contacts, person_identities, people, evaluation_comparisons, evaluation_cases, agent_activity_events, follow_ups, outbound_actions, source_events, discovery_cursors, email_messages, email_threads, email_mailboxes, knowledge_chunks, knowledge_documents, knowledge_library_grants, knowledge_libraries, recipient_consents, introduction_proposals, policy_decisions, action_intents, usage_counters, simulation_runs, jobs, agent_credentials, x_reply_credentials, x_oauth_attempts, agent_configurations, agent_skills, agent_mcp_connections, skills, mcp_connections, sessions, agents, audit, login_attempts`;
+  await truncateWorkspaceFixtures(
+    sql,
+    'web_citations, web_crawls, agent_firecrawl_credentials, agent_memory_evidence_revisions, agent_memories, person_relationship_notes, person_identity_changes, person_link_rejections, person_contacts, person_identities, people, evaluation_comparisons, evaluation_cases, agent_activity_events, follow_ups, outbound_actions, source_events, discovery_cursors, email_messages, email_threads, email_mailboxes, knowledge_chunks, knowledge_documents, knowledge_library_grants, knowledge_libraries, recipient_consents, introduction_proposals, policy_decisions, action_intents, usage_counters, simulation_runs, jobs, agent_credentials, x_reply_credentials, agent_configurations, agent_skills, agent_mcp_connections, skills, mcp_connections, sessions, agents, audit, login_attempts',
+  );
   await sql`UPDATE controls SET paused=true`;
   await page.goto('/login');
   await page.getByLabel(/^Email/).fill('admin@example.com');
@@ -529,7 +533,13 @@ test('two X accounts expose isolated settings and a Shadow preview', async ({ pa
     await page.getByLabel('Check for mentions every 15 minutes').check();
     await page.getByRole('button', { name: 'Save X settings' }).click();
     await expect(page.getByText('X settings saved.')).toBeVisible();
-    await page.getByRole('heading', { name: 'X account', exact: true }).scrollIntoViewIfNeeded();
+    await expect(page.getByText('Waiting for the first mention poll.')).toBeVisible();
+    await sql`UPDATE x_reply_credentials SET mentions_polled_at=now(),
+      mentions_poll_result='X denied mention access. Check app permissions and API access.' WHERE agent_id=${DEMO_AGENTS.john}`;
+    await page.goto(john);
+    const pollStatus = page.getByText(/X denied mention access/);
+    await expect(pollStatus).toBeVisible();
+    await pollStatus.scrollIntoViewIfNeeded();
     await screenshotToArtifacts(page, 'x-lantern-desktop.png');
 
     await page.getByRole('button', { name: 'Preview X post' }).click();
@@ -573,6 +583,9 @@ test('two X accounts expose isolated settings and a Shadow preview', async ({ pa
     await page.goto(inbox);
     await expect(page.getByText(draft, { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Approve', exact: true })).toBeDisabled();
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await page.getByLabel('Draft', { exact: true }).fill('界'.repeat(141));
+    await expect(page.getByText('282 / 280 weighted characters')).toBeVisible();
     await screenshotToArtifacts(page, 'x-post-shadow-preview.png');
 
     const [shadowDelivery] =

@@ -69,3 +69,14 @@ test('original posts refuse mentions and confirmed rate limits expose a retry ti
   expect(xRetryAt(limited)?.getTime()).toBeGreaterThan(Date.now() + 299_000);
   expect(xRetryAt(new Response(null, { status: 503 }))).toBeUndefined();
 });
+
+test('weighted X post limits match CJK, emoji, NFC and shortened URLs', () => {
+  for (const unit of ['界', '👨‍👩‍👧‍👦', '🙋🏽']) {
+    expect(xOriginalPost.safeParse(unit.repeat(140)).success).toBe(true);
+    expect(xOriginalPost.safeParse(unit.repeat(141)).success).toBe(false);
+  }
+  expect(xOriginalPost.safeParse('e\u0301'.repeat(280)).success).toBe(true);
+  const url = 'https://example.com/' + 'p'.repeat(300);
+  expect(xOriginalPost.safeParse('a'.repeat(256) + ' ' + url).success).toBe(true);
+  expect(xOriginalPost.safeParse('a'.repeat(257) + ' ' + url).success).toBe(false);
+});

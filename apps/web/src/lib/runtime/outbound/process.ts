@@ -19,7 +19,7 @@ import { CHANNEL_OUTBOUND_JOB } from '@/lib/runtime/outbound/types';
 import { actionIntents, controls, jobs, outboundActions, policyDecisions } from '@/lib/schema';
 
 const uncertainDelivery =
-  'Delivery could not be confirmed. Check the connected account on X before taking further action.';
+  'Delivery could not be confirmed. Check the provider account before taking further action.';
 
 async function lockOwnedJob(tx: Tx, job: JobRecord, outboundId: string) {
   const [row] = await tx.select().from(jobs).where(eq(jobs.id, job.id)).for('update');

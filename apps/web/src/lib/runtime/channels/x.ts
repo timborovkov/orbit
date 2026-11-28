@@ -1,4 +1,5 @@
 import type { ChannelAdapter } from '@/lib/runtime/channels/types';
+import { xEvaluateActionTypes } from '@/lib/runtime/x/evaluate-actions';
 import { X_POST_ACTION, xOriginalPost } from '@/lib/runtime/x/publication-input';
 import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 import {
@@ -16,7 +17,7 @@ export const xChannel: ChannelAdapter = {
     receivedLabel: 'X post',
     externalHref: (id) => (/^\d+$/.test(id) ? `https://x.com/i/web/status/${id}` : null),
   },
-  run: { mode: 'evaluate', allowContentCapture: true, proposalTypes: [X_REPLY_ACTION] },
+  run: { mode: 'evaluate', allowContentCapture: true, selectProposalTypes: xEvaluateActionTypes },
   publication: {
     actionType: X_POST_ACTION,
     validateDraft: (draft) => xOriginalPost.safeParse(draft).success,
