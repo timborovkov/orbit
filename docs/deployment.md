@@ -153,20 +153,22 @@ and the stored mail. Older worker builds ignore unknown job types.
 
 ## Firecrawl web research
 
-Set the same server-only `FIRECRAWL_API_ORIGIN` and optional
-`FIRECRAWL_API_KEY` on web and worker. Compose reads both from the root `.env`.
-The origin defaults to `https://api.firecrawl.dev`. For Firecrawl Local, use a
-trusted HTTP(S) origin reachable from the worker. `http://127.0.0.1:3002` works
-when Firecrawl Local listens in the worker’s network namespace.
+`FIRECRAWL_API_ORIGIN` is optional and defaults to `https://api.firecrawl.dev`.
+For Firecrawl Local or another custom endpoint, set it to the same trusted
+HTTP(S) origin on web and worker. `http://127.0.0.1:3002` works when Firecrawl
+Local listens in the worker’s network namespace.
 
 In **Access → Web research**, independently enable search, page reads or
-crawls. An encrypted Firecrawl key saved there takes precedence over the
-deployment default. For crawl access, enter an approved public origin or path
-prefix per line, or use `*` to approve any public site. Each crawl stays scoped
-to its seed site and path. Orbit defaults to 10 pages and depth 1, with maxima
-of 25 pages and depth 3, one active crawl and 100 reserved pages per agent per
-UTC day. A crawl has a ten-minute polling deadline followed by a bounded
-cancellation attempt.
+crawls. Firecrawl Cloud requires an API key. An encrypted key saved in Access
+takes precedence over the optional `FIRECRAWL_API_KEY` deployment default. If
+you set a deployment key, use the same value on web and worker. Compose reads
+both optional variables from the root `.env`.
+
+For crawl access, enter an approved public origin or path prefix per line, or
+use `*` to approve any public site. Each crawl stays scoped to its seed site
+and path. Orbit defaults to 10 pages and depth 1, with maxima of 25 pages and
+depth 3, one active crawl and 100 reserved pages per agent per UTC day. A crawl
+has a ten-minute polling deadline followed by a bounded cancellation attempt.
 
 Firecrawl Local can read and crawl without a key in public-only serve mode.
 Search forwards to Firecrawl Cloud. Set `FIRECRAWL_CLOUD=off` on the Local
