@@ -48,7 +48,7 @@ test('Scout setup, private opt-in and People linking continue the same proposal'
   await page.getByRole('textbox', { name: 'Email address', exact: true }).fill(email);
   await page.getByLabel('I confirm this email address belongs to this person.').check();
   await page.getByRole('button', { name: 'Add internal contact', exact: true }).last().click();
-  await expect(page.getByRole('link', { name: 'Tim Browser Fixture' }).first()).toBeVisible();
+  await expect(page.getByText(email, { exact: true })).toBeVisible();
 
   await page.goto(`/agents/${scout}?tab=access&access=consent`);
   const settings = page.getByRole('region', { name: 'Introduction recipient' });
