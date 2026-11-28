@@ -39,6 +39,7 @@ import type { OpenRouterKeySource } from '@/lib/runtime/openrouter-key';
 import { accessSectionPanelHidden } from '@/lib/runtime/playground-ui';
 import type { getIntroductionRecipientSettings } from '@/lib/server/introduction-recipient-queries';
 import type { getAgentWorkspace } from '@/lib/server/workspace-queries';
+import type { getXReplyConnection } from '@/lib/server/x-reply-connection';
 import { cn } from '@/lib/utils';
 
 type Workspace = NonNullable<Awaited<ReturnType<typeof getAgentWorkspace>>>;
@@ -91,7 +92,7 @@ export function AccessWorkbench({
   approvalExpiresAfterHours: number | null;
   approvalOnReject: 'continue' | 'end';
   approvalSpendCents: number | null;
-  xAccount: string | null;
+  xAccount: Awaited<ReturnType<typeof getXReplyConnection>>;
   enabledTools: string[];
   enabledCommitmentTools: CommitmentTool[];
   channelActions: Parameters<typeof ReviewSettings>[0]['channelActions'];

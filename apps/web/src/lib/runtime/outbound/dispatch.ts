@@ -125,8 +125,12 @@ export async function markOutboundStatus(
 }
 
 /** Increment outbound usage counters after a successful external send. */
-export async function recordOutboundUsage(store: Tx, agentId: string, count = 1) {
-  const today = new Date().toISOString().slice(0, 10);
+export async function recordOutboundUsage(
+  store: Tx,
+  agentId: string,
+  count = 1,
+  today = new Date().toISOString().slice(0, 10),
+) {
   await store
     .insert(usageCounters)
     .values([

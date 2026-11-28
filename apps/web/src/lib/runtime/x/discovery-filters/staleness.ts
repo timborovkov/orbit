@@ -63,6 +63,7 @@ export async function discoveryApprovalBlockReason(
   const event = await loadDiscoverySourceEvent(tx, intent.agentId, intent.runId);
   if (!event) return 'X discovery post is unavailable.';
 
+  if (event.accountId && event.payload.kind === 'mention') return null;
   const filters = await latestFilters(tx, intent.agentId);
   if (isPostPastMaxAge(event.providerCreatedAt, filters.maxPostAgeHours, now)) {
     return DISCOVERY_STALE_APPROVAL_REASON;
@@ -149,7 +150,7 @@ export async function listStaleDiscoveryApprovals(
       page.map(async (intent) => {
         if (!intent.runId) return null;
         const event = await loadDiscoverySourceEvent(tx, intent.agentId, intent.runId);
-        if (!event) return null;
+        if (!event || (event.accountId && event.payload.kind === 'mention')) return null;
         const filters = await filtersFor(intent.agentId);
         return isPostPastMaxAge(event.providerCreatedAt, filters.maxPostAgeHours, now)
           ? intent

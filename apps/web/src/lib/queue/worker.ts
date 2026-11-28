@@ -13,7 +13,10 @@ import {
   DEFAULT_RECOVERY_MS,
   type JobRecord,
 } from '@/lib/queue/types';
-import { isUnrecoverablePaidStepFinalizationError } from '@/lib/runtime/errors';
+import {
+  isRetryableInfrastructureError,
+  isUnrecoverablePaidStepFinalizationError,
+} from '@/lib/runtime/errors';
 
 export type JobHandler = (
   job: JobRecord,
@@ -155,9 +158,9 @@ export function startJobWorker(options: WorkerOptions) {
       },
       options.heartbeatIntervalMs ?? Math.max(1_000, Math.floor(leaseMs / 3)),
     );
-    const deadLetter = async (errorMessage: string) => {
+    const deadLetter = async (errorMessage: string, retryAt?: Date) => {
       try {
-        const failed = await fail(job.id, options.workerId, errorMessage, undefined, job);
+        const failed = await fail(job.id, options.workerId, errorMessage, undefined, job, retryAt);
         if (failed?.status === 'dead') {
           await notifyDeadLetter(job, errorMessage);
         }
@@ -204,7 +207,10 @@ export function startJobWorker(options: WorkerOptions) {
         await forceDeadUntilDurable(error.message);
       } else {
         const message = 'Worker could not process the job';
-        await deadLetter(message);
+        await deadLetter(
+          message,
+          isRetryableInfrastructureError(error) ? error.retryAt : undefined,
+        );
       }
       options.onError?.(error);
     } finally {

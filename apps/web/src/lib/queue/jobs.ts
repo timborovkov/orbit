@@ -270,10 +270,11 @@ export async function failJob(
   error: string,
   store?: Store,
   claim?: JobClaimIdentity,
+  retryAt?: Date,
 ): Promise<JobRecord | null> {
   // FOR UPDATE only holds across statements inside a transaction; wrap by default.
   if (!store) {
-    return db().transaction((tx) => failJob(jobId, workerId, error, tx, claim));
+    return db().transaction((tx) => failJob(jobId, workerId, error, tx, claim, retryAt));
   }
   const now = new Date();
   const current = (
@@ -286,7 +287,9 @@ export async function failJob(
   if (!current) return null;
 
   const dead = current.attempts >= current.maxAttempts;
-  const availableAt = dead ? now : new Date(now.getTime() + backoffMs(current.attempts));
+  const availableAt = dead
+    ? now
+    : new Date(Math.max(now.getTime() + backoffMs(current.attempts), retryAt?.getTime() ?? 0));
   const updated = (
     await store
       .update(jobs)

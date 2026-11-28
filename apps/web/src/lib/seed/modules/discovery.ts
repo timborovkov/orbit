@@ -1,6 +1,6 @@
 import { FIXTURE_X_POSTS, FIXTURE_X_REPLY_POST } from '@/lib/runtime/x/fixture';
 import { formatDiscoveryInput } from '@/lib/runtime/x/poll';
-import { X_REPLY_ACTION, xReplyKey } from '@/lib/runtime/x/reply-input';
+import { legacyXReplyKey, X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 import { X_DISCOVERY_ACTOR, X_PROVIDER } from '@/lib/runtime/x/types';
 import {
   actionIntents,
@@ -151,7 +151,7 @@ export const discoveryModule: SeedModule = {
             actionType: X_REPLY_ACTION,
             recipients: [recipient],
             payload: { draft: reply.draft, reason: reply.reason },
-            idempotencyKey: xReplyKey(agentId, post.id),
+            idempotencyKey: legacyXReplyKey(agentId, post.id),
             reviewStatus: 'pending',
             decision: 'needs-approval',
             reasons: ['An administrator must review this proposal.'],

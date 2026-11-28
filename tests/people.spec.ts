@@ -65,12 +65,13 @@ test('the email and X surfaces share a People record and unlink preserves both s
     const senderLink = page.getByRole('link', { name: 'View sender in People' });
     const emailPerson = await senderLink.getAttribute('href');
     expect(emailPerson).toMatch(/^\/people\//);
-    await senderLink.click();
+    await page.goto(emailPerson!);
     await expect(page.getByRole('heading', { name: sender })).toBeVisible();
 
     await page.goto(xUrl);
     const authorLink = page.getByRole('link', { name: 'View X author in People' });
     const xPerson = await authorLink.getAttribute('href');
+    expect(xPerson).toMatch(/^\/people\//);
     expect(xPerson).not.toBe(emailPerson);
     const sourceRun = page.locator(`#run-${run.id}`);
     const originalPost = { name: /^View original on X/ };
@@ -86,7 +87,8 @@ test('the email and X surfaces share a People record and unlink preserves both s
     await expect(savedCase.getByRole('link', originalPost)).toHaveAttribute('target', '_blank');
     await capturePage(page, testInfo.outputPath('x-evaluation-case.png'));
     await page.goto(xUrl);
-    await authorLink.click();
+    // Use the verified href for setup so a workspace refresh cannot race the navigation.
+    await page.goto(xPerson!);
     await page.getByRole('link', { name: 'Link to another person' }).click();
     await page.getByRole('searchbox', { name: 'Search people' }).fill(sender);
     await page.getByRole('button', { name: 'Search' }).click();
@@ -140,7 +142,7 @@ test('the email and X surfaces share a People record and unlink preserves both s
 
     await page.goto(xUrl);
     await expect(authorLink).toHaveAttribute('href', emailPerson!);
-    await authorLink.click();
+    await page.goto(emailPerson!);
     await expect(page.getByRole('heading', { name: sender })).toBeVisible();
     await page.locator('summary').filter({ hasText: 'Add a phone number' }).click();
     await page.getByLabel('Phone number in international format').fill('+442079460000');

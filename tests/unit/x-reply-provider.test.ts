@@ -84,8 +84,10 @@ test('X rate limits can retry while an ambiguous write never yields a retryable 
     retryable: true,
     raw: { status: 429 },
   });
-  const unavailable = transport(response(post), response({}, 503));
-  await expect(deliverXReply({ ...payload, fetchImpl: unavailable.fetchImpl })).rejects.toThrow(
-    'unconfirmed',
-  );
+  for (const status of [408, 503]) {
+    const unavailable = transport(response(post), response({}, status));
+    await expect(deliverXReply({ ...payload, fetchImpl: unavailable.fetchImpl })).rejects.toThrow(
+      'unconfirmed',
+    );
+  }
 });

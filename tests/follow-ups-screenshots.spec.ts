@@ -10,6 +10,7 @@ import { FOLLOW_UP_JOB_TYPE, processFollowUpJob } from '@/lib/runtime/follow-ups
 import { runDemoSeed } from '@/lib/seed';
 import { DEMO_AGENTS, DEMO_EMAIL } from '@/lib/seed/ids';
 
+import { truncateWorkspaceFixtures } from './fixture-cleanup';
 import { openWorkspaceTab } from './workspace-nav';
 
 const databaseUrl = 'postgres://orbit:orbit_dev@127.0.0.1:5432/orbit_test';
@@ -45,13 +46,10 @@ async function screenshotToArtifacts(
 }
 
 test.beforeEach(async ({ page }) => {
-  await sql`
-    TRUNCATE web_citations, web_crawls, agent_firecrawl_credentials, agent_memory_evidence_revisions, agent_memories, person_relationship_notes, person_identity_changes, person_link_rejections, person_contacts, person_identities, people, evaluation_comparisons, evaluation_cases, agent_activity_events, follow_ups, outbound_actions, source_events, discovery_cursors, email_messages, email_threads, email_mailboxes,
-      knowledge_chunks, knowledge_documents, knowledge_library_grants, knowledge_libraries, recipient_consents, introduction_proposals, policy_decisions, action_intents,
-      usage_counters, simulation_runs, jobs, agent_credentials, x_reply_credentials, agent_configurations,
-      agent_skills, agent_mcp_connections, skills, mcp_connections, sessions, agents, audit,
-      login_attempts
-  `;
+  await truncateWorkspaceFixtures(
+    sql,
+    'web_citations, web_crawls, agent_firecrawl_credentials, agent_memory_evidence_revisions, agent_memories, person_relationship_notes, person_identity_changes, person_link_rejections, person_contacts, person_identities, people, evaluation_comparisons, evaluation_cases, agent_activity_events, follow_ups, outbound_actions, source_events, discovery_cursors, email_messages, email_threads, email_mailboxes, knowledge_chunks, knowledge_documents, knowledge_library_grants, knowledge_libraries, recipient_consents, introduction_proposals, policy_decisions, action_intents, usage_counters, simulation_runs, jobs, agent_credentials, x_reply_credentials, agent_configurations, agent_skills, agent_mcp_connections, skills, mcp_connections, sessions, agents, audit, login_attempts',
+  );
   await sql`UPDATE controls SET paused=true`;
   await page.goto('/login');
   await page.getByLabel(/^Email/).fill('admin@example.com');

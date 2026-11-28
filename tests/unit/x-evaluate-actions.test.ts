@@ -1,21 +1,27 @@
 import { expect, test } from 'bun:test';
 
 import { proposalTypes } from '@/lib/policy/scopes';
+import { channelProposalTypes } from '@/lib/runtime/channels/registry';
 import { xEvaluateActionTypes } from '@/lib/runtime/x/evaluate-actions';
 import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 
-test('X evaluate without the reply grant keeps the legacy discovery vocabulary', () => {
-  expect(xEvaluateActionTypes(true, false, [X_REPLY_ACTION])).toEqual(proposalTypes);
-  expect(xEvaluateActionTypes(true, false, [X_REPLY_ACTION])).toContain('like');
-  expect(xEvaluateActionTypes(true, false, [X_REPLY_ACTION])).toContain('repost');
-  expect(xEvaluateActionTypes(true, false, [X_REPLY_ACTION])).toContain('reply');
+test('X keeps discovery actions but requires the reply grant for mentions', () => {
+  expect(xEvaluateActionTypes(undefined, [])).toEqual(proposalTypes);
+  expect(xEvaluateActionTypes('mention', [])).toEqual([]);
+  expect(xEvaluateActionTypes('mention', [X_REPLY_ACTION])).toEqual([X_REPLY_ACTION]);
 });
 
-test('X evaluate with the reply grant uses the channel proposal types', () => {
-  expect(xEvaluateActionTypes(true, true, [X_REPLY_ACTION])).toEqual([X_REPLY_ACTION]);
-});
-
-test('non-X evaluate channels keep their own proposal types', () => {
-  expect(xEvaluateActionTypes(false, false, ['fixture.reply'])).toEqual(['fixture.reply']);
-  expect(xEvaluateActionTypes(false, true, ['fixture.reply'])).toEqual(['fixture.reply']);
+test('a second publication adapter keeps its own mention actions', () => {
+  expect(
+    channelProposalTypes(
+      {
+        id: 'fixture',
+        label: 'Fixture',
+        publication: { actionType: 'fixture.post', validateDraft: () => true, instruction: 'Post' },
+        run: { mode: 'evaluate', proposalTypes: ['fixture.reply'] },
+      },
+      'mention',
+      [],
+    ),
+  ).toEqual(['fixture.reply']);
 });

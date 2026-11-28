@@ -51,6 +51,8 @@ import {
 export type PolicyDecision = 'allow' | 'deny' | 'needs-approval' | 'suppressed';
 
 export interface CandidateAction {
+  /** A trusted channel run may require review for an individual opportunity. */
+  requiresReview?: boolean;
   type: string;
   payload?: Record<string, unknown>;
   idempotencyKey: string;
@@ -403,6 +405,7 @@ export function evaluateCandidate(
         actionType: action.type,
         preliminary: action.preliminary,
         requiredByAdapter:
+          action.requiresReview ||
           registered?.action.alwaysRequiresApproval ||
           (ctx.lifecycle === 'shadow' && registered?.action.reviewInShadow),
         approvalTools: ctx.approvalTools,
@@ -732,6 +735,8 @@ export async function reserveRequestQuota(
     /** When set, reservation is idempotent per run+stage across queue retries. */
     stage?: 'evaluator' | 'main';
     requiredTool?: string;
+    /** Commit a channel-specific dispatch marker atomically with a new request reservation. */
+    beforeReserve?: (tx: Tx) => Promise<void>;
     /**
      * Provider calls covered by this reservation (tool loops may issue several).
      * Defaults to 1. Request counters and request-cap checks use this value.
@@ -882,6 +887,7 @@ export async function reserveRequestQuota(
         providerCalls,
       );
       if (violation) throw new BudgetError(violation);
+      await execution?.beforeReserve?.(tx);
       await recordRequestUsage(tx, agentId, today, requestedMicros, providerCalls);
       const reservation =
         execution?.stage !== undefined

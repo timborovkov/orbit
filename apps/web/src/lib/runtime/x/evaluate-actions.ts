@@ -1,15 +1,8 @@
 import { proposalTypes } from '@/lib/policy/scopes';
+import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 
-/**
- * X discovery and its evaluation replays share the same grant-dependent action
- * vocabulary. Without the x.reply grant, keep the legacy proposal types so
- * comparisons can still exercise like/repost/reply.
- */
-export function xEvaluateActionTypes(
-  xChannel: boolean,
-  xReplyEnabled: boolean,
-  channelProposalTypes: readonly string[] = [],
-): readonly string[] {
-  if (xChannel && !xReplyEnabled) return proposalTypes;
-  return channelProposalTypes;
+/** Discovery keeps its legacy proposal vocabulary until the reply grant is enabled. */
+export function xEvaluateActionTypes(sourceKind: unknown, enabledTools: readonly string[]) {
+  if (enabledTools.includes(X_REPLY_ACTION)) return [X_REPLY_ACTION];
+  return sourceKind === 'mention' ? [] : proposalTypes;
 }

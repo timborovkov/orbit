@@ -1,10 +1,10 @@
 # Replies to discovered X posts
 
-Under **Access → Approvals**, connect a user-context X token with the
-`tweet.read`, `tweet.write` and `users.read` scopes. The token is encrypted
-and can be replaced or disconnected there. Use an account X has approved for
-AI replies. The connection verifies which account owns the token. X evaluates
-write access on delivery. Replace an expired token with a current one.
+Connect an existing, dedicated account under **Access → Approval rules**.
+[Connect and configure an X account](x-agent-accounts.md). Record explicit
+confirmation of prior written approval from X for AI replies. Orbit verifies
+the numeric account identity. X evaluates write access and reply eligibility
+during dispatch.
 
 Enable **X reply** in **Channel permissions**. Orbit can then queue eligible
 replies automatically in Live. Turn on the **X reply** rule under **Approval
