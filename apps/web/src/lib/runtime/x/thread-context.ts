@@ -94,6 +94,9 @@ export async function fetchXThreadContext(
       omitted = true;
       continue;
     }
+    // Recent search cannot enumerate the part of a conversation older than a week.
+    if (item.id === root && Date.parse(item.created_at) < Date.now() - 7 * 86_400_000)
+      omitted = true;
     evidence.set(item.id, {
       id: item.id,
       author: item.author_id,

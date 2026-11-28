@@ -1,6 +1,6 @@
 import 'server-only';
 
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, isNotNull } from 'drizzle-orm';
 
 import { db } from '@/lib/db';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
@@ -8,7 +8,14 @@ import { scheduleChannelWork } from '@/lib/runtime/channels/registry';
 import type { AgentConfig } from '@/lib/runtime/config';
 import { environmentOpenRouterKey } from '@/lib/runtime/openrouter-key';
 import { encryptCredential } from '@/lib/runtime/secrets';
-import { agents, audit, configurations, credentials, templates } from '@/lib/schema';
+import {
+  agents,
+  audit,
+  configurations,
+  credentials,
+  discoveryCursors,
+  templates,
+} from '@/lib/schema';
 
 // Internal mutations: callers must authenticate, validate inputs and supply the audit actor.
 export async function persistConfiguration(
@@ -38,6 +45,19 @@ export async function persistConfiguration(
       approvalSettings: current.approvalSettings,
       actor,
     });
+    // A new query can match posts above the old window's descending boundary.
+    // Resume at the last completed cursor and let source-event deduplication
+    // handle already-consumed matches from the interrupted window.
+    await tx
+      .update(discoveryCursors)
+      .set({ untilId: null, highWaterId: null })
+      .where(
+        and(
+          eq(discoveryCursors.agentId, agentId),
+          eq(discoveryCursors.provider, 'x'),
+          isNotNull(discoveryCursors.untilId),
+        ),
+      );
     await tx
       .update(agents)
       .set({ name: config.name, mission: config.mission })

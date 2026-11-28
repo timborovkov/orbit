@@ -16,7 +16,7 @@ export const X_RECENT_SEARCH_MAX_PAGES = 5;
 
 /** Fields needed for discovery filters without unused expansions. */
 const X_DISCOVERY_TWEET_FIELDS =
-  'created_at,author_id,conversation_id,public_metrics,lang,referenced_tweets,entities,attachments';
+  'created_at,author_id,conversation_id,public_metrics,lang,in_reply_to_user_id,referenced_tweets,entities,attachments';
 const X_DISCOVERY_USER_FIELDS =
   'username,name,created_at,public_metrics,verified,description,location';
 
@@ -36,6 +36,7 @@ interface TweetPayload {
   created_at?: string;
   lang?: string;
   public_metrics?: TweetMetrics;
+  in_reply_to_user_id?: string;
   referenced_tweets?: { type?: string; id?: string }[];
   entities?: { urls?: unknown[] };
   attachments?: { media_keys?: string[] };
@@ -98,7 +99,10 @@ function mapPage(body: SearchResponse): XSearchPost[] {
         authorName: author?.name,
         createdAt: tweet.created_at,
         lang: tweet.lang,
-        postType: resolvePostType({ referenced_tweets: tweet.referenced_tweets }),
+        postType: resolvePostType({
+          referenced_tweets: tweet.referenced_tweets,
+          in_reply_to_user_id: tweet.in_reply_to_user_id,
+        }),
         hasLinks: Boolean(tweet.entities?.urls?.length) || /https?:\/\/\S+/i.test(tweet.text),
         hasMedia: Boolean(tweet.attachments?.media_keys?.length),
         metrics: metrics
@@ -156,6 +160,13 @@ export function createLiveXSearchAdapter(
         throw new Error('X_BEARER_TOKEN is not set. X discovery polling is unavailable.');
       }
       const expression = request.query.trim();
+      // The descending window may have passed a shorter query's age horizon.
+      // X rejects a request whose upper ID predates its start time.
+      if (request.untilId && request.startTime) {
+        const upperTime = 1288834974657 + Number(BigInt(request.untilId) >> BigInt(22));
+        if (upperTime < Date.parse(request.startTime))
+          return { posts: [], newestId: request.sinceId ?? null };
+      }
       const operator =
         request.postType === 'reply'
           ? 'is:reply'

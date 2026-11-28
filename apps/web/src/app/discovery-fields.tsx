@@ -179,6 +179,7 @@ export function XSearchFields({
             <Field className="discovery-filter-op">
               <FieldLabel htmlFor={`${prefix}-type-${row.id}`}>Post type</FieldLabel>
               <select
+                aria-label={`Post type for query ${index + 1}`}
                 id={`${prefix}-type-${row.id}`}
                 value={row.postType}
                 onChange={(event) =>

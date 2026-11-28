@@ -42,7 +42,7 @@ export function resolvePostType(raw: Record<string, unknown> | null): DiscoveryP
   const refs = referencedTweets(raw);
   if (refs.some((ref) => ref.type === 'retweeted')) return 'retweet';
   if (refs.some((ref) => ref.type === 'quoted')) return 'quote';
-  if (refs.some((ref) => ref.type === 'replied_to')) return 'reply';
+  if (raw?.in_reply_to_user_id || refs.some((ref) => ref.type === 'replied_to')) return 'reply';
   return 'original';
 }
 
@@ -82,7 +82,9 @@ export function snapshotFromSearchPost(post: XSearchPost): DiscoveryPostSnapshot
     createdAt: post.createdAt ?? asString(raw.created_at),
     lang: post.lang ?? asString(raw.lang),
     isReply:
-      post.postType === 'reply' || referencedTweets(raw).some((ref) => ref.type === 'replied_to'),
+      post.postType === 'reply' ||
+      Boolean(raw.in_reply_to_user_id) ||
+      referencedTweets(raw).some((ref) => ref.type === 'replied_to'),
     type: post.postType ?? resolvePostType(raw),
     hasLinks: post.hasLinks ?? hasLinks(raw, post.text),
     hasMedia: post.hasMedia ?? hasMedia(raw),

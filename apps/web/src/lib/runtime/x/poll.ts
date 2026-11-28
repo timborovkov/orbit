@@ -191,6 +191,24 @@ async function upsertCursor(
     });
 }
 
+/** Limit concurrent provider reads to four replies (two GETs each). */
+async function enrichDiscoveryReplies(
+  replies: XSearchPost[],
+  adapter: XSearchAdapter,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (!replies.length) return;
+  await Promise.all(
+    replies.slice(0, 4).map(async (post) => {
+      post.raw.discoveryThread = (await adapter.threadContext?.(post, signal)) ?? {
+        notes: ['Thread context unavailable.'],
+        posts: [],
+      };
+    }),
+  );
+  return enrichDiscoveryReplies(replies.slice(4), adapter, signal);
+}
+
 async function persistPosts(
   tx: Tx,
   agentId: string,
@@ -644,25 +662,24 @@ export async function processDiscoveryPoll(
   const sinceId = untilId ? prep.sinceId : window.highWater;
   // Fetch only selected replies, outside the database lock. Context is nested in
   // the matched event and never passed to ingestion as an independent post.
-  for (const post of posts) {
-    if (snapshotFromSearchPost(post).isReply) {
-      post.raw.discoveryThread = (await adapter.threadContext?.(post, signal)) ?? {
-        notes: ['Thread context unavailable.'],
-        posts: [],
-      };
-    }
-  }
+  await enrichDiscoveryReplies(
+    posts.filter((post) => snapshotFromSearchPost(post).isReply),
+    adapter,
+    signal,
+  );
   return db().transaction(async (tx) => {
     const [agent] = await tx.select().from(agents).where(eq(agents.id, agentId)).for('update');
-    const current = await readCursor(tx, agentId);
-    const [version] = await tx
-      .select({ id: configurations.id })
-      .from(configurations)
-      .where(eq(configurations.agentId, agentId))
-      .orderBy(desc(configurations.version))
-      .limit(1);
+    if (!agent) return emptyResult('agent_missing');
+    const [current, [version]] = await Promise.all([
+      readCursor(tx, agentId),
+      tx
+        .select({ id: configurations.id })
+        .from(configurations)
+        .where(eq(configurations.agentId, agentId))
+        .orderBy(desc(configurations.version))
+        .limit(1),
+    ]);
     if (
-      !agent ||
       version?.id !== prep.version.id ||
       current?.sinceId !== prep.cursor?.sinceId ||
       current?.untilId !== prep.cursor?.untilId ||

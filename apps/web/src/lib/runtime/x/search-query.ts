@@ -50,7 +50,9 @@ export function xQueryRequest(
 /** Older events predate query attribution and retain the agent-wide rules. */
 export function matchedXQueries(payload: Record<string, unknown>, queries: XSearchQuery[]) {
   const matched = payload.discoveryQueries;
-  return Array.isArray(matched) ? queries.filter((q) => matched.includes(q.query)) : undefined;
+  if (!Array.isArray(matched)) return undefined;
+  const expressions = new Set<unknown>(matched);
+  return queries.filter((q) => expressions.has(q.query));
 }
 
 export function evaluateXQueryMatch(
@@ -65,7 +67,7 @@ export function evaluateXQueryMatch(
       q.postType === 'both' ||
       (q.postType === 'reply'
         ? (snapshot.isReply ?? snapshot.type === 'reply')
-        : snapshot.type === 'original'),
+        : snapshot.type === 'original' && !snapshot.isReply),
   );
   if (!matching.length)
     return {

@@ -13,6 +13,7 @@ import {
 } from '@/lib/runtime/channels/ingest';
 import { loadChannelThread } from '@/lib/runtime/channels/thread';
 import type { ChannelAction } from '@/lib/runtime/channels/types';
+import { configSchema } from '@/lib/runtime/config';
 import { isRetryableInfrastructureError, RetryableInfrastructureError } from '@/lib/runtime/errors';
 import { processSimulationJob, processSimulationRunForOrigin } from '@/lib/runtime/execute';
 import { processOutboundJob } from '@/lib/runtime/outbound/process';
@@ -52,6 +53,7 @@ import {
   recordConsent,
   reviewProposedAction,
 } from '@/lib/server/policy-mutations';
+import { persistConfiguration } from '@/lib/server/workspace-mutations';
 import {
   connectXReplyAccount,
   disconnectXReplyAccount,
@@ -760,9 +762,9 @@ test('preview uses unsaved filters and each model stage receives the saved reply
   );
   await processSimulationJob({ runId: run_id }, () => inference, signal);
   expect(stages).toEqual(['evaluator', 'main']);
-  expect(
-    await sql`SELECT run_id FROM action_intents WHERE agent_id=${agentId} AND review_status='pending'`,
-  ).toMatchObject([{ run_id }]);
+  const pending =
+    await sql`SELECT run_id FROM action_intents WHERE agent_id=${agentId} AND review_status='pending'`;
+  expect(pending.map((row) => row.run_id)).toEqual([run_id]);
 });
 
 test('changed query type blocks a queued discovery evaluation, approval and fixture send', async () => {
@@ -1685,4 +1687,27 @@ test('overlapping queries drain capped pages across restarts and persist only ma
     expect(row.payload.discoveryThread).toEqual(evidence);
   }
   expect(await sql`SELECT id FROM action_intents WHERE agent_id=${agentId}`).toHaveLength(0);
+});
+
+test('editing queries mid-window restarts from the last completed cursor', async () => {
+  const agentId = await createAgent('Edited window', 'audit');
+  await sql`UPDATE agent_configurations SET config=config || '{"xDiscoveryMaxPostsPerPoll":1}'::jsonb WHERE agent_id=${agentId}`;
+  const posts = ['audit', 'audit', 'timeline'].map((text, index) => ({
+    id: String(5000 + index),
+    text,
+    createdAt: new Date().toISOString(),
+    lang: 'en',
+    raw: { lang: 'en' },
+  }));
+  const adapter = createFixtureXSearchAdapter(posts);
+  const poll = () =>
+    processDiscoveryPoll({ payload: { agentId } }, signal, { adapter, evaluate: false });
+  expect(await poll()).toMatchObject({ inserted: 1, sinceId: null });
+  const [version] = await sql`SELECT config FROM agent_configurations WHERE agent_id=${agentId}`;
+  const config = configSchema.parse({ ...version!.config, xSearchQueries: ['audit', 'timeline'] });
+  expect(await persistConfiguration(admin, agentId, 1, config)).toBe(true);
+  expect(await poll()).toMatchObject({ inserted: 1, sinceId: null });
+  const events =
+    await sql`SELECT provider_event_id FROM source_events WHERE agent_id=${agentId} ORDER BY provider_event_id`;
+  expect(events.map((row) => row.provider_event_id)).toEqual(['5001', '5002']);
 });
