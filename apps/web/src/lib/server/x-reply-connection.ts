@@ -4,13 +4,18 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 
 import { cookies } from 'next/headers';
 
-import { and, eq, gt, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, sql } from 'drizzle-orm';
 
 import { getAdminEmailForSession, requireAdmin } from '@/lib/auth';
 import { db, type Tx } from '@/lib/db';
 import { env } from '@/lib/env';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
 import { lockApprovalAgent } from '@/lib/runtime/approval-work';
+import {
+  configuredRoutine,
+  X_PUBLISH_ROUTINE,
+  X_REPLY_ROUTINE,
+} from '@/lib/runtime/routines/settings';
 import { decryptSecret, encryptSecret } from '@/lib/runtime/secrets';
 import {
   exchangeXToken,
@@ -21,7 +26,8 @@ import {
 import type { xPublishingSettings } from '@/lib/runtime/x/publication-input';
 import { identifyXReplyAccount } from '@/lib/runtime/x/reply-provider';
 import { cancelXWork, previewXPublication, scheduleXWork } from '@/lib/runtime/x/work';
-import { audit, xOAuthAttempts, xReplyCredentials } from '@/lib/schema';
+import { audit, configurations, xOAuthAttempts, xReplyCredentials } from '@/lib/schema';
+import { lockConfiguration, saveNextConfiguration } from '@/lib/server/workspace-mutations';
 
 const hash = (text: string) => createHash('sha256').update(text).digest('base64url');
 
@@ -70,6 +76,8 @@ export async function getXReplyConnection(
       aiReplyApprovedAt: xReplyCredentials.aiReplyApprovedAt,
       mentionsEnabled: xReplyCredentials.mentionsEnabled,
       mentionsPolledAt: xReplyCredentials.mentionsPolledAt,
+      ownRepliesPollResult: xReplyCredentials.ownRepliesPollResult,
+      ownRepliesPolledAt: xReplyCredentials.ownRepliesPolledAt,
       mentionsPollResult: xReplyCredentials.mentionsPollResult,
       postAutomatic: xReplyCredentials.postAutomatic,
       postIntervalHours: xReplyCredentials.postIntervalHours,
@@ -85,8 +93,32 @@ export async function getXReplyConnection(
         ? 'Access token expired. Orbit will try to refresh it.'
         : 'OAuth connected'
       : 'User token connected';
+  const [latest] = connection
+    ? await db()
+        .select({ config: configurations.config })
+        .from(configurations)
+        .where(eq(configurations.agentId, agentId))
+        .orderBy(desc(configurations.version))
+        .limit(1)
+    : [];
+  const publishing = configuredRoutine(latest?.config, X_PUBLISH_ROUTINE);
+  const replies = configuredRoutine(latest?.config, X_REPLY_ROUTINE);
   return {
-    connection: connection ?? null,
+    connection: connection
+      ? {
+          ...connection,
+          mentionsEnabled:
+            (replies.enabled ?? connection.mentionsEnabled) && replies.mode !== 'disabled',
+          postAutomatic:
+            publishing.mode === undefined
+              ? connection.postAutomatic
+              : publishing.mode === 'automatic',
+          postIntervalHours:
+            publishing.intervalHours === undefined
+              ? connection.postIntervalHours
+              : publishing.intervalHours,
+        }
+      : null,
     connectionHealth,
     oauthConfigured: Boolean(xOAuthConfig()),
     oauthStatus,
@@ -128,6 +160,11 @@ async function saveConnection(
           mentionsHighWaterId: null,
           mentionsPolledAt: null,
           mentionsPollResult: null,
+          ownRepliesSinceId: null,
+          ownRepliesUntilId: null,
+          ownRepliesHighWaterId: null,
+          ownRepliesPollResult: null,
+          ownRepliesPolledAt: null,
           postIntervalHours: null,
           postAutomatic: false,
           postPublicMaterial: '',
@@ -141,6 +178,31 @@ async function saveConnection(
     .insert(xReplyCredentials)
     .values({ agentId, ...values })
     .onConflictDoUpdate({ target: xReplyCredentials.agentId, set: values });
+  if (!sameAccount) {
+    const current = await lockConfiguration(tx, agentId);
+    const settings = current?.config.routines;
+    const publishing = settings?.[X_PUBLISH_ROUTINE];
+    const replies = settings?.[X_REPLY_ROUTINE];
+    if (
+      current &&
+      settings &&
+      (publishing?.enabled !== undefined || replies?.enabled !== undefined)
+    ) {
+      await saveNextConfiguration(tx, actor, current, {
+        ...current.config,
+        routines: {
+          ...settings,
+          [X_PUBLISH_ROUTINE]: {
+            ...settings[X_PUBLISH_ROUTINE],
+            enabled: false,
+            intervalHours: null,
+            mode: 'approval',
+          },
+          [X_REPLY_ROUTINE]: { ...settings[X_REPLY_ROUTINE], enabled: false, mode: 'approval' },
+        },
+      });
+    }
+  }
   await tx.delete(xOAuthAttempts).where(eq(xOAuthAttempts.agentId, agentId));
   await tx
     .insert(audit)
@@ -336,6 +398,41 @@ export async function saveXPublishingSettings(
       )
       .returning({ username: xReplyCredentials.username });
     if (!connection) return { error: xConnectionChanged };
+    const current = await lockConfiguration(tx, agentId);
+    const routines = current?.config.routines;
+    if (current && routines && (routines[X_PUBLISH_ROUTINE] || routines[X_REPLY_ROUTINE])) {
+      await saveNextConfiguration(tx, actor, current, {
+        ...current.config,
+        routines: {
+          ...routines,
+          ...(routines[X_PUBLISH_ROUTINE]
+            ? {
+                [X_PUBLISH_ROUTINE]: {
+                  ...routines[X_PUBLISH_ROUTINE],
+                  enabled:
+                    routines[X_PUBLISH_ROUTINE]?.intervalHours === settings.postIntervalHours
+                      ? routines[X_PUBLISH_ROUTINE]?.enabled
+                      : Boolean(settings.postIntervalHours),
+                  intervalHours: settings.postIntervalHours,
+                  mode: settings.postAutomatic
+                    ? 'automatic'
+                    : routines[X_PUBLISH_ROUTINE]?.mode === 'disabled'
+                      ? 'disabled'
+                      : 'approval',
+                },
+              }
+            : {}),
+          ...(routines[X_REPLY_ROUTINE]
+            ? {
+                [X_REPLY_ROUTINE]: {
+                  ...routines[X_REPLY_ROUTINE],
+                  enabled: settings.mentionsEnabled,
+                },
+              }
+            : {}),
+        },
+      });
+    }
     if (canAcceptBackgroundWork(agent.lifecycle)) await scheduleXWork(tx, agentId, true);
     await tx
       .insert(audit)

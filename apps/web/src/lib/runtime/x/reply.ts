@@ -49,6 +49,11 @@ export async function loadXReplyTarget(store: Db | Tx, agentId: string, runId: s
     userId: event.userId,
     connectionId: event.connectionId,
     recipient: `x:${event.authorId}`,
+    restriction:
+      event.sourcePayload.kind === 'own-post-reply' &&
+      typeof event.sourcePayload.replyRestriction === 'string'
+        ? event.sourcePayload.replyRestriction
+        : null,
   };
 }
 
@@ -93,6 +98,7 @@ export async function validateXReplyApproval(tx: Tx, intent: ActionIntent) {
   ) {
     return 'X replies require a matching source post and author.';
   }
+  if (target.restriction) return target.restriction;
   const stale = await discoveryApprovalBlockReason(tx, {
     ...intent,
     runId: intent.toolTargetRunId ?? intent.runId,

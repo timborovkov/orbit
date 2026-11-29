@@ -17,6 +17,7 @@ import { knowledgeLibrariesModule } from '@/lib/seed/modules/knowledge-libraries
 import { memoryModule } from '@/lib/seed/modules/memory';
 import { peopleModule } from '@/lib/seed/modules/people';
 import { researchModule } from '@/lib/seed/modules/research';
+import { routinesModule } from '@/lib/seed/modules/routines';
 import { runsModule } from '@/lib/seed/modules/runs';
 import { tregModule } from '@/lib/seed/modules/treg';
 import { usageModule } from '@/lib/seed/modules/usage';
@@ -45,6 +46,7 @@ export const seedModules: SeedModule[] = [
   memoryModule,
   discoveryModule,
   xAccountsModule,
+  routinesModule,
   peopleModule,
   introductionsModule,
   introductionRecipientsModule,

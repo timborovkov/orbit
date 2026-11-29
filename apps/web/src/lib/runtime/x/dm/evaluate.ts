@@ -16,6 +16,8 @@ import { openRouterInference } from '@/lib/runtime/openrouter';
 import { resolveOpenRouterApiKey } from '@/lib/runtime/openrouter-key';
 import { enqueueOutbound } from '@/lib/runtime/outbound/dispatch';
 import { prepareRunTools } from '@/lib/runtime/resources';
+import { bindRoutineResponse, routineResponseStatus } from '@/lib/runtime/routines/responses';
+import { X_DM_ROUTINE } from '@/lib/runtime/routines/settings';
 import type { ModelCall, SimulationResult } from '@/lib/runtime/simulation';
 import { availableStageTools } from '@/lib/runtime/tool-availability';
 import { agentLookupTools } from '@/lib/runtime/tools/agent-lookups';
@@ -49,6 +51,11 @@ async function loadTrigger(tx: Tx, job: JobRecord) {
       AND m.id=${id} AND m.sender_id=t.peer_id AND m.status IN ('Queued for evaluation','Evaluating','Evaluated')`);
   if (!message) return;
   if (
+    (await routineResponseStatus(tx, {
+      agentId: agent.id,
+      routineId: X_DM_ROUTINE,
+      sourceId: id,
+    })) ||
     !c.dmEnabledAt ||
     !c.dmRepliesSince ||
     c.revokedAt ||
@@ -236,6 +243,11 @@ export async function processDmEvaluation(
             result: { steps: [], actions: [], error: null },
             expiresAt: new Date(Date.now() + Math.min(60, budgets.runDeadlineSeconds) * 1000),
           });
+          await bindRoutineResponse(
+            tx,
+            { agentId: input.agentId, routineId: X_DM_ROUTINE, sourceId: runId },
+            runId,
+          );
           await tx.execute(sql`UPDATE x_dm_messages SET status='Evaluating',
         review_required=review_required OR ${work.agent.lifecycle === 'shadow' || work.connection.dmReplyMode !== 'automatic'}
         WHERE id=${input.messageId}`);

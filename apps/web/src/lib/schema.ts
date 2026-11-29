@@ -187,6 +187,11 @@ export const xReplyCredentials = pgTable('x_reply_credentials', {
   mentionsSinceId: text('mentions_since_id'),
   mentionsPageToken: text('mentions_page_token'),
   mentionsHighWaterId: text('mentions_high_water_id'),
+  ownRepliesSinceId: text('own_replies_since_id'),
+  ownRepliesUntilId: text('own_replies_until_id'),
+  ownRepliesHighWaterId: text('own_replies_high_water_id'),
+  ownRepliesPollResult: text('own_replies_poll_result'),
+  ownRepliesPolledAt: timestamp('own_replies_polled_at', { withTimezone: true }),
   mentionsPolledAt: timestamp('mentions_polled_at', { withTimezone: true }),
   mentionsPollResult: text('mentions_poll_result'),
   postIntervalHours: integer('post_interval_hours'),
@@ -225,6 +230,7 @@ export const jobs = pgTable('jobs', {
   status: text('status').notNull().default('pending'),
   attempts: integer('attempts').notNull().default(0),
   maxAttempts: integer('max_attempts').notNull().default(5),
+  priority: integer('priority').notNull().default(0),
   availableAt: timestamp('available_at', { withTimezone: true }).defaultNow().notNull(),
   claimedAt: timestamp('claimed_at', { withTimezone: true }),
   claimExpiresAt: timestamp('claim_expires_at', { withTimezone: true }),
@@ -417,6 +423,7 @@ export const emailMessages = pgTable(
     personClaim: text('person_claim'),
     subject: text('subject').notNull(),
     receivedAt: timestamp('received_at', { withTimezone: true }).notNull(),
+    ingestedAt: timestamp('ingested_at', { withTimezone: true }),
     configurationId: uuid('configuration_id').references(() => configurations.id, {
       onDelete: 'set null',
     }),
@@ -1074,3 +1081,48 @@ export const tregUsage = pgTable('treg_usage', {
   chargedMicro: bigint('charged_micro', { mode: 'number' }),
   providerCallId: text('provider_call_id'),
 });
+
+export const routineResponses = pgTable(
+  'routine_responses',
+  {
+    agentId: uuid('agent_id')
+      .notNull()
+      .references(() => agents.id, { onDelete: 'cascade' }),
+    routineId: text('routine_id').notNull(),
+    sourceId: uuid('source_id').notNull(),
+    conversationKey: text('conversation_key').notNull(),
+    receivedAt: timestamp('received_at', { withTimezone: true }).notNull(),
+    occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull(),
+    eligibleAt: timestamp('eligible_at', { withTimezone: true }).notNull(),
+    runId: uuid('run_id').references(() => runs.id, { onDelete: 'set null' }),
+    supersededAt: timestamp('superseded_at', { withTimezone: true }),
+    sentAt: timestamp('sent_at', { withTimezone: true }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.agentId, t.routineId, t.sourceId] }),
+    index('routine_responses_conversation').on(
+      t.agentId,
+      t.routineId,
+      t.conversationKey,
+      t.occurredAt.desc(),
+      t.receivedAt.desc(),
+    ),
+    index('routine_responses_run').on(t.runId),
+  ],
+);
+
+export const publicationMetrics = pgTable(
+  'publication_metrics',
+  {
+    outboundId: uuid('outbound_id')
+      .notNull()
+      .references(() => outboundActions.id, { onDelete: 'cascade' }),
+    hoursAfterPost: integer('hours_after_post').notNull(),
+    observedAt: timestamp('observed_at', { withTimezone: true }).notNull(),
+    impressions: bigint('impressions', { mode: 'number' }),
+    likes: bigint('likes', { mode: 'number' }),
+    reposts: bigint('reposts', { mode: 'number' }),
+    replies: bigint('replies', { mode: 'number' }),
+  },
+  (t) => [primaryKey({ columns: [t.outboundId, t.hoursAfterPost] })],
+);

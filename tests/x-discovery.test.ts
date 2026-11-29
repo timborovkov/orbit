@@ -18,6 +18,8 @@ import { isRetryableInfrastructureError, RetryableInfrastructureError } from '@/
 import { processSimulationJob, processSimulationRunForOrigin } from '@/lib/runtime/execute';
 import { processOutboundJob } from '@/lib/runtime/outbound/process';
 import { CHANNEL_OUTBOUND_JOB } from '@/lib/runtime/outbound/types';
+import { publishingHistory } from '@/lib/runtime/routines/history';
+import { processPublicationMetrics, PUBLICATION_METRICS_JOB } from '@/lib/runtime/routines/metrics';
 import { encryptSecret } from '@/lib/runtime/secrets';
 import type { ModelCall } from '@/lib/runtime/simulation';
 import { loadRecentlyEngagedAuthorIds } from '@/lib/runtime/x/discovery-filters/server';
@@ -28,6 +30,7 @@ import {
 } from '@/lib/runtime/x/fixture';
 import { createLiveXSearchAdapter } from '@/lib/runtime/x/live';
 import { getXUserToken } from '@/lib/runtime/x/oauth';
+import { processXOwnReplies } from '@/lib/runtime/x/own-replies';
 import { ensureDiscoveryPollJob, processDiscoveryPoll } from '@/lib/runtime/x/poll';
 import { X_POST_ACTION } from '@/lib/runtime/x/publication-input';
 import { validateXReplyApproval, xReplySecretSubject } from '@/lib/runtime/x/reply';
@@ -35,6 +38,7 @@ import { legacyXReplyKey, X_REPLY_ACTION, xReplyKey } from '@/lib/runtime/x/repl
 import {
   X_DISCOVERY_POLL_JOB,
   X_MENTIONS_JOB,
+  X_OWN_REPLIES_JOB,
   X_PROVIDER,
   X_PUBLICATION_JOB,
 } from '@/lib/runtime/x/types';
@@ -110,6 +114,7 @@ async function createAgent(name: string, query: string, lifecycle = 'shadow') {
     ...template!.config,
     name,
     xSearchQuery: query,
+    routines: { 'x.public-replies': { delaySeconds: 0 } },
   };
   await sql`INSERT INTO agents(id,name,mission,lifecycle,budgets,enabled_tools)
     VALUES(${id},${name},${config.mission},${lifecycle},${sql.json(budgetDefaults)},${sql.json([])})`;
@@ -1274,6 +1279,24 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
           meta: { result_count: 1 },
         });
       }
+      if (
+        url.pathname === '/2/tweets/90001' &&
+        url.searchParams.get('tweet.fields')?.includes('public_metrics')
+      ) {
+        expect(token).toBe('fixture-token-lantern');
+        return Response.json({
+          data: {
+            id: '90001',
+            author_id: '50101',
+            public_metrics: {
+              impression_count: 200,
+              reply_count: 4,
+              like_count: 10,
+              retweet_count: 2,
+            },
+          },
+        });
+      }
       if (url.pathname === '/2/tweets' && init?.method === 'POST') {
         writes.push({ token, body: JSON.parse(String(init.body)) });
         return Response.json(
@@ -1286,14 +1309,34 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
     { preconnect: fetch.preconnect },
   );
   const provider = spyOn(globalThis, 'fetch').mockImplementation(transport);
-  const postInference = (draft: string) =>
+  const postInference = (draft: string, schedule = false) =>
     Object.assign<ModelCall, Pick<ModelCall, 'quote'>>(
       async ({ stage, system, tools }) => {
         expect(system).toContain('single original public post');
-        expect(system).not.toContain('private fixture instructions');
+        expect(system).toContain('private fixture instructions');
+        expect(tools?.search_publishing_history).toBeDefined();
         expect(tools?.x_post).toBeDefined();
         expect(tools?.treg_people_search).toBeDefined();
         expect(tools?.treg_companies_enrich).toBeUndefined();
+        if (schedule && stage === 'main') {
+          const execute = tools?.schedule_publication?.execute;
+          expect(execute).toBeDefined();
+          const at = new Date(Date.now() + 3600_000).toISOString();
+          const args = { routineId: 'x.publication', at };
+          const invocation = {
+            toolCallId: 'schedule-publication',
+            messages: [],
+            signal: undefined,
+            abortSignal: signal,
+            context: undefined,
+          };
+          const scheduled = await execute!(args, invocation);
+          expect(scheduled).toMatchObject({ scheduledAt: at });
+          expect(await execute!(args, { ...invocation, toolCallId: 'schedule-again' })).toEqual(
+            scheduled,
+          );
+        }
+
         return {
           decision: {
             relevant: true,
@@ -1381,7 +1424,11 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
       await processSimulationJob({ runId: source!.run_id }, () => inference, signal);
       return source!.run_id as string;
     };
-    const opportunity = async (agentId: string, draft = xAccountsFixture.postDraft) => {
+    const opportunity = async (
+      agentId: string,
+      draft = xAccountsFixture.postDraft,
+      schedule = false,
+    ) => {
       const job = await take(X_PUBLICATION_JOB, agentId);
       await processXPublication(job);
       const [rescheduled] = await sql`SELECT status, available_at FROM jobs WHERE id=${job.id}`;
@@ -1393,7 +1440,7 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
         await failJob(job.id, workerId, 'Fixture finalization failure', undefined, job),
       ).toBeNull();
       await processXPublication(job);
-      const run = await evaluate(agentId, postInference(draft));
+      const run = await evaluate(agentId, postInference(draft, schedule));
       const [intent] =
         await sql`SELECT * FROM action_intents WHERE run_id=${run} AND action_type=${X_POST_ACTION}`;
       expect(intent).toBeDefined();
@@ -1421,6 +1468,53 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
       provider_message_id: '90001',
       provider_result: { url: 'https://x.com/i/web/status/90001' },
     });
+    const metricsJob = await take(PUBLICATION_METRICS_JOB, lantern);
+    await processPublicationMetrics(metricsJob, signal);
+    await processPublicationMetrics(metricsJob, signal);
+    await completeJob(metricsJob.id, workerId, undefined, metricsJob);
+    const observed = await publishingHistory(lantern, { sentOnly: true, limit: 2 });
+    expect(observed.actions[0]?.metrics).toEqual([
+      expect.objectContaining({
+        impressions: 200,
+        replies: 4,
+        replyRate: 0.02,
+        engagementRate: 0.08,
+      }),
+    ]);
+    expect((await publishingHistory(compass, { sentOnly: true, limit: 2 })).actions).toEqual([]);
+
+    await persistChannelGrant(admin, lantern, X_REPLY_ACTION, true);
+    const ownReplies = await take(X_OWN_REPLIES_JOB, lantern);
+    await processXOwnReplies(ownReplies, signal, {
+      name: 'fixture',
+      availability: () => ({ available: true }),
+      async searchRecent({ query }) {
+        expect(query).toContain('conversation_id:90001');
+        return {
+          newestId: '50203',
+          posts: [
+            {
+              id: '50203',
+              conversationId: '90001',
+              authorId: '12001',
+              text: 'A comment on the original post.',
+              createdAt: new Date().toISOString(),
+              raw: { referenced_tweets: [{ type: 'replied_to', id: '90001' }] },
+            },
+          ],
+        };
+      },
+    });
+    await completeJob(ownReplies.id, workerId, undefined, ownReplies);
+    const [ownReply] =
+      await sql`SELECT payload FROM source_events WHERE agent_id=${lantern} AND provider_event_id='50203'`;
+    expect(ownReply?.payload).toMatchObject({
+      kind: 'own-post-reply',
+      threadParent: { id: '90001', text: xAccountsFixture.postDraft },
+      replyRestriction: expect.stringContaining('mention this account'),
+    });
+
+    await evaluate(lantern, replyInference);
     const automatic = await opportunity(compass);
     expect(automatic.review_status).toBeNull();
     refreshStatus = 429;
@@ -1660,7 +1754,11 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
       'error',
       expect.stringContaining('public material changed'),
     );
-    const pending = await opportunity(lantern);
+    const pending = await opportunity(lantern, xAccountsFixture.postDraft, true);
+    expect(
+      await sql`SELECT id FROM jobs WHERE payload->>'agentId'=${lantern}
+      AND type=${X_PUBLICATION_JOB} AND payload->>'oneOff'='true' AND status='pending'`,
+    ).toHaveLength(1);
     expect(await reviewProposedAction(admin, lantern, pending.id, 'approved')).toHaveProperty(
       'message',
     );

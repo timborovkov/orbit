@@ -16,6 +16,8 @@ import {
   recordOutboundUsage,
 } from '@/lib/runtime/outbound/dispatch';
 import { CHANNEL_OUTBOUND_JOB } from '@/lib/runtime/outbound/types';
+import { schedulePublicationMetrics } from '@/lib/runtime/routines/metrics';
+import { recordRoutineResponseSent, routineResponsePolicy } from '@/lib/runtime/routines/responses';
 import { unconfirmedDmHoldsBudget } from '@/lib/runtime/x/dm/reconcile';
 import { actionIntents, controls, jobs, outboundActions, policyDecisions } from '@/lib/schema';
 
@@ -154,8 +156,7 @@ export async function processOutboundJob(
       intent.actionType !== row.actionType ||
       intent.actionType === INTRODUCTION_REVIEW ||
       (intent.reviewStatus !== null && intent.reviewStatus !== 'approved') ||
-      intent.decision !== 'allow' ||
-      (handler?.alwaysRequiresApproval && intent.reviewStatus !== 'approved')
+      intent.decision !== 'allow'
     ) {
       await block('Proposal was not authorized for dispatch.');
       return null;
@@ -174,6 +175,19 @@ export async function processOutboundJob(
       });
       return { deferUntil };
     };
+    const timing = await routineResponsePolicy(tx, {
+      agentId: intent.agentId,
+      type: intent.actionType,
+      runId: intent.runId,
+      targetRunId: intent.toolTargetRunId,
+      payload: intent.payload,
+    });
+    if (timing.error) {
+      await block(timing.error);
+      return null;
+    }
+    if (timing.response && timing.response.eligibleAt.getTime() > Date.now())
+      return deferBeforeSend('Waiting for the routine response delay.', timing.response.eligibleAt);
     const delivery = await prepare(tx, row, intent);
     if ('error' in delivery) {
       if (delivery.deferUntil) return deferBeforeSend(delivery.error, delivery.deferUntil);
@@ -211,6 +225,8 @@ export async function processOutboundJob(
         toolTargetRunId: intent.toolTargetRunId ?? undefined,
         idempotencyKey: row.idempotencyKey,
         payload: intent.payload,
+        routineAutomatic: timing.automatic && !ctx.toolContext?.introductionWork,
+        requiresReview: timing.requiresApproval,
         recipients: delivery.recipients,
       },
       consent,
@@ -275,6 +291,9 @@ export async function processOutboundJob(
     });
     if (!outcome) return null;
     if (outcome.ok) {
+      const sentAt = new Date();
+      if (timing.response) await recordRoutineResponseSent(tx, timing.response, sentAt);
+      await schedulePublicationMetrics(tx, row, intent, sentAt);
       await markOutboundStatus(tx, row.id, {
         status: 'sent',
         reason: null,

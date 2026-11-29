@@ -1,16 +1,42 @@
 import type { ChannelAdapter } from '@/lib/runtime/channels/types';
+import {
+  X_DISCOVERY_ROUTINE,
+  X_PUBLISH_ROUTINE,
+  X_REPLY_ROUTINE,
+} from '@/lib/runtime/routines/settings';
 import { xEvaluateActionTypes } from '@/lib/runtime/x/evaluate-actions';
 import { X_POST_ACTION, xOriginalPost } from '@/lib/runtime/x/publication-input';
 import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 import {
   X_DISCOVERY_POLL_JOB,
   X_MENTIONS_JOB,
+  X_OWN_REPLIES_JOB,
   X_PROVIDER,
   X_PUBLICATION_JOB,
 } from '@/lib/runtime/x/types';
 
 export const xChannel: ChannelAdapter = {
   id: X_PROVIDER,
+  routines: [
+    { id: X_DISCOVERY_ROUTINE, label: 'X discovery', trigger: 'schedule' },
+    {
+      id: X_PUBLISH_ROUTINE,
+      label: 'X publishing',
+      trigger: 'schedule',
+      action: X_POST_ACTION,
+      async scheduleOpportunity(...args) {
+        const { scheduleXPublicationOpportunity } = await import('@/lib/runtime/x/work');
+        return scheduleXPublicationOpportunity(...args);
+      },
+    },
+    {
+      id: X_REPLY_ROUTINE,
+      label: 'X public replies and mentions',
+      trigger: 'inbound',
+      action: X_REPLY_ACTION,
+      eventKinds: ['mention', 'own-post-reply'],
+    },
+  ],
   label: 'X',
   legacyOrigin: 'discovery',
   activity: {
@@ -26,6 +52,10 @@ export const xChannel: ChannelAdapter = {
   },
   publication: {
     actionType: X_POST_ACTION,
+    async readMetrics(...args) {
+      const { readXPublicationMetrics } = await import('@/lib/runtime/x/metrics');
+      return readXPublicationMetrics(...args);
+    },
     validateDraft: (draft) => xOriginalPost.safeParse(draft).success,
     instruction: 'Write at most 280 characters. Use plain text without @mentions.',
   },
@@ -88,6 +118,10 @@ export const xChannel: ChannelAdapter = {
   },
   jobs() {
     return {
+      [X_OWN_REPLIES_JOB]: async (job, signal) => {
+        const { processXOwnReplies } = await import('@/lib/runtime/x/own-replies');
+        return processXOwnReplies(job, signal);
+      },
       [X_MENTIONS_JOB]: async (job, signal) => {
         const { processXMentions } = await import('@/lib/runtime/x/work');
         return processXMentions(job, signal);

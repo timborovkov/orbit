@@ -36,6 +36,17 @@ test('the admin can enable Sarah’s inbox and inspect a draft on mobile', async
     await page.getByRole('button', { name: 'Enable email' }).click();
     await expect(address).toHaveText(assigned);
 
+    await openWorkspaceTab(page, 'Routines');
+    const emailRoutine = page.getByRole('region', { name: 'Email replies', exact: true });
+    await expect(emailRoutine.getByLabel('Minimum response delay (seconds)')).toHaveValue('60');
+    await expect(emailRoutine.getByLabel('Sending mode')).toHaveValue('approval');
+    await emailRoutine.getByLabel('Minimum response delay (seconds)').fill('30');
+    await emailRoutine.getByRole('button', { name: 'Save Email replies routine' }).click();
+    await expect(page.getByText('Version 2', { exact: true })).toBeVisible();
+    await page.reload();
+    await expect(emailRoutine.getByLabel('Minimum response delay (seconds)')).toHaveValue('30');
+    await openWorkspaceTab(page, 'Email');
+
     const result = {
       error: null,
       actions: [],

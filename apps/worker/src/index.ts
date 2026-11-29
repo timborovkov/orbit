@@ -54,6 +54,7 @@ import {
   reconcileDeadOutboundJobs,
 } from '@/lib/runtime/outbound/process';
 import { pendingWork } from '@/lib/runtime/pending-work';
+import { processPublicationMetrics, PUBLICATION_METRICS_JOB } from '@/lib/runtime/routines/metrics';
 import { ensureTelemetryContext, reportFailure, shutdownTelemetry } from '@/lib/runtime/telemetry';
 import { workerEnvConfig } from '@/lib/worker-env';
 
@@ -112,6 +113,7 @@ const providerJobs = channelJobs(workerId, [
   ...runJobTypes,
   ...outboundJobTypes,
   CHANNEL_EVENT_JOB,
+  PUBLICATION_METRICS_JOB,
   EVALUATION_REPLAY_JOB,
   MEMORY_EMBED_JOB,
   MEMORY_MAINTENANCE_JOB,
@@ -152,6 +154,7 @@ const worker = startJobWorker({
   handlers: {
     ...providerJobs,
     [CHANNEL_EVENT_JOB]: processChannelEventJob,
+    [PUBLICATION_METRICS_JOB]: processPublicationMetrics,
     ...Object.fromEntries(outboundJobTypes.map((type) => [type, processOutboundJob])),
     ...Object.fromEntries(
       runJobTypes.map((type) => [

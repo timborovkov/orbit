@@ -294,6 +294,16 @@ labelled, grouped Select on smaller screens. Store the active task in the URL
 so refresh, Back, Forward and direct links restore it. Keep panels mounted
 while switching tasks to preserve drafts.
 
+### Routines
+
+Place Routines in Setup. Give each built-in routine its own save action. For
+inbound routines, show sending mode and minimum response delay in seconds.
+Keep the X publishing interval and instructions together. Show publishing
+metrics beside the agent’s run history with the age of each snapshot.
+The demo-seeded Chromium check verified that the Email delay saves and
+survives a reload at desktop width and fits the 390px layout. A fixture post
+also verified the view count, engagement rate and reply rate in History.
+
 ### Configuration and identity
 
 Use one editor and one save bar. Identity, Behaviour, Discovery and Models

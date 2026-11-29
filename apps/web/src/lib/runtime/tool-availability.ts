@@ -13,6 +13,7 @@ const names: Record<string, string> = {
   search_knowledge: 'knowledge.search',
   search_memory: 'memory.search',
   search_history: 'history.search',
+  search_publishing_history: 'history.search',
   begin_introduction: 'people.introduce',
   propose_introduction: 'people.introduce',
   search_people: 'people.search',
@@ -36,6 +37,7 @@ export function availableStageTools(
   return Object.fromEntries(
     Object.entries(tools).flatMap(([name, tool]) => {
       const id = aliases.get(name) ?? name;
+      if (name === 'schedule_publication' && stage !== 'main') return [];
       if (matchingException(policy.toolExceptions ?? [], id, { ...policy.toolContext, stage }))
         return [];
       if (['treg_find', 'treg_call', 'treg_result'].includes(name)) {

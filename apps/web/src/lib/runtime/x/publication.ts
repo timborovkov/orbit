@@ -6,6 +6,7 @@ import { getXUserToken, markXTokenRevoked } from '@/lib/runtime/x/oauth';
 import { X_POST_ACTION, xOriginalPost } from '@/lib/runtime/x/publication-input';
 import { createXPost } from '@/lib/runtime/x/reply-provider';
 import { X_PROVIDER } from '@/lib/runtime/x/types';
+import { xPublicationSettings } from '@/lib/runtime/x/work';
 import { actionIntents, outboundActions, sourceEvents, xReplyCredentials } from '@/lib/schema';
 
 async function publicationConnection(tx: Tx, intent: ActionIntent) {
@@ -27,7 +28,7 @@ async function publicationConnection(tx: Tx, intent: ActionIntent) {
       source: {
         payload: {
           publicMaterial: intent.payload.publicMaterial,
-          requiresReview: !c.postAutomatic,
+          requiresReview: (await xPublicationSettings(tx, c)).mode !== 'automatic',
         },
       },
     };
@@ -108,6 +109,8 @@ export async function validateXPublication(tx: Tx, intent: ActionIntent) {
     return 'Enter an original post of up to 280 weighted characters without mentions.';
   const target = await publicationConnection(tx, intent);
   if (!target) return 'This post needs the X connection that was active when it was drafted.';
+  if (!(await xPublicationSettings(tx, target.connection)).enabled)
+    return 'The X publishing routine is disabled.';
   if (target.source.payload.publicMaterial !== target.connection.postPublicMaterial)
     return publicMaterialChanged;
 }
@@ -121,11 +124,13 @@ export const prepareXPublication: ChannelAction['prepareDelivery'] = async (
   if (!target) return { error: 'This post belongs to a different or disconnected X account.' };
   if (target.source.payload.publicMaterial !== target.connection.postPublicMaterial)
     return { error: publicMaterialChanged };
+  const settings = await xPublicationSettings(tx, target.connection);
+  if (!settings.enabled) return { error: 'The X publishing routine is disabled.' };
   if (
     intent.reviewStatus !== 'approved' &&
     (target.source.payload.requiresReview ||
-      !target.connection.postAutomatic ||
-      !target.connection.postIntervalHours)
+      settings.mode !== 'automatic' ||
+      (!settings.intervalHours && !settings.explicitlyEnabled))
   ) {
     return { error: 'Automatic X posting is disabled or this post requires review.' };
   }

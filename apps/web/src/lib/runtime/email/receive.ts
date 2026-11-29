@@ -4,7 +4,7 @@ import { db, type Tx } from '@/lib/db';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
 import { activeJobClaim } from '@/lib/queue/jobs';
 import type { JobRecord } from '@/lib/queue/types';
-import { receivedEmailSender } from '@/lib/runtime/email/headers';
+import { extractEmailAddress, receivedEmailSender } from '@/lib/runtime/email/headers';
 import type { fetchReceivedEmail } from '@/lib/runtime/email/provider';
 import { EMAIL_ACTOR, EMAIL_RECEIVE_JOB } from '@/lib/runtime/email/settings';
 import { admitRun } from '@/lib/runtime/execute';
@@ -15,6 +15,12 @@ import {
   resolveConversationReply,
 } from '@/lib/runtime/follow-ups/replies';
 import { emailXClaim, reconcilePeople } from '@/lib/runtime/people/identity';
+import {
+  bindRoutineResponse,
+  inboundJobPriority,
+  registerRoutineResponse,
+} from '@/lib/runtime/routines/responses';
+import { EMAIL_REPLY_ROUTINE } from '@/lib/runtime/routines/settings';
 import {
   agents,
   emailMailboxes,
@@ -264,6 +270,19 @@ export async function processEmailReceiveJob(
       skipReason = `Agent is ${agent.lifecycle}.`;
     if (!skipReason && !message.configurationId)
       skipReason = 'The saved configuration is unavailable.';
+    if (!skipReason) {
+      const sender = extractEmailAddress(message.sender);
+      if (sender)
+        skipReason =
+          (await registerRoutineResponse(tx, {
+            agentId,
+            routineId: EMAIL_REPLY_ROUTINE,
+            sourceId: message.id,
+            receivedAt: message.ingestedAt ?? new Date(),
+            occurredAt: message.receivedAt,
+            conversation: [message.threadId, sender],
+          })) ?? null;
+    }
     if (skipReason || !message.configurationId) {
       await tx
         .update(emailMessages)
@@ -274,6 +293,7 @@ export async function processEmailReceiveJob(
 
     const admitted = await admitRun(tx, agent, {
       actor: EMAIL_ACTOR,
+      priority: inboundJobPriority,
       toolFlow: 'replies',
       introductionWork: Boolean(
         (
@@ -297,6 +317,11 @@ export async function processEmailReceiveJob(
       return { deferUntil: new Date(Date.now() + (waitForBudget ? 60_000 : 5_000)) };
     }
     if (admitted.runId) {
+      await bindRoutineResponse(
+        tx,
+        { agentId, routineId: EMAIL_REPLY_ROUTINE, sourceId: message.id },
+        admitted.runId,
+      );
       await linkReplyCommitments(tx, agent.id, { kind: 'email', id: message.id }, admitted.runId);
     }
     await tx

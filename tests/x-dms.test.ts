@@ -56,7 +56,7 @@ async function agent(account: string, mode: 'approval' | 'automatic' | 'disabled
   process.env.ORBIT_ENCRYPTION_KEY = fixtureKey;
   const [template] = await sql`SELECT config FROM templates WHERE id='sales'`;
   await sql`INSERT INTO agents(id,name,mission,lifecycle,budgets) VALUES(${id},'DM fixture','DM fixture',${live ? 'live' : 'shadow'},${sql.json(budgetDefaults)})`;
-  await sql`INSERT INTO agent_configurations(agent_id,version,config,actor) VALUES(${id},1,${sql.json({ ...template!.config, name: 'DM fixture' })},${actor})`;
+  await sql`INSERT INTO agent_configurations(agent_id,version,config,actor) VALUES(${id},1,${sql.json({ ...template!.config, name: 'DM fixture', routines: { 'x_dm.inbox': { delaySeconds: 0 } } })},${actor})`;
   await sql`INSERT INTO x_reply_credentials(agent_id,user_id,username,connection_id,encrypted_token,oauth_scopes,ai_reply_approved_at,ai_reply_approved_by)
  VALUES(${id},${account},'dm_fixture',${connection},${encryptSecret('x-reply:' + id, 'token-' + account)},ARRAY['dm.read','dm.write'],now(),${actor})`;
   await saveDmSettings(actor, id, connection, true, mode);
@@ -423,12 +423,12 @@ test('an unconfirmed DM holds the last budget slot and reconciliation charges th
   await sql`UPDATE agents SET budgets=jsonb_set(budgets,'{dailyOutboundActions}','1') WHERE id=${a.id}`;
   await poll(a, [msg(a.account, 501, 'first')]);
   await evaluate();
-  await poll(a, [msg(a.account, 502, 'second')]);
-  await evaluate();
   const first = await outbound();
   await dispatch(first, async () => {
     throw Error('uncertain write');
   });
+  await poll(a, [msg(a.account, 502, 'second')]);
+  await evaluate();
   const waiting = await outbound();
   const network = spyOn(globalThis, 'fetch').mockRejectedValue(
     new Error('unexpected network call'),

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { modelProfilesSchema } from '@/lib/runtime/model-profiles';
+import { routineSettings } from '@/lib/runtime/routines/settings';
 import {
   clampDiscoveryMaxPosts,
   X_DISCOVERY_DEFAULT_MAX_POSTS,
@@ -83,6 +84,7 @@ export const configValues = z.object({
   xDiscoveryMaxPostsPerPoll: z.number().int().min(1).max(50).default(X_DISCOVERY_DEFAULT_MAX_POSTS),
   /** Deterministic discovery filters applied before relevance and LLM evaluation. */
   xDiscoveryFilters: discoveryFiltersSchema.default(() => normalizeDiscoveryFilters(undefined)),
+  routines: routineSettings.optional(),
   models: modelProfilesSchema,
 });
 export const configSchema = z.preprocess((raw) => {

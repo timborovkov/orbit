@@ -70,6 +70,7 @@ function mapRawJob(row: Record<string, unknown>): JobRecord {
     status: asText(row.status),
     attempts: Number(row.attempts),
     maxAttempts: Number(row.max_attempts),
+    priority: Number(row.priority ?? 0),
     availableAt: new Date(asText(row.available_at)),
     claimedAt:
       row.claimed_at === null || row.claimed_at === undefined
@@ -99,6 +100,7 @@ export async function enqueueJob(store: Store, input: EnqueueInput): Promise<Job
     idempotencyKey: input.idempotencyKey ?? null,
     availableAt: input.availableAt ?? new Date(),
     maxAttempts: input.maxAttempts ?? DEFAULT_MAX_ATTEMPTS,
+    priority: input.priority ?? 0,
   };
   if (values.idempotencyKey) {
     const existing = (
@@ -149,7 +151,7 @@ export async function claimJobs(options: ClaimOptions): Promise<JobRecord[]> {
             )
           )
           AND type = ANY(${options.types})
-          ORDER BY available_at ASC, created_at ASC
+          ORDER BY priority DESC, available_at ASC, created_at ASC
           FOR UPDATE SKIP LOCKED
           LIMIT ${limit}
         )
@@ -177,7 +179,7 @@ export async function claimJobs(options: ClaimOptions): Promise<JobRecord[]> {
               AND attempts < max_attempts
             )
           )
-          ORDER BY available_at ASC, created_at ASC
+          ORDER BY priority DESC, available_at ASC, created_at ASC
           FOR UPDATE SKIP LOCKED
           LIMIT ${limit}
         )

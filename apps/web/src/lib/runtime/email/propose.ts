@@ -2,7 +2,9 @@ import { and, eq } from 'drizzle-orm';
 
 import { db } from '@/lib/db';
 import { authorizeAction, loadPolicyContext } from '@/lib/policy/gateway';
+import { lockApprovalAgent } from '@/lib/runtime/approval-work';
 import { extractEmailAddress } from '@/lib/runtime/email/headers';
+import { enqueueOutbound } from '@/lib/runtime/outbound/dispatch';
 import { EMAIL_SEND_ACTION } from '@/lib/runtime/outbound/types';
 import { draftAnswerFromResult, type SimulationResult } from '@/lib/runtime/simulation';
 import { actionIntents, emailMessages } from '@/lib/schema';
@@ -40,22 +42,35 @@ export async function proposeEmailReplyFromDraft(input: {
   const recipient = extractEmailAddress(message.sender);
   if (!recipient) return null;
 
-  const ctx = await loadPolicyContext(input.agentId, input.actor, input.runId);
-  if (!ctx) return null;
+  return db().transaction(async (tx) => {
+    if (!(await lockApprovalAgent(tx, input.agentId))) return null;
+    const ctx = await loadPolicyContext(input.agentId, input.actor, input.runId, tx);
+    if (!ctx) return null;
 
-  const decision = await authorizeAction(ctx, {
-    type: EMAIL_SEND_ACTION,
-    recipients: [recipient],
-    payload: {
-      draft: draft.answer,
-      reason: 'Inbound email reply draft',
-      emailMessageId: message.id,
-      threadId: message.threadId,
-    },
-    idempotencyKey: `email.send:${message.id}`,
+    const decision = await authorizeAction(
+      ctx,
+      {
+        type: EMAIL_SEND_ACTION,
+        recipients: [recipient],
+        payload: {
+          draft: draft.answer,
+          reason: 'Inbound email reply draft',
+          emailMessageId: message.id,
+          threadId: message.threadId,
+        },
+        idempotencyKey: `email.send:${message.id}`,
+      },
+      tx,
+    );
+    if (decision.decision === 'allow') {
+      const [intent] = await tx
+        .select()
+        .from(actionIntents)
+        .where(eq(actionIntents.id, decision.intentId));
+      if (intent) await enqueueOutbound(tx, intent, input.actor);
+    }
+    return { intentId: decision.intentId };
   });
-
-  return { intentId: decision.intentId };
 }
 
 /**

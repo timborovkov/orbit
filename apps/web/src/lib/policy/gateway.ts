@@ -32,6 +32,7 @@ import {
   memoryCaptureOrigin,
 } from '@/lib/runtime/memory/types';
 import { crawlAllowed, publicPageUrl } from '@/lib/runtime/research/urls';
+import { routineResponsePolicy } from '@/lib/runtime/routines/responses';
 import { countCompetingActiveRuns } from '@/lib/runtime/run-lanes';
 import { modelToolStage } from '@/lib/runtime/tool-context';
 import {
@@ -63,6 +64,8 @@ import { isTregCapability, isTregOperation } from '@/lib/treg';
 export type PolicyDecision = 'allow' | 'deny' | 'needs-approval' | 'suppressed';
 
 export interface CandidateAction {
+  /** Set only after the runtime verifies the inbound routine and its bound run. */
+  routineAutomatic?: boolean;
   /** A trusted channel run may require review for an individual opportunity. */
   requiresReview?: boolean;
   type: string;
@@ -507,7 +510,7 @@ export function evaluateCandidate(
         preliminary: action.preliminary,
         requiredByAdapter:
           action.requiresReview ||
-          registered?.action.alwaysRequiresApproval ||
+          (registered?.action.alwaysRequiresApproval && !action.routineAutomatic) ||
           (ctx.lifecycle === 'shadow' && registered?.action.reviewInShadow),
         approvalTools: ctx.approvalTools,
         approvalSpendCents: ctx.approvalSpendCents,
@@ -677,8 +680,34 @@ export async function authorizeAction(
           )
           .limit(1)
       ).length > 0;
+    const routine = action.readOnly
+      ? {}
+      : await routineResponsePolicy(tx, {
+          agentId: current.agentId,
+          type: action.type,
+          runId: current.runId,
+          targetRunId: action.toolTargetRunId,
+          payload: action.payload,
+          introductionWork: current.toolContext?.introductionWork,
+        });
+    if (routine.response)
+      action = {
+        ...action,
+        payload: { ...action.payload, routineResponseId: routine.response.sourceId },
+      };
     const evaluated = skillAttached
-      ? evaluateCandidate(current, action, consentFailure, mcpGranted)
+      ? routine.error
+        ? { decision: 'deny' as const, reasons: [routine.error], violation: undefined }
+        : evaluateCandidate(
+            current,
+            {
+              ...action,
+              routineAutomatic: routine.automatic && current.lifecycle === 'live',
+              requiresReview: action.requiresReview || routine.requiresApproval,
+            },
+            consentFailure,
+            mcpGranted,
+          )
       : {
           decision: 'deny' as const,
           reasons: ['Skill is no longer attached to this agent.'],

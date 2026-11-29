@@ -1,8 +1,18 @@
 import type { ChannelAdapter } from '@/lib/runtime/channels/types';
+import { X_DM_ROUTINE } from '@/lib/runtime/routines/settings';
 import { DM_ACTION, DM_EVALUATE, DM_POLL } from '@/lib/runtime/x/dm/input';
 
 export const xDmChannel: ChannelAdapter = {
   id: 'x_dm',
+  routines: [
+    {
+      id: X_DM_ROUTINE,
+      label: 'X DMs',
+      trigger: 'inbound',
+      action: DM_ACTION,
+      sourceField: 'messageId',
+    },
+  ],
   label: 'X DMs',
   run: {
     mode: 'evaluate',

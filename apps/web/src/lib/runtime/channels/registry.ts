@@ -36,6 +36,22 @@ export function registerChannel(adapter: ChannelAdapter) {
   ) {
     throw new Error('Channel actions must have unique, channel-qualified identifiers.');
   }
+  const actionKeys = new Set(actionIds);
+  const routineIds = (adapter.routines ?? []).map(({ id }) => id);
+  const responseActions = (adapter.routines ?? []).flatMap(({ trigger, action }) =>
+    trigger === 'inbound' && action ? [action] : [],
+  );
+  if (
+    new Set(routineIds).size !== routineIds.length ||
+    new Set(responseActions).size !== responseActions.length ||
+    adapter.routines?.some(
+      ({ id, action }) =>
+        !id.startsWith(adapter.id + '.') ||
+        !/^[a-z][a-z0-9_.-]{1,79}$/.test(id) ||
+        (action && !actionKeys.has(action)),
+    )
+  )
+    throw new Error('Channel routines need unique channel-qualified IDs and registered actions.');
   if (
     adapter.followUp &&
     (adapter.run.mode !== 'draft' ||
@@ -57,6 +73,10 @@ registerChannel(xDmChannel);
 
 export function channelAdapter(id: string | null | undefined) {
   return id ? channels.get(id) : undefined;
+}
+
+export function channelRoutines() {
+  return [...channels.values()].flatMap(({ routines }) => routines ?? []);
 }
 
 export function channelModelOptions(): ModelChannel[] {
