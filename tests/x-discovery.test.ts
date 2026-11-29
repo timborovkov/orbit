@@ -1744,6 +1744,18 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
 
     await persistLifecycle(admin, lantern, 'live');
     const needsReview = await opportunity(lantern, 'Write release notes in everyday language.');
+    const [newGuidance] = await sql`
+      INSERT INTO agent_configurations (agent_id, version, config, actor, approval_settings)
+      SELECT agent_id, version + 1, config || '{"instructions":"Apply the revised publishing guidance."}'::jsonb,
+        ${admin}, approval_settings
+      FROM agent_configurations WHERE agent_id=${lantern}
+      ORDER BY version DESC LIMIT 1 RETURNING id
+    `;
+    expect(await reviewProposedAction(admin, lantern, needsReview.id, 'approved')).toHaveProperty(
+      'error',
+      expect.stringContaining('publishing instructions changed'),
+    );
+    await sql`DELETE FROM agent_configurations WHERE id=${newGuidance!.id}`;
     await saveXPublishingSettings(admin, lantern, lanternConnection, {
       mentionsEnabled: true,
       postAutomatic: false,

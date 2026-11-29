@@ -18,6 +18,7 @@ import { emailXClaim, reconcilePeople } from '@/lib/runtime/people/identity';
 import {
   bindRoutineResponse,
   inboundJobPriority,
+  mergeRoutineResponses,
   registerRoutineResponse,
 } from '@/lib/runtime/routines/responses';
 import { EMAIL_REPLY_ROUTINE } from '@/lib/runtime/routines/settings';
@@ -96,10 +97,25 @@ async function storeMessage(tx: Tx, message: Message, received: Received) {
   ].filter((id) => id !== threadId);
   if (mergedIds.length) {
     await mergeCommitmentConversations(tx, conversation, mergedIds);
-    await tx
+    const moved = await tx
       .update(emailMessages)
       .set({ threadId })
-      .where(and(eq(emailMessages.agentId, agentId), inArray(emailMessages.threadId, mergedIds)));
+      .where(and(eq(emailMessages.agentId, agentId), inArray(emailMessages.threadId, mergedIds)))
+      .returning({ id: emailMessages.id, sender: emailMessages.sender });
+    const bySender = new Map<string, string[]>();
+    for (const row of moved) {
+      const sender = extractEmailAddress(row.sender);
+      if (!sender) continue;
+      const ids = bySender.get(sender) ?? [];
+      ids.push(row.id);
+      bySender.set(sender, ids);
+    }
+    await mergeRoutineResponses(
+      tx,
+      agentId,
+      EMAIL_REPLY_ROUTINE,
+      new Map([...bySender].map(([sender, ids]) => [[threadId, sender], ids])),
+    );
     // Retarget outbound rows before deleting provisional threads so agent ownership stays intact.
     await tx
       .update(outboundActions)

@@ -4,10 +4,16 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import postgres from 'postgres';
 
+import { capturePage } from './screenshot';
 import { openWorkspaceTab } from './workspace-nav';
 
-test('the admin can enable Sarah’s inbox and inspect a draft on mobile', async ({ page }) => {
-  const sql = postgres('postgres://orbit:orbit_dev@localhost:5432/orbit_test');
+test('the admin can enable Sarah’s inbox and inspect a draft on mobile', async ({
+  page,
+  browser,
+}, testInfo) => {
+  const sql = postgres(
+    process.env.TEST_DATABASE_URL ?? 'postgres://orbit:orbit_dev@localhost:5432/orbit_test',
+  );
   const agentId = randomUUID();
   const threadId = randomUUID();
   const subject = 'Invoice history fixture';
@@ -40,9 +46,38 @@ test('the admin can enable Sarah’s inbox and inspect a draft on mobile', async
     const emailRoutine = page.getByRole('region', { name: 'Email replies', exact: true });
     await expect(emailRoutine.getByLabel('Minimum response delay (seconds)')).toHaveValue('60');
     await expect(emailRoutine.getByLabel('Sending mode')).toHaveValue('approval');
-    await emailRoutine.getByLabel('Minimum response delay (seconds)').fill('30');
-    await emailRoutine.getByRole('button', { name: 'Save Email replies routine' }).click();
-    await expect(page.getByText('Version 2', { exact: true })).toBeVisible();
+    const originalSize = page.viewportSize();
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(emailRoutine).toBeVisible();
+      await capturePage(page, testInfo.outputPath(`routines-${width}.png`));
+    }
+    if (originalSize) await page.setViewportSize(originalSize);
+
+    const recording = await browser.newContext({
+      storageState: await page.context().storageState(),
+      viewport: { width: 1100, height: 760 },
+      recordVideo: { dir: testInfo.outputPath('routine-recording') },
+    });
+    const recordedPage = await recording.newPage();
+    const video = recordedPage.video();
+    try {
+      await recordedPage.goto(page.url());
+      const recordedRoutine = recordedPage.getByRole('region', {
+        name: 'Email replies',
+        exact: true,
+      });
+      await recordedRoutine.getByLabel('Minimum response delay (seconds)').fill('30');
+      await recordedRoutine.getByRole('button', { name: 'Save Email replies routine' }).click();
+      await expect(recordedPage.getByText('Version 2', { exact: true })).toBeVisible();
+      await recordedPage.reload();
+      await expect(recordedRoutine.getByLabel('Minimum response delay (seconds)')).toHaveValue(
+        '30',
+      );
+    } finally {
+      await recording.close();
+    }
+    await video?.saveAs(testInfo.outputPath('routine-delay.webm'));
     await page.reload();
     await expect(emailRoutine.getByLabel('Minimum response delay (seconds)')).toHaveValue('30');
     await openWorkspaceTab(page, 'Email');

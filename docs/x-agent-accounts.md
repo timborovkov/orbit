@@ -56,7 +56,7 @@ X enforces its own reply eligibility at send time.
 An uncertain provider write is recorded as failed with an unconfirmed
 outcome. Check the account on X for the post. Orbit blocks identical text
 for the same agent and account after a confirmed or uncertain submission.
-Changing the approved public material invalidates earlier drafts.
+Changing the publishing instructions or approved public material invalidates earlier drafts.
 Orbit retries confirmed write rate limits and temporary token endpoint
 failures within its queue retry limits. Reconnect if X rejects the refresh
 token or the outcome of refresh rotation cannot be established.

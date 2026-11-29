@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-import { and, desc, eq, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 
 import type { Tx } from '@/lib/db';
@@ -9,6 +9,7 @@ import { configuredRoutine, defaultResponseDelaySeconds } from '@/lib/runtime/ro
 import {
   actionIntents,
   configurations,
+  jobs,
   outboundActions,
   routineResponses,
   runs,
@@ -45,6 +46,129 @@ function responseSource(input: Pick<Source, 'agentId' | 'routineId' | 'sourceId'
   );
 }
 
+function routineConversationKey(conversation: readonly string[]) {
+  return createHash('sha256').update(JSON.stringify(conversation)).digest('hex');
+}
+
+async function supersedeResponses(
+  tx: Tx,
+  agentId: string,
+  routineId: string,
+  sourceIds: string[],
+  now: Date,
+) {
+  await tx
+    .update(routineResponses)
+    .set({ supersededAt: now })
+    .where(
+      and(
+        eq(routineResponses.agentId, agentId),
+        eq(routineResponses.routineId, routineId),
+        inArray(routineResponses.sourceId, sourceIds),
+      ),
+    );
+  const reviews = await tx
+    .select()
+    .from(actionIntents)
+    .where(
+      and(
+        eq(actionIntents.agentId, agentId),
+        eq(actionIntents.reviewStatus, 'pending'),
+        inArray(sql<string>`${actionIntents.payload}->>'routineResponseId'`, sourceIds),
+      ),
+    );
+  if (!reviews.length) return;
+  const { lockApprovalAgent, recordApprovalReviews, settleApprovalRun } =
+    await import('@/lib/runtime/approval-work');
+  const agent = await lockApprovalAgent(tx, agentId);
+  if (!agent) return;
+  await recordApprovalReviews(tx, reviews, {
+    actor: 'system:routines',
+    agentName: agent.name,
+    status: 'rejected',
+    reason: supersededResponse,
+    now,
+  });
+  const runIds = new Set(reviews.flatMap(({ runId }) => (runId ? [runId] : [])));
+  await Promise.all([...runIds].map((id) => settleApprovalRun(tx, agent, id, 'system:routines')));
+}
+
+/** The provider has resolved provisional threads under the agent lock. */
+export async function mergeRoutineResponses(
+  tx: Tx,
+  agentId: string,
+  routineId: string,
+  groups: ReadonlyMap<readonly string[], string[]>,
+) {
+  await Promise.all(
+    [...groups].map(async ([conversation, sourceIds]) => {
+      const conversationKey = routineConversationKey(conversation);
+      const moved = await tx
+        .update(routineResponses)
+        .set({ conversationKey })
+        .where(
+          and(
+            eq(routineResponses.agentId, agentId),
+            eq(routineResponses.routineId, routineId),
+            inArray(routineResponses.sourceId, sourceIds),
+          ),
+        )
+        .returning({ id: routineResponses.sourceId });
+      if (!moved.length) return;
+      const active = await tx
+        .select()
+        .from(routineResponses)
+        .where(
+          and(
+            eq(routineResponses.agentId, agentId),
+            eq(routineResponses.routineId, routineId),
+            eq(routineResponses.conversationKey, conversationKey),
+            isNull(routineResponses.supersededAt),
+          ),
+        )
+        .orderBy(desc(routineResponses.occurredAt), desc(routineResponses.receivedAt));
+      const [latest, ...older] = active;
+      const replaced = older.filter((row) => !row.sentAt);
+      if (!latest || !replaced.length) return;
+      if (!latest.sentAt) {
+        const eligibleAt = new Date(
+          Math.min(latest.eligibleAt.getTime(), ...replaced.map((row) => row.eligibleAt.getTime())),
+        );
+        await tx.update(routineResponses).set({ eligibleAt }).where(responseSource(latest));
+        await tx
+          .update(jobs)
+          .set({ availableAt: eligibleAt })
+          .where(
+            and(
+              eq(jobs.status, 'pending'),
+              eq(jobs.availableAt, latest.eligibleAt),
+              inArray(
+                jobs.id,
+                tx
+                  .select({ id: outboundActions.jobId })
+                  .from(outboundActions)
+                  .innerJoin(actionIntents, eq(actionIntents.id, outboundActions.intentId))
+                  .where(
+                    and(
+                      eq(outboundActions.agentId, agentId),
+                      sql`${actionIntents.payload}->>'routineResponseId' = ${latest.sourceId}`,
+                    ),
+                  ),
+              ),
+            ),
+          );
+      }
+      await supersedeResponses(
+        tx,
+        agentId,
+        routineId,
+        replaced.map(({ sourceId }) => sourceId),
+        new Date(),
+      );
+    }),
+  );
+}
+
 /** Call under the agent lock, before scheduling evaluation. */
 export async function registerRoutineResponse(tx: Tx, input: Source) {
   const setting = await latestRoutineSetting(tx, input.agentId, input.routineId);
@@ -52,9 +176,7 @@ export async function registerRoutineResponse(tx: Tx, input: Source) {
   const { agentId, routineId, sourceId, receivedAt } = input;
   const [existing] = await tx.select().from(routineResponses).where(responseSource(input));
   if (existing) return existing.supersededAt ? supersededResponse : undefined;
-  const conversationKey = createHash('sha256')
-    .update(JSON.stringify(input.conversation))
-    .digest('hex');
+  const conversationKey = routineConversationKey(input.conversation);
   const group = and(
     eq(routineResponses.agentId, agentId),
     eq(routineResponses.routineId, routineId),
@@ -100,35 +222,7 @@ export async function registerRoutineResponse(tx: Tx, input: Source) {
       run?.status === 'running'
     )
       eligibleAt = previous.eligibleAt;
-    await tx.update(routineResponses).set({ supersededAt: now }).where(responseSource(previous));
-    const reviews = await tx
-      .select()
-      .from(actionIntents)
-      .where(
-        and(
-          eq(actionIntents.agentId, agentId),
-          eq(actionIntents.reviewStatus, 'pending'),
-          sql`${actionIntents.payload}->>'routineResponseId' = ${previous.sourceId}`,
-        ),
-      );
-    if (reviews.length) {
-      const { lockApprovalAgent, recordApprovalReviews, settleApprovalRun } =
-        await import('@/lib/runtime/approval-work');
-      const agent = await lockApprovalAgent(tx, agentId);
-      if (agent) {
-        await recordApprovalReviews(tx, reviews, {
-          actor: 'system:routines',
-          agentName: agent.name,
-          status: 'rejected',
-          reason: supersededResponse,
-          now,
-        });
-        const runIds = new Set(reviews.flatMap(({ runId }) => (runId ? [runId] : [])));
-        await Promise.all(
-          [...runIds].map((id) => settleApprovalRun(tx, agent, id, 'system:routines')),
-        );
-      }
-    }
+    await supersedeResponses(tx, agentId, routineId, [previous.sourceId], now);
   }
   await tx.insert(routineResponses).values({
     agentId,
