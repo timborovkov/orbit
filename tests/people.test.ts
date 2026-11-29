@@ -573,7 +573,7 @@ test('reciprocal claims reconcile automatically, roll back on conflict and respe
   const unregister = registerChannel({
     id: chat,
     label: 'Identity fixture',
-    run: { mode: 'draft' },
+    run: { mode: 'draft', stages: ['evaluator', 'main'] },
   });
   try {
     expect(

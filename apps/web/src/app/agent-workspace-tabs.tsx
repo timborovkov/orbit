@@ -11,6 +11,7 @@ import { HistoryWorkbench } from '@/app/history-workbench';
 import { KnowledgeWorkbench } from '@/app/knowledge-workbench';
 import { LoadingStatus } from '@/app/loading-status';
 import { MemoryWorkbench } from '@/app/memory-workbench';
+import type { ModelEditorOptions } from '@/app/model-profiles-editor';
 import { PlaygroundPanel } from '@/app/playground-panel';
 import { ProfilePictureEditor } from '@/app/profile-picture-editor';
 import { ProposalReview } from '@/app/proposal-review';
@@ -37,6 +38,7 @@ import type { listAgentMemories } from '@/lib/server/memory-queries';
 import type { getWebResearchAccess, getWebResearchActivity } from '@/lib/server/research-queries';
 import type { listSkillSummaries } from '@/lib/server/skills-queries';
 import type { getAgentWorkspace } from '@/lib/server/workspace-queries';
+import type { getDmModelHistory } from '@/lib/server/x-dm';
 import type { getXReplyConnection } from '@/lib/server/x-reply-connection';
 import { storageConfigured } from '@/lib/storage/objects';
 
@@ -46,6 +48,7 @@ export function AgentWorkspaceTabs({
   id,
   agent,
   current,
+  modelOptions,
   versions,
   history,
   latestPlaygroundRun,
@@ -71,6 +74,7 @@ export function AgentWorkspaceTabs({
   memory,
   memoryPage,
   dmInbox,
+  dmModelHistory,
   emailPage,
   today,
   focusRunId,
@@ -82,6 +86,7 @@ export function AgentWorkspaceTabs({
   id: string;
   agent: Workspace['agent'];
   current: Workspace['current'];
+  modelOptions: ModelEditorOptions;
   versions: Workspace['versions'];
   history: Workspace['history'];
   latestPlaygroundRun: Workspace['latestPlaygroundRun'];
@@ -107,6 +112,7 @@ export function AgentWorkspaceTabs({
   memory: Awaited<ReturnType<typeof listAgentMemories>>;
   memoryPage: number;
   dmInbox: React.ReactNode;
+  dmModelHistory: Awaited<ReturnType<typeof getDmModelHistory>>;
   emailPage: number;
   today: string;
   focusRunId?: string;
@@ -129,7 +135,14 @@ export function AgentWorkspaceTabs({
           id: 'configure',
           group: 'Setup',
           label: 'Configuration',
-          content: <ConfigurationPanel id={id} current={current} agent={agent} />,
+          content: (
+            <ConfigurationPanel
+              id={id}
+              current={current}
+              agent={agent}
+              modelOptions={modelOptions}
+            />
+          ),
         },
         {
           id: 'playground',
@@ -287,12 +300,12 @@ export function AgentWorkspaceTabs({
           id: 'history',
           group: 'Operations',
           label: 'History',
-          count: history.length + activityEvents.length,
+          count: history.length + dmModelHistory.length + activityEvents.length,
           content: (
             <HistoryWorkbench
               key={focusRunId ?? 'history'}
               agentId={id}
-              history={history}
+              history={[...history, ...dmModelHistory]}
               versions={versions}
               activityEvents={activityEvents}
               webResearch={webResearch}
@@ -324,15 +337,17 @@ function ConfigurationPanel({
   id,
   current,
   agent,
+  modelOptions,
 }: {
   id: string;
   current: Workspace['current'];
+  modelOptions: ModelEditorOptions;
   agent: Workspace['agent'];
 }) {
   return (
     <section id="configuration" className="configuration-workbench">
       <WorkspaceForm
-        key={current.id}
+        revision={current.id}
         action={saveConfiguration}
         label="Save configuration"
         saveHint={`Saving creates version ${current.version + 1} for ${agent.name}.`}
@@ -342,6 +357,7 @@ function ConfigurationPanel({
         <input type="hidden" name="version" value={current.version} />
         <ConfigFields
           config={current.config}
+          modelOptions={modelOptions}
           prefix="agent"
           agentId={id}
           identityContent={

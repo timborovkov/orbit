@@ -330,6 +330,64 @@ test('worker recovery never repeats a paid DM call and resumes a saved decision'
   ).toBe(1);
 });
 
+test('a queued DM keeps its Main profile after a newer version is saved', async () => {
+  const a = await agent('500010', 'approval', false);
+  const [original] = await sql`
+    UPDATE agent_configurations SET config=config || ${sql.json({
+      models: {
+        defaults: { evaluator: { modelId: 'fixture/eval' }, main: { modelId: 'fixture/main' } },
+        overrides: { x_dm: { main: { modelId: 'fixture/private', maxOutputTokens: 4500 } } },
+      },
+    })}::jsonb
+    WHERE agent_id=${a.id} RETURNING id`;
+  await poll(a, [msg(a.account, 901, 'A private request')]);
+  await sql`INSERT INTO agent_configurations(agent_id, version, config, actor)
+    SELECT agent_id, 2, config || ${sql.json({
+      models: {
+        defaults: {
+          evaluator: { modelId: 'fixture/updated' },
+          main: { modelId: 'fixture/updated' },
+        },
+        overrides: {},
+      },
+    })}::jsonb, actor FROM agent_configurations WHERE id=${original!.id}`;
+  const [job] = await claimJobs({ workerId: worker, types: [DM_EVALUATE], limit: 1 });
+  expect(job).toBeDefined();
+  const call = fixture(undefined, false);
+  const requests: string[] = [];
+  const testedCall: ModelCall = Object.assign(
+    async (request: Parameters<ModelCall>[0]) => {
+      requests.push(request.model);
+      await request.beforeProviderCall?.(0);
+      expect(request.profile?.maxOutputTokens).toBe(4500);
+      return call(request);
+    },
+    {
+      quote: async (
+        _model: string,
+        _signal: AbortSignal,
+        options?: Parameters<NonNullable<ModelCall['quote']>>[2],
+      ) => {
+        expect(options?.profile?.maxOutputTokens).toBe(4500);
+        return call.quote!(_model, _signal, options);
+      },
+    },
+  );
+  await processDmEvaluation(job!, signal, testedCall);
+  await processDmEvaluation(job!, signal, testedCall);
+  await completeJob(job!.id, worker, undefined, job);
+  expect(requests).toEqual(['fixture/private']);
+  const [saved] =
+    await sql`SELECT model_call FROM x_dm_messages WHERE agent_id=${a.id} AND event_id='901'`;
+  expect(saved?.model_call).toMatchObject({
+    configurationId: original!.id,
+    channel: 'x_dm',
+    stage: 'main',
+    outcome: 'completed',
+    profile: { modelId: 'fixture/private', maxOutputTokens: 4500 },
+  });
+});
+
 test('an unconfirmed DM holds the last budget slot and reconciliation charges the dispatch day', async () => {
   const a = await agent('500007', 'automatic', true);
   await sql`UPDATE agents SET budgets=jsonb_set(budgets,'{dailyOutboundActions}','1') WHERE id=${a.id}`;

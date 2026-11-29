@@ -18,6 +18,7 @@ export const emailChannel: ChannelAdapter = {
   activity: { receivedLabel: 'Received email', sentLabel: 'Sent email reply' },
   run: {
     mode: 'draft',
+    stages: ['evaluator', 'main'],
     jobType: EMAIL_DRAFT_JOB,
     allowContentCapture: false,
     knowledgeQuery: emailKnowledgeQuery,

@@ -328,6 +328,13 @@ explain that their scope is future agents. Each configuration save creates an
 immutable version. Keep unsaved values on conflicts. After saving, Playground defaults to the newest version.
 A deliberately selected historical version can be reused for replay.
 
+Models opens with two compact disclosures for Incoming evaluator and Main.
+Overrides shows only the channel-stage pairs the operator adds. Choose the
+channel before the stage. In each expanded row, show the effective settings
+and where they come from. Keep Inherit and Provider default distinct so
+operators can omit a parameter explicitly. Put row-specific validation
+beside the affected summary, and stack fields when space is tight.
+
 Identity starts with name, role and mission. Put the separately saved
 picture below the writing fields, with a 64px preview reduced to 48px on
 phones, and Upload or Change and Remove controls. The agent heading and directory
@@ -403,6 +410,8 @@ related internal events), then run details, exact configuration snapshots,
 linked job status and the provider's recorded cost. Label missing cost
 explicitly. Use a flexible primary column and a 280px version column,
 stacked at 900px and narrower. Preserve source citations with saved runs.
+Record model settings for each dispatched call, including tool rounds.
+Show X DM calls in the same list with a link to the private thread.
 
 Show web citations inside the originating run in Activity. Crawl results show
 the target, status, pages read, page limit and depth limit. Keep an active crawl
@@ -740,6 +749,13 @@ invalid numeric limit inside a closed disclosure, and correcting a rejected
 contact entry without retyping it. The People regression twice timed out
 following an author link from History before reaching the contact form. The
 complete flow passed on a traced rerun.
+
+The Models browser regression opens the editor with the keyboard, adds an
+Email Main override at phone width, checks that its cap survives a section
+switch and reload, and verifies that removing the override restores the
+two-default view. It checks accessibility and overflow with the row open.
+The X DM browser regression checks the saved Main call settings in History
+and follows the link back to the private thread.
 
 The setup walkthrough follows a support agent from creation to its first
 email draft. It covers creating an inbox at phone width, reviewing a background

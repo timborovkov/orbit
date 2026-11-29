@@ -239,6 +239,18 @@ test('replay runs cannot dispatch an external write through the policy gateway',
 
 test('X discovery evaluation cases preserve the author binding for suppressed replay', async () => {
   const { id, v1 } = await seedAgent();
+  await sql`UPDATE agent_configurations SET config=config || ${sql.json({
+    models: {
+      defaults: {
+        evaluator: { modelId: 'fixture/default-eval' },
+        main: { modelId: 'fixture/main' },
+      },
+      overrides: {
+        x: { evaluator: { modelId: 'fixture/cheap' } },
+        email: { evaluator: { modelId: 'fixture/strong' } },
+      },
+    },
+  })}::jsonb WHERE id=${v1.id}`;
   await sql`UPDATE agents SET enabled_tools=${sql.json([X_REPLY_ACTION])} WHERE id=${id}`;
   const input = 'X post 1001 by @ops_lead: Looking for a work-history product.';
   const [sourceRun] = await sql`
@@ -361,6 +373,15 @@ test('X discovery evaluation cases preserve the author binding for suppressed re
     else process.env.OPENROUTER_API_KEY = priorKey;
   }
 
+  const [called] = await sql`SELECT result FROM simulation_runs WHERE id=${replay.id}`;
+  expect(called?.result.modelCalls).toMatchObject([
+    {
+      channel: 'x',
+      stage: 'evaluator',
+      profile: { modelId: 'fixture/cheap', maxOutputTokens: 3000 },
+    },
+    { channel: 'x', stage: 'main', profile: { modelId: 'fixture/main', maxOutputTokens: 3000 } },
+  ]);
   const intents = await sql`
     SELECT action_type, recipients, decision, reasons
     FROM action_intents
@@ -531,6 +552,15 @@ test('demo Sarah email case seed is a structured drafting snapshot', () => {
 
 test('email case saves structured drafting snapshot and uses email semantics', async () => {
   const { id, v1, v2 } = await seedAgent();
+  await sql`UPDATE agent_configurations SET config=config || ${sql.json({
+    models: {
+      defaults: { evaluator: { modelId: 'fixture/eval' }, main: { modelId: 'fixture/main' } },
+      overrides: {
+        x: { evaluator: { modelId: 'fixture/public-eval' } },
+        email: { evaluator: { modelId: 'fixture/email-eval' }, main: { maxOutputTokens: 8000 } },
+      },
+    },
+  })}::jsonb WHERE id=${v2.id}`;
   const threadId = randomUUID();
   await sql`
     INSERT INTO email_threads(id, agent_id, provisional)
@@ -621,13 +651,38 @@ test('email case saves structured drafting snapshot and uses email semantics', a
   );
 
   const [comparison] = await sql`
-    SELECT left_run_id, status FROM evaluation_comparisons WHERE id=${started.comparisonId}
+    SELECT left_run_id, right_run_id, status FROM evaluation_comparisons WHERE id=${started.comparisonId}
   `;
   expect(comparison.status).toBe('completed');
   const [left] = await sql`
     SELECT origin, result FROM simulation_runs WHERE id=${comparison.left_run_id}
   `;
   expect(left.origin).toBe('replay');
+  expect(left.result.modelCalls).toMatchObject([
+    {
+      channel: 'email',
+      stage: 'evaluator',
+      profile: { modelId: 'fixture/eval', maxOutputTokens: 3000 },
+    },
+    {
+      channel: 'email',
+      stage: 'main',
+      profile: { modelId: 'fixture/main', maxOutputTokens: 3000 },
+    },
+  ]);
+  const [right] = await sql`SELECT result FROM simulation_runs WHERE id=${comparison.right_run_id}`;
+  expect(right!.result.modelCalls).toMatchObject([
+    {
+      channel: 'email',
+      stage: 'evaluator',
+      profile: { modelId: 'fixture/email-eval', maxOutputTokens: 3000 },
+    },
+    {
+      channel: 'email',
+      stage: 'main',
+      profile: { modelId: 'fixture/main', maxOutputTokens: 8000 },
+    },
+  ]);
   const stages = (left.result.steps as { stage: string }[]).map((step) => step.stage);
   expect(stages).toContain('evaluator');
   expect(stages).toContain('main');

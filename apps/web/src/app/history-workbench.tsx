@@ -7,6 +7,7 @@ import Link from 'next/link';
 import { ChevronDown, History } from 'lucide-react';
 
 import { type ActivityEventRow, ActivityTimeline } from '@/app/activity-timeline';
+import { ModelCallDetails } from '@/app/model-call-details';
 import { ResearchActivity, type WebResearchActivity } from '@/app/research-activity';
 import { RunContent } from '@/app/run-content';
 import { SaveRunCaseForm } from '@/app/save-evaluation-case-form';
@@ -33,9 +34,13 @@ import {
   uniqueHistorySources,
 } from '@/lib/runtime/history-filters';
 import type { getAgentWorkspace } from '@/lib/server/workspace-queries';
+import type { getDmModelHistory } from '@/lib/server/x-dm';
 import { plainTextSnippet } from '@/lib/text/plain-snippet';
 
 type WorkspaceHistory = NonNullable<Awaited<ReturnType<typeof getAgentWorkspace>>>['history'];
+type HistoryRows = (
+  WorkspaceHistory[number] | Awaited<ReturnType<typeof getDmModelHistory>>[number]
+)[];
 type WorkspaceVersions = NonNullable<Awaited<ReturnType<typeof getAgentWorkspace>>>['versions'];
 
 const PAGE_SIZE = 20;
@@ -73,6 +78,110 @@ function StatusBadge({ status }: { status: string }) {
   return <Badge variant="secondary">{statusLabel(status)}</Badge>;
 }
 
+function HistoryRunRow({
+  run,
+  agentId,
+  version,
+  now,
+  focused,
+  webResearch,
+}: {
+  run: HistoryRows[number];
+  agentId: string;
+  version: string | number;
+  now: Date;
+  focused: boolean;
+  webResearch: WebResearchActivity;
+}) {
+  const title = plainTextSnippet(run.sourceTitle, 100) || 'Untitled run';
+  const author = run.authorHandle ? plainTextSnippet(run.authorHandle, 40) : null;
+  return (
+    <details
+      id={`run-${run.id}`}
+      className="run-detail history-run-row"
+      open={focused || undefined}
+      data-origin={run.origin}
+    >
+      <summary>
+        <div className="history-run-summary">
+          <div className="history-run-line">
+            <span className="history-run-source">{run.channelName}</span>
+            {author ? <span className="history-run-author">{author}</span> : null}
+            <span className="run-title" title={run.sourceTitle}>
+              {title}
+            </span>
+          </div>
+          <div className="history-run-status">
+            <StatusBadge status={run.displayStatus} />
+          </div>
+          <div className="history-run-meta">
+            <time dateTime={run.createdAt.toISOString()} title={formatUtcTimestamp(run.createdAt)}>
+              {formatAge(run.createdAt, now)} ago
+            </time>
+            <span className="history-run-version">v{version}</span>
+          </div>
+        </div>
+        <ChevronDown size={14} className="disclosure-chevron" aria-hidden="true" />
+      </summary>
+      {'modelCall' in run ? (
+        <div className="run-content">
+          {run.threadHref && (
+            <Link className="person-source-link" href={run.threadHref}>
+              View X DM thread
+            </Link>
+          )}
+          <ModelCallDetails call={run.modelCall} source={run.channelName} />
+          <p className="run-usage">
+            {run.modelCall.costMicros === undefined
+              ? 'Cost not reported'
+              : `$${(run.modelCall.costMicros / 1_000_000).toFixed(6)} USD`}
+          </p>
+        </div>
+      ) : (
+        <>
+          {(run.personId || run.sourceHref || run.externalSourceHref) && (
+            <div className="flex flex-wrap gap-x-4 gap-y-1">
+              {run.personId && (
+                <Link className="person-source-link" href={`/people/${run.personId}`}>
+                  View {run.channelName} author in People
+                </Link>
+              )}
+              {run.sourceHref && (
+                <Link className="person-source-link" href={run.sourceHref}>
+                  {run.sourceLinkLabel}
+                </Link>
+              )}
+              {run.externalSourceHref && (
+                <ExternalLink className="person-source-link" href={run.externalSourceHref}>
+                  View original on {run.channelName}
+                </ExternalLink>
+              )}
+            </div>
+          )}
+          <Link className="person-source-link" href={`/agents/${agentId}/chat?run=${run.id}`}>
+            Ask about this run
+          </Link>
+          <RunContent
+            run={run}
+            interrupted={run.interrupted}
+            preferDraftAnswer={run.preferDraftAnswer}
+            sourceLabel={run.channelName}
+          />
+          <ResearchActivity
+            agentId={agentId}
+            libraries={webResearch.libraries}
+            crawls={webResearch.crawls.filter((item) => item.runId === run.id)}
+            citations={webResearch.citations.filter((item) => item.runId === run.id)}
+          />
+          {run.status === 'completed' && (
+            <SaveRunCaseForm agentId={agentId} runId={run.id} defaultTitle={title.slice(0, 80)} />
+          )}
+        </>
+      )}
+    </details>
+  );
+}
+
 export function HistoryWorkbench({
   agentId,
   history,
@@ -83,7 +192,7 @@ export function HistoryWorkbench({
   renderedAt,
 }: {
   agentId: string;
-  history: WorkspaceHistory;
+  history: HistoryRows;
   versions: WorkspaceVersions;
   activityEvents: ActivityEventRow[];
   webResearch: WebResearchActivity;
@@ -157,7 +266,7 @@ export function HistoryWorkbench({
                   <SelectItem value="all">All sources</SelectItem>
                   {sources.map((source) => (
                     <SelectItem key={source} value={source}>
-                      {source}
+                      {source === 'x_dm' ? 'X DMs' : source}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -204,92 +313,17 @@ export function HistoryWorkbench({
             {groups.map((group) => (
               <div key={group.dayKey} className="history-day-group">
                 <h3 className="history-day-heading">{group.label}</h3>
-                {group.runs.map((run) => {
-                  const title = plainTextSnippet(run.sourceTitle, 100) || 'Untitled run';
-                  const author = run.authorHandle ? plainTextSnippet(run.authorHandle, 40) : null;
-                  return (
-                    <details
-                      key={run.id}
-                      id={`run-${run.id}`}
-                      className="run-detail history-run-row"
-                      open={run.id === focusRunId ? true : undefined}
-                      data-origin={run.origin}
-                    >
-                      <summary>
-                        <div className="history-run-summary">
-                          <div className="history-run-line">
-                            <span className="history-run-source">{run.channelName}</span>
-                            {author ? <span className="history-run-author">{author}</span> : null}
-                            <span className="run-title" title={run.sourceTitle}>
-                              {title}
-                            </span>
-                          </div>
-                          <div className="history-run-status">
-                            <StatusBadge status={run.displayStatus} />
-                          </div>
-                          <div className="history-run-meta">
-                            <time
-                              dateTime={run.createdAt.toISOString()}
-                              title={formatUtcTimestamp(run.createdAt)}
-                            >
-                              {formatAge(run.createdAt, now)} ago
-                            </time>
-                            <span className="history-run-version">
-                              v{versionFor(run.configurationId)}
-                            </span>
-                          </div>
-                        </div>
-                        <ChevronDown size={14} className="disclosure-chevron" aria-hidden="true" />
-                      </summary>
-                      {(run.personId || run.sourceHref || run.externalSourceHref) && (
-                        <div className="flex flex-wrap gap-x-4 gap-y-1">
-                          {run.personId && (
-                            <Link className="person-source-link" href={`/people/${run.personId}`}>
-                              View {run.channelName} author in People
-                            </Link>
-                          )}
-                          {run.sourceHref && (
-                            <Link className="person-source-link" href={run.sourceHref}>
-                              {run.sourceLinkLabel}
-                            </Link>
-                          )}
-                          {run.externalSourceHref && (
-                            <ExternalLink
-                              className="person-source-link"
-                              href={run.externalSourceHref}
-                            >
-                              View original on {run.channelName}
-                            </ExternalLink>
-                          )}
-                        </div>
-                      )}
-                      <Link
-                        className="person-source-link"
-                        href={`/agents/${agentId}/chat?run=${run.id}`}
-                      >
-                        Ask about this run
-                      </Link>
-                      <RunContent
-                        run={run}
-                        interrupted={run.interrupted}
-                        preferDraftAnswer={run.preferDraftAnswer}
-                      />
-                      <ResearchActivity
-                        agentId={agentId}
-                        libraries={webResearch.libraries}
-                        crawls={webResearch.crawls.filter((item) => item.runId === run.id)}
-                        citations={webResearch.citations.filter((item) => item.runId === run.id)}
-                      />
-                      {run.status === 'completed' && (
-                        <SaveRunCaseForm
-                          agentId={agentId}
-                          runId={run.id}
-                          defaultTitle={title.slice(0, 80)}
-                        />
-                      )}
-                    </details>
-                  );
-                })}
+                {group.runs.map((run) => (
+                  <HistoryRunRow
+                    key={run.id}
+                    run={run}
+                    agentId={agentId}
+                    version={versionFor(run.configurationId)}
+                    now={now}
+                    focused={run.id === focusRunId}
+                    webResearch={webResearch}
+                  />
+                ))}
               </div>
             ))}
           </div>

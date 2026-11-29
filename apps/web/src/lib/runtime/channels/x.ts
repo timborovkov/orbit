@@ -17,7 +17,13 @@ export const xChannel: ChannelAdapter = {
     receivedLabel: 'X post',
     externalHref: (id) => (/^\d+$/.test(id) ? `https://x.com/i/web/status/${id}` : null),
   },
-  run: { mode: 'evaluate', allowContentCapture: true, selectProposalTypes: xEvaluateActionTypes },
+  run: {
+    mode: 'evaluate',
+    stages: ['evaluator', 'main'],
+    modelLabel: 'Public X',
+    allowContentCapture: true,
+    selectProposalTypes: xEvaluateActionTypes,
+  },
   publication: {
     actionType: X_POST_ACTION,
     validateDraft: (draft) => xOriginalPost.safeParse(draft).success,

@@ -27,12 +27,13 @@ export async function saveConfiguration(form: FormData) {
   const parsed = parseConfigForm(form);
   if (!parsed.success)
     return {
-      error: 'Check the name, text lengths and model IDs. Models must use provider/model format.',
+      error: 'Check the name, text lengths and model settings.',
     };
   const agentId = uuid.parse(form.get('agentId'));
   const version = z.coerce.number().int().positive().parse(form.get('version'));
   const saved = await persistConfiguration(actor, agentId, version, parsed.data);
   if (!saved) return { error: 'This configuration changed in another tab. Reload before saving.' };
+  if (saved !== true) return saved;
   revalidatePath('/');
   revalidatePath(`/agents/${agentId}`);
   return { message: `Saved configuration v${version + 1}.` };
@@ -42,11 +43,12 @@ export async function saveTemplate(form: FormData) {
   const actor = await requireAdmin();
   // Template name is supplied when creating an agent, not inherited.
   const parsed = parseConfigForm(form, { name: 'New agent' });
-  if (!parsed.success) return { error: 'Check text lengths and model IDs.' };
+  if (!parsed.success) return { error: 'Check text lengths and model settings.' };
   const id = z.string().max(80).parse(form.get('templateId'));
   const revision = z.coerce.number().int().positive().parse(form.get('revision'));
   const saved = await persistTemplate(actor, id, revision, parsed.data);
   if (!saved) return { error: 'Template changed in another tab. Reload before saving.' };
+  if (saved !== true) return saved;
   revalidatePath('/templates');
   revalidatePath('/');
   return { message: 'Template defaults saved. Existing agents are unchanged.' };

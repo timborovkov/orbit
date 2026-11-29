@@ -76,3 +76,27 @@ test('model proposals validate complete allowed edits and are exclusive to admin
     expect(reviewableChatConfig(base, invalid)).toBeNull();
   }
 });
+
+test('changes a proposed default model while preserving caps and sparse overrides', () => {
+  const withProfiles = {
+    ...base,
+    models: {
+      ...base.models,
+      defaults: {
+        ...base.models.defaults,
+        main: { modelId: 'a/b', maxOutputTokens: 6000, temperature: 0 },
+      },
+      overrides: { email: { main: { maxOutputTokens: 8000 } } },
+    },
+  };
+  const proposal = reviewableChatConfig(withProfiles, [{ field: 'mainModel', value: 'a/d' }]);
+  expect(proposal?.config).toMatchObject({
+    models: {
+      defaults: { main: { modelId: 'a/d', maxOutputTokens: 6000 }, evaluator: { modelId: 'a/c' } },
+      overrides: withProfiles.models.overrides,
+    },
+  });
+  expect(proposal?.config).not.toHaveProperty('models.defaults.main.temperature');
+  expect(proposal?.diff[0].before).toContain('"temperature": 0');
+  expect(proposal?.diff[0].after).not.toContain('temperature');
+});

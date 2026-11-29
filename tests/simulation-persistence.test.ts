@@ -10,6 +10,7 @@ import { executeSimulation, processSimulationJob } from '@/lib/runtime/execute';
 import { encryptCredential } from '@/lib/runtime/secrets';
 import type { ModelCall } from '@/lib/runtime/simulation';
 import { getAdminReplyProgress, reviewChatProposal } from '@/lib/server/admin-chat';
+import { createAgentFromTemplate } from '@/lib/server/agents-mutations';
 
 // Disposable PostgreSQL database only. Inference is deliberately mocked, never a live API call.
 const databaseUrl =
@@ -40,6 +41,70 @@ afterAll(async () => {
   }
   await sql.end();
 });
+test('template profiles are copied into the agent and Playground uses the defaults', async () => {
+  const templateId = 'profile-fixture-' + randomUUID();
+  const models = {
+    defaults: {
+      evaluator: { modelId: 'fixture/template-eval' },
+      main: { modelId: 'fixture/template-main' },
+    },
+    overrides: {
+      email: { evaluator: { modelId: 'fixture/email-eval' }, main: { maxOutputTokens: 8000 } },
+    },
+  };
+  const [support] = await sql`SELECT config FROM templates WHERE id='support'`;
+  await sql`INSERT INTO templates(id, title, config) VALUES (${templateId},'Profile fixture',${sql.json({ ...support!.config, models })})`;
+  try {
+    const created = await createAgentFromTemplate('test', templateId, {
+      name: 'Profile fixture',
+      mission: 'Verify defaults',
+    });
+    if (!created.ok) throw new Error('Could not create an agent from the fixture template.');
+    ids.push(created.agentId);
+    const [version] =
+      await sql`SELECT id, config FROM agent_configurations WHERE agent_id=${created.agentId}`;
+    expect(version?.config.models).toEqual(models);
+    expect(version?.config).not.toHaveProperty('mainModel');
+    await sql`UPDATE templates SET config=config || '{"models":null}'::jsonb WHERE id=${templateId}`;
+    await sql`INSERT INTO agent_credentials VALUES (${created.agentId},${encryptCredential(created.agentId, 'profile-fixture')})`;
+    await sql`UPDATE agents SET budgets=${sql.json(uncapped)} WHERE id=${created.agentId}`;
+    const result = await executeSimulation(
+      {
+        actor: 'test',
+        agentId: created.agentId,
+        configurationId: version!.id,
+        input: 'Does the agent use the template defaults?',
+      },
+      () => async () => ({
+        decision: {
+          relevant: true,
+          priority: 0,
+          reason: 'Fixture',
+          actions: [{ type: 'reply', reason: 'Fixture reply', draft: null }],
+        },
+        inputTokens: 1,
+        outputTokens: 1,
+      }),
+    );
+    expect(result.runId).toBeDefined();
+    const [run] = await sql`SELECT result FROM simulation_runs WHERE id=${result.runId!}`;
+    expect(run?.result.modelCalls).toMatchObject([
+      {
+        stage: 'evaluator',
+        channel: null,
+        profile: { modelId: 'fixture/template-eval', maxOutputTokens: 3000 },
+      },
+      {
+        stage: 'main',
+        channel: null,
+        profile: { modelId: 'fixture/template-main', maxOutputTokens: 3000 },
+      },
+    ]);
+  } finally {
+    await sql`DELETE FROM templates WHERE id=${templateId}`;
+  }
+});
+
 test('John and Sarah persist independent snapshots and distinct results across new connections', async () => {
   const input = 'I need help choosing the right product and resolving my setup problem.';
   const configurations: string[] = [];
@@ -85,7 +150,7 @@ import { executeSimulation, processSimulationJob } from './apps/web/src/lib/runt
   const freshConnection = postgres(databaseUrl);
   try {
     const records =
-      await freshConnection`SELECT r.*, c.version, c.config FROM simulation_runs r JOIN agent_configurations c ON c.id=r.configuration_id WHERE r.agent_id IN ${sql(ids)} ORDER BY c.config->>'name'`;
+      await freshConnection`SELECT r.*, c.version, c.config FROM simulation_runs r JOIN agent_configurations c ON c.id=r.configuration_id WHERE r.configuration_id IN ${sql(configurations)} ORDER BY c.config->>'name'`;
     expect(records).toHaveLength(2);
     expect(records.map((r) => r.status)).toEqual(['completed', 'completed']);
     expect(records.every((r) => r.input === input && r.version === 1)).toBe(true);

@@ -2,14 +2,18 @@ import 'server-only';
 import { and, desc, eq, notInArray } from 'drizzle-orm';
 
 import { requireAdmin } from '@/lib/auth';
-import { db } from '@/lib/db';
+import { db, type Tx } from '@/lib/db';
 import { canEnqueueSimulation } from '@/lib/lifecycle';
 import { adminChatThread } from '@/lib/runtime/admin-chat';
 import { reviewableChatConfig } from '@/lib/runtime/chat-config-proposal';
 import { admitRun } from '@/lib/runtime/execute';
 import { isExpiredSimulationRun } from '@/lib/runtime/simulation-watch';
 import { agents, configurations, runs } from '@/lib/schema';
-import { lockConfiguration, saveNextConfiguration } from '@/lib/server/workspace-mutations';
+import {
+  lockConfiguration,
+  saveNextConfiguration,
+  validateModels,
+} from '@/lib/server/workspace-mutations';
 
 export async function getAdminChat(agentId: string, page: number) {
   const actor = await requireAdmin();
@@ -155,9 +159,8 @@ export async function reviewChatProposal(
   turnId: string,
   decision: 'approve' | 'dismiss',
 ) {
-  return db().transaction(async (tx) => {
-    const current = await lockConfiguration(tx, agentId);
-    const [turn] = await tx
+  const readTurn = (source: ReturnType<typeof db> | Tx) =>
+    source
       .select({ result: runs.result, baseId: configurations.id, config: configurations.config })
       .from(runs)
       .innerJoin(
@@ -167,6 +170,22 @@ export async function reviewChatProposal(
       .where(
         and(adminChatThread(agentId, actor), eq(runs.id, turnId), eq(runs.status, 'completed')),
       );
+  // Check provider capabilities before taking the agent lock. The turn's configuration
+  // is immutable and the transaction re-reads the approval state and current version.
+  let modelError: string | undefined;
+  if (decision === 'approve') {
+    const [turn] = await readTurn(db());
+    if (!turn) return { error: 'This proposal is unavailable.' };
+    if (!turn.result.configReview) {
+      const changes = turn.result.steps.find((step) => step.stage === 'main')?.decision
+        .configChanges;
+      const proposed = reviewableChatConfig(turn.config, changes);
+      if (proposed) modelError = await validateModels(proposed.config, turn.config);
+    }
+  }
+  return db().transaction(async (tx) => {
+    const current = await lockConfiguration(tx, agentId);
+    const [turn] = await readTurn(tx);
     if (!current || !turn) return { error: 'This proposal is unavailable.' };
     const previous = turn.result.configReview;
     if (previous)
@@ -182,6 +201,7 @@ export async function reviewChatProposal(
     if (decision === 'approve') {
       if (current.id !== turn.baseId)
         return { error: 'The configuration has changed. Ask for an updated proposal.' };
+      if (modelError) return { error: modelError };
       await saveNextConfiguration(tx, actor, current, proposed.config);
     }
     const version = current.version + 1;

@@ -25,7 +25,7 @@ import type { LifecycleState } from '@/lib/lifecycle';
 import type { McpToolAllowlistJson } from '@/lib/mcp-allowlist';
 import type { ConsentScope } from '@/lib/policy/scopes';
 import type { CrawlStatus, WebTool } from '@/lib/research';
-import type { AgentConfig } from '@/lib/runtime/config';
+import type { StoredAgentConfig } from '@/lib/runtime/config';
 import type {
   FollowUpOutcomeKind,
   FollowUpSource,
@@ -115,7 +115,7 @@ export const audit = pgTable('audit', {
 export const templates = pgTable('templates', {
   id: text('id').primaryKey(),
   title: text('title').notNull(),
-  config: jsonb('config').$type<AgentConfig>().notNull(),
+  config: jsonb('config').$type<StoredAgentConfig>().notNull(),
   revision: integer('revision').notNull().default(1),
 });
 
@@ -127,7 +127,7 @@ export const configurations = pgTable(
       .notNull()
       .references(() => agents.id),
     version: integer('version').notNull(),
-    config: jsonb('config').$type<AgentConfig>().notNull(),
+    config: jsonb('config').$type<StoredAgentConfig>().notNull(),
     approvalSettings: jsonb('approval_settings').$type<ApprovalSettings>(),
     actor: text('actor').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),

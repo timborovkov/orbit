@@ -165,10 +165,55 @@ test('template copies, independent versions, encrypted keys and durable manual r
   ).toBeVisible();
   await openWorkspaceTab(page, 'Configuration');
   await page.getByRole('button', { name: 'Models', exact: true }).click();
-  await expect(page.getByLabel(/^Main model/)).toHaveValue('deepseek/deepseek-v4.1-flash-1017');
-  await expect(page.getByLabel(/^Evaluator model/)).toHaveValue(
+  const models = page.locator('[data-config-section="models"]');
+  const evaluator = models
+    .locator('details.model-profile-row')
+    .filter({ has: page.getByText('Incoming evaluator', { exact: true }) });
+  const main = models
+    .locator('details.model-profile-row')
+    .filter({ has: page.getByText('Main', { exact: true }) });
+  await expect(models.locator('details.model-profile-row')).toHaveCount(2);
+  await evaluator.locator(':scope > summary').press('Enter');
+  await main.locator(':scope > summary').press('Enter');
+  await expect(evaluator.getByLabel('Model ID', { exact: true })).toHaveValue(
     'deepseek/deepseek-v4.1-flash-1017',
   );
+  await expect(main.getByLabel('Model ID', { exact: true })).toHaveValue(
+    'deepseek/deepseek-v4.1-flash-1017',
+  );
+
+  await page.setViewportSize({ width: 390, height: 900 });
+  const addOverride = models.getByRole('button', { name: 'Add override' });
+  await addOverride.press('Enter');
+  await expect(addOverride).toHaveAttribute('aria-expanded', 'true');
+  await models.getByRole('combobox', { name: 'Channel', exact: true }).selectOption('x_dm');
+  await expect(
+    models.getByRole('combobox', { name: 'Stage', exact: true }).locator('option'),
+  ).toHaveText(['Choose stage', 'Main']);
+  await models.getByRole('combobox', { name: 'Channel', exact: true }).selectOption('email');
+  await models.getByRole('combobox', { name: 'Stage', exact: true }).selectOption('main');
+  await models.getByRole('button', { name: 'Add', exact: true }).press('Enter');
+  const emailMain = models
+    .locator('details.model-profile-row')
+    .filter({ has: page.getByText('Email · Main', { exact: true }) });
+  await expect(emailMain.locator(':scope > summary')).toBeFocused();
+  await emailMain.getByLabel('Total output cap (tokens)').fill('8000');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(
+    (await new AxeBuilder({ page }).include('[data-config-section="models"]').analyze()).violations,
+  ).toEqual([]);
+  await page.getByRole('button', { name: 'Identity', exact: true }).click();
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  await expect(emailMain.getByLabel('Total output cap (tokens)')).toHaveValue('8000');
+  await page.getByRole('button', { name: 'Save configuration', exact: true }).click();
+  await expect(page.getByText('Version 3', { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(emailMain.locator(':scope > summary')).toContainText('8,000 tokens');
+  await emailMain.locator(':scope > summary').click();
+  await emailMain.getByRole('button', { name: /^Remove override/ }).click();
+  await expect(models.locator('details.model-profile-row')).toHaveCount(2);
+  await page.getByRole('button', { name: 'Save configuration', exact: true }).click();
+  await expect(page.getByText('Version 4', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Identity', exact: true }).click();
   for (const mode of ['Light', 'Dark']) {
     await page.getByRole('radio', { name: mode, exact: true }).check();
@@ -231,7 +276,13 @@ test('template copies, independent versions, encrypted keys and durable manual r
   ).toBeVisible({ timeout: 15000 });
   const versions =
     await sql`SELECT a.name,c.version,c.config FROM agents a JOIN agent_configurations c ON c.agent_id=a.id ORDER BY a.name,c.version`;
-  expect(versions.map((v) => `${v.name}:${v.version}`)).toEqual(['John:1', 'John:2', 'Sarah:1']);
+  expect(versions.map((v) => `${v.name}:${v.version}`)).toEqual([
+    'John:1',
+    'John:2',
+    'John:3',
+    'John:4',
+    'Sarah:1',
+  ]);
   await expect
     .poll(async () => {
       const rows =
