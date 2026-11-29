@@ -142,7 +142,6 @@ export function ConfigFields({
             key={group.id}
             type="button"
             aria-pressed={active === group.id}
-            aria-label={group.title}
             aria-controls={`${prefix}-${group.id}-panel`}
             onClick={() => {
               selectSection(group.id);
@@ -150,8 +149,7 @@ export function ConfigFields({
           >
             <group.icon size={16} aria-hidden="true" />
             <span>
-              {group.title}
-              <small>{group.summary}</small>
+              {group.title} <small>{group.summary}</small>
             </span>
           </button>
         ))}

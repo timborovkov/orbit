@@ -4,7 +4,7 @@ import postgres from 'postgres';
 
 import { truncateWorkspaceFixtures } from './fixture-cleanup';
 import { capturePage } from './screenshot';
-import { openAccessSection, openWorkspaceTab } from './workspace-nav';
+import { openAccessSection, openConfigurationSection, openWorkspaceTab } from './workspace-nav';
 
 const sql = postgres('postgres://orbit:orbit_dev@localhost:5432/orbit_test');
 test.afterAll(async () => {
@@ -47,18 +47,18 @@ test('template copies, independent versions, encrypted keys and durable manual r
   await page.getByRole('tab', { name: 'Preview', exact: true }).click();
   await formatting.click();
   await expect(page.getByLabel('Mission', { exact: true })).toBeEditable();
-  await page.getByRole('button', { name: 'Discovery', exact: true }).click();
+  await openConfigurationSection(page, 'Discovery');
   const limits = page.getByText('Polling limits', { exact: true });
   await limits.click();
   const cap = page.getByLabel('Posts per poll');
   const originalCap = await cap.inputValue();
   await cap.fill('51');
   await limits.click();
-  await page.getByRole('button', { name: 'Identity', exact: true }).click();
+  await openConfigurationSection(page, 'Identity');
   await page.getByRole('button', { name: 'Save configuration' }).click();
   await expect(cap).toBeFocused();
   await cap.fill(originalCap);
-  await page.getByRole('button', { name: 'Identity', exact: true }).click();
+  await openConfigurationSection(page, 'Identity');
   await expect(page.getByLabel('Role', { exact: true })).toHaveValue('Sales representative');
   await page
     .getByLabel('Personality', { exact: true })
@@ -164,7 +164,7 @@ test('template copies, independent versions, encrypted keys and durable manual r
     page.locator('#history .run-content').getByText(input, { exact: true }),
   ).toBeVisible();
   await openWorkspaceTab(page, 'Configuration');
-  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  await openConfigurationSection(page, 'Models');
   const models = page.locator('[data-config-section="models"]');
   const evaluator = models
     .locator('details.model-profile-row')
@@ -202,8 +202,8 @@ test('template copies, independent versions, encrypted keys and durable manual r
   expect(
     (await new AxeBuilder({ page }).include('[data-config-section="models"]').analyze()).violations,
   ).toEqual([]);
-  await page.getByRole('button', { name: 'Identity', exact: true }).click();
-  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  await openConfigurationSection(page, 'Identity');
+  await openConfigurationSection(page, 'Models');
   await expect(emailMain.getByLabel('Total output cap (tokens)')).toHaveValue('8000');
   await page.getByRole('button', { name: 'Save configuration', exact: true }).click();
   await expect(page.getByText('Version 3', { exact: true })).toBeVisible();
@@ -214,7 +214,7 @@ test('template copies, independent versions, encrypted keys and durable manual r
   await expect(models.locator('details.model-profile-row')).toHaveCount(2);
   await page.getByRole('button', { name: 'Save configuration', exact: true }).click();
   await expect(page.getByText('Version 4', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Identity', exact: true }).click();
+  await openConfigurationSection(page, 'Identity');
   for (const mode of ['Light', 'Dark']) {
     await page.getByRole('radio', { name: mode, exact: true }).check();
     for (const width of [1440, 1024, 768, 390, 320]) {
@@ -232,10 +232,10 @@ test('template copies, independent versions, encrypted keys and durable manual r
       if ([1440, 390].includes(width)) {
         await capturePage(page, `test-results/agent-${mode}-${width}.png`);
         for (const section of ['Behaviour', 'Models']) {
-          await page.getByRole('button', { name: section, exact: true }).click();
+          await openConfigurationSection(page, section);
           await capturePage(page, `test-results/agent-${section}-${mode}-${width}.png`);
         }
-        await page.getByRole('button', { name: 'Identity', exact: true }).click();
+        await openConfigurationSection(page, 'Identity');
         for (const tab of ['Playground', 'History', 'Access']) {
           await openWorkspaceTab(page, new RegExp('^' + tab));
           if (tab === 'Access') {

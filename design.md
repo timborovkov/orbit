@@ -321,6 +321,7 @@ the summary and show the missing evidence beside the available posts.
 
 The section navigator is 192px wide and reduces to 156px at 900px and narrower.
 At 600px and below it becomes a compact grid above the fields, and identity fields stack.
+The configuration buttons use their visible titles and subtitles as accessible names.
 
 Show the agent and next version beside Save configuration. Keep this bar
 in reach while editing, with an in-flow footer on short viewports. Template save bars
