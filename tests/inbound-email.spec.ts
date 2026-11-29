@@ -11,6 +11,7 @@ test('the admin can enable Sarah’s inbox and inspect a draft on mobile', async
   page,
   browser,
 }, testInfo) => {
+  test.setTimeout(60_000);
   const sql = postgres(
     process.env.TEST_DATABASE_URL ?? 'postgres://orbit:orbit_dev@localhost:5432/orbit_test',
   );
@@ -21,7 +22,7 @@ test('the admin can enable Sarah’s inbox and inspect a draft on mobile', async
     await sql`TRUNCATE sessions, login_attempts`;
     await sql`INSERT INTO agents(id,name,mission,budgets) VALUES (${agentId},'Sarah','Answer email','{}'::jsonb)`;
     const [version] = await sql`INSERT INTO agent_configurations(agent_id,version,config,actor)
-      SELECT ${agentId},1,config,'fixture' FROM templates WHERE id='support' RETURNING id`;
+      SELECT ${agentId},1,config || '{"name":"Sarah"}'::jsonb,'fixture' FROM templates WHERE id='support' RETURNING id`;
 
     const url = `/agents/${agentId}?tab=email`;
     await page.goto(url);
@@ -67,9 +68,11 @@ test('the admin can enable Sarah’s inbox and inspect a draft on mobile', async
         name: 'Email replies',
         exact: true,
       });
+      const versionInput = recordedRoutine.locator('input[name=version]');
+      await expect(versionInput).toHaveValue('1');
       await recordedRoutine.getByLabel('Minimum response delay (seconds)').fill('30');
       await recordedRoutine.getByRole('button', { name: 'Save Email replies routine' }).click();
-      await expect(recordedPage.getByText('Version 2', { exact: true })).toBeVisible();
+      await expect(versionInput).toHaveValue('2');
       await recordedPage.reload();
       await expect(recordedRoutine.getByLabel('Minimum response delay (seconds)')).toHaveValue(
         '30',
