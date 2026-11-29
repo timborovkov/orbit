@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 
-import { LockKeyhole } from 'lucide-react';
+import { ArrowRight, LockKeyhole } from 'lucide-react';
 
 import { login } from '@/actions/auth';
 import { BrandMark } from '@/app/brand-mark';
@@ -26,8 +26,22 @@ export default async function Login({
       <a className="skip-link" href="#login-main">
         Skip to sign in
       </a>
+      <aside className="login-visual" aria-label="Orbit workspace">
+        <Link className="brand login-brand" href="/login" aria-label="Orbit home">
+          <BrandMark size={42} />
+          <span>Orbit</span>
+        </Link>
+        <div className="login-intro">
+          <p>
+            <LockKeyhole size={13} aria-hidden="true" />
+            Private workspace
+          </p>
+          <h2>Your agent workspace.</h2>
+          <div>Manage your agents, review approvals and follow their activity.</div>
+        </div>
+      </aside>
       <header className="login-header">
-        <Link className="brand" href="/login" aria-label="Orbit home">
+        <Link className="brand mobile-login-brand" href="/login" aria-label="Orbit home">
           <BrandMark size={34} />
           <span>Orbit</span>
         </Link>
@@ -36,22 +50,23 @@ export default async function Login({
       <main id="login-main" className="login-main">
         <section className="login-card" aria-labelledby="login-title">
           <div className="login-heading">
-            <BrandMark className="login-emblem" size={64} />
+            <span className="login-lock">
+              <LockKeyhole size={20} strokeWidth={1.6} aria-hidden="true" />
+            </span>
             <h1 id="login-title">Sign in to Orbit</h1>
-            <p className="muted">Access your private workspace.</p>
+            <p className="muted">Enter your administrator credentials to continue.</p>
           </div>
           <form action={login}>
             <FieldGroup className="gap-5">
               <Field data-invalid={invalid || undefined}>
-                <FieldLabel htmlFor="email">
-                  Email <span className="field-required">Required</span>
-                </FieldLabel>
+                <FieldLabel htmlFor="email">Email address</FieldLabel>
                 <Input
                   id="email"
                   name="email"
                   aria-describedby={error ? 'login-error' : undefined}
                   aria-invalid={invalid || undefined}
                   type="email"
+                  placeholder="you@example.com"
                   autoComplete="username"
                   autoCapitalize="none"
                   spellCheck={false}
@@ -68,7 +83,7 @@ export default async function Login({
                 </FieldError>
               )}
               <SubmitButton className="login-submit" pendingLabel="Signing in…">
-                Sign in
+                Sign in <ArrowRight size={16} aria-hidden="true" />
               </SubmitButton>
             </FieldGroup>
           </form>
@@ -78,7 +93,6 @@ export default async function Login({
           </div>
         </section>
       </main>
-      <footer className="login-footer">Orbit · Private workspace</footer>
     </div>
   );
 }

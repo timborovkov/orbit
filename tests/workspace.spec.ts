@@ -41,6 +41,24 @@ test('template copies, independent versions, encrypted keys and durable manual r
   const staleTab = await page.context().newPage();
 
   await staleTab.goto(page.url());
+  const formatting = page.getByRole('button', { name: 'Formatting options' }).first();
+  await expect(formatting).toHaveAttribute('aria-expanded', 'false');
+  await formatting.click();
+  await page.getByRole('tab', { name: 'Preview', exact: true }).click();
+  await formatting.click();
+  await expect(page.getByLabel('Mission', { exact: true })).toBeEditable();
+  await page.getByRole('button', { name: 'Discovery', exact: true }).click();
+  const limits = page.getByText('Polling limits', { exact: true });
+  await limits.click();
+  const cap = page.getByLabel('Posts per poll');
+  const originalCap = await cap.inputValue();
+  await cap.fill('51');
+  await limits.click();
+  await page.getByRole('button', { name: 'Identity', exact: true }).click();
+  await page.getByRole('button', { name: 'Save configuration' }).click();
+  await expect(cap).toBeFocused();
+  await cap.fill(originalCap);
+  await page.getByRole('button', { name: 'Identity', exact: true }).click();
   await expect(page.getByLabel('Role', { exact: true })).toHaveValue('Sales representative');
   await page
     .getByLabel('Personality', { exact: true })

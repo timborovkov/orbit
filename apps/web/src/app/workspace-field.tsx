@@ -23,6 +23,8 @@ export function WorkspaceField({
   maxLength = 12000,
   markdown = false,
   compactMarkdown = false,
+  pattern,
+  patternHint,
   type,
   description,
   error,
@@ -35,14 +37,18 @@ export function WorkspaceField({
   maxLength?: number;
   markdown?: boolean;
   compactMarkdown?: boolean;
+  pattern?: string;
+  patternHint?: string;
   type?: 'email';
   description?: string;
   error?: string;
 }) {
   const hydrated = useHydrated();
   const [value, setValue] = useState(initialValue);
+  const [formatError, setFormatError] = useState(false);
+  const fieldError = error || (formatError ? patternHint : undefined);
   const descriptionId = description ? `${id}-description` : undefined;
-  const errorId = error ? `${id}-error` : undefined;
+  const errorId = fieldError ? `${id}-error` : undefined;
   const describedBy = [errorId, descriptionId].filter(Boolean).join(' ') || undefined;
   const props = {
     id,
@@ -51,14 +57,15 @@ export function WorkspaceField({
     required,
     maxLength,
     readOnly: !hydrated,
-    'aria-invalid': Boolean(error) || undefined,
+    'aria-invalid': Boolean(fieldError) || undefined,
     'aria-describedby': describedBy,
     onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
       setValue(event.target.value);
+      if (formatError) setFormatError(event.target.validity.patternMismatch);
     },
   };
   return (
-    <Field data-invalid={error ? true : undefined}>
+    <Field data-invalid={fieldError ? true : undefined}>
       <FieldLabel htmlFor={id}>
         {label}
         {required && (
@@ -75,6 +82,7 @@ export function WorkspaceField({
           value={value}
           onValueChange={setValue}
           compact={compactMarkdown}
+          minimalToolbar
           readOnly={!hydrated}
           required={required}
           maxLength={maxLength}
@@ -82,10 +90,16 @@ export function WorkspaceField({
           aria-describedby={describedBy}
         />
       ) : (
-        <Input {...props} type={type} />
+        <Input
+          {...props}
+          type={type}
+          pattern={pattern}
+          title={patternHint}
+          onInvalid={(event) => setFormatError(event.currentTarget.validity.patternMismatch)}
+        />
       )}
       {description ? <FieldDescription id={descriptionId}>{description}</FieldDescription> : null}
-      {error ? <FieldError id={errorId}>{error}</FieldError> : null}
+      {fieldError ? <FieldError id={errorId}>{fieldError}</FieldError> : null}
     </Field>
   );
 }

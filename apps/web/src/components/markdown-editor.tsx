@@ -41,6 +41,7 @@ type MarkdownEditorProps = Omit<
   onValueChange: (value: string) => void;
   large?: boolean;
   compact?: boolean;
+  minimalToolbar?: boolean;
 };
 
 export function MarkdownEditor({
@@ -48,9 +49,12 @@ export function MarkdownEditor({
   onValueChange,
   large = false,
   compact = false,
+  minimalToolbar = false,
   ...props
 }: MarkdownEditorProps) {
   const [mode, setMode] = useState<Mode>('write');
+  const [expanded, setExpanded] = useState(false);
+  const showToolbar = !minimalToolbar || expanded;
   const source = useRef<HTMLTextAreaElement>(null);
   const preview = useDeferredValue(value);
   const canFormat = mode !== 'preview' && !props.disabled && !props.readOnly;
@@ -103,6 +107,64 @@ export function MarkdownEditor({
     }
   }
 
+  const panes = (
+    <>
+      <Textarea
+        {...props}
+        ref={source}
+        hidden={mode === 'preview'}
+        className="markdown-source resize-none"
+        value={value}
+        onChange={(event) => {
+          onValueChange(event.currentTarget.value);
+        }}
+        onInvalid={(event) => {
+          props.onInvalid?.(event);
+          if (mode !== 'preview') return;
+          event.preventDefault();
+          setMode('write');
+          requestAnimationFrame(() => {
+            source.current?.reportValidity();
+          });
+        }}
+        onKeyDown={(event) => {
+          props.onKeyDown?.(event);
+          if (
+            event.defaultPrevented ||
+            (!event.metaKey && !event.ctrlKey) ||
+            event.altKey ||
+            event.shiftKey
+          )
+            return;
+          const command = Object.values(commands).find(
+            (item) => 'key' in item && item.key.toLowerCase() === event.key.toLowerCase(),
+          );
+          if (command && canFormat) {
+            event.preventDefault();
+            format(command);
+          }
+        }}
+      />
+      {mode !== 'write' && (
+        <div className="markdown-preview">
+          {preview.trim() ? (
+            <Streamdown
+              mode="static"
+              controls={false}
+              skipHtml
+              rehypePlugins={[]}
+              disallowedElements={['img']}
+            >
+              {preview}
+            </Streamdown>
+          ) : (
+            <p className="muted">Nothing to preview yet.</p>
+          )}
+        </div>
+      )}
+    </>
+  );
+
   return (
     <Tabs
       value={mode}
@@ -111,11 +173,25 @@ export function MarkdownEditor({
       }}
       className={cn(
         'markdown-editor',
+        minimalToolbar && 'prompt-editor',
         large && 'markdown-editor-large',
         compact && 'markdown-editor-compact',
       )}
     >
-      <div className="markdown-toolbar">
+      {minimalToolbar && (
+        <button
+          className="prompt-format-toggle"
+          type="button"
+          aria-expanded={expanded}
+          onClick={() => {
+            if (expanded) setMode('write');
+            setExpanded(!expanded);
+          }}
+        >
+          Formatting options
+        </button>
+      )}
+      <div className="markdown-toolbar" hidden={!showToolbar}>
         <div className="markdown-format" role="group" aria-label="Markdown formatting">
           {Object.entries(commands).map(([key, command]) => {
             const shortcut = 'key' in command ? command.key : undefined;
@@ -145,61 +221,15 @@ export function MarkdownEditor({
           {!compact && <TabsTrigger value="split">Split</TabsTrigger>}
         </TabsList>
       </div>
-      <TabsContent value={mode} className="markdown-panes" data-mode={mode}>
-        <Textarea
-          {...props}
-          ref={source}
-          hidden={mode === 'preview'}
-          className="markdown-source resize-none"
-          value={value}
-          onChange={(event) => {
-            onValueChange(event.currentTarget.value);
-          }}
-          onInvalid={(event) => {
-            props.onInvalid?.(event);
-            if (mode !== 'preview') return;
-            event.preventDefault();
-            setMode('write');
-            requestAnimationFrame(() => {
-              source.current?.reportValidity();
-            });
-          }}
-          onKeyDown={(event) => {
-            props.onKeyDown?.(event);
-            if (
-              event.defaultPrevented ||
-              (!event.metaKey && !event.ctrlKey) ||
-              event.altKey ||
-              event.shiftKey
-            )
-              return;
-            const command = Object.values(commands).find(
-              (item) => 'key' in item && item.key.toLowerCase() === event.key.toLowerCase(),
-            );
-            if (command && canFormat) {
-              event.preventDefault();
-              format(command);
-            }
-          }}
-        />
-        {mode !== 'write' && (
-          <div className="markdown-preview">
-            {preview.trim() ? (
-              <Streamdown
-                mode="static"
-                controls={false}
-                skipHtml
-                rehypePlugins={[]}
-                disallowedElements={['img']}
-              >
-                {preview}
-              </Streamdown>
-            ) : (
-              <p className="muted">Nothing to preview yet.</p>
-            )}
-          </div>
-        )}
-      </TabsContent>
+      {showToolbar ? (
+        <TabsContent value={mode} className="markdown-panes" data-mode={mode}>
+          {panes}
+        </TabsContent>
+      ) : (
+        <div className="markdown-panes" data-mode={mode}>
+          {panes}
+        </div>
+      )}
     </Tabs>
   );
 }

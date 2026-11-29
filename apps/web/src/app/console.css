@@ -1,0 +1,1082 @@
+/* The console rail reserves space even while a route is streaming. */
+.console-shell {
+  --rail-width: 218px;
+  --rail-fill: color-mix(in srgb, var(--surface) 97%, #7468a1);
+  padding-inline-start: var(--rail-width);
+}
+.console-content {
+  min-width: 0;
+}
+.console-rail {
+  position: fixed;
+  inset-block: 0;
+  inset-inline-start: 0;
+  z-index: 21;
+  display: flex;
+  flex-direction: column;
+  width: var(--rail-width);
+  border-inline-end: 1px solid var(--border);
+  background: var(--rail-fill);
+  padding-block-start: env(safe-area-inset-top, 0px);
+}
+.rail-brand {
+  height: 72px;
+  padding-inline: 22px;
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+.rail-brand .brand span,
+.login-brand.brand span {
+  font-size: 1.55rem;
+  letter-spacing: -0.06em;
+}
+.rail-navigation {
+  padding: 20px 14px;
+  overflow-y: auto;
+  flex: 1;
+}
+.rail-group + .rail-group {
+  margin-top: 32px;
+}
+.nav-group-label {
+  color: var(--faint);
+  font:
+    500 0.68rem/1.5 'IBM Plex Mono',
+    monospace;
+  text-transform: uppercase;
+  letter-spacing: 0.11em;
+  margin: 0 12px 10px;
+}
+.rail-group a,
+.console-menu a {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-height: 40px;
+  padding: 9px 12px;
+  border-radius: 7px;
+  margin: 2px 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+.rail-group a[aria-current],
+.console-menu a[aria-current] {
+  background: var(--workspace-selection);
+  color: var(--workspace-accent);
+}
+.nav-count {
+  margin-inline-start: auto;
+  font:
+    400 0.69rem/1.25 'IBM Plex Mono',
+    monospace;
+  border: 1px solid var(--strong-border);
+  border-radius: 5px;
+  padding: 1px 5px;
+  color: var(--ink);
+  background: var(--surface);
+}
+.rail-account {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 20px;
+  padding: 20px 4px;
+  border-top: 1px solid var(--border);
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.console-bar {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 20;
+  min-height: 64px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: env(safe-area-inset-top, 0px) clamp(24px, 3vw, 48px) 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+.console-location {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.console-location strong {
+  color: var(--ink);
+  font-weight: 500;
+}
+.console-bar .workspace-sign-out {
+  border-inline-start: 1px solid var(--border);
+  margin-inline-start: 4px;
+  border-radius: 0;
+}
+.compact-brand,
+.compact-navigation {
+  display: none;
+}
+.console-menu {
+  min-width: 210px;
+  max-height: min(75dvh, var(--radix-dropdown-menu-content-available-height));
+  overflow-y: auto;
+}
+.console-menu .nav-group-label {
+  margin-block: 9px 4px;
+}
+html:has(.console-bar) {
+  scroll-padding-block-start: calc(80px + env(safe-area-inset-top, 0px));
+}
+.console-content .workspace-main {
+  max-width: 1500px;
+  padding: 32px clamp(24px, 3vw, 48px) 56px;
+}
+.console-content .page-heading {
+  align-items: center;
+}
+.console-content h1,
+.login-heading h1 {
+  font-size: clamp(1.65rem, 2.3vw, 2.15rem);
+  line-height: 1.18;
+  font-weight: 600;
+  letter-spacing: -0.045em;
+}
+.console-content .page-heading p {
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+.console-content .page-heading .button-primary,
+.login-submit.button-primary {
+  background: #5839bd;
+  border-color: #5839bd;
+  color: #fff;
+}
+.fleet-banner {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  color: white;
+  border-radius: 12px;
+  padding: 23px 28px 26px;
+  margin-bottom: 22px;
+  background: #161225 url('/orbital-horizon.webp') center 39% / cover no-repeat;
+}
+.fleet-banner::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(90deg, #100e27 0%, #161128ed 28%, #19102c9c 50%, transparent 80%);
+}
+.fleet-banner h2 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 0.9rem;
+  font-weight: 500;
+  color: #eee8ff;
+}
+.fleet-banner h2 svg {
+  color: #c2afff;
+}
+.fleet-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  margin-top: 20px;
+  gap: 12px 0;
+}
+.fleet-metrics > div {
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: flex-start;
+  padding-inline: 28px;
+  border-inline-start: 1px solid #ffffff35;
+}
+.fleet-metrics > div:first-child {
+  padding-inline-start: 0;
+  border: 0;
+}
+.fleet-metrics dt {
+  color: #eee7fa;
+  font-size: 0.78rem;
+}
+.fleet-metrics dd {
+  font-size: 2rem;
+  letter-spacing: -0.04em;
+  line-height: 1.1;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  margin: 0 0 5px;
+}
+.overview-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.8fr) minmax(245px, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+.overview-column {
+  min-width: 0;
+  display: grid;
+  gap: 20px;
+}
+.overview-layout .surface,
+.directory-panel {
+  border-radius: 10px;
+}
+.panel-heading,
+.panel-body {
+  padding: 18px 20px;
+}
+.panel-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  border-bottom: 1px solid var(--border);
+}
+.panel-heading h2 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 1rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.panel-heading h2 svg {
+  width: 17px;
+  height: 17px;
+  color: var(--muted);
+  stroke-width: 1.65;
+}
+.text-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--workspace-accent);
+}
+.agent-roster {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.agent-roster li {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) auto 14px;
+  align-items: center;
+  gap: 12px;
+  position: relative;
+  padding: 19px 20px;
+}
+.agent-roster li + li,
+.audit-feed li + li {
+  border-top: 1px solid var(--border);
+}
+.roster-avatar {
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border-radius: 11px;
+  color: #593b97;
+  background: #eee7fd;
+  font-size: 1rem;
+  font-weight: 600;
+}
+.roster-avatar[data-tone='1'] {
+  background: #dbefed;
+  color: #2e6560;
+}
+.roster-avatar[data-tone='2'] {
+  background: #fbe7da;
+  color: #885031;
+}
+.roster-avatar[data-tone='3'] {
+  background: #e0ebfb;
+  color: #3a5881;
+}
+.roster-copy {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.roster-copy h3 {
+  font-size: 0.97rem;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+.roster-copy a::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+.roster-copy p {
+  white-space: pre-wrap;
+  font-size: 0.815rem;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.roster-chevron {
+  color: var(--faint);
+}
+.lifecycle-pill {
+  display: inline-flex;
+  width: fit-content;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 20px;
+  background: var(--subtle);
+  color: var(--muted);
+  font-size: 0.7rem;
+  font-weight: 500;
+}
+.lifecycle-pill i,
+.audit-feed i {
+  display: block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+.lifecycle-pill[data-state='shadow'] {
+  background: var(--workspace-selection);
+  color: var(--workspace-accent);
+}
+.lifecycle-pill[data-state='live'] {
+  background: #dcf4e7;
+  color: #216044;
+}
+.lifecycle-pill[data-state='paused'] {
+  background: #fbefda;
+  color: #795117;
+}
+.panel-body .muted,
+.roster-empty p {
+  font-size: 0.83rem;
+  line-height: 1.6;
+}
+.review-count {
+  font-size: 2rem;
+  line-height: 1.16;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.panel-action {
+  margin-top: 16px;
+  min-height: 36px;
+  border: 1px solid var(--strong-border);
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 12px;
+  font-size: 0.81rem;
+  font-weight: 500;
+  background: var(--surface);
+}
+.panel-action svg:last-child:not(:first-child) {
+  margin-inline-start: 4px;
+}
+.pause-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+.pause-heading h3 {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.audit-feed {
+  margin: 0;
+  padding: 0 20px;
+  list-style: none;
+}
+.audit-feed li {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: baseline;
+  padding: 15px 0;
+  font-size: 0.82rem;
+  overflow-wrap: anywhere;
+}
+.audit-feed i {
+  background: var(--workspace-accent);
+}
+.audit-feed li span,
+.audit-feed time {
+  color: var(--muted);
+  font-size: 0.735rem;
+}
+.audit-feed time {
+  font-family: 'IBM Plex Mono', monospace;
+}
+.roster-empty {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 7px;
+  padding: 32px 20px;
+  color: var(--muted);
+}
+.roster-empty h3 {
+  color: var(--ink);
+  font-weight: 600;
+}
+.directory-filters {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 20px;
+}
+.directory-search {
+  position: relative;
+  width: min(100%, 400px);
+}
+.directory-search svg {
+  position: absolute;
+  inset-inline-start: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted);
+  pointer-events: none;
+}
+.directory-search input {
+  padding-inline-start: 36px;
+}
+.directory-result {
+  border-block: 1px solid var(--border);
+  background: var(--subtle);
+  color: var(--muted);
+  font-size: 0.76rem;
+  padding: 7px 20px;
+}
+.agent-tabs-shell .agent-tabs {
+  flex-wrap: wrap;
+  padding: 4px;
+  gap: 3px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+}
+.agent-tabs-shell .agent-tabs button {
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 6px;
+}
+.agent-tabs-shell .agent-tabs button[aria-selected='true'] {
+  color: var(--workspace-accent);
+  background: var(--workspace-selection);
+}
+.agent-tabs-shell::before,
+.agent-tabs-shell::after {
+  display: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .rail-navigation a:hover,
+  .agent-roster li:hover,
+  .panel-action:hover {
+    background: var(--subtle);
+  }
+  .rail-navigation a[aria-current]:hover {
+    background: var(--workspace-selection);
+  }
+  .text-action:hover {
+    text-decoration: underline;
+  }
+  .console-content .page-heading .button-primary:hover,
+  .login-submit.button-primary:hover {
+    background: #49309f;
+  }
+}
+@media (max-width: 1100px) {
+  .console-shell {
+    --rail-width: 184px;
+  }
+  .rail-navigation {
+    padding-inline: 10px;
+  }
+  .overview-layout {
+    grid-template-columns: minmax(0, 1.5fr) minmax(225px, 1fr);
+  }
+  .agent-roster li {
+    column-gap: 9px;
+    padding-inline: 16px;
+  }
+}
+@media (max-width: 900px) {
+  .console-shell {
+    padding-inline-start: 0;
+  }
+  .console-rail,
+  .console-location {
+    display: none;
+  }
+  .compact-brand,
+  .compact-navigation {
+    display: block;
+  }
+  .console-bar {
+    padding-inline: 20px;
+    min-height: 62px;
+  }
+  .console-bar .workspace-sign-out {
+    border: 0;
+    margin: 0;
+  }
+  .console-menu a {
+    min-height: 40px;
+  }
+}
+@media (max-width: 700px) {
+  .overview-layout {
+    display: flex;
+    flex-direction: column;
+  }
+  .overview-column {
+    display: contents;
+  }
+  .overview-layout .surface {
+    width: 100%;
+  }
+  #activity {
+    order: 1;
+  }
+}
+@media (max-width: 600px) {
+  .console-content .workspace-main {
+    padding: 24px 16px 40px;
+  }
+  .console-content .page-heading {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 14px;
+    align-items: flex-start;
+  }
+  .console-content .page-heading:has(.button) {
+    align-items: center;
+  }
+  .console-content .page-heading p {
+    font-size: 0.85rem;
+  }
+  .console-bar {
+    padding-inline: 12px;
+  }
+  .compact-brand .brand img {
+    width: 30px;
+    height: 30px;
+  }
+  .compact-navigation button {
+    min-width: 40px;
+    min-height: 40px;
+  }
+  .fleet-banner {
+    padding: 20px;
+    background-position: 55% center;
+  }
+  .fleet-banner::before {
+    background: linear-gradient(90deg, #100e27ee, #19102cae 75%, #19102c88);
+  }
+  .fleet-metrics > div {
+    padding-inline: 18px;
+  }
+  .panel-heading,
+  .panel-body {
+    padding: 16px;
+  }
+  .agent-roster li {
+    grid-template-columns: 36px minmax(0, 1fr) auto;
+    align-items: start;
+    padding: 16px;
+    gap: 8px;
+  }
+  .roster-avatar {
+    width: 36px;
+    height: 36px;
+  }
+  .roster-chevron {
+    display: none;
+  }
+  .audit-feed {
+    padding-inline: 16px;
+  }
+  .audit-feed li {
+    grid-template-columns: 6px minmax(0, 1fr);
+    gap: 2px 10px;
+  }
+  .audit-feed time {
+    grid-column: 2;
+  }
+  .directory-filters {
+    flex-wrap: wrap;
+    padding: 14px;
+  }
+  .directory-search {
+    width: 100%;
+  }
+}
+@media (max-width: 360px) {
+  .console-bar {
+    gap: 2px;
+    padding-inline: 8px;
+  }
+  .compact-brand .brand span {
+    display: none;
+  }
+  .agent-roster li {
+    grid-template-columns: 34px minmax(0, 1fr);
+  }
+  .agent-roster .lifecycle-pill {
+    grid-column: 2;
+  }
+  .fleet-metrics > div {
+    padding-inline: 12px;
+  }
+}
+
+/* Sign-in keeps the credentials in a single reading column. */
+.login-shell {
+  display: grid;
+  grid-template-columns: minmax(0, 1.02fr) minmax(380px, 1fr);
+  grid-template-rows: auto 1fr;
+  min-height: 100svh;
+  padding: 16px;
+  background: var(--surface);
+}
+.login-visual {
+  grid-row: 1 / 3;
+  position: relative;
+  isolation: isolate;
+  min-height: 540px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: clamp(25px, 3.5vw, 60px);
+  border-radius: 15px;
+  color: #fff;
+  background: #171325 url('/orbital-horizon.webp') 52% center / cover no-repeat;
+}
+.login-visual::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(0deg, #0b091dee 0%, #100d2433 36%, transparent 65%);
+}
+.login-brand {
+  width: fit-content;
+  gap: 10px;
+}
+.login-intro {
+  max-width: 28rem;
+  padding-bottom: 14px;
+}
+.login-intro p {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font:
+    0.72rem/1.5 'IBM Plex Mono',
+    monospace;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: #e0d5fc;
+}
+
+.login-intro h2 {
+  font-size: clamp(2.75rem, 4.8vw, 5.4rem);
+  font-weight: 500;
+  line-height: 1.04;
+  letter-spacing: -0.06em;
+  margin: 17px 0;
+}
+.login-intro > div {
+  font-size: 1rem;
+  line-height: 1.55;
+  max-width: 33ch;
+  color: #dfdae9;
+}
+.login-header {
+  justify-content: flex-end;
+  padding: 12px 14px;
+}
+.mobile-login-brand {
+  display: none;
+}
+.login-main {
+  padding: 20px 28px 76px;
+}
+.login-card {
+  padding: 0;
+  max-width: 365px;
+  border: 0;
+}
+.login-heading {
+  text-align: start;
+  margin-bottom: 30px;
+}
+.login-lock {
+  display: grid;
+  place-items: center;
+  width: 43px;
+  height: 43px;
+  margin-bottom: 20px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--workspace-selection);
+  color: var(--workspace-accent);
+}
+.login-heading h1 {
+  font-size: 2rem;
+}
+.login-heading p {
+  font-size: 0.9rem;
+}
+.login-card .login-submit {
+  min-height: 44px;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.login-note {
+  margin-top: 24px;
+  padding-top: 19px;
+}
+@media (max-width: 760px) {
+  .login-shell {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    padding: 0;
+  }
+  .login-visual {
+    display: none;
+  }
+  .mobile-login-brand {
+    display: inline-flex;
+  }
+  .login-header {
+    justify-content: space-between;
+    padding: 16px 20px;
+    border-bottom: 1px solid var(--border);
+  }
+  .login-main {
+    padding: 40px 24px;
+    align-content: center;
+  }
+}
+
+.agent-tabs-shell .agent-tabs {
+  gap: 16px;
+  padding: 12px 10px;
+  align-items: stretch;
+}
+.task-group {
+  min-width: 0;
+  border-inline-start: 1px solid var(--border);
+  padding-inline-start: 14px;
+}
+.task-group:first-child {
+  border: 0;
+  padding-inline-start: 0;
+}
+.task-group-label {
+  display: block;
+  padding: 0 9px 4px;
+  color: var(--muted);
+  font:
+    0.65rem/1.5 'IBM Plex Mono',
+    monospace;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+.task-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+.agent-tabs-shell .agent-tabs button {
+  padding-inline: 8px;
+}
+@media (max-width: 1240px) {
+  .agent-tabs-shell .agent-tabs {
+    gap: 8px;
+  }
+  .task-group {
+    padding-inline-start: 6px;
+  }
+  .agent-tabs-shell .agent-tabs button {
+    padding-inline: 6px;
+  }
+}
+.rail-account > div {
+  min-width: 0;
+}
+.rail-account svg {
+  flex-shrink: 0;
+}
+.rail-account strong {
+  display: block;
+  color: var(--ink);
+  font-size: 0.8rem;
+  font-weight: 500;
+}
+.rail-account bdi,
+.menu-account {
+  display: block;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: 0.74rem;
+  font-weight: 400;
+}
+.menu-account {
+  border-top: 1px solid var(--border);
+  padding: 10px 12px;
+}
+.console-local-notice {
+  padding: 8px clamp(16px, 3vw, 48px);
+  background: var(--workspace-selection);
+  color: var(--workspace-accent);
+  font-size: 0.77rem;
+  overflow-wrap: anywhere;
+}
+.template-list,
+.people-directory {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.template-row > summary {
+  padding-inline: 18px;
+}
+.template-row:last-child {
+  border-bottom: 0;
+}
+.template-row[open] > .workspace-form {
+  margin-inline: 16px;
+}
+
+.config-sections button small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 0.72rem;
+  line-height: 1.4;
+  font-weight: 400;
+}
+.config-sections button svg {
+  flex-shrink: 0;
+}
+.config-field-panel .editor-section-heading h2,
+.access-workbench > .editor-section-heading h2 {
+  font-size: 1.18rem;
+}
+.config-field-panel .picture-editor {
+  margin: 24px 0 0;
+  padding: 18px 0 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+.config-field-panel .editor-fields > [data-slot='field'] {
+  min-width: 0;
+}
+.editor-fields-identity > :has(.prompt-editor) {
+  grid-column: 1/-1;
+}
+.config-field-panel .prompt-editor {
+  --editor-height: 6.5rem;
+}
+.config-field-panel .prompt-editor .markdown-source {
+  font-family: inherit;
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+.prompt-editor .markdown-toolbar[hidden] {
+  display: none;
+}
+.prompt-format-toggle {
+  align-self: flex-start;
+  padding: 5px 10px;
+  margin: 4px 6px 0;
+  font-size: 0.75rem;
+  border-radius: 4px;
+  color: var(--workspace-accent);
+  cursor: pointer;
+}
+.form-disclosure {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.form-disclosure > summary {
+  padding: 12px 14px;
+  font-size: 0.84rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+.form-disclosure[open] > summary {
+  border-bottom: 1px solid var(--border);
+}
+.form-disclosure-body {
+  display: grid;
+  gap: 18px;
+  padding: 16px;
+}
+.form-disclosure .template-preview {
+  margin: 0;
+  padding: 12px 14px;
+}
+.save-status {
+  display: grid;
+  gap: 3px;
+  flex: 1 1 11rem;
+  overflow-wrap: anywhere;
+}
+.save-status strong {
+  font-weight: 500;
+  color: var(--workspace-accent);
+}
+.access-nav-group + .access-nav-group {
+  margin-top: 12px;
+}
+.access-nav-group .task-group-label {
+  padding: 4px 12px;
+}
+.access-nav-group button {
+  width: 100%;
+}
+.form-subheading {
+  margin: 24px 0 8px;
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+@media (max-width: 600px) {
+  .config-sections button small {
+    display: none;
+  }
+  .config-field-panel .prompt-editor .markdown-source {
+    font-size: 1rem;
+  }
+  .prompt-format-toggle {
+    min-height: 36px;
+  }
+}
+
+@media (min-height: 520px) {
+  .configuration-workbench > .workspace-form:has(.save-status strong) > .workspace-form-footer {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    padding-bottom: max(14px, env(safe-area-inset-bottom));
+  }
+  .config-field-panel :is(input, textarea, button, summary) {
+    scroll-margin-block-end: 6rem;
+  }
+}
+
+.setup-guide {
+  max-width: 56rem;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.setup-guide > header,
+.setup-guide > footer,
+.setup-steps > li {
+  padding: 20px clamp(16px, 3vw, 32px);
+}
+.setup-guide h2 {
+  font-size: 1.4rem;
+  font-weight: 600;
+}
+.setup-guide h3 {
+  font-size: 1rem;
+  font-weight: 600;
+}
+.setup-guide p {
+  color: var(--muted);
+  font-size: 0.875rem;
+  margin-top: 5px;
+  line-height: 1.5;
+}
+.setup-guide a {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--workspace-accent);
+  font-size: 0.85rem;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.setup-steps {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.setup-steps > li {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr);
+  gap: 14px;
+  border-top: 1px solid var(--border);
+}
+.setup-step-icon {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--workspace-selection);
+  color: var(--workspace-accent);
+}
+.setup-steps .workspace-form {
+  max-width: 32rem;
+  margin: 12px 0;
+}
+.setup-steps .workspace-form-footer {
+  margin-top: 10px;
+  justify-content: start;
+}
+.setup-guide .setup-address {
+  color: var(--ink);
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 0.82rem;
+  user-select: all;
+}
+.setup-saved,
+.setup-links {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.setup-links {
+  flex-wrap: wrap;
+  margin-top: 10px;
+  gap: 8px 20px;
+}
+.setup-guide > footer {
+  border-top: 1px solid var(--border);
+  background: var(--subtle);
+  border-radius: 0 0 10px 10px;
+}
+.setup-guide > footer a {
+  margin-top: 6px;
+}
+
+.run-detail .person-source-link {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 32px;
+}

@@ -10,8 +10,8 @@ import { Input } from '@/components/ui/input';
 
 type SeedRow = { id: string; value: string };
 
-function newRow(value = ''): SeedRow {
-  return { id: crypto.randomUUID(), value };
+function newRow(): SeedRow {
+  return { id: crypto.randomUUID(), value: '' };
 }
 
 export function SeedListEditor({
@@ -30,7 +30,10 @@ export function SeedListEditor({
   maxLength?: number;
 }) {
   const [rows, setRows] = useState<SeedRow[]>(() =>
-    (initialValues.length ? initialValues : ['']).map((value) => newRow(value)),
+    (initialValues.length ? initialValues : ['']).map((value, index) => ({
+      id: `initial-${index}`,
+      value,
+    })),
   );
 
   return (

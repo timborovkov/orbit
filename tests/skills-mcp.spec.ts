@@ -68,6 +68,7 @@ test('saved Skills and authenticated MCP grants reach the worker and run history
       await page.getByLabel(/^URL/).fill(`${fixture.url}/${transport}`);
       await page.getByRole('combobox', { name: /^Transport/ }).click();
       await page.getByRole('option', { name: transport.toUpperCase(), exact: true }).click();
+      await page.getByText('Authentication headers (optional)', { exact: true }).click();
       await page.getByLabel(/Header 1 name/).fill('Authorization');
       await page.getByLabel(/Header 1 value/).fill(mcpFixtureAuthorization);
       await page.getByRole('button', { name: 'Fetch tools' }).click();
@@ -260,6 +261,7 @@ test('skills and MCP library UI across empty, create, data and themes', async ({
   await page.getByRole('button', { name: 'Add', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Remove search' })).toBeVisible();
   await expect(page.getByLabel('Selected tools')).toContainText('search');
+  await page.getByText('Authentication headers (optional)', { exact: true }).click();
   await page.getByLabel(/Header 1 name/).fill('Authorization');
   await page.getByLabel(/Header 1 value/).fill('Bearer test-token');
   await page.getByRole('button', { name: 'Create connection', exact: true }).click();

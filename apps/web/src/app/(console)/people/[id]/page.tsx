@@ -15,7 +15,6 @@ import { WorkspaceForm } from '@/app/workspace-form';
 import { ExternalLink } from '@/components/external-link';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { env } from '@/lib/env';
 import { formatUtcTimestamp } from '@/lib/format';
 import { channelAdapter, channelItemHref, channelLabel } from '@/lib/runtime/channels/registry';
 import { memoryEvidenceHref } from '@/lib/runtime/memory/types';
@@ -458,11 +457,6 @@ export default async function PersonPage({
 
   return (
     <main className="workspace-main people-workspace" id="main" tabIndex={-1}>
-      {env().AUTH_DISABLED && (
-        <p className="local-auth-notice" role="status">
-          Authentication disabled · Local development
-        </p>
-      )}
       <nav className="agent-breadcrumb" aria-label="Breadcrumb">
         <Link href="/people">People</Link>
       </nav>

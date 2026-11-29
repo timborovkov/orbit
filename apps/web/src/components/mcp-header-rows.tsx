@@ -19,11 +19,10 @@ export function McpHeaderRows({
 }) {
   return (
     <Field className="form-section">
-      <FieldLabel>Auth headers</FieldLabel>
       <FieldDescription>
         {editor.hasHeaders && !editor.clearHeaders
           ? 'Headers are already stored. Add rows with values to replace them, or clear them.'
-          : 'Optional key/value pairs. Values are masked and encrypted at rest.'}
+          : 'Enter the header name and value supplied by your provider. Values are masked and stored encrypted.'}
       </FieldDescription>
       {editor.hasHeaders && (
         <Field orientation="horizontal" className="library-switch-row">

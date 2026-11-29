@@ -5,6 +5,7 @@ import type { Viewport } from 'next';
 import Script from 'next/script';
 
 import '@/app/globals.css';
+import '@/app/console.css';
 
 import { ToastProvider } from '@/components/ui/toast';
 import { TooltipProvider } from '@/components/ui/tooltip';

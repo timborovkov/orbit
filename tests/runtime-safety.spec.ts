@@ -51,7 +51,7 @@ test('lifecycle controls, budgets and run states on desktop and mobile', async (
   await openAccessSection(page, 'Lifecycle');
   await expect(page.getByRole('heading', { name: 'Lifecycle', exact: true })).toBeVisible();
   await expect(
-    page.locator('#lifecycle').getByText(/Live sends still need channel access and policy/),
+    page.getByText('the agent can send through its permitted channels', { exact: false }),
   ).toBeVisible();
   const lifecycle = page.getByRole('list', { name: 'Agent lifecycle' });
   const pause = lifecycle.getByRole('button', { name: 'Set Paused', exact: true });
@@ -59,19 +59,19 @@ test('lifecycle controls, budgets and run states on desktop and mobile', async (
   await expect(pause).toBeFocused();
   await page.keyboard.press('Enter');
   // Lifecycle form unmounts on success (Current replaces the button), so assert durable UI.
-  await expect(page.locator('.agent-name-line .state-label')).toContainText('Paused');
+  await expect(page.locator('.agent-name-line')).toContainText('Paused');
   await expect(page.locator('#lifecycle .lifecycle-card.is-selected h3')).toHaveText('Paused');
 
   await page.getByRole('button', { name: 'Set Live', exact: true }).click();
-  await expect(page.locator('.agent-name-line .state-label')).toContainText('Live');
+  await expect(page.locator('.agent-name-line')).toContainText('Live');
   await expect(page.locator('#lifecycle .lifecycle-card.is-selected h3')).toHaveText('Live');
   await expect(
-    page.locator('#lifecycle').getByText(/Live sends still need channel access and policy/),
+    page.getByText('the agent can send through its permitted channels', { exact: false }),
   ).toBeVisible();
 
   await openAccessSection(page, 'Budgets');
   await expect(page.getByRole('heading', { name: 'Budgets', exact: true })).toBeVisible();
-  await page.getByLabel('Max tool steps', { exact: true }).fill('8');
+  await page.getByLabel('Tool steps per run', { exact: true }).fill('8');
   await page.getByRole('button', { name: 'Save budgets', exact: true }).click();
   await expect(page.getByText('Budgets saved.', { exact: false })).toBeVisible();
 

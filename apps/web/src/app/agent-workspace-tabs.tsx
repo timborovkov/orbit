@@ -2,6 +2,7 @@ import { Suspense } from 'react';
 
 import { saveConfiguration } from '@/actions/workspace';
 import { AccessWorkbench } from '@/app/access-workbench';
+import { AgentSetupGuide } from '@/app/agent-setup-guide';
 import type { BudgetUsageView } from '@/app/budget-settings';
 import { ConfigFields } from '@/app/config-fields';
 import { EmailInbox } from '@/app/email-inbox';
@@ -17,9 +18,10 @@ import { WorkspaceForm } from '@/app/workspace-form';
 import { WorkspaceTabs } from '@/app/workspace-tabs';
 import { KNOWLEDGE_SEARCH_TOOL } from '@/lib/knowledge/types';
 import type { LifecycleState } from '@/lib/lifecycle';
-import { channelGrantOptions } from '@/lib/runtime/channels/registry';
+import { channelForRun, channelGrantOptions } from '@/lib/runtime/channels/registry';
 import { isCommitmentTool } from '@/lib/runtime/follow-ups/types';
 import type { OpenRouterKeySource } from '@/lib/runtime/openrouter-key';
+import { configuredXQueries } from '@/lib/runtime/x/search-query';
 import type { getEmailInbox } from '@/lib/server/email-queries';
 import type {
   listActivityEventsForAgent,
@@ -113,6 +115,7 @@ export function AgentWorkspaceTabs({
   knowledgeDocumentCount: number;
   renderedAt: string;
 }) {
+  const latestChannelRun = history.find((run) => channelForRun(run));
   const approvalSettings = current.approvalSettings ?? agent;
   const versionFor = (configurationId: string) =>
     versions.find((version) => version.id === configurationId)?.version ?? '—';
@@ -124,36 +127,13 @@ export function AgentWorkspaceTabs({
       items={[
         {
           id: 'configure',
+          group: 'Setup',
           label: 'Configuration',
-          content: (
-            <section id="configuration" className="configuration-workbench">
-              <WorkspaceForm
-                key={current.id}
-                action={saveConfiguration}
-                label="Save configuration"
-                saveState
-              >
-                <input type="hidden" name="agentId" value={id} />
-                <input type="hidden" name="version" value={current.version} />
-                <ConfigFields
-                  config={current.config}
-                  prefix="agent"
-                  agentId={id}
-                  identityContent={
-                    <ProfilePictureEditor
-                      id={id}
-                      name={agent.name}
-                      pictureKey={agent.pictureKey}
-                      configured={storageConfigured()}
-                    />
-                  }
-                />
-              </WorkspaceForm>
-            </section>
-          ),
+          content: <ConfigurationPanel id={id} current={current} agent={agent} />,
         },
         {
           id: 'playground',
+          group: 'Setup',
           label: 'Playground',
           content: (
             <PlaygroundPanel
@@ -170,93 +150,8 @@ export function AgentWorkspaceTabs({
           ),
         },
         {
-          id: 'knowledge',
-          label: 'Knowledge',
-          count: knowledgeDocumentCount,
-          content: (
-            <KnowledgeWorkbench
-              agentId={id}
-              documents={knowledgeDocuments}
-              sharedLibraries={sharedLibraries}
-              storageReady={storageConfigured()}
-              searchEnabled={agent.enabledTools.includes(KNOWLEDGE_SEARCH_TOOL)}
-            />
-          ),
-        },
-        {
-          id: 'memory',
-          label: 'Memory',
-          content: (
-            <MemoryWorkbench
-              agentId={id}
-              rows={memory.rows}
-              page={memoryPage}
-              hasMore={memory.hasMore}
-              today={today}
-              retention={{
-                factDays: agent.memoryFactRetentionDays,
-                noteDays: agent.memoryNoteRetentionDays,
-                outcomeDays: agent.memoryOutcomeRetentionDays,
-                intervalDays: agent.memoryMaintenanceIntervalDays,
-              }}
-            />
-          ),
-        },
-        {
-          id: 'x-dms',
-          label: 'X DMs',
-          content: dmInbox,
-        },
-        {
-          id: 'email',
-          label: 'Email',
-          content: (
-            <EmailInbox
-              agentId={id}
-              inbox={inbox}
-              page={emailPage}
-              messagePage={inbox.messagePage}
-            />
-          ),
-        },
-        {
-          id: 'follow-ups',
-          label: 'Follow-ups',
-          count: followUps.length,
-          content: <FollowUpsWorkbench agentId={id} items={followUps} />,
-        },
-        {
-          id: 'history',
-          label: 'History',
-          count: history.length + activityEvents.length,
-          content: (
-            <HistoryWorkbench
-              key={focusRunId ?? 'history'}
-              agentId={id}
-              history={history}
-              versions={versions}
-              activityEvents={activityEvents}
-              webResearch={webResearch}
-              focusRunId={focusRunId}
-              renderedAt={renderedAt}
-            />
-          ),
-        },
-        {
-          id: 'approvals',
-          label: 'Approvals',
-          count: reviews.filter((review) => review.status === 'pending').length,
-          content: (
-            <ProposalReview
-              agentId={id}
-              reviews={reviews}
-              lifecycle={lifecycle}
-              globalPaused={globalPaused}
-            />
-          ),
-        },
-        {
           id: 'access',
+          group: 'Setup',
           label: 'Access',
           content: (
             <Suspense fallback={<LoadingStatus>Loading access…</LoadingStatus>}>
@@ -302,7 +197,163 @@ export function AgentWorkspaceTabs({
             </Suspense>
           ),
         },
+        {
+          id: 'setup',
+          group: 'Setup',
+          label: 'Setup guide',
+          content: (
+            <AgentSetupGuide
+              agentId={id}
+              agentName={agent.name}
+              keySource={keySource}
+              emailConfigured={inbox.configured}
+              mailbox={inbox.mailbox}
+              queryCount={configuredXQueries(current.config).length}
+              pollingPaused={current.config.xDiscoveryPaused}
+              lifecycle={lifecycle}
+              globalPaused={globalPaused}
+              latestRun={
+                latestChannelRun && {
+                  id: latestChannelRun.id,
+                  title: latestChannelRun.sourceTitle,
+                  status: latestChannelRun.displayStatus,
+                }
+              }
+            />
+          ),
+        },
+        {
+          id: 'knowledge',
+          group: 'Resources',
+          label: 'Knowledge',
+          count: knowledgeDocumentCount,
+          content: (
+            <KnowledgeWorkbench
+              agentId={id}
+              documents={knowledgeDocuments}
+              sharedLibraries={sharedLibraries}
+              storageReady={storageConfigured()}
+              searchEnabled={agent.enabledTools.includes(KNOWLEDGE_SEARCH_TOOL)}
+            />
+          ),
+        },
+        {
+          id: 'memory',
+          group: 'Resources',
+          label: 'Memory',
+          content: (
+            <MemoryWorkbench
+              agentId={id}
+              rows={memory.rows}
+              page={memoryPage}
+              hasMore={memory.hasMore}
+              today={today}
+              retention={{
+                factDays: agent.memoryFactRetentionDays,
+                noteDays: agent.memoryNoteRetentionDays,
+                outcomeDays: agent.memoryOutcomeRetentionDays,
+                intervalDays: agent.memoryMaintenanceIntervalDays,
+              }}
+            />
+          ),
+        },
+        {
+          id: 'x-dms',
+          group: 'Operations',
+          label: 'X DMs',
+          content: dmInbox,
+        },
+        {
+          id: 'email',
+          group: 'Operations',
+          label: 'Email',
+          content: (
+            <EmailInbox
+              agentId={id}
+              inbox={inbox}
+              page={emailPage}
+              messagePage={inbox.messagePage}
+            />
+          ),
+        },
+        {
+          id: 'follow-ups',
+          group: 'Operations',
+          label: 'Follow-ups',
+          count: followUps.length,
+          content: <FollowUpsWorkbench agentId={id} items={followUps} />,
+        },
+        {
+          id: 'history',
+          group: 'Operations',
+          label: 'History',
+          count: history.length + activityEvents.length,
+          content: (
+            <HistoryWorkbench
+              key={focusRunId ?? 'history'}
+              agentId={id}
+              history={history}
+              versions={versions}
+              activityEvents={activityEvents}
+              webResearch={webResearch}
+              focusRunId={focusRunId}
+              renderedAt={renderedAt}
+            />
+          ),
+        },
+        {
+          id: 'approvals',
+          group: 'Operations',
+          label: 'Approvals',
+          count: reviews.filter((review) => review.status === 'pending').length,
+          content: (
+            <ProposalReview
+              agentId={id}
+              reviews={reviews}
+              lifecycle={lifecycle}
+              globalPaused={globalPaused}
+            />
+          ),
+        },
       ]}
     />
+  );
+}
+
+function ConfigurationPanel({
+  id,
+  current,
+  agent,
+}: {
+  id: string;
+  current: Workspace['current'];
+  agent: Workspace['agent'];
+}) {
+  return (
+    <section id="configuration" className="configuration-workbench">
+      <WorkspaceForm
+        key={current.id}
+        action={saveConfiguration}
+        label="Save configuration"
+        saveHint={`Saving creates version ${current.version + 1} for ${agent.name}.`}
+        saveState
+      >
+        <input type="hidden" name="agentId" value={id} />
+        <input type="hidden" name="version" value={current.version} />
+        <ConfigFields
+          config={current.config}
+          prefix="agent"
+          agentId={id}
+          identityContent={
+            <ProfilePictureEditor
+              id={id}
+              name={agent.name}
+              pictureKey={agent.pictureKey}
+              configured={storageConfigured()}
+            />
+          }
+        />
+      </WorkspaceForm>
+    </section>
   );
 }

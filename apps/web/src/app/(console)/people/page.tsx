@@ -7,7 +7,6 @@ import { InternalEmailForm } from '@/app/internal-email-form';
 import { ExternalLink } from '@/components/external-link';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { env } from '@/lib/env';
 import { formatRelativeTime, formatUtcTimestamp } from '@/lib/format';
 import { personInitials } from '@/lib/people-display';
 import { listPeople, personHref } from '@/lib/server/people-queries';
@@ -119,11 +118,6 @@ export default async function PeoplePage({
   }
   return (
     <main className="workspace-main people-workspace" id="main" tabIndex={-1}>
-      {env().AUTH_DISABLED && (
-        <p className="local-auth-notice" role="status">
-          Authentication disabled · Local development
-        </p>
-      )}
       <div className="people-heading">
         <h1>{linkSource ? 'Choose a person to link' : 'People'}</h1>
         {linkSource ? (

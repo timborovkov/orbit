@@ -17,7 +17,7 @@ export function AgentAvatar({
 }) {
   const [failedKey, setFailedKey] = useState<string | null>(null);
   return (
-    <span className={`${className} agent-picture`}>
+    <span className={`${className} agent-picture`} data-tone={name.charCodeAt(0) % 4}>
       {pictureKey && failedKey !== pictureKey ? (
         <Image
           src={`/agents/${id}/picture?v=${encodeURIComponent(pictureKey)}`}

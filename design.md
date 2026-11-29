@@ -32,6 +32,7 @@ colors:
   focus-dark: '#52a8ff'
   danger-dark: '#ff8a80'
   danger-bg-dark: '#251211'
+  page-action: '#5839bd'
   workspace-accent: '#563cc7'
   workspace-selection: '#f1edfc'
   workspace-accent-dark: '#baa9ff'
@@ -39,7 +40,7 @@ colors:
 typography:
   headline:
     fontFamily: 'IBM Plex Sans Variable, Arial, sans-serif'
-    fontSize: '1.5rem'
+    fontSize: 'clamp(1.65rem, 2.3vw, 2.15rem)'
     fontWeight: 600
     lineHeight: 1.35
     letterSpacing: '-0.025em'
@@ -96,7 +97,7 @@ components:
   workspace-tab:
     backgroundColor: 'transparent'
     textColor: '{colors.muted}'
-    padding: '12px 2px'
+    padding: '6px 8px'
   state-label:
     textColor: '{colors.muted}'
     rounded: '{rounded.tag}'
@@ -111,7 +112,7 @@ components:
 ## Design direction
 
 Orbit is a private administration console for independent AI agents. The
-Vercel-inspired visual direction uses neutral surfaces, crisp one-pixel borders,
+visual direction uses neutral surfaces, crisp one-pixel borders,
 restrained density and clear type. Lead with operational content, visible state
 and the next available action. Keep the original orbital emblem and its
 violet/cyan colour in the header, sign-in and favicon.
@@ -123,8 +124,9 @@ behavior or design decisions change.
 ## Visual system
 
 Use the semantic tokens in the frontmatter for both light and dark appearances.
-Primary actions reverse the neutral foreground/background pair. Violet marks
-the active agent task, selected sections and the editor caret. Blue marks
+Use violet for the primary action in a page heading and on the sign-in form.
+In forms, primary saves reverse the neutral foreground/background pair.
+Violet also identifies the current destination, selected tasks and editor caret. Blue marks
 keyboard focus. Red marks errors and destructive actions. The reversible global
 pause uses a neutral outlined button. Use text alongside status colours.
 
@@ -132,31 +134,29 @@ Self-host IBM Plex Sans Variable for the interface. Use IBM Plex Mono at weight
 400 for activity timestamps and small counts. Page headings use the headline
 role and editor and result headings use the title role. Ordinary section
 headings use 0.875rem at weight 600. Row titles and labels use 0.8125rem at
-weight 500. Metadata starts at 0.75rem. Page headings reduce to 1.375rem on
+weight 500. Metadata starts at 0.75rem. Page headings reduce to 1.65rem on
 phones, and text inputs use at least 1rem on narrow or coarse-pointer screens.
 Use rem units for type and keep editor explanations within 68ch.
 
-Controls use 6px corners, panels 8px, state labels 5px, dialog and sign-in
-shells 10px, and agent monograms 12px. Use borders and tonal separation for
+Controls use 6px corners, panels 8–10px and dialog shells 10px. Use rounded
+lifecycle pills and 11–12px corners on agent monograms. Use borders and tonal separation for
 depth. Reserve shadows for inputs, selected appearance segments and
 overlays. The shared dialog uses a 50% black backdrop.
 
 ## Console layout and navigation
 
-Use a 1280px container for the sticky header and main content, with 40px
-desktop gutters, 24px tablet gutters and 16px phone gutters. Main content
-starts 32px below the header on larger screens and 24px below it at 600px
-and narrower. Use a 4px spacing rhythm and align page headings and actions
-to the same grid.
+Use a persistent 218px navigation rail and a compact location bar. The rail
+narrows to 184px at 1100px. At 900px and narrower, a keyboard-accessible
+menu presents the same groups. Keep appearance and sign-out in the top bar.
 
-The desktop header keeps the brand, appearance and account controls above
-a 44px navigation row. At 600px and narrower, the Workspace navigation menu
-holds the same destinations and marks the active page. The global destinations
-are Overview, Approvals, People, Evaluations, Templates, Knowledge, Skills and
-MCP. The Approvals link shows the workspace-wide pending count when there are
-pending items. Agents, recent activity and outbound controls are sections of
-Overview. The agent breadcrumb
-links directly to the Agents section.
+Group daily work under Workspace (Overview, Agents, Approvals, People and
+Evaluations) and reusable resources under Library (Templates, Knowledge,
+Skills and MCP connections). Highlight the current section on detail pages.
+Show the pending count beside Approvals. The agent breadcrumb returns to the
+directory. Show the signed-in identity in the rail or compact menu.
+
+Give main content 24–48px horizontal gutters on larger screens and 16px on
+phones. Start content 32px below the bar on desktop and 24px on phones.
 
 Keep the header below menus and dialogs, respect the top safe area and leave
 clearance for focused controls and anchor destinations. Every console page
@@ -171,13 +171,15 @@ channel's permalink builder for X and future channels such as Reddit.
 
 ### Overview
 
-Show database-derived counts, the agent table, recent audit activity and global
-outbound controls. Explain that external writes stay suppressed except for
-registered Live adapters under their configured approval rules.
-Put the full mission beneath each agent name in muted,
-wrapping text. Preserve line breaks and let long words wrap. Align table
-headers to the logical start. Activity stacks below the primary column on
-tablets. Controls stack and agent names wrap on phones.
+Lead with Create agent and a fleet summary backed by the workspace counts.
+Use the orbital horizon image behind the summary, with a dark overlay behind
+text. The overview lists the five newest agents and links to the complete
+directory. Keep missions readable in full, including line breaks and long words.
+
+Place the pending approval count and the link to its inbox together.
+Keep the global pause state beside its control and the recent audit activity
+in a separate list. Display the actor and relative time for each event.
+At phone widths, stack the panels and put activity below operational controls.
 
 The global pause action submits the desired state so repeating a request has
 the same effect. Show its current state in text and give the action a pending
@@ -185,16 +187,24 @@ label while it saves.
 
 Console routes share a persistent header layout. Segment `loading.tsx` files
 keep that chrome mounted and show content-area skeletons shaped like lists or
-forms instead of a full-page Orbit splash. Overview still streams its table and
+forms instead of a full-page Orbit splash. Overview streams its roster and
 activity behind placeholders. Keep skeletons static and out of the accessibility
 tree; a visible loading status announces the wait. Spinner motion follows the
 reduced-motion preference. Do not add skeletons to static public pages such as
 sign-in.
 
+### Agent directory
+
+Open the directory from the rail, compact menu or overview. Search matches
+agent names and missions. Combine search with a lifecycle filter and retain
+both in the URL. Show the result count, provide a clear-filters action for
+an empty match and keep agent creation available when the workspace is empty.
+
 ### Sign-in and appearance
 
-Use a centred, scrollable 400px panel with the 64px emblem, a 24px heading and
-44px form controls. Provide a keyboard-accessible password visibility button
+Use a two-column sign-in screen with the orbital horizon and original emblem
+beside a 365px credential form. At 760px and narrower, put the brand and
+appearance controls above the single-column form. Keep inputs at least 44px high. Provide a keyboard-accessible password visibility button
 that preserves the password value. Sign-in and sign-out show pending feedback
 and guard against repeated submissions.
 
@@ -229,9 +239,13 @@ errors and reveal the containing section before focusing an invalid field.
 Use a shared form dialog with a compact header, scrollable body and a visible
 action footer. Match the width to the task. Use a narrow dialog for agent
 creation, a medium dialog for connections and a wide dialog for skills.
-Separate save bars with a top border and subtle fill.
+Separate save bars with a top border and subtle fill. Shared workspace forms
+keep entries when a request fails. Settings retain their values after save.
+Show units, time zones and the scope of a change alongside the relevant control.
 
 Use the Markdown editor for skill bodies and configuration prompt fields.
+Prompts open as plain writing areas. Formatting options reveals the toolbar
+and view controls. Closing it returns to Write. Skills open with formatting visible.
 Write uses the editable Markdown source. Preview renders it and Split shows
 both panes side by side, stacking them on phones. Toolbar actions format the
 selection and participate in native undo. Keep the source value in the form
@@ -248,7 +262,9 @@ expandable records.
 ### Create agent
 
 Use the shared Dialog with initial focus on Name and the template selector
-immediately before it in the tab order. Choosing a template fills the mission.
+immediately before it in the tab order. Choosing a template fills the mission
+until the user edits it. Preserve a custom mission on later template changes
+and offer Use template mission to replace it. Show template defaults on request.
 Creation copies the selected defaults and starts the agent in Shadow with
 external writes suppressed.
 
@@ -258,20 +274,32 @@ draft. While submitting, keep text fields read-only and disable dismissal
 and duplicate submissions. On validation failure, retain entries and focus
 the first invalid field. On success, close after the server action completes.
 
+After creation, open the Setup guide. Let the administrator save an OpenRouter
+key and create an inbound mailbox from the guide. Show inherited keys and
+already-enabled inboxes from saved settings. Offer Discovery as an alternative
+source. Link to the latest channel run and keep Playground available for manual
+tests. Show the operating mode separately so a first background run can happen
+in Shadow. Returning to an agent from the directory opens Configuration.
+
 ## Agent workspace
 
 Show agent identity, lifecycle, current configuration version and OpenRouter
-status above the task tabs. The tasks are Configuration, Playground,
-Knowledge, Memory, Email, Follow-ups, History, Approvals and Access. Save evaluation
-cases from History or Email; open Comparisons from the global Evaluations
-page. Use a horizontal tablist with Left, Right, Home and End support above
-600px and a full-width Select at 600px and narrower. Keep task panels mounted
-so drafts survive navigation.
+status above the task tabs. Group Configuration, Playground and Access under
+Setup. Group Knowledge and Memory under Resources. Operations holds Email,
+Follow-ups, History and Approvals. Save evaluation cases from History or Email
+and open comparisons from global Evaluations.
+
+Use wrapping tabs with Left, Right, Home and End support above 600px and a
+labelled, grouped Select on smaller screens. Store the active task in the URL
+so refresh, Back, Forward and direct links restore it. Keep panels mounted
+while switching tasks to preserve drafts.
 
 ### Configuration and identity
 
 Use one editor and one save bar. Identity, Behaviour, Discovery and Models
-each expose one field group. Discovery groups each source under its own heading.
+each expose one field group. Restore an agent’s selected group on save, reload
+and browser navigation. Template rows keep independent section selections while editing.
+Discovery groups each source under its own heading.
 Keep the polling switch beside **X search**. Lead with queries. Each query keeps
 its expression, post type, optional max age and **Test query** together. Show
 sample results inside the tested query, with the decision, reason and an
@@ -285,14 +313,17 @@ ancestors and conversation under **Reply context**. Mark partial threads in
 the summary and show the missing evidence beside the available posts.
 
 The section navigator is 192px wide and reduces to 156px at 900px and narrower.
-At 600px and narrower it becomes a horizontal row and identity fields stack.
+At 600px and below it becomes a compact grid above the fields, and identity fields stack.
 
-Each configuration save creates an immutable version. Keep unsaved values
-on conflicts. After saving, Playground defaults to the newest version.
+Show the agent and next version beside Save configuration. Keep this bar
+in reach while editing, with an in-flow footer on short viewports. Template save bars
+explain that their scope is future agents. Each configuration save creates an
+immutable version. Keep unsaved values on conflicts. After saving, Playground defaults to the newest version.
 A deliberately selected historical version can be reused for replay.
 
-Identity starts with a 64px picture preview, reduced to 48px on phones,
-and Upload or Change and Remove controls. The agent heading and table
+Identity starts with name, role and mission. Put the separately saved
+picture below the writing fields, with a 64px preview reduced to 48px on
+phones, and Upload or Change and Remove controls. The agent heading and directory
 share the avatar and fall back to an initial when a picture is unavailable.
 Keep uploaded pictures visible on narrow screens. Picture changes save
 independently of configuration and preserve unsaved editor fields.
@@ -421,13 +452,14 @@ send-outcome rendering, and the mobile layout in both themes at 1440px and 390px
 
 ### Access
 
-Use a left navigator for Lifecycle, Budgets, Approvals, Commitments, Consent,
-Skills, MCP, Web research and OpenRouter. At 900px and narrower, switch to a
-Select. Keep panels mounted to preserve unsaved fields.
+Group Lifecycle and Budgets under Operation. Permissions holds Approval rules,
+Commitments and Consent. Tools and connections holds Skills, MCP, Web research
+and OpenRouter. Use the same groups in the compact Select at 900px and below.
+Keep the selected section in the URL and preserve drafts while switching panels.
 
-- **Lifecycle** uses radio cards and explicitly describes the current limits of Live mode.
+- **Lifecycle** shows the current mode and a button for each alternative. Explain that the choice applies immediately.
 - **Budgets** group related values in a two-column desktop grid. Align each No cap Switch with its spend label on wide screens and put it below the label on phones. Keep units next to the input.
-- **Approvals** uses Switch rows with an action label and description, plus the optional spend threshold, expiry and rejection behavior. Saving these settings creates a configuration version.
+- **Approvals** explains once what enabling an action means, then lists the switches. Group the spend threshold, expiry and rejection behavior below them. Saving these settings creates a configuration version.
 - **Commitments** shows the two independent opt-in grants with their current state and enable or disable controls.
 - **Consent** shows the assigned introduction recipient and confirmed email, with
   a People link, controls to change or remove it, and a blocker when the
@@ -531,7 +563,7 @@ open the shared form dialog. Give the skill body the largest editing surface
 and keep the title, slug and usage guidance above it. The slug follows the
 title until edited. The MCP connection form uses a
 transport Select, chip rows for the tool allowlist, an optional Fetch tools
-action and key/value rows for auth headers. Display stored auth as a masked
+action and a disclosure for optional authentication headers. Open the disclosure when stored credentials exist. Display stored auth as a masked
 state. New tools default to Mutating. Changing an endpoint requires the
 stored headers to be replaced or cleared before discovery or save.
 
@@ -642,6 +674,33 @@ links in History, saved cases, and the People timeline. Opening a source from
 the People directory kept the directory in its original tab.
 
 ## Design review and verification
+
+The desktop and compact menus were exercised against a seeded workspace.
+Chromium checked the overview in Light and Dark at 1440, 1024, 768, 390
+and 320px, including automated accessibility and horizontal overflow checks.
+Browser tests covered empty and populated rosters, long missions at 200%
+text size, right-to-left layout, agent creation, validation and global pause.
+The seeded flow also checked menu focus return, directory searches after
+reload, direct agent task links and Back and Forward with an unsaved edit.
+
+For the form redesign, seeded Chromium checks covered agent creation, Identity,
+Discovery, approval rules and budgets across desktop and phone layouts. The
+eight inspected views passed automated accessibility and horizontal overflow
+checks. The configuration flow tested the visible save bar after typing, focus
+recovery for invalid model IDs, returning from OpenRouter with a draft, and
+remaining in Discovery after saving and reloading. Browser regressions also
+covered retaining a custom mission across template changes, revealing an
+invalid numeric limit inside a closed disclosure, and correcting a rejected
+contact entry without retyping it. The People regression twice timed out
+following an author link from History before reaching the contact form. The
+complete flow passed on a traced rerun.
+
+The setup walkthrough follows a support agent from creation to its first
+email draft. It covers creating an inbox at phone width, reviewing a background
+run in History, saving an optional X search and inspecting the operating mode. Show the incoming subject and body
+above the draft. Keep the full email input in a disclosure for inspection.
+The local walkthrough used a signed test webhook, the queue and worker, and
+fixture email and model responses. It kept the agent in Shadow.
 
 Review the console as an operational tool. Use the task-appropriate
 Impeccable, Emil Design Engineering, Better Interface or focused design

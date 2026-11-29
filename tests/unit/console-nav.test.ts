@@ -11,7 +11,8 @@ test('currentConsoleNavFromPath matches console sections and nested routes', () 
   expect(currentConsoleNavFromPath('/approvals')).toBe('/approvals');
   expect(currentConsoleNavFromPath('/people/abc')).toBe('/people');
   expect(currentConsoleNavFromPath('/knowledge/lib-1')).toBe('/knowledge');
-  expect(currentConsoleNavFromPath('/agents/abc')).toBeUndefined();
+  expect(currentConsoleNavFromPath('/agents/abc')).toBe('/agents');
+  expect(currentConsoleNavFromPath('/agents-extra')).toBeUndefined();
   expect(currentConsoleNavFromPath('/login')).toBeUndefined();
 });
 
