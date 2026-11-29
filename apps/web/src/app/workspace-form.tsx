@@ -23,14 +23,14 @@ export function WorkspaceForm({
   disabled?: boolean;
 }) {
   const formRef = useRef<HTMLFormElement>(null);
-  const [dirty, setDirty] = useState(false);
+  const [saveStatus, setSaveStatus] = useState('');
   const [error, setError] = useState<string>();
   const [pending, startTransition] = useTransition();
   const { toast, dismiss } = useToast();
   const toastId = useRef<number>(null);
 
   function markDirty() {
-    setDirty(true);
+    setSaveStatus('Unsaved changes');
     if (toastId.current !== null) {
       dismiss(toastId.current);
       toastId.current = null;
@@ -49,7 +49,7 @@ export function WorkspaceForm({
           return;
         }
         if (!preserveValues) formRef.current?.reset();
-        setDirty(false);
+        setSaveStatus('All changes saved');
         toastId.current = toast(result.message ?? 'Saved');
       } catch {
         const message = 'Unable to save. Check your connection and try again.';
@@ -90,7 +90,8 @@ export function WorkspaceForm({
       <div className="workspace-form-footer">
         {saveState && (
           <div className="save-status" aria-live="polite">
-            {dirty && <strong>Unsaved changes</strong>}
+            {saveStatus === 'Unsaved changes' && <strong>{saveStatus}</strong>}
+            {saveStatus === 'All changes saved' && <span>{saveStatus}</span>}
             <span>{saveHint ?? 'Save to apply these settings to this agent.'}</span>
           </div>
         )}

@@ -2,7 +2,7 @@ import { and, eq, isNotNull } from 'drizzle-orm';
 
 import type { ChannelAdapter } from '@/lib/runtime/channels/types';
 import { extractEmailAddress } from '@/lib/runtime/email/headers';
-import { emailKnowledgeQuery, emailMemoryQuery } from '@/lib/runtime/email/input';
+import { emailKnowledgeQuery, emailMessageText } from '@/lib/runtime/email/input';
 import { EMAIL_DRAFT_JOB, EMAIL_RECEIVE_JOB } from '@/lib/runtime/email/settings';
 import {
   EMAIL_INTRODUCTION_ACTION,
@@ -21,7 +21,7 @@ export const emailChannel: ChannelAdapter = {
     jobType: EMAIL_DRAFT_JOB,
     allowContentCapture: false,
     knowledgeQuery: emailKnowledgeQuery,
-    recallQuery: emailMemoryQuery,
+    recallQuery: emailMessageText,
     async evaluationInput(tx, agentId, sourceId) {
       const [source] = await tx
         .select()

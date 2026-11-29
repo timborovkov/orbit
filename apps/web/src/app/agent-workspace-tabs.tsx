@@ -129,33 +129,7 @@ export function AgentWorkspaceTabs({
           id: 'configure',
           group: 'Setup',
           label: 'Configuration',
-          content: (
-            <section id="configuration" className="configuration-workbench">
-              <WorkspaceForm
-                key={current.id}
-                action={saveConfiguration}
-                label="Save configuration"
-                saveHint={`Saving creates version ${current.version + 1} for ${agent.name}.`}
-                saveState
-              >
-                <input type="hidden" name="agentId" value={id} />
-                <input type="hidden" name="version" value={current.version} />
-                <ConfigFields
-                  config={current.config}
-                  prefix="agent"
-                  agentId={id}
-                  identityContent={
-                    <ProfilePictureEditor
-                      id={id}
-                      name={agent.name}
-                      pictureKey={agent.pictureKey}
-                      configured={storageConfigured()}
-                    />
-                  }
-                />
-              </WorkspaceForm>
-            </section>
-          ),
+          content: <ConfigurationPanel id={id} current={current} agent={agent} />,
         },
         {
           id: 'playground',
@@ -343,5 +317,43 @@ export function AgentWorkspaceTabs({
         },
       ]}
     />
+  );
+}
+
+function ConfigurationPanel({
+  id,
+  current,
+  agent,
+}: {
+  id: string;
+  current: Workspace['current'];
+  agent: Workspace['agent'];
+}) {
+  return (
+    <section id="configuration" className="configuration-workbench">
+      <WorkspaceForm
+        key={current.id}
+        action={saveConfiguration}
+        label="Save configuration"
+        saveHint={`Saving creates version ${current.version + 1} for ${agent.name}.`}
+        saveState
+      >
+        <input type="hidden" name="agentId" value={id} />
+        <input type="hidden" name="version" value={current.version} />
+        <ConfigFields
+          config={current.config}
+          prefix="agent"
+          agentId={id}
+          identityContent={
+            <ProfilePictureEditor
+              id={id}
+              name={agent.name}
+              pictureKey={agent.pictureKey}
+              configured={storageConfigured()}
+            />
+          }
+        />
+      </WorkspaceForm>
+    </section>
   );
 }

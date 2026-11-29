@@ -66,9 +66,10 @@ test('the admin can enable Sarah’s inbox and inspect a draft on mobile', async
         ],
       },
     };
+    const input = JSON.stringify({ currentMessage: { subject, body: 'Where are my invoices?' } });
     const [run] =
       await sql`INSERT INTO simulation_runs(agent_id,configuration_id,input,actor,origin,status,result,expires_at)
-      VALUES(${agentId},${version!.id},'Invoice','fixture','email','completed',${sql.json(result)},now()) RETURNING id`;
+      VALUES(${agentId},${version!.id},${input},'fixture','email','completed',${sql.json(result)},now()) RETURNING id`;
     await sql`INSERT INTO email_threads(id,agent_id) VALUES (${threadId},${agentId})`;
     const messageId = randomUUID();
     await sql`INSERT INTO email_messages(id,agent_id,resend_email_id,event,sender,subject,received_at,run_id,thread_id,body)
@@ -85,6 +86,13 @@ test('the admin can enable Sarah’s inbox and inspect a draft on mobile', async
       })},
       ${`email.send:${messageId}`},'needs-approval',${sql.json(['An administrator must review this proposal.'])}
     )`;
+
+    await page.goto(`/agents/${agentId}?run=${run!.id}`);
+    const opened = page.locator('.run-detail[open]');
+    await expect(opened.getByRole('heading', { name: 'Incoming email' })).toBeVisible();
+    await expect(opened.locator('.run-input > p')).toHaveText(subject + '\nWhere are my invoices?');
+    await opened.getByText('Full email input').click();
+    await expect(opened.getByText(input, { exact: true })).toBeVisible();
 
     await page.goto(url);
     await page.getByRole('link', { name: new RegExp(subject) }).click();

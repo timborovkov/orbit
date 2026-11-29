@@ -12,6 +12,7 @@ import { KnowledgeCitations } from '@/app/knowledge-citations';
 import { MemoryCitations } from '@/app/memory-citations';
 import { WebCitations } from '@/app/web-citations';
 import { formatUtcTimestamp } from '@/lib/format';
+import { emailMessageText } from '@/lib/runtime/email/input';
 import { draftAnswerFromResult, groundedAnswerFromResult } from '@/lib/runtime/simulation';
 import type { runs } from '@/lib/schema';
 
@@ -44,6 +45,23 @@ function PolicyLabel({ policy }: { policy: string | undefined }) {
   );
 }
 
+function RunInput({ run }: { run: typeof runs.$inferSelect }) {
+  const email = run.channel === 'email' || run.origin === 'email';
+  const message = email ? emailMessageText(run.input) : run.input;
+  return (
+    <section className="run-input">
+      <h3>{email ? 'Incoming email' : 'Input'}</h3>
+      <p className="preserve-text">{message || run.input}</p>
+      {message && message !== run.input && (
+        <details className="run-metadata">
+          <summary>Full email input</summary>
+          <p className="preserve-text">{run.input}</p>
+        </details>
+      )}
+    </section>
+  );
+}
+
 export function RunContent({
   run,
   interrupted = false,
@@ -61,10 +79,7 @@ export function RunContent({
   const draft = preferDraftAnswer && !grounded ? draftAnswerFromResult(run.result) : null;
   return (
     <div className="run-content">
-      <section className="run-input">
-        <h3>Input</h3>
-        <p className="preserve-text">{run.input}</p>
-      </section>
+      <RunInput run={run} />
       {interrupted && (
         <div className="run-notice">
           <CircleAlert size={18} aria-hidden="true" />
@@ -125,7 +140,10 @@ export function RunContent({
       <section className="proposals">
         <div className="result-section-heading">
           <h3>Proposed actions</h3>
-          <span className="muted">{run.result.actions.length} · Simulation only</span>
+          <span className="muted">
+            {run.result.actions.length}
+            {(run.origin === 'playground' || run.origin === 'replay') && ' · Simulation only'}
+          </span>
         </div>
         {!run.result.actions.length && (
           <p className="muted">

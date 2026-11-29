@@ -11,7 +11,7 @@ export function emailKnowledgeQuery(input: string) {
   return body || currentMessage.subject;
 }
 
-export function emailMemoryQuery(input: string) {
+export function emailMessageText(input: string) {
   try {
     const { currentMessage } = emailInput.parse(JSON.parse(input));
     return [currentMessage.subject, currentMessage.body].filter(Boolean).join('\n');

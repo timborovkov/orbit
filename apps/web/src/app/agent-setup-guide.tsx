@@ -33,7 +33,6 @@ export function AgentSetupGuide({
 }) {
   const base = `/agents/${agentId}`;
   const address = mailbox?.enabled ? mailbox.address : undefined;
-  const active = lifecycle === 'shadow' || lifecycle === 'live';
   return (
     <section className="setup-guide" aria-labelledby="setup-guide-title">
       <header>
@@ -132,26 +131,41 @@ export function AgentSetupGuide({
           </div>
         </li>
       </ol>
-      <footer>
-        <strong>
-          {active
-            ? lifecycle === 'shadow'
-              ? 'Shadow mode'
-              : 'Live mode'
-            : 'Background work is paused'}
-        </strong>
-        <p>
-          {lifecycle === 'shadow'
-            ? 'The agent can process real events and prepare drafts. External sends stay off.'
-            : lifecycle === 'live'
-              ? 'The agent can take actions allowed by its channel permissions and approval rules.'
-              : 'Choose Shadow or Live to accept new work.'}
-          {lifecycle === 'live' &&
-            globalPaused &&
-            ' The workspace-wide pause currently blocks outbound actions.'}
-        </p>
-        <Link href={base + '?tab=access&access=lifecycle'}>Review operating mode</Link>
-      </footer>
+      <OperatingMode base={base} lifecycle={lifecycle} globalPaused={globalPaused} />
     </section>
+  );
+}
+
+function OperatingMode({
+  base,
+  lifecycle,
+  globalPaused,
+}: {
+  base: string;
+  lifecycle: LifecycleState;
+  globalPaused: boolean;
+}) {
+  const active = lifecycle === 'shadow' || lifecycle === 'live';
+  return (
+    <footer>
+      <strong>
+        {active
+          ? lifecycle === 'shadow'
+            ? 'Shadow mode'
+            : 'Live mode'
+          : 'Background work is paused'}
+      </strong>
+      <p>
+        {lifecycle === 'shadow'
+          ? 'The agent can process real events and prepare drafts. External sends stay off.'
+          : lifecycle === 'live'
+            ? 'The agent can take actions allowed by its channel permissions and approval rules.'
+            : 'Choose Shadow or Live to accept new work.'}
+        {lifecycle === 'live' &&
+          globalPaused &&
+          ' The workspace-wide pause currently blocks outbound actions.'}
+      </p>
+      <Link href={base + '?tab=access&access=lifecycle'}>Review operating mode</Link>
+    </footer>
   );
 }

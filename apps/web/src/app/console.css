@@ -1074,3 +1074,9 @@ html:has(.console-bar) {
 .setup-guide > footer a {
   margin-top: 6px;
 }
+
+.run-detail .person-source-link {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 32px;
+}
