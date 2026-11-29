@@ -94,7 +94,7 @@ export async function persistChannelGrant(
   enabled: boolean,
 ) {
   const action = channelAction(type)?.action;
-  if (!action || action.usesProviderGrant || type === DM_ACTION)
+  if (!action || action.usesProviderGrant || type === DM_ACTION || type.startsWith('treg.'))
     return { error: 'Choose a valid channel action.' };
   return persistAgentToolGrant(actor, agentId, type, enabled, 'Channel permission saved.');
 }
@@ -226,6 +226,8 @@ export async function reviewProposedAction(
         ctx,
         {
           type: intent.actionType,
+          toolStage: intent.toolStage ?? undefined,
+          toolTargetRunId: intent.toolTargetRunId ?? undefined,
           idempotencyKey: intent.idempotencyKey,
           payload,
           recipients: intent.recipients,

@@ -143,8 +143,13 @@ test('saved Skills and authenticated MCP grants reach the worker and run history
     );
     const [completed] = await sql`SELECT status,result FROM simulation_runs WHERE id=${run.id}`;
     expect(completed.status, completed.result.error).toBe('completed');
-    expect(completed.result.providerDispatches).toEqual({ evaluator: 1, main: 2 });
-    expect(fixture.calls.toSorted()).toEqual(['http_lookup', 'sse_lookup']);
+    expect(completed.result.providerDispatches).toEqual({ evaluator: 2, main: 2 });
+    expect(fixture.calls.toSorted()).toEqual([
+      'http_lookup',
+      'http_lookup',
+      'sse_lookup',
+      'sse_lookup',
+    ]);
 
     await page.reload();
     await openWorkspaceTab(page, /^History/);

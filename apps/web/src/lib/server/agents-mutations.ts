@@ -7,24 +7,66 @@ import { db } from '@/lib/db';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
 import { scheduleChannelWork } from '@/lib/runtime/channels/registry';
 import { configSchema } from '@/lib/runtime/config';
-import { agents, audit, configurations, templates } from '@/lib/schema';
+import {
+  agentMcpConnections,
+  agents,
+  agentSkills,
+  audit,
+  configurations,
+  controls,
+  templates,
+} from '@/lib/schema';
+import { startingToolLibrary } from '@/lib/server/starting-tools';
+import { emptyToolDefaults, resolveStartingAccess } from '@/lib/tool-access';
 
 export async function createAgentFromTemplate(
   actor: string,
   templateId: string,
   data: { name: string; mission: string },
 ) {
-  const template = (await db().select().from(templates).where(eq(templates.id, templateId))).at(0);
-  if (!template) return { ok: false as const, errors: { name: ['Choose an available template.'] } };
-  const config = configSchema.parse({ ...template.config, ...data });
   const agentId = await db().transaction(async (tx) => {
+    const [template] = await tx
+      .select()
+      .from(templates)
+      .where(eq(templates.id, templateId))
+      .for('share');
+    if (!template) return null;
+    const [workspace] = await tx.select().from(controls).where(eq(controls.id, 1)).for('share');
+    const config = configSchema.parse({ ...template.config, ...data });
+    const startingAccess = resolveStartingAccess(
+      workspace?.toolDefaults ?? emptyToolDefaults,
+      template.toolDefaults,
+    );
+    const { options, skills, remote } = await startingToolLibrary(tx);
+    const granted = new Set(startingAccess.enabledTools.filter((id) => Object.hasOwn(options, id)));
+    startingAccess.enabledTools = Array.from(granted).filter(
+      (id) => !id.startsWith('skill:') && !id.startsWith('mcp:'),
+    );
     const agent = (
       await tx
         .insert(agents)
-        .values({ ...data, lifecycle: 'shadow', budgets: budgetDefaults, enabledTools: [] })
+        .values({ ...data, lifecycle: 'shadow', budgets: budgetDefaults, ...startingAccess })
         .returning()
     ).at(0);
     if (!agent) throw new Error('Agent insert failed');
+    const attachments = skills
+      .filter((s) => granted.has('skill:' + s.name))
+      .map((s) => ({ agentId: agent.id, skillId: s.id }));
+    if (attachments.length) await tx.insert(agentSkills).values(attachments);
+    const toolsByConnection = new Map<string, string[]>();
+    for (const item of remote.filter((r) => granted.has(r.id)))
+      toolsByConnection.set(item.connectionId, [
+        ...(toolsByConnection.get(item.connectionId) ?? []),
+        item.tool,
+      ]);
+    if (toolsByConnection.size)
+      await tx.insert(agentMcpConnections).values(
+        Array.from(toolsByConnection, ([connectionId, toolNames]) => ({
+          connectionId,
+          toolNames,
+          agentId: agent.id,
+        })),
+      );
     await tx.insert(configurations).values({
       agentId: agent.id,
       version: 1,
@@ -39,12 +81,13 @@ export async function createAgentFromTemplate(
     });
     await tx.insert(audit).values({
       actor,
-      action: `Created shadow agent: ${data.name}`,
+      action: `Created shadow agent: ${data.name} (workspace tools v${workspace?.toolDefaultsRevision ?? 1}, template ${template.id} v${template.revision})`,
     });
     if (canAcceptBackgroundWork(agent.lifecycle)) {
       await scheduleChannelWork(tx, agent.id, config);
     }
     return agent.id;
   });
+  if (!agentId) return { ok: false as const, errors: { name: ['Choose an available template.'] } };
   return { ok: true as const, agentId };
 }

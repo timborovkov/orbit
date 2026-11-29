@@ -1432,18 +1432,28 @@ test('in-run tool authorization allows concurrent Playground and discovery runs 
   expect(playgroundCtx.usage.activeRuns).toBe(0);
   expect(discoveryCtx.usage.activeRuns).toBe(0);
 
-  expect(
-    await authorizeAction(playgroundCtx, {
-      type: 'load_skill',
-      readOnly: true,
-      idempotencyKey: `lane-pg-skill-${id}`,
-    }),
-  ).toMatchObject({ decision: 'allow' });
-  expect(
-    await authorizeAction(discoveryCtx, {
-      type: 'load_skill',
-      readOnly: true,
-      idempotencyKey: `lane-bg-skill-${id}`,
-    }),
-  ).toMatchObject({ decision: 'allow' });
+  const skillName = 'lane-' + id;
+  const [skill] =
+    await sql`insert into skills (name,title,description,body,actor) values (${skillName},'Lane policy','Test fixture','Fixture body',${actor}) returning id`;
+  try {
+    await sql`insert into agent_skills values (${id},${skill.id})`;
+    expect(
+      await authorizeAction(playgroundCtx, {
+        type: 'load_skill',
+        payload: { name: skillName },
+        readOnly: true,
+        idempotencyKey: `lane-pg-skill-${id}`,
+      }),
+    ).toMatchObject({ decision: 'allow' });
+    expect(
+      await authorizeAction(discoveryCtx, {
+        type: 'load_skill',
+        payload: { name: skillName },
+        readOnly: true,
+        idempotencyKey: `lane-bg-skill-${id}`,
+      }),
+    ).toMatchObject({ decision: 'allow' });
+  } finally {
+    await sql`delete from skills where id=${skill.id}`;
+  }
 });

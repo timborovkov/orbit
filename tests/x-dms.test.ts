@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import postgres from 'postgres';
 
 import { budgetDefaults } from '@/lib/budgets';
-import { claimJobs, completeJob } from '@/lib/queue/jobs';
+import { claimJobs, completeJob, releaseClaim } from '@/lib/queue/jobs';
 import type { JobRecord } from '@/lib/queue/types';
 import { processOutboundJob } from '@/lib/runtime/outbound/process';
 import { CHANNEL_OUTBOUND_JOB } from '@/lib/runtime/outbound/types';
@@ -14,6 +14,7 @@ import { processDmEvaluation } from '@/lib/runtime/x/dm/evaluate';
 import { DM_ACTION, DM_EVALUATE, DM_POLL, replyText } from '@/lib/runtime/x/dm/input';
 import { processDmPoll } from '@/lib/runtime/x/dm/poll';
 import { reviewProposedAction } from '@/lib/server/policy-mutations';
+import { persistTregGrants } from '@/lib/server/research-mutations';
 import { saveDmSettings } from '@/lib/server/x-dm';
 import { disconnectXReplyAccount } from '@/lib/server/x-reply-connection';
 
@@ -36,6 +37,7 @@ afterAll(async () => {
       'outbound_actions',
       'action_intents',
       'usage_counters',
+      'simulation_runs',
       'agent_configurations',
     ])
       await sql`DELETE FROM ${sql(table)} WHERE agent_id=${id}`;
@@ -82,10 +84,11 @@ async function poll(
     return Response.json({ data, meta: { next_token: next } });
   }) as typeof fetch);
 }
-const fixture = (check?: (input: string) => void, reply = true): ModelCall =>
+type CheckDm = (input: string, tools: Parameters<ModelCall>[0]['tools']) => void;
+const fixture = (check?: CheckDm, reply = true): ModelCall =>
   Object.assign(
-    async ({ input }: { input: string }) => {
-      check?.(input);
+    async ({ input, tools }: Parameters<ModelCall>[0]) => {
+      check?.(input, tools);
       return {
         decision: {
           relevant: reply,
@@ -106,7 +109,7 @@ const fixture = (check?: (input: string) => void, reply = true): ModelCall =>
       }),
     },
   );
-async function evaluate(check?: (input: string) => void, reply = true) {
+async function evaluate(check?: CheckDm, reply = true) {
   const [job] = await claimJobs({ workerId: worker, types: [DM_EVALUATE], limit: 1 });
   expect(job).toBeDefined();
   await processDmEvaluation(job!, signal, fixture(check, reply));
@@ -164,7 +167,24 @@ test('private history, duplicate pages, two accounts, opt-out and scoped Shadow 
   const history = msg(a.account, 101, 'earlier answer', true, -86400000);
   await poll(a, [history, msg(a.account, 100, 'imported question', false, -86400100)]);
   await poll(a, [history, msg(a.account, 102, 'question')]);
-  await evaluate((input) => {
+  await persistTregGrants(actor, a.id, ['treg.people.search']);
+  const [occupied] = await sql`INSERT INTO simulation_runs
+    (agent_id, configuration_id, status, input, actor, expires_at, result)
+    SELECT agent_id,id,'awaiting_approval','hold capacity',${actor},now()-interval '1 minute','{"steps":[],"actions":[]}'
+    FROM agent_configurations WHERE agent_id=${a.id} LIMIT 1 RETURNING id`;
+  const [waiting] = await claimJobs({ workerId: worker, types: [DM_EVALUATE], limit: 1 });
+  const deferred = await processDmEvaluation(
+    waiting!,
+    signal,
+    fixture(() => {
+      throw Error('DM dispatched while at capacity');
+    }),
+  );
+  expect(deferred?.deferUntil).toBeInstanceOf(Date);
+  await releaseClaim(waiting!.id, worker, undefined, new Date(), waiting);
+  await sql`DELETE FROM simulation_runs WHERE id=${occupied!.id}`;
+  await evaluate((input, tools) => {
+    expect(tools?.treg_people_search).toBeDefined();
     expect(input).toContain('earlier answer');
     expect(input).toContain('imported question');
     expect(input).not.toContain('private to B');

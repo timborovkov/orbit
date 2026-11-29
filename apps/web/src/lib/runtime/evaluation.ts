@@ -12,7 +12,7 @@ import { enqueueJob } from '@/lib/queue/jobs';
 import { channelAdapter, channelForRun } from '@/lib/runtime/channels/registry';
 import { processSimulationRunForOrigin, type SimulationJobClaim } from '@/lib/runtime/execute';
 import { openRouterInference } from '@/lib/runtime/openrouter';
-import type { ModelCall } from '@/lib/runtime/simulation';
+import type { ModelCall, SimulationResult } from '@/lib/runtime/simulation';
 import { loadXReplyTarget } from '@/lib/runtime/x/reply';
 import { X_PROVIDER } from '@/lib/runtime/x/types';
 import {
@@ -25,6 +25,7 @@ import {
   runs,
   usageCounters,
 } from '@/lib/schema';
+import { defaultToolFlow, type ToolFlow } from '@/lib/tool-access';
 
 export const EVALUATION_REPLAY_JOB = 'evaluation.replay';
 
@@ -72,12 +73,16 @@ async function admitReplayRun(
     input,
     recipients,
     channel,
+    toolFlow,
+    introductionWork,
   }: {
     actor: string;
     configurationId: string;
     input: string;
     recipients: string[];
     channel?: string | null;
+    toolFlow?: ToolFlow | null;
+    introductionWork?: boolean;
   },
 ): Promise<{ runId: string } | { error: string }> {
   const budgets = parseBudgets(agent.budgets);
@@ -144,6 +149,8 @@ async function admitReplayRun(
         input,
         origin: 'replay',
         channel,
+        toolFlow,
+        introductionWork,
         recipients,
         actor,
         status: 'queued',
@@ -161,6 +168,7 @@ export async function saveEvaluationCase(input: {
   agentId: string;
   title: string;
   sourceKind: EvaluationCaseSource;
+  fixtures?: SimulationResult['toolFixtures'];
   sourceRunId?: string | null;
   sourceEmailMessageId?: string | null;
   caseInput: string;
@@ -178,6 +186,10 @@ export async function saveEvaluationCase(input: {
     const agent = (await tx.select().from(agents).where(eq(agents.id, input.agentId))).at(0);
     if (!agent) return { error: 'Agent not found.' };
 
+    let toolFixtures: NonNullable<SimulationResult['toolFixtures']> = [];
+    let toolFlow: ToolFlow = input.sourceKind === 'playground' ? 'playground' : 'replies';
+    let introductionWork = false;
+    let sourceRunId = input.sourceRunId;
     let sourceKind = input.sourceKind;
     let sourceChannel = channelAdapter(sourceKind)?.id;
     let persistedInput = caseInput;
@@ -194,6 +206,9 @@ export async function saveEvaluationCase(input: {
           ),
         );
       if (!source) return { error: 'Run not found for this agent.' };
+      toolFixtures = source.result.toolFixtures ?? [];
+      toolFlow = source.toolFlow ?? defaultToolFlow(source.origin);
+      introductionWork = source.introductionWork;
       sourceChannel = channelForRun(source)?.id;
       if (source.origin !== 'playground' && !sourceChannel) {
         return { error: 'The source channel is unavailable.' };
@@ -214,7 +229,19 @@ export async function saveEvaluationCase(input: {
         input.sourceEmailMessageId,
       );
       if (!snapshot) return { error: 'Inbound email message not found for this agent.' };
-      persistedInput = snapshot;
+      persistedInput = snapshot.input;
+      if (snapshot.runId) {
+        const [source] = await tx
+          .select()
+          .from(runs)
+          .where(and(eq(runs.id, snapshot.runId), eq(runs.agentId, input.agentId)));
+        if (source) {
+          sourceRunId = source.id;
+          toolFixtures = source.result.toolFixtures ?? [];
+          toolFlow = source.toolFlow ?? defaultToolFlow(source.origin);
+          introductionWork = source.introductionWork;
+        }
+      }
     } else if (sourceKind === 'channel') {
       return { error: 'Select an originating run.' };
     }
@@ -227,7 +254,10 @@ export async function saveEvaluationCase(input: {
           title,
           sourceKind,
           sourceChannel,
-          sourceRunId: input.sourceRunId ?? null,
+          toolFixtures: [...(input.fixtures ?? []), ...toolFixtures].slice(0, 20),
+          toolFlow,
+          introductionWork,
+          sourceRunId: sourceRunId ?? null,
           sourceEmailMessageId: input.sourceEmailMessageId ?? null,
           input: persistedInput,
           recipients,
@@ -405,6 +435,7 @@ async function runReplaySide(
           runId: existing.id,
           channel: adapter?.id,
           recallQuery,
+          fixtures: evaluationCase.toolFixtures,
           skipProcess: false as const,
         };
       }
@@ -415,6 +446,8 @@ async function runReplaySide(
       configurationId,
       input: evaluationCase.input,
       recipients: evaluationCase.recipients,
+      toolFlow: evaluationCase.toolFlow,
+      introductionWork: evaluationCase.introductionWork,
       channel: adapter?.id,
     });
     if ('error' in result) return result;
@@ -424,7 +457,13 @@ async function runReplaySide(
       .set(side === 'left' ? { leftRunId: result.runId } : { rightRunId: result.runId })
       .where(eq(evaluationComparisons.id, comparisonId));
 
-    return { ...result, channel: adapter?.id, recallQuery, skipProcess: false as const };
+    return {
+      ...result,
+      channel: adapter?.id,
+      recallQuery,
+      fixtures: evaluationCase.toolFixtures,
+      skipProcess: false as const,
+    };
   });
 
   if ('error' in admitted) return admitted;
@@ -433,6 +472,7 @@ async function runReplaySide(
     await processSimulationRunForOrigin(admitted.runId, 'replay', inference, signal, ownedClaim, {
       channel: admitted.channel,
       recallQuery: admitted.recallQuery,
+      fixtures: admitted.fixtures,
     });
   }
   return { runId: admitted.runId };

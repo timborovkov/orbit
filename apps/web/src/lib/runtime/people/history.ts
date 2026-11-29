@@ -249,6 +249,13 @@ export async function searchRunHistory(
           OR (event.thread_id IS NOT DISTINCT FROM current.thread_id
             AND event.account_id IS NOT DISTINCT FROM current.account_id))
         AND evidence.run_id <> ${runId} AND evidence.observed_at <= current.observed_at
+      UNION ALL
+      SELECT 'Private DM', prior.body, 'x_dm', prior.occurred_at, prior.id
+      FROM x_dm_messages current_dm JOIN x_dm_messages prior ON prior.thread_id=current_dm.thread_id
+        AND prior.agent_id=current_dm.agent_id AND prior.connection_id=current_dm.connection_id
+        AND prior.account_id=current_dm.account_id
+        AND (prior.occurred_at,prior.event_id::numeric)<(current_dm.occurred_at,current_dm.event_id::numeric)
+      WHERE current_dm.agent_id=${agentId} AND current_dm.id=${runId}
     ), terms AS (
       SELECT CASE WHEN ${Boolean(query)} THEN websearch_to_tsquery('english', ${query}) END AS value
     ), matches AS MATERIALIZED (
