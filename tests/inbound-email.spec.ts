@@ -42,9 +42,11 @@ test('the admin can enable Sarah’s inbox and inspect a draft on mobile', async
     await page.getByRole('button', { name: 'Disable email' }).click();
     await page.getByRole('button', { name: 'Enable email' }).click();
     await expect(address).toHaveText(assigned);
+    await expect(page.getByRole('button', { name: 'Disable email' })).toBeVisible();
 
     await openWorkspaceTab(page, 'Routines');
     const emailRoutine = page.getByRole('region', { name: 'Email replies', exact: true });
+    await expect(emailRoutine.getByLabel('Enable routine')).toBeChecked();
     await expect(emailRoutine.getByLabel('Minimum response delay (seconds)')).toHaveValue('60');
     await expect(emailRoutine.getByLabel('Sending mode')).toHaveValue('approval');
     const originalSize = page.viewportSize();
@@ -88,6 +90,7 @@ test('the admin can enable Sarah’s inbox and inspect a draft on mobile', async
     await video?.saveAs(testInfo.outputPath('routine-delay.webm'));
     await page.reload();
     await expect(emailRoutine.getByLabel('Minimum response delay (seconds)')).toHaveValue('30');
+    await expect(emailRoutine.getByLabel('Enable routine')).toBeChecked();
     await openWorkspaceTab(page, 'Email');
 
     const result = {

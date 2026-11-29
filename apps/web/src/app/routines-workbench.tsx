@@ -86,6 +86,7 @@ export function RoutinesWorkbench({
               <input type="hidden" name="version" value={version} />
               <Field orientation="horizontal">
                 <input
+                  key={enabled ? 'enabled' : 'disabled'}
                   id={`${prefix}-enabled`}
                   name="enabled"
                   type="checkbox"

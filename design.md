@@ -298,6 +298,7 @@ while switching tasks to preserve drafts.
 
 Place Routines in Setup. Give each built-in routine its own save action. For
 inbound routines, show sending mode and minimum response delay in seconds.
+Reflect the Email mailbox’s enabled state until the routine has its own setting.
 Use a secondary action to open X discovery queries. Keep the X publishing
 interval and instructions together. Show publishing metrics beside the agent’s
 run history with the age of each snapshot.
