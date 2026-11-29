@@ -91,6 +91,7 @@ test('the admin can enable Sarah’s inbox and inspect a draft on mobile', async
     const opened = page.locator('.run-detail[open]');
     await expect(opened.getByRole('heading', { name: 'Incoming email' })).toBeVisible();
     await expect(opened.locator('.run-input > p')).toHaveText(subject + '\nWhere are my invoices?');
+    await expect(opened.locator(':scope > summary')).toBeFocused();
     await opened.getByText('Full email input').click();
     await expect(opened.getByText(input, { exact: true })).toBeVisible();
 
