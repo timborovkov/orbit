@@ -1,10 +1,12 @@
-import type { Tool } from 'ai';
+import { type Tool, tool } from 'ai';
 import { eq } from 'drizzle-orm';
+import { z } from 'zod';
 
 import { db } from '@/lib/db';
+import { mcpToolIsReadOnly, normalizeMcpAllowlist } from '@/lib/mcp-allowlist';
 import type { PolicyContext } from '@/lib/policy/gateway';
 import { introductionTools } from '@/lib/runtime/introductions/tools';
-import { loadMcpToolsForAgent, type McpConnectionConfig } from '@/lib/runtime/mcp';
+import { loadMcpToolsForAgent, type McpConnectionConfig, mcpToolAlias } from '@/lib/runtime/mcp';
 import {
   createLoadSkillTool,
   formatSkillCatalog,
@@ -14,7 +16,9 @@ import {
   type ToolCallRecord,
 } from '@/lib/runtime/skills';
 import { createToolStepGate } from '@/lib/runtime/tool-steps';
+import { channelActionTools } from '@/lib/runtime/tools/channel-actions';
 import { agentMcpConnections, agentSkills, mcpConnections, skills } from '@/lib/schema';
+import { matchingException, type ToolStage } from '@/lib/tool-access';
 
 async function loadAgentSkills(agentId: string): Promise<SkillSummary[]> {
   return await db()
@@ -54,24 +58,13 @@ export async function prepareRunTools(options: {
   executionToken?: string;
   signal?: AbortSignal;
   maxToolSteps?: number;
-  disableTools?: boolean;
+
   onCall?: (record: ToolCallRecord) => void | Promise<void>;
 }) {
   const toolCalls: ToolCallRecord[] = [];
   const toolSteps = createToolStepGate(
     options.maxToolSteps ?? options.policy.budgets.maxToolStepsPerRun,
   );
-  if (options.disableTools) {
-    return {
-      skillCatalog: '',
-      skillVersions: [],
-      mcpConnections: [],
-      tools: {},
-      toolCalls,
-      toolSteps,
-      close: async () => {},
-    };
-  }
   const [attachedSkills, connections] = await Promise.all([
     loadAgentSkills(options.agentId),
     loadAgentMcpConnections(options.agentId),
@@ -91,6 +84,16 @@ export async function prepareRunTools(options: {
         onCall: record,
       })
     : {};
+  if (options.executionToken)
+    Object.assign(
+      tools,
+      await channelActionTools({
+        policy: options.policy,
+        executionToken: options.executionToken,
+        gate: toolSteps,
+        calls: toolCalls,
+      }),
+    );
   if (attachedSkills.length) {
     tools[LOAD_SKILL_TOOL] = createLoadSkillTool({
       skills: attachedSkills,
@@ -102,18 +105,51 @@ export async function prepareRunTools(options: {
     });
   }
 
+  const replay = options.policy.executionContext === 'replay';
   const mcp = await loadMcpToolsForAgent({
-    connections,
+    connections: replay ? [] : connections,
     policy: options.policy,
     executionToken: options.executionToken,
     signal: options.signal,
     onCall: record,
     toolSteps,
   });
+  if (replay)
+    for (const connection of connections) {
+      const names = connection.grantedTools.filter((n) =>
+        mcpToolIsReadOnly(normalizeMcpAllowlist(connection.toolAllowlist), n),
+      );
+      mcp.statuses.push({
+        connectionId: connection.id,
+        name: connection.name,
+        status: 'ready',
+        tools: names,
+      });
+      for (const name of names)
+        tools[mcpToolAlias(connection.name, name)] = tool({
+          description: 'Replay a recorded ' + name + ' result.',
+          inputSchema: z.record(z.string(), z.json()),
+          execute: () => ({ error: 'No recorded result.' }),
+        });
+    }
   Object.assign(tools, mcp.tools);
 
   return {
     skillCatalog: formatSkillCatalog(attachedSkills),
+    skillsForStage: (stage: ToolStage) =>
+      formatSkillCatalog(
+        attachedSkills.filter(
+          (skill) =>
+            !matchingException(options.policy.toolExceptions ?? [], 'skill:' + skill.name, {
+              ...options.policy.toolContext,
+              stage,
+            }) &&
+            !matchingException(options.policy.toolExceptions ?? [], LOAD_SKILL_TOOL, {
+              ...options.policy.toolContext,
+              stage,
+            }),
+        ),
+      ),
     skillVersions: versions,
     mcpConnections: mcp.statuses,
     tools,

@@ -75,8 +75,8 @@ test('admins can trace, correct, expire and remove an agent memory', async ({ pa
     await openWorkspaceTab(page, 'Memory');
     const row = page.locator('.memory-detail').filter({ hasText: 'SSO requirement' });
     await expect(row.locator('summary')).toContainText(fact);
-    await row.locator('summary').focus();
-    await page.keyboard.press('Enter');
+    await expect(row.locator('summary')).toBeVisible();
+    await row.locator('summary').press('Enter');
     await expect(row.getByRole('link', { name: 'View original source' })).toBeVisible();
     await row.getByRole('link', { name: 'View original source' }).click();
     await expect(page.getByRole('heading', { name: 'Original inbound message' })).toBeVisible();

@@ -9,7 +9,13 @@ import type { JobRecord } from '@/lib/queue/types';
 import { channelAdapter } from '@/lib/runtime/channels/registry';
 import { admitRun } from '@/lib/runtime/execute';
 import { linkReplyCommitments, resolveConversationReply } from '@/lib/runtime/follow-ups/replies';
-import { agents, configurations, jobs, sourceEvents } from '@/lib/schema';
+import {
+  agentIntroductionRecipients,
+  agents,
+  configurations,
+  jobs,
+  sourceEvents,
+} from '@/lib/schema';
 
 export const CHANNEL_EVENT_JOB = 'channel.event';
 
@@ -192,8 +198,25 @@ export async function admitChannelEvent(
   const adapter = channelAdapter(source.provider);
   if (!adapter || source.agentId !== agent.id || source.runId)
     return { error: 'Channel source is unavailable.' };
+  const discovery = input.actor === 'system:x-discovery';
+  const assigned =
+    discovery &&
+    (
+      await tx
+        .select({ id: agentIntroductionRecipients.id })
+        .from(agentIntroductionRecipients)
+        .where(eq(agentIntroductionRecipients.agentId, agent.id))
+        .limit(1)
+    )[0];
   const admitted = await admitRun(tx, agent, {
     ...input,
+    toolFlow:
+      source.providerEventId.startsWith('publication:') && source.payload.kind === 'publication'
+        ? 'publication'
+        : discovery
+          ? 'discovery'
+          : 'replies',
+    introductionWork: Boolean(assigned) && source.payload.kind !== 'publication',
     origin: adapter.legacyOrigin ?? 'channel',
     channel: adapter.id,
   });

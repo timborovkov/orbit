@@ -53,6 +53,7 @@ import {
   recordConsent,
   reviewProposedAction,
 } from '@/lib/server/policy-mutations';
+import { persistTregGrants } from '@/lib/server/research-mutations';
 import { persistConfiguration } from '@/lib/server/workspace-mutations';
 import {
   connectXReplyAccount,
@@ -1290,12 +1291,15 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
       async ({ stage, system, tools }) => {
         expect(system).toContain('single original public post');
         expect(system).not.toContain('private fixture instructions');
-        expect(Object.keys(tools ?? {})).toHaveLength(0);
+        expect(tools?.x_post).toBeDefined();
+        expect(tools?.treg_people_search).toBeDefined();
+        expect(tools?.treg_companies_enrich).toBeUndefined();
         return {
           decision: {
             relevant: true,
             priority: 1,
             reason: 'Public changelog guidance supports the mission.',
+            ...(stage === 'main' ? { answer: null, citations: [], memoryCitations: [] } : {}),
             actions: [
               {
                 type: X_POST_ACTION,
@@ -1338,6 +1342,7 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
         await sql`SELECT connection_id FROM x_reply_credentials WHERE agent_id=${agentId}`;
       await sql`UPDATE agent_configurations SET config = config || '{"instructions": "private fixture instructions"}'::jsonb WHERE agent_id=${agentId}`;
       await persistChannelGrant(admin, agentId, X_POST_ACTION, true);
+      await persistTregGrants(admin, agentId, ['treg.people.search']);
       await persistBudgets(admin, agentId, { ...budgetDefaults, maxConcurrentRuns: 4 });
       expect(
         await saveXPublishingSettings(admin, agentId, connection!.connection_id, {

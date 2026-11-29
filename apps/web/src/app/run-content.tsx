@@ -10,6 +10,7 @@ import {
 
 import { KnowledgeCitations } from '@/app/knowledge-citations';
 import { MemoryCitations } from '@/app/memory-citations';
+import { TregCitations } from '@/app/treg-citations';
 import { WebCitations } from '@/app/web-citations';
 import { formatUtcTimestamp } from '@/lib/format';
 import { emailMessageText } from '@/lib/runtime/email/input';
@@ -95,7 +96,7 @@ export function RunContent({
       {grounded && (
         <section>
           <h3>
-            {grounded.memories.length || grounded.webSources.length
+            {grounded.memories.length || grounded.webSources.length || grounded.tregSources.length
               ? 'Answer'
               : 'Answer from knowledge'}
           </h3>
@@ -103,6 +104,7 @@ export function RunContent({
           <KnowledgeCitations agentId={run.agentId} sources={grounded.sources} />
           <MemoryCitations agentId={run.agentId} references={grounded.memories} />
           <WebCitations sources={grounded.webSources} />
+          <TregCitations output={grounded.tregSources} />
         </section>
       )}
       {draft && (

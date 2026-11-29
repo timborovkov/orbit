@@ -23,6 +23,8 @@ import { LifecycleControls } from '@/app/lifecycle-controls';
 import { ConsentSettings, ReviewSettings } from '@/app/policy-settings';
 import { ResearchAccess } from '@/app/research-access';
 import { McpPicker, type McpPickerConnection, SkillPicker } from '@/app/resource-pickers';
+import { ToolExceptions } from '@/app/tool-exceptions';
+import { TregAccess } from '@/app/treg-access';
 import { WorkspaceForm } from '@/app/workspace-form';
 import {
   Select,
@@ -35,6 +37,7 @@ import {
 } from '@/components/ui/select';
 import type { AgentBudgets } from '@/lib/budgets';
 import type { LifecycleState } from '@/lib/lifecycle';
+import { mcpToolId } from '@/lib/mcp-allowlist';
 import type { ConsentScope } from '@/lib/policy/scopes';
 import { commitmentGrants, type CommitmentTool } from '@/lib/runtime/follow-ups/types';
 import type { OpenRouterKeySource } from '@/lib/runtime/openrouter-key';
@@ -42,6 +45,7 @@ import { accessSectionPanelHidden } from '@/lib/runtime/playground-ui';
 import type { getIntroductionRecipientSettings } from '@/lib/server/introduction-recipient-queries';
 import type { getAgentWorkspace } from '@/lib/server/workspace-queries';
 import type { getXReplyConnection } from '@/lib/server/x-reply-connection';
+import { startingTools } from '@/lib/starting-tools';
 import { cn } from '@/lib/utils';
 
 type Workspace = NonNullable<Awaited<ReturnType<typeof getAgentWorkspace>>>;
@@ -52,9 +56,11 @@ const sections = [
   { id: 'approvals', category: 'Permissions', title: 'Approval rules', icon: Scale },
   { id: 'commitments', category: 'Permissions', title: 'Commitments', icon: CalendarClock },
   { id: 'consent', category: 'Permissions', title: 'Consent', icon: ShieldCheck },
+  { id: 'availability', category: 'Permissions', title: 'Tool availability', icon: ShieldCheck },
   { id: 'skills', category: 'Tools and connections', title: 'Skills', icon: BookOpen },
   { id: 'mcp', category: 'Tools and connections', title: 'MCP', icon: Plug },
   { id: 'research', category: 'Tools and connections', title: 'Web research', icon: Globe },
+  { id: 'treg', category: 'Tools and connections', title: 'Treg', icon: Plug },
   { id: 'openrouter', category: 'Tools and connections', title: 'OpenRouter', icon: KeyRound },
 ] as const;
 
@@ -83,6 +89,13 @@ export function AccessWorkbench({
   recipientSettings,
   hasAgentCredential,
   keySource,
+  tregKeySource,
+  tregGrants,
+  mailboxEnabled,
+  tregActivity,
+  tregCaps,
+  toolExceptions,
+  toolAccessRevision,
   skills,
   skillIds,
   mcpConnections,
@@ -108,12 +121,20 @@ export function AccessWorkbench({
   recipientSettings: Awaited<ReturnType<typeof getIntroductionRecipientSettings>>;
   hasAgentCredential: boolean;
   keySource: OpenRouterKeySource;
+  tregKeySource: Workspace['tregKeySource'];
+  toolExceptions: Workspace['agent']['toolExceptions'];
+  toolAccessRevision: number;
+  mailboxEnabled: boolean;
+  tregActivity: Workspace['tregActivity'];
+  tregGrants: Workspace['tregGrants'];
+  tregCaps: { day: number | null; month: number | null };
   skills: { id: string; name: string; title: string; description: string; version: number }[];
   skillIds: string[];
   mcpConnections: McpPickerConnection[];
   mcpSelections: Workspace['mcpSelections'];
   research: Omit<Parameters<typeof ResearchAccess>[0], 'agentId'>;
 }) {
+  const attachedSkills = new Set(skillIds);
   const requestedSection = useSearchParams().get('access');
   const active = sections.find((section) => section.id === requestedSection)?.id ?? 'lifecycle';
 
@@ -145,6 +166,9 @@ export function AccessWorkbench({
     budgets: <BudgetSettings agentId={agentId} budgets={budgets} usage={usage} />,
     approvals: (
       <ReviewSettings
+        tregWrites={tregGrants
+          .filter((g) => g.effect === 'write')
+          .map((g) => ({ type: g.id, label: g.title }))}
         agentId={agentId}
         configurationVersion={configurationVersion}
         approvalTools={approvalTools}
@@ -201,6 +225,45 @@ export function AccessWorkbench({
       />
     ),
     research: <ResearchAccess key={agentId} agentId={agentId} {...research} />,
+    availability: (
+      <ToolExceptions
+        labels={{
+          ...startingTools,
+          ...Object.fromEntries(tregGrants.map((g) => [g.id, g.title + ' · ' + g.effect])),
+        }}
+        key={toolAccessRevision}
+        agentId={agentId}
+        revision={toolAccessRevision}
+        initial={toolExceptions}
+        tools={[
+          ...new Set([
+            ...enabledTools,
+            ...enabledCommitmentTools,
+            ...(recipientSettings.selected ? ['people.introduce'] : []),
+            ...(mailboxEnabled ? ['email.send'] : []),
+            'memory.search',
+            'memory.capture',
+            'history.search',
+            ...skills.filter((s) => attachedSkills.has(s.id)).map((s) => 'skill:' + s.name),
+            ...mcpSelections.flatMap((s) => {
+              const c = mcpConnections.find((c) => c.id === s.connectionId);
+              return c ? s.toolNames.map((n) => mcpToolId(c.name, n)) : [];
+            }),
+          ]),
+        ].sort()}
+      />
+    ),
+    treg: (
+      <TregAccess
+        activity={tregActivity}
+        grants={tregGrants}
+        caps={tregCaps}
+        revision={toolAccessRevision}
+        agentId={agentId}
+        enabledTools={enabledTools}
+        keySource={tregKeySource}
+      />
+    ),
     openrouter: (
       <AccessPanel
         agentId={agentId}

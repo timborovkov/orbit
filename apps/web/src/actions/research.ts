@@ -10,12 +10,15 @@ import { isWebTool } from '@/lib/research';
 import { parseWebResearchSeeds } from '@/lib/runtime/research/seeds';
 import { firecrawlKeySchema } from '@/lib/runtime/research/settings';
 import { parseCrawlScopes } from '@/lib/runtime/research/urls';
+import { tregKeySchema } from '@/lib/runtime/treg/settings';
 import {
   cancelWebCrawl,
   importWebCitation,
-  persistFirecrawlCredential,
+  persistResearchCredential,
+  persistTregGrants,
   persistWebResearchAccess,
 } from '@/lib/server/research-mutations';
+import { isTregOperation } from '@/lib/treg';
 
 type ResearchActionState = { error?: string; message?: string };
 
@@ -59,12 +62,38 @@ export async function saveWebResearchAccess(form: FormData): Promise<ResearchAct
 }
 
 export async function saveFirecrawlCredential(form: FormData): Promise<ResearchActionState> {
+  return saveResearchCredential('Firecrawl', form);
+}
+
+export async function saveTregCredential(form: FormData): Promise<ResearchActionState> {
+  return saveResearchCredential('Treg', form);
+}
+
+export async function saveTregAccess(form: FormData): Promise<ResearchActionState> {
+  const params = await agentParams(form);
+  if ('error' in params) return params;
+  const grants = form.getAll('tools');
+  if (!grants.every((id) => typeof id === 'string' && isTregOperation(id)))
+    return { error: 'Choose valid Treg operations.' };
+  const revision = z.coerce.number().int().positive().safeParse(form.get('revision'));
+  if (!revision.success) return { error: 'Refresh to load the current grants.' };
+  const result = await persistTregGrants(params.actor, params.agentId, grants, revision.data);
+  if (!result.error) revalidatePath('/agents/' + params.agentId);
+  return result;
+}
+
+async function saveResearchCredential(
+  provider: 'Treg' | 'Firecrawl',
+  form: FormData,
+): Promise<ResearchActionState> {
   const params = await agentParams(form);
   if ('error' in params) return params;
   const revoke = form.get('revoke') === 'true';
-  const parsed = firecrawlKeySchema.safeParse(form.get('credential'));
-  if (!revoke && !parsed.success) return { error: 'Enter a valid Firecrawl key.' };
-  const result = await persistFirecrawlCredential(
+  const schema = provider === 'Treg' ? tregKeySchema : firecrawlKeySchema;
+  const parsed = schema.safeParse(form.get('credential'));
+  if (!revoke && !parsed.success) return { error: `Enter a valid ${provider} key.` };
+  const result = await persistResearchCredential(
+    provider,
     params.actor,
     params.agentId,
     revoke ? null : parsed.data!,

@@ -45,6 +45,7 @@ import { persistLifecycle } from '@/lib/server/lifecycle-mutations';
 import { saveAgentMemory } from '@/lib/server/memory-mutations';
 import { selectAgentMemoryEvidence } from '@/lib/server/memory-queries';
 import { persistCommitmentGrant } from '@/lib/server/policy-mutations';
+import { persistTregGrants } from '@/lib/server/research-mutations';
 import { persistConfiguration } from '@/lib/server/workspace-mutations';
 
 const databaseUrl =
@@ -1253,7 +1254,7 @@ test('a deadline and an expired worker claim produce one Sarah follow-up approva
   const generate: ModelCall = async (modelRequest) => {
     const isFollowUp = modelRequest.input.includes('Check back about the invoice');
     if (isFollowUp && modelRequest.stage === 'main') {
-      expect(modelRequest.tools?.wait_for_reply).toBeUndefined();
+      expect(modelRequest.tools?.wait_for_reply).toBeDefined();
       expect(modelRequest.system).toContain('one concise plain-text follow-up');
     }
     return {
@@ -1347,6 +1348,7 @@ test('cancel, pause and stop close pending conversation commitments', async () =
 
 test('an unanswered Sarah conversation produces one draft awaiting administrator review', async () => {
   const { sarah, commitment } = await sarahCommitment();
+  await persistTregGrants(admin, sarah.id, ['treg.people.search']);
   for (const tool of [PEOPLE_SEARCH, PEOPLE_INTRODUCE] as const) {
     expect(await persistPeopleGrant(admin, sarah.id, tool, true)).toHaveProperty('message');
   }
@@ -1359,10 +1361,11 @@ test('an unanswered Sarah conversation produces one draft awaiting administrator
   await processFollowUpJob(timer, signal);
   await completeJob(timer.id, workerId);
   const generate: ModelCall = (request) => {
+    expect(request.tools?.treg_people_search).toBeDefined();
     if (request.stage === 'main') {
       expect(request.tools?.search_people).toBeDefined();
-      expect(request.tools?.propose_introduction).toBeUndefined();
-      expect(request.tools?.wait_for_reply).toBeUndefined();
+      expect(request.tools?.propose_introduction).toBeDefined();
+      expect(request.tools?.wait_for_reply).toBeDefined();
       expect(request.tools?.schedule_follow_up).toBeUndefined();
     }
     return model(request);

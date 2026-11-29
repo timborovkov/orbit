@@ -1,6 +1,7 @@
 import { parseObservabilityEnv } from '@/lib/observability/env';
 import { optionalResendApiKey, sendingEmailDomain } from '@/lib/runtime/email/settings';
 import { parseFirecrawlEnv } from '@/lib/runtime/research/settings';
+import { environmentTregKey } from '@/lib/runtime/treg/settings';
 import { optionalXBearerToken } from '@/lib/runtime/x/settings';
 
 /** Worker process env — shared module so web/worker both typecheck without Nest-style packages. */
@@ -23,6 +24,7 @@ function optionalOpenRouterKey(value: string | undefined) {
 
 export function parseWorkerEnv(input: Record<string, string | undefined>) {
   parseFirecrawlEnv(input);
+  environmentTregKey(input.TREG_API_KEY);
   const databaseUrl = input.DATABASE_URL;
   if (!databaseUrl) throw new Error('DATABASE_URL is required');
   try {

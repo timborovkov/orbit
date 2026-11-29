@@ -5,7 +5,7 @@ import { and, eq, isNotNull } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { type Db, db, type Tx } from '@/lib/db';
-import { authorizeAction, type PolicyContext } from '@/lib/policy/gateway';
+import { authorizeAction, loadPolicyContext, type PolicyContext } from '@/lib/policy/gateway';
 import { enqueueJob } from '@/lib/queue/jobs';
 import { lockApprovalAgent } from '@/lib/runtime/approval-work';
 import { channelAdapter } from '@/lib/runtime/channels/registry';
@@ -24,6 +24,12 @@ import { agentActivityEvents, emailMessages, followUps, sourceEvents } from '@/l
 
 const inputSchema = z.object({
   subject: z.string().min(1).max(200).describe('What to follow up on in this conversation.'),
+  conversationRunId: z
+    .uuid()
+    .optional()
+    .describe(
+      'Owned email or supported conversation run to follow up. Defaults to the current conversation.',
+    ),
   note: z.string().max(2000).optional().describe('Context for the follow-up draft.'),
   dueAt: z.string().max(40).describe('Future ISO-8601 deadline with an explicit timezone.'),
 });
@@ -31,6 +37,28 @@ const inputSchema = z.object({
 async function findAnchor(store: Db | Tx, policy: PolicyContext): Promise<CommitmentAnchor | null> {
   const { agentId, runId, runChannel: channel } = policy;
   if (!runId || !channel || !channelAdapter(channel)?.followUp) return null;
+  const [previous] = await store
+    .select({
+      anchorId: followUps.anchorId,
+      conversationId: followUps.conversationId,
+      accountId: followUps.accountId,
+    })
+    .from(followUps)
+    .where(
+      and(
+        eq(followUps.agentId, agentId),
+        eq(followUps.draftRunId, runId),
+        eq(followUps.channel, channel),
+      ),
+    );
+  if (previous?.anchorId && previous.conversationId)
+    return {
+      agentId,
+      channel,
+      anchorId: previous.anchorId,
+      conversationId: previous.conversationId,
+      accountId: previous.accountId,
+    };
   if (channel === 'email') {
     const [message] = await store
       .select({ anchorId: emailMessages.id, conversationId: emailMessages.threadId })
@@ -78,7 +106,10 @@ async function scheduleConversationCommitment(
     if (!runId || !(await lockApprovalAgent(tx, agentId))) {
       return { error: 'The originating run is unavailable.' };
     }
-    const anchor = await findAnchor(tx, policy);
+    const conversation = args.conversationRunId
+      ? await loadPolicyContext(agentId, policy.actor, args.conversationRunId, tx)
+      : policy;
+    const anchor = conversation && (await findAnchor(tx, conversation));
     if (!anchor) return { error: 'This run has no supported, saved conversation.' };
     const key = createHash('sha256')
       .update(JSON.stringify([runId, type, anchor.anchorId, dueAt.toISOString(), subject, note]))
@@ -136,24 +167,17 @@ async function scheduleConversationCommitment(
   });
 }
 
-export async function commitmentTools(options: {
+export function commitmentTools(options: {
   policy: PolicyContext;
   executionToken: string;
   gate: ToolStepGate;
   calls: ToolCallRecord[];
   signal: AbortSignal;
-}): Promise<Record<string, Tool>> {
+}): Record<string, Tool> {
   const { policy, executionToken, gate, calls, signal } = options;
   const enabled = new Set(policy.enabledTools);
   const grants = commitmentGrants.filter(({ type }) => enabled.has(type));
-  if (
-    !grants.length ||
-    !gate.max ||
-    policy.runOrigin === 'playground' ||
-    policy.executionContext === 'replay' ||
-    !(await findAnchor(db(), policy))
-  )
-    return {};
+  if (!grants.length || !gate.max) return {};
 
   return Object.fromEntries(
     grants.map(({ type }) => {

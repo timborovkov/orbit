@@ -9,6 +9,7 @@ export async function createEvaluationCaseFromSource(
     agentId: string;
     title: string;
     sourceKind: EvaluationCaseSource;
+    fixtures?: Parameters<typeof saveEvaluationCase>[0]['fixtures'];
     sourceRunId?: string | null;
     sourceEmailMessageId?: string | null;
     caseInput: string;

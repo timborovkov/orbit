@@ -50,6 +50,7 @@ export function ReviewSettings({
   approvalOnReject,
   approvalSpendCents,
   channelActions,
+  tregWrites = [],
   xAccount,
 }: {
   agentId: string;
@@ -59,6 +60,7 @@ export function ReviewSettings({
   approvalOnReject: 'continue' | 'end';
   approvalSpendCents: number | null;
   xAccount: Awaited<ReturnType<typeof getXReplyConnection>>;
+  tregWrites?: { type: string; label: string }[];
   channelActions: {
     type: string;
     label: string;
@@ -79,7 +81,10 @@ export function ReviewSettings({
         approvalExpiresAfterHours={approvalExpiresAfterHours}
         approvalOnReject={approvalOnReject}
         approvalSpendCents={approvalSpendCents}
-        channelActions={channelActions.filter((action) => !action.alwaysRequiresApproval)}
+        channelActions={[
+          ...channelActions.filter((action) => !action.alwaysRequiresApproval),
+          ...tregWrites,
+        ]}
       />
       <section
         className="live-sending"

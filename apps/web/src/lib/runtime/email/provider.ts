@@ -1,6 +1,8 @@
 import { convert } from 'html-to-text';
 import { z } from 'zod';
 
+import { readTextBody } from '@/lib/runtime/read-text-body';
+
 const receivedEmail = z.object({
   id: z.string(),
   message_id: z.string().nullish(),
@@ -9,27 +11,8 @@ const receivedEmail = z.object({
   html: z.string().nullish(),
 });
 
-export async function readEmailPayload(body: ReadableStream<Uint8Array> | null, maxBytes: number) {
-  if (!body) throw new Error('Missing email payload');
-  const reader = body.getReader();
-  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-  let bytes = 0;
-  let text = '';
-  try {
-    for (;;) {
-      const chunk = await reader.read();
-      if (chunk.done) break;
-      bytes += chunk.value.byteLength;
-      if (bytes > maxBytes) {
-        await reader.cancel();
-        throw new Error('Email payload exceeded the size limit');
-      }
-      text += decoder.decode(chunk.value, { stream: true });
-    }
-    return text + decoder.decode();
-  } finally {
-    reader.releaseLock();
-  }
+export function readEmailPayload(body: ReadableStream<Uint8Array> | null, maxBytes: number) {
+  return readTextBody(body, maxBytes, 'Email payload');
 }
 
 function emailHeaderIds(value: string | null | undefined): string[] {
