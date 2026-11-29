@@ -2,7 +2,9 @@ import { tool } from 'ai';
 import { z } from 'zod';
 
 import { db } from '@/lib/db';
-import { authorizeAction, type PolicyContext } from '@/lib/policy/gateway';
+import { canAcceptBackgroundWork } from '@/lib/lifecycle';
+import { authorizeAction, loadPolicyContext, type PolicyContext } from '@/lib/policy/gateway';
+import { lockApprovalAgent } from '@/lib/runtime/approval-work';
 import { channelRoutines } from '@/lib/runtime/channels/registry';
 import { HISTORY_SEARCH } from '@/lib/runtime/memory/types';
 import { publishingHistory } from '@/lib/runtime/routines/history';
@@ -83,13 +85,27 @@ export function publishingTools(options: {
             async execute({ routineId, at }) {
               signal.throwIfAborted();
               if (!gate.tryConsume()) return { error: 'Maximum tool steps reached.' };
-              const schedule = opportunities.find(
-                ({ id }) => id === routineId,
-              )?.scheduleOpportunity;
-              if (!schedule) return { error: 'Choose an available publishing routine.' };
-              return db().transaction((tx) =>
-                schedule(tx, agentId, runId, executionToken, new Date(at)),
-              );
+              const routine = opportunities.find(({ id }) => id === routineId);
+              if (!routine?.scheduleOpportunity || !routine.action)
+                return { error: 'Choose an available publishing routine.' };
+              const { action, scheduleOpportunity } = routine;
+              return db().transaction(async (tx) => {
+                if (!(await lockApprovalAgent(tx, agentId)))
+                  return { error: 'The agent is unavailable.' };
+                const current = await loadPolicyContext(agentId, policy.actor, runId, tx);
+                if (
+                  !current?.runOrigin ||
+                  !canAcceptBackgroundWork(current.lifecycle) ||
+                  !current.enabledTools.includes(action) ||
+                  matchingException(current.toolExceptions ?? [], action, {
+                    ...current.toolContext,
+                    stage: 'main',
+                  })
+                )
+                  return { error: 'Publishing cannot be scheduled from this run.' };
+                signal.throwIfAborted();
+                return scheduleOpportunity(tx, agentId, runId, executionToken, new Date(at));
+              });
             },
           }),
         }

@@ -1,3 +1,4 @@
+import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { db } from '@/lib/db';
@@ -7,6 +8,7 @@ import { RetryableInfrastructureError } from '@/lib/runtime/errors';
 import { getXUserToken } from '@/lib/runtime/x/oauth';
 import { xPostId } from '@/lib/runtime/x/reply-input';
 import { xRetryAt } from '@/lib/runtime/x/reply-provider';
+import { xReplyCredentials } from '@/lib/schema';
 
 const count = z.number().int().nonnegative().optional();
 const result = z.object({
@@ -29,12 +31,17 @@ export const readXPublicationMetrics: NonNullable<
 > = async (intent, providerId, signal) => {
   const credential = await db().transaction(async (tx) => {
     if (!(await lockApprovalAgent(tx, intent.agentId))) return;
-    const token = await getXUserToken(tx, intent.agentId, false);
+    const [connection] = await tx
+      .select({ userId: xReplyCredentials.userId, id: xReplyCredentials.connectionId })
+      .from(xReplyCredentials)
+      .where(eq(xReplyCredentials.agentId, intent.agentId));
     if (
-      token.connection?.userId === intent.payload.accountId &&
-      token.connection?.connectionId === intent.payload.connectionId
+      !connection ||
+      connection.userId !== intent.payload.accountId ||
+      connection.id !== intent.payload.connectionId
     )
-      return token;
+      return;
+    return getXUserToken(tx, intent.agentId);
   });
   if (!credential?.token) {
     if (credential?.retryable)
