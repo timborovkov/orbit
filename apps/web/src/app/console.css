@@ -134,6 +134,22 @@ html:has(.console-bar) {
   max-width: 1500px;
   padding: 32px clamp(24px, 3vw, 48px) 56px;
 }
+.console-shell:has(.admin-chat-main) {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  min-height: 0;
+}
+.console-content:has(> .admin-chat-main),
+.console-content > .admin-chat-main {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+}
+.console-content > .workspace-main.admin-chat-main {
+  width: 100%;
+  padding-bottom: max(16px, env(safe-area-inset-bottom));
+}
 .console-content .page-heading {
   align-items: center;
 }

@@ -350,9 +350,12 @@ approval button and keep the saved version or dismissal visible after review.
 If the base version has changed, show the active version and invite a fresh
 proposal. Keep Configuration and Access available from the chat heading.
 
-Keep the transcript and composer in one panel, separated by a thin divider.
-Start the message field at one line and let it grow with the draft. Keep Send
-at the trailing edge of the field on desktop and phones.
+Fill the remaining viewport beneath the chat heading, including in an empty
+conversation. Keep short threads close to the composer and scroll longer threads
+inside the panel. Keep the composer at the bottom edge with a thin divider.
+Reserve space for page navigation and agent status when present. Start the message
+field at one line and let it grow with the draft. Keep Send at the trailing edge
+on desktop and phones.
 
 Use the AI Elements prompt input with Enter to send and Shift+Enter for a new
 line. Show the outgoing message immediately, then the queued state and the
@@ -363,7 +366,8 @@ mid-answer and verified that the new proposal appeared only after completion.
 
 Seeded Chromium checks covered opening a run, editing and sending the question,
 and reloading both the queued turn and its fixture-model reply. The conversation
-fit widths from 320px to 1440px. At 320px the keyboard reached Send from the
+filled the available height at 320px, 390px and 1440px wide, including after
+a viewport resize or a multiline edit. At 320px the keyboard reached Send from the
 message field and the dark conversation passed its automated accessibility scan.
 Chromium checked the proposal at 1440px and 390px, approved it by keyboard,
 and verified the saved version after reload. The phone review passed the

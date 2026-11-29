@@ -192,12 +192,11 @@ function LiveTurn({ messages, name }: { messages: AdminChatMessage[]; name: stri
 
 function ChatLog({ empty, children }: { empty: boolean; children: ReactNode }) {
   return (
-    <Conversation
-      className="playground-conversation"
-      aria-label="Private conversation"
-      data-empty={empty || undefined}
-    >
-      <ConversationContent scrollClassName="max-h-[inherit] overflow-y-auto">
+    <Conversation className="admin-chat-transcript" aria-label="Private conversation">
+      <ConversationContent
+        className={empty ? 'min-h-full justify-center' : 'min-h-full justify-end'}
+        scrollClassName="overflow-y-auto"
+      >
         {empty && (
           <ConversationEmptyState
             title="No messages yet"

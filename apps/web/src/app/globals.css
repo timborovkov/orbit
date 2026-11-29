@@ -2108,6 +2108,14 @@ fieldset[aria-disabled='true'] textarea {
 .workspace-main.admin-chat-main {
   max-width: 880px;
 }
+.admin-chat-main > .playground-chat-shell {
+  flex: 1 0 auto;
+}
+.admin-chat-transcript {
+  contain: size;
+  min-height: 5rem;
+  background: var(--surface);
+}
 .admin-chat-composer {
   display: grid;
   gap: 8px;

@@ -1,10 +1,20 @@
 import { execFileSync } from 'node:child_process';
 
-import { expect, test } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 
 import { DEMO_AGENTS } from '@/lib/seed/ids';
 
 test.use({ video: 'on' });
+
+async function expectComposerAtBottom(page: Page) {
+  const composer = page.getByRole('textbox', { name: 'Your message' });
+  await expect(composer).toBeInViewport({ ratio: 1 });
+  const gap = await composer.evaluate(
+    (field) => window.innerHeight - field.getBoundingClientRect().bottom,
+  );
+  expect(gap).toBeLessThanOrEqual(28);
+  expect(gap).toBeGreaterThanOrEqual(0);
+}
 
 test('an administrator can review a proposal and approve its exact change on mobile', async ({
   page,
@@ -32,11 +42,13 @@ test('an administrator can review a proposal and approve its exact change on mob
   await expect(proposal.getByRole('heading', { name: 'Engagement criteria' })).toBeVisible();
   const proposedText = await proposal.locator('dd').last().innerText();
   await proposal.scrollIntoViewIfNeeded();
+  await expectComposerAtBottom(page);
   await page.screenshot({ path: testInfo.outputPath('proposal.png') });
 
   await page.setViewportSize({ width: 390, height: 844 });
   const approve = proposal.getByRole('button', { name: 'Approve and save v3' });
   await approve.scrollIntoViewIfNeeded();
+  await expectComposerAtBottom(page);
   await page.screenshot({ path: testInfo.outputPath('proposal-mobile.png') });
   await approve.click();
   await expect(proposal.getByText('Approved and saved as v3.')).toBeVisible();
