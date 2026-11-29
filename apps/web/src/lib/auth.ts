@@ -1,5 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
+import { cache } from 'react';
+
 import { cookies, headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 
@@ -18,12 +20,13 @@ export async function checkOrigin() {
   if (origin !== new URL(env().APP_URL).origin) throw new Error('Invalid request origin');
 }
 
-/** Resolve the admin session without redirecting — for Route Handlers and APIs. */
-export async function getAdminEmail(): Promise<string | null> {
-  return getAdminEmailForSession((await cookies()).get('orbit-session')?.value);
-}
-
-export async function getAdminEmailForSession(token: string | undefined): Promise<string | null> {
+/**
+ * Session lookup for a cookie token. Request-memoized so layout, the page, and
+ * each workspace loader share one `sessions` query (Sentry N+1 on GET /agents/[id]).
+ */
+export const getAdminEmailForSession = cache(async function getAdminEmailForSession(
+  token: string | undefined,
+): Promise<string | null> {
   const config = env();
   if (config.AUTH_DISABLED) {
     const host = (await headers()).get('host');
@@ -43,7 +46,12 @@ export async function getAdminEmailForSession(token: string | undefined): Promis
       ),
     );
   return found.at(0)?.email ?? null;
-}
+});
+
+/** Resolve the admin session without redirecting — for Route Handlers and APIs. */
+export const getAdminEmail = cache(async function getAdminEmail(): Promise<string | null> {
+  return getAdminEmailForSession((await cookies()).get('orbit-session')?.value);
+});
 
 export async function requireAdmin() {
   const email = await getAdminEmail();
