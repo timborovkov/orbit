@@ -1191,7 +1191,7 @@ fieldset[aria-disabled='true'] textarea {
   flex-direction: column;
   width: var(--radix-select-trigger-width);
   max-width: var(--radix-select-content-available-width);
-  max-height: min(20rem, var(--radix-select-content-available-height));
+  max-height: var(--radix-select-content-available-height);
   overflow: hidden;
   border: 1px solid var(--strong-border);
   border-radius: 8px;
@@ -2108,14 +2108,6 @@ fieldset[aria-disabled='true'] textarea {
 .workspace-main.admin-chat-main {
   max-width: 880px;
 }
-.admin-chat-main > .playground-chat-shell {
-  flex: 1 0 auto;
-}
-.admin-chat-transcript {
-  contain: size;
-  min-height: 5rem;
-  background: var(--surface);
-}
 .admin-chat-composer {
   display: grid;
   gap: 8px;
@@ -2133,7 +2125,6 @@ fieldset[aria-disabled='true'] textarea {
 .admin-chat-prompt textarea {
   field-sizing: content;
   min-height: 44px;
-  max-height: 8rem;
   padding: 10px 4px;
   line-height: 24px;
   border: 0;
@@ -2148,6 +2139,7 @@ fieldset[aria-disabled='true'] textarea {
 }
 .playground-chat-shell {
   display: flex;
+  flex: 1 0 auto;
   flex-direction: column;
   gap: 0;
   border: 1px solid var(--border);
@@ -2155,15 +2147,14 @@ fieldset[aria-disabled='true'] textarea {
   overflow: hidden;
   background: var(--bg);
 }
+.admin-chat-transcript,
 .playground-conversation {
-  flex: 1;
-  min-height: min(240px, 40dvh);
-  max-height: min(60dvh, 640px);
+  contain: size;
+  min-height: 5rem;
   background: var(--surface);
 }
-.playground-conversation[data-empty='true'] {
-  min-height: 0;
-  max-height: none;
+.playground-conversation {
+  min-height: min(12rem, 35dvh);
 }
 .playground-composer {
   display: flex;
@@ -3052,9 +3043,6 @@ fieldset[aria-disabled='true'] textarea {
   }
   .config-fields-body {
     padding: 24px;
-  }
-  .playground-conversation {
-    max-height: min(50vh, 420px);
   }
   .history-workbench {
     grid-template-columns: minmax(0, 1fr);

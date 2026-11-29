@@ -378,10 +378,13 @@ and the dismissal survived reload.
 
 Use a single conversation column. Align the configuration version and
 optional recipient disclosure by label and control height on wider
-screens, and stack them on phones. Keep the empty state compact so the
-text composer is easy to reach. Explain that model usage can incur charges
+screens, and stack them on phones. Both chat views use the space left beneath
+their controls, including on portrait monitors. Keep the empty prompt centered
+and the composer reachable. Let multiline drafts grow with viewport height
+while leaving room to read the conversation. Explain that model usage can incur charges
 and that the simulation does not post or send anything. Use the same
-recipient IDs as the consent records.
+recipient IDs as the consent records. At 1080 × 1920, Chromium verified that
+the Playground filled the viewport and that a multiline draft left Send visible.
 
 The History tab is a compact, scannable run list: one line per run with source,
 author/handle when known, a short plain-text title (HTML entities decoded and
