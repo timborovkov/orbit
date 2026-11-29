@@ -17,7 +17,7 @@ import {
 } from '@/lib/runtime/outbound/dispatch';
 import { CHANNEL_OUTBOUND_JOB } from '@/lib/runtime/outbound/types';
 import { schedulePublicationMetrics } from '@/lib/runtime/routines/metrics';
-import { recordRoutineResponseSent, routineResponsePolicy } from '@/lib/runtime/routines/responses';
+import { recordRoutineResponseSent, routineActionPolicy } from '@/lib/runtime/routines/responses';
 import { unconfirmedDmHoldsBudget } from '@/lib/runtime/x/dm/reconcile';
 import { actionIntents, controls, jobs, outboundActions, policyDecisions } from '@/lib/schema';
 
@@ -175,14 +175,14 @@ export async function processOutboundJob(
       });
       return { deferUntil };
     };
-    const timing = await routineResponsePolicy(tx, {
+    const timing = await routineActionPolicy(tx, {
       agentId: intent.agentId,
       type: intent.actionType,
       runId: intent.runId,
       targetRunId: intent.toolTargetRunId,
       payload: intent.payload,
     });
-    if (timing.error) {
+    if (timing.error && timing.response) {
       await block(timing.error);
       return null;
     }
@@ -190,16 +190,23 @@ export async function processOutboundJob(
       return deferBeforeSend('Waiting for the routine response delay.', timing.response.eligibleAt);
     const delivery = await prepare(tx, row, intent);
     if ('error' in delivery) {
-      if (delivery.deferUntil) return deferBeforeSend(delivery.error, delivery.deferUntil);
+      if (delivery.deferUntil && !timing.error)
+        return deferBeforeSend(delivery.error, delivery.deferUntil);
+      // Preserve terminal provider diagnostics, such as a disconnected account.
+      const reason = delivery.deferUntil ? (timing.error ?? delivery.error) : delivery.error;
       await tx.insert(policyDecisions).values({
         agentId: row.agentId,
         actionType: row.actionType,
         intentId: intent.id,
         actor,
         decision: 'deny',
-        reasons: [delivery.error],
+        reasons: [reason],
       });
-      await block(delivery.error);
+      await block(reason);
+      return null;
+    }
+    if (timing.error) {
+      await block(timing.error);
       return null;
     }
 

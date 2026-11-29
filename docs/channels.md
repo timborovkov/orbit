@@ -47,3 +47,10 @@ Draft-mode adapters can expose `followUp` with an approval-required channel
 action and a function that loads an agent-owned conversation from the stored
 anchor. The adapter supplies the drafting input and delivery references from
 persisted data. See [durable follow-ups](follow-ups.md).
+
+A publishing adapter pairs its publication profile with a scheduled routine
+for the same registered action. Send publishing opportunities through the
+shared channel queue using the `publication:` event ID prefix and the
+`publication` kind. Keep the delivered post ID as the thread ID on incoming
+comments and reuse the account ID from delivery so publishing history can
+associate comments with the correct account.

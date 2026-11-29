@@ -8,7 +8,7 @@ import { enqueueChannelEvent } from '@/lib/runtime/channels/ingest';
 import { latestRoutineSetting } from '@/lib/runtime/routines/responses';
 import { X_REPLY_ROUTINE } from '@/lib/runtime/routines/settings';
 import { compareSnowflake } from '@/lib/runtime/x/fixture';
-import { createLiveXSearchAdapter } from '@/lib/runtime/x/live';
+import { createLiveXSearchAdapter, XSearchRequestError } from '@/lib/runtime/x/live';
 import { X_POST_ACTION } from '@/lib/runtime/x/publication-input';
 import { X_REPLY_ACTION, xPostId } from '@/lib/runtime/x/reply-input';
 import { X_PROVIDER, type XSearchAdapter, type XSearchResult } from '@/lib/runtime/x/types';
@@ -74,10 +74,11 @@ export async function processXOwnReplies(
   if (!snapshot.roots.length) return defer();
   const { connection, roots } = snapshot;
   const availability = search.availability();
-  let result: XSearchResult | null | undefined;
+  let result: XSearchResult | undefined;
+  let failure: unknown;
   if (availability.available) {
-    result = await search
-      .searchRecent({
+    try {
+      result = await search.searchRecent({
         query: '(' + roots.map(({ id }) => 'conversation_id:' + id).join(' OR ') + ')',
         sinceId: connection.ownRepliesSinceId,
         untilId: connection.ownRepliesUntilId ?? undefined,
@@ -86,8 +87,10 @@ export async function processXOwnReplies(
         maxPages: 2,
         maxResults: 100,
         signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
-      })
-      .catch(() => null);
+      });
+    } catch (error) {
+      failure = error;
+    }
     signal.throwIfAborted();
   }
   return db().transaction(async (tx) => {
@@ -114,7 +117,13 @@ export async function processXOwnReplies(
             : 'X recent search access is unavailable for replies to own posts.',
         })
         .where(match);
-      return defer(15 * pollInterval);
+      if (!availability.available) return defer(15 * pollInterval);
+      if (failure instanceof XSearchRequestError) {
+        if (failure.retryAt) return { deferUntil: failure.retryAt };
+        if (failure.status >= 400 && failure.status < 500 && failure.status !== 408)
+          return defer(15 * pollInterval);
+      }
+      return defer();
     }
     const texts = new Map(roots.map(({ id, text }) => [id, text]));
     const threadWork = new Map<string, Promise<unknown>>();

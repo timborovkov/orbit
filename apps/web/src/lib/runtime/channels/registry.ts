@@ -76,7 +76,15 @@ export function channelAdapter(id: string | null | undefined) {
 }
 
 export function channelRoutines() {
-  return [...channels.values()].flatMap(({ routines }) => routines ?? []);
+  return [...channels.values()].flatMap(({ publication, routines }) =>
+    (routines ?? []).map((routine) => ({
+      ...routine,
+      publication:
+        routine.trigger === 'schedule' && routine.action === publication?.actionType
+          ? publication
+          : undefined,
+    })),
+  );
 }
 
 export function channelModelOptions(): ModelChannel[] {

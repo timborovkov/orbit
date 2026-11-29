@@ -1,9 +1,16 @@
-import { and, desc, eq, ilike, inArray, isNull, lt, ne, or, sql } from 'drizzle-orm';
+import { and, desc, eq, exists, ilike, inArray, isNull, lt, ne, or, sql } from 'drizzle-orm';
 
 import { type Db, db, type Tx } from '@/lib/db';
 import { channelRoutines } from '@/lib/runtime/channels/registry';
 import { publicationRates } from '@/lib/runtime/routines/metrics';
-import { actionIntents, followUps, outboundActions, publicationMetrics, runs } from '@/lib/schema';
+import {
+  actionIntents,
+  followUps,
+  outboundActions,
+  publicationMetrics,
+  runs,
+  sourceEvents,
+} from '@/lib/schema';
 
 export async function publishingHistory(
   agentId: string,
@@ -16,10 +23,14 @@ export async function publishingHistory(
   },
   store: Db | Tx = db(),
 ) {
-  const actionTypes = channelRoutines().flatMap(({ trigger, action }) =>
-    action && (trigger === 'schedule' || !options.sentOnly) ? [action] : [],
+  const routines = channelRoutines();
+  const publicationTypes = routines.flatMap(({ publication }) =>
+    publication ? [publication.actionType] : [],
   );
-  if (!actionTypes.length) return { actions: [], skipped: [] };
+  const actionTypes = options.sentOnly
+    ? publicationTypes
+    : routines.flatMap(({ action }) => (action ? [action] : []));
+  if (!actionTypes.length) return { actions: [], skipped: [], comments: [] };
   const query = options.query ? '%' + options.query.replace(/[\\%_]/g, '\\$&') + '%' : undefined;
   const rows = await store
     .select({
@@ -59,6 +70,7 @@ export async function publishingHistory(
               ilike(outboundActions.body, query),
               ilike(actionIntents.reviewNote, query),
               sql`(${actionIntents.payload}->>'draft') ILIKE ${query}`,
+              sql`(${actionIntents.payload}->>'originalDraft') ILIKE ${query}`,
             )
           : undefined,
       ),
@@ -73,14 +85,15 @@ export async function publishingHistory(
         .where(inArray(publicationMetrics.outboundId, ids))
         .orderBy(publicationMetrics.hoursAfterPost)
     : [];
-  const skipped =
-    options.sentOnly || query
-      ? []
-      : await store
+  const skipReason = sql<string | null>`${runs.result}->'steps'-> -1->'decision'->>'reason'`;
+  const [skipped, comments] = options.sentOnly
+    ? [[], []]
+    : await Promise.all([
+        store
           .select({
             id: runs.id,
             createdAt: runs.createdAt,
-            result: runs.result,
+            reason: skipReason,
           })
           .from(runs)
           .where(
@@ -88,12 +101,51 @@ export async function publishingHistory(
               eq(runs.agentId, agentId),
               eq(runs.toolFlow, 'publication'),
               eq(runs.status, 'completed'),
+              sql`${runs.result}->'actions' = '[]'::jsonb`,
               options.before ? lt(runs.createdAt, options.before) : undefined,
               options.excludeRun ? ne(runs.id, options.excludeRun) : undefined,
+              query ? or(ilike(skipReason, query), ilike(runs.input, query)) : undefined,
             ),
           )
-          .orderBy(desc(runs.createdAt))
-          .limit(options.limit);
+          .orderBy(desc(runs.createdAt), desc(runs.id))
+          .limit(options.limit),
+        store
+          .select({
+            id: sourceEvents.id,
+            channel: sourceEvents.provider,
+            postId: sourceEvents.threadId,
+            receivedAt: sourceEvents.ingestedAt,
+            text: sourceEvents.text,
+          })
+          .from(sourceEvents)
+          .where(
+            and(
+              eq(sourceEvents.agentId, agentId),
+              options.before ? lt(sourceEvents.ingestedAt, options.before) : undefined,
+              query ? ilike(sourceEvents.text, query) : undefined,
+              exists(
+                store
+                  .select({ id: outboundActions.id })
+                  .from(outboundActions)
+                  .innerJoin(actionIntents, eq(outboundActions.intentId, actionIntents.id))
+                  .where(
+                    and(
+                      eq(outboundActions.agentId, agentId),
+                      eq(actionIntents.agentId, agentId),
+                      eq(outboundActions.status, 'sent'),
+                      inArray(outboundActions.actionType, publicationTypes),
+                      eq(outboundActions.providerMessageId, sourceEvents.threadId),
+                      ne(sourceEvents.providerEventId, sourceEvents.threadId),
+                      sql`split_part(${outboundActions.actionType}, '.', 1) = ${sourceEvents.provider}`,
+                      sql`(${actionIntents.payload}->>'accountId') IS NOT DISTINCT FROM ${sourceEvents.accountId}`,
+                    ),
+                  ),
+              ),
+            ),
+          )
+          .orderBy(desc(sourceEvents.ingestedAt), desc(sourceEvents.id))
+          .limit(options.limit),
+      ]);
   return {
     actions: rows.map(({ outboundId, body, draft, result, ...row }) => {
       const original =
@@ -116,13 +168,11 @@ export async function publishingHistory(
           })),
       };
     }),
-    skipped: skipped
-      .filter(({ result }) => !result.actions.length)
-      .map(({ id, createdAt, result }) => ({
-        id,
-        createdAt,
-        reason: result.steps.at(-1)?.decision.reason?.slice(0, 500) ?? null,
-      })),
+    skipped: skipped.map(({ reason, ...row }) => ({
+      ...row,
+      reason: reason?.slice(0, 500) ?? null,
+    })),
+    comments: comments.map(({ text, ...row }) => ({ ...row, text: text.slice(0, 1000) })),
   };
 }
 

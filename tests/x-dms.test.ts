@@ -164,9 +164,18 @@ test('private history, duplicate pages, two accounts, opt-out and scoped Shadow 
     (await sql`SELECT id FROM jobs WHERE type=${DM_EVALUATE} AND payload->>'agentId'=${a.id}`)
       .length,
   ).toBe(0);
+  const [received] =
+    await sql`SELECT ingested_at FROM x_dm_messages WHERE agent_id=${a.id} AND event_id='102'`;
+  expect(received?.ingested_at).toBeInstanceOf(Date);
   const history = msg(a.account, 101, 'earlier answer', true, -86400000);
   await poll(a, [history, msg(a.account, 100, 'imported question', false, -86400100)]);
   await poll(a, [history, msg(a.account, 102, 'question')]);
+  const [timing] = await sql`SELECT received_at, eligible_at FROM routine_responses
+    WHERE agent_id=${a.id} AND routine_id='x_dm.inbox'`;
+  expect(timing).toMatchObject({
+    received_at: received!.ingested_at,
+    eligible_at: received!.ingested_at,
+  });
   await persistTregGrants(actor, a.id, ['treg.people.search']);
   const [occupied] = await sql`INSERT INTO simulation_runs
     (agent_id, configuration_id, status, input, actor, expires_at, result)

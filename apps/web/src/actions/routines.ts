@@ -6,11 +6,7 @@ import { z } from 'zod';
 
 import { checkOrigin, requireAdmin } from '@/lib/auth';
 import { channelRoutines } from '@/lib/runtime/channels/registry';
-import {
-  routineSetting,
-  X_DISCOVERY_ROUTINE,
-  X_PUBLISH_ROUTINE,
-} from '@/lib/runtime/routines/settings';
+import { routineSetting } from '@/lib/runtime/routines/settings';
 import { persistRoutineSetting } from '@/lib/server/routine-mutations';
 
 const fields = z.object({
@@ -28,13 +24,15 @@ export async function saveRoutine(form: FormData) {
   const definition = channelRoutines().find(({ id }) => id === routineId);
   if (!definition) return { error: 'Choose a built-in routine.' };
   const inbound = definition.trigger === 'inbound';
-  const publishing = routineId === X_PUBLISH_ROUTINE;
+  const publishing = definition.publication;
   const input = routineSetting.safeParse({
     enabled: form.get('enabled') === 'on',
     mode: inbound || publishing ? form.get('mode') : undefined,
     delaySeconds: inbound ? Number(form.get('delaySeconds') ?? NaN) : undefined,
     intervalMinutes:
-      routineId === X_DISCOVERY_ROUTINE ? Number(form.get('intervalMinutes') ?? NaN) : undefined,
+      definition.intervalMinutesDefault === undefined
+        ? undefined
+        : Number(form.get('intervalMinutes') ?? NaN),
     intervalHours: publishing
       ? form.get('intervalHours') === ''
         ? null

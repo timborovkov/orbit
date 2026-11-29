@@ -19,7 +19,7 @@ import { introductionDisclosureFailure } from '@/lib/runtime/introductions/discl
 import { INTRODUCTION_REVIEW } from '@/lib/runtime/introductions/types';
 import { enqueueOutbound } from '@/lib/runtime/outbound/dispatch';
 import { EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
-import { routineResponsePolicy } from '@/lib/runtime/routines/responses';
+import { routineActionPolicy } from '@/lib/runtime/routines/responses';
 import { recordApprovalDecision } from '@/lib/runtime/telemetry';
 import { DM_ACTION, replyText } from '@/lib/runtime/x/dm/input';
 import { X_POST_ACTION } from '@/lib/runtime/x/publication-input';
@@ -179,7 +179,7 @@ export async function reviewProposedAction(
 
     const approved = reviewStatus === 'approved';
     if (approved) {
-      const response = await routineResponsePolicy(tx, {
+      const response = await routineActionPolicy(tx, {
         agentId,
         type: intent.actionType,
         runId: intent.runId,

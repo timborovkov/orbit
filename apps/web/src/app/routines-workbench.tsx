@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import { channelRoutines } from '@/lib/runtime/channels/registry';
+import { channelAction, channelRoutines } from '@/lib/runtime/channels/registry';
 import type { StoredAgentConfig } from '@/lib/runtime/config';
 import {
   configuredRoutine,
@@ -18,7 +18,6 @@ import {
   X_REPLY_ROUTINE,
 } from '@/lib/runtime/routines/settings';
 import { configuredXQueries } from '@/lib/runtime/x/search-query';
-import { X_DISCOVERY_POLL_INTERVAL_MS } from '@/lib/runtime/x/types';
 import type { getXReplyConnection } from '@/lib/server/x-reply-connection';
 
 export function RoutinesWorkbench({
@@ -43,7 +42,9 @@ export function RoutinesWorkbench({
       {channelRoutines().map((routine) => {
         const settings = configuredRoutine(config, routine.id);
         const inbound = routine.trigger === 'inbound';
-        const publishing = routine.id === X_PUBLISH_ROUTINE;
+        const publishing = routine.publication;
+        const minimumIntervalHours = publishing?.minimumIntervalHours ?? 1;
+        const minutes = routine.intervalMinutesDefault;
         const enabled =
           routine.id === X_DISCOVERY_ROUTINE
             ? !config.xDiscoveryPaused && configuredXQueries(config).length > 0
@@ -54,16 +55,18 @@ export function RoutinesWorkbench({
                   ? Boolean(connection?.dmEnabledAt)
                   : routine.id === X_REPLY_ROUTINE
                     ? Boolean(connection?.mentionsEnabled)
-                    : Boolean(connection?.postIntervalHours)));
+                    : routine.id === X_PUBLISH_ROUTINE && Boolean(connection?.postIntervalHours)));
         const mode =
           settings.mode ??
           (routine.id === X_DM_ROUTINE
             ? (connection?.dmReplyMode ?? 'disabled')
-            : publishing
+            : routine.id === X_PUBLISH_ROUTINE
               ? connection?.postAutomatic
                 ? 'automatic'
                 : 'approval'
-              : routine.id === EMAIL_REPLY_ROUTINE || approvals.has(routine.action ?? '')
+              : routine.action &&
+                  (channelAction(routine.action)?.action.alwaysRequiresApproval ||
+                    approvals.has(routine.action))
                 ? 'approval'
                 : 'automatic');
         const prefix = `routine-${routine.id}`;
@@ -97,28 +100,26 @@ export function RoutinesWorkbench({
               {routine.id === X_REPLY_ROUTINE && connection?.ownRepliesPollResult && (
                 <p role="status">{connection.ownRepliesPollResult}</p>
               )}
+              {minutes !== undefined && (
+                <Field>
+                  <FieldLabel htmlFor={`${prefix}-cadence`}>
+                    {routine.id === X_DISCOVERY_ROUTINE ? 'Discovery' : 'Run'} interval (minutes)
+                  </FieldLabel>
+                  <Input
+                    id={`${prefix}-cadence`}
+                    name="intervalMinutes"
+                    type="number"
+                    min={1}
+                    max={1440}
+                    required
+                    defaultValue={settings.intervalMinutes ?? minutes}
+                  />
+                </Field>
+              )}
               {routine.id === X_DISCOVERY_ROUTINE && (
-                <>
-                  <Field>
-                    <FieldLabel htmlFor={`${prefix}-cadence`}>
-                      Discovery interval (minutes)
-                    </FieldLabel>
-                    <Input
-                      id={`${prefix}-cadence`}
-                      name="intervalMinutes"
-                      type="number"
-                      min={1}
-                      max={1440}
-                      required
-                      defaultValue={
-                        settings.intervalMinutes ?? X_DISCOVERY_POLL_INTERVAL_MS / 60_000
-                      }
-                    />
-                  </Field>
-                  <Button asChild variant="outline">
-                    <Link href={`/agents/${agentId}?tab=configure`}>Edit discovery queries</Link>
-                  </Button>
-                </>
+                <Button asChild variant="outline">
+                  <Link href={`/agents/${agentId}?tab=configure`}>Edit discovery queries</Link>
+                </Button>
               )}
               {(inbound || publishing) && (
                 <Field>
@@ -159,15 +160,19 @@ export function RoutinesWorkbench({
                       id={`${prefix}-interval`}
                       name="intervalHours"
                       type="number"
-                      min={6}
+                      min={minimumIntervalHours}
                       max={168}
                       defaultValue={
-                        (settings.intervalHours === undefined
+                        (routine.id === X_PUBLISH_ROUTINE && settings.intervalHours === undefined
                           ? connection?.postIntervalHours
                           : settings.intervalHours) ?? ''
                       }
                     />
-                    <FieldDescription>Leave blank to use one-off opportunities.</FieldDescription>
+                    <FieldDescription>
+                      {routine.scheduleOpportunity
+                        ? 'Leave blank to use one-off opportunities.'
+                        : 'Leave blank to turn off recurring posts.'}
+                    </FieldDescription>
                   </Field>
                   <Field>
                     <FieldLabel htmlFor={`${prefix}-guidance`}>Publishing instructions</FieldLabel>

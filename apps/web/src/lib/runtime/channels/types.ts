@@ -120,6 +120,7 @@ export interface ChannelAdapter {
   /** A provider's original publication and performance capabilities. */
   publication?: {
     actionType: string;
+    minimumIntervalHours?: number;
     validateDraft: (draft: string | null) => boolean;
     instruction: string;
     readMetrics?: (

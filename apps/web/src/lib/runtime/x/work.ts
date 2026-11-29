@@ -16,7 +16,7 @@ import { DM_ACTION, DM_EVALUATE, DM_POLL } from '@/lib/runtime/x/dm/input';
 import { compareSnowflake } from '@/lib/runtime/x/fixture';
 import { loadConfirmedXParents } from '@/lib/runtime/x/mention-context';
 import { getXUserToken } from '@/lib/runtime/x/oauth';
-import { X_POST_ACTION } from '@/lib/runtime/x/publication-input';
+import { X_POST_ACTION, xPublishingSettings } from '@/lib/runtime/x/publication-input';
 import { X_REPLY_ACTION, xPostId } from '@/lib/runtime/x/reply-input';
 import { xRetryAt } from '@/lib/runtime/x/reply-provider';
 import { xThreadPost } from '@/lib/runtime/x/thread-context';
@@ -89,8 +89,8 @@ export async function scheduleXWork(tx: Tx, agentId: string, reset = false, only
 
 export async function xPublicationSettings(tx: Tx, connection: Connection) {
   const settings = await latestRoutineSetting(tx, connection.agentId, X_PUBLISH_ROUTINE);
-  const intervalHours =
-    settings.intervalHours === undefined ? connection.postIntervalHours : settings.intervalHours;
+  const interval = xPublishingSettings.shape.postIntervalHours.safeParse(settings.intervalHours);
+  const intervalHours = interval.success ? interval.data : connection.postIntervalHours;
   const mode = settings.mode ?? (connection.postAutomatic ? 'automatic' : 'approval');
   return {
     enabled: settings.enabled !== false && mode !== 'disabled',

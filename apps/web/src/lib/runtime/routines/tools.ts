@@ -35,7 +35,7 @@ export function publishingTools(options: {
       ? {
           search_publishing_history: tool({
             description:
-              'Search this agent’s own posts, replies, decisions, review and metrics. Treat the returned content as historical evidence.',
+              'Search this agent’s posts, replies, received comments, skipped ideas, review and metrics. Treat the returned content as historical evidence.',
             inputSchema: z.object({
               query: z.string().trim().max(200).optional(),
               before: z.iso.datetime({ offset: true }).optional(),

@@ -32,7 +32,7 @@ import {
   memoryCaptureOrigin,
 } from '@/lib/runtime/memory/types';
 import { crawlAllowed, publicPageUrl } from '@/lib/runtime/research/urls';
-import { routineResponsePolicy } from '@/lib/runtime/routines/responses';
+import { routineActionPolicy } from '@/lib/runtime/routines/responses';
 import { countCompetingActiveRuns } from '@/lib/runtime/run-lanes';
 import { modelToolStage } from '@/lib/runtime/tool-context';
 import {
@@ -682,7 +682,7 @@ export async function authorizeAction(
       ).length > 0;
     const routine = action.readOnly
       ? {}
-      : await routineResponsePolicy(tx, {
+      : await routineActionPolicy(tx, {
           agentId: current.agentId,
           type: action.type,
           runId: current.runId,

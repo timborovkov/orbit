@@ -6,7 +6,7 @@ import { channelAction } from '@/lib/runtime/channels/registry';
 import type { ActionIntent } from '@/lib/runtime/channels/types';
 import { INTRODUCTION_REVIEW } from '@/lib/runtime/introductions/types';
 import { CHANNEL_OUTBOUND_JOB, type OutboundActionStatus } from '@/lib/runtime/outbound/types';
-import { inboundJobPriority, routineResponsePolicy } from '@/lib/runtime/routines/responses';
+import { inboundJobPriority, routineActionPolicy } from '@/lib/runtime/routines/responses';
 import { actionIntents, outboundActions, usageCounters } from '@/lib/schema';
 
 /** Queue a policy-approved intent while holding the agent lock. */
@@ -18,7 +18,7 @@ export async function enqueueOutbound(
   const adapter = channelAction(intent.actionType)?.action;
   if (!adapter || intent.actionType === INTRODUCTION_REVIEW || intent.decision !== 'allow')
     return null;
-  const timing = await routineResponsePolicy(tx, {
+  const timing = await routineActionPolicy(tx, {
     agentId: intent.agentId,
     type: intent.actionType,
     runId: intent.runId,
@@ -27,7 +27,8 @@ export async function enqueueOutbound(
   });
   if (
     timing.error ||
-    (adapter.alwaysRequiresApproval && intent.reviewStatus !== 'approved' && !timing.automatic)
+    (intent.reviewStatus !== 'approved' &&
+      (timing.requiresApproval || (adapter.alwaysRequiresApproval && !timing.automatic)))
   )
     return null;
   const body = typeof intent.payload.draft === 'string' ? intent.payload.draft.trim() : '';

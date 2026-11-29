@@ -1,5 +1,6 @@
 import { resolvePostType } from '@/lib/runtime/x/discovery-filters/snapshot';
 import { compareSnowflake } from '@/lib/runtime/x/fixture';
+import { xRetryAt } from '@/lib/runtime/x/reply-provider';
 import { resolveXBearerToken } from '@/lib/runtime/x/settings';
 import { fetchXThreadContext } from '@/lib/runtime/x/thread-context';
 import type {
@@ -11,6 +12,17 @@ import type {
 } from '@/lib/runtime/x/types';
 
 const RECENT_SEARCH_URL = 'https://api.x.com/2/tweets/search/recent';
+
+export class XSearchRequestError extends Error {
+  readonly status: number;
+  readonly retryAt?: Date;
+
+  constructor(response: Response, detail: string) {
+    super(`X recent search failed (${response.status}): ${detail}`);
+    this.status = response.status;
+    this.retryAt = xRetryAt(response);
+  }
+}
 /** Safety cap so a runaway next_token cannot loop forever. */
 export const X_RECENT_SEARCH_MAX_PAGES = 5;
 
@@ -219,7 +231,7 @@ export function createLiveXSearchAdapter(
             .filter(Boolean)
             .join('; ');
           const detail = body.detail ?? body.title ?? fromErrors ?? response.statusText;
-          throw new Error(`X recent search failed (${response.status}): ${detail}`);
+          throw new XSearchRequestError(response, detail);
         }
         const body = (await response.json()) as SearchResponse;
         const pagePosts = mapPage(body);

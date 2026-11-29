@@ -14,7 +14,7 @@ export const routineSetting = z.object({
   mode: responseMode.optional(),
   delaySeconds: z.number().int().min(0).max(86400).optional(),
   intervalMinutes: z.number().int().min(1).max(1440).optional(),
-  intervalHours: z.number().int().min(6).max(168).nullable().optional(),
+  intervalHours: z.number().int().min(1).max(168).nullable().optional(),
   publishingInstructions: z.string().trim().max(12000).optional(),
 });
 export const routineSettings = z.record(
@@ -27,6 +27,7 @@ export interface ChannelRoutine {
   id: string;
   label: string;
   trigger: 'schedule' | 'inbound';
+  intervalMinutesDefault?: number;
   action?: string;
   /** Provider-owned inbound record stored in this action intent. */
   sourceField?: string;

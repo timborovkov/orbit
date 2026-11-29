@@ -5,9 +5,14 @@ import {
   X_REPLY_ROUTINE,
 } from '@/lib/runtime/routines/settings';
 import { xEvaluateActionTypes } from '@/lib/runtime/x/evaluate-actions';
-import { X_POST_ACTION, xOriginalPost } from '@/lib/runtime/x/publication-input';
+import {
+  X_POST_ACTION,
+  X_PUBLICATION_MINIMUM_HOURS,
+  xOriginalPost,
+} from '@/lib/runtime/x/publication-input';
 import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 import {
+  X_DISCOVERY_POLL_INTERVAL_MS,
   X_DISCOVERY_POLL_JOB,
   X_MENTIONS_JOB,
   X_OWN_REPLIES_JOB,
@@ -18,7 +23,12 @@ import {
 export const xChannel: ChannelAdapter = {
   id: X_PROVIDER,
   routines: [
-    { id: X_DISCOVERY_ROUTINE, label: 'X discovery', trigger: 'schedule' },
+    {
+      id: X_DISCOVERY_ROUTINE,
+      label: 'X discovery',
+      trigger: 'schedule',
+      intervalMinutesDefault: X_DISCOVERY_POLL_INTERVAL_MS / 60_000,
+    },
     {
       id: X_PUBLISH_ROUTINE,
       label: 'X publishing',
@@ -52,6 +62,7 @@ export const xChannel: ChannelAdapter = {
   },
   publication: {
     actionType: X_POST_ACTION,
+    minimumIntervalHours: X_PUBLICATION_MINIMUM_HOURS,
     async readMetrics(...args) {
       const { readXPublicationMetrics } = await import('@/lib/runtime/x/metrics');
       return readXPublicationMetrics(...args);

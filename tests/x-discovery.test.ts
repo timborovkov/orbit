@@ -154,7 +154,7 @@ test('publishing history rechecks tool access and audits searches on an owned ru
   const call = (toolCallId: string) =>
     search.execute!({ limit: 1 }, { toolCallId, messages: [], abortSignal: signal, context: {} });
 
-  expect(await call('initial')).toEqual({ actions: [], skipped: [] });
+  expect(await call('initial')).toEqual({ actions: [], skipped: [], comments: [] });
   expect(
     await persistToolExceptions(admin, agentId, 1, [{ tool: HISTORY_SEARCH, flow: 'publication' }]),
   ).toHaveProperty('message');
@@ -1540,6 +1540,25 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
 
     await persistChannelGrant(admin, lantern, X_REPLY_ACTION, true);
     const ownReplies = await take(X_OWN_REPLIES_JOB, lantern);
+    const unavailableSearch = (status: number, headers?: HeadersInit) =>
+      createLiveXSearchAdapter(
+        'fixture-search',
+        Object.assign(async () => new Response(null, { status, headers }), {
+          preconnect: fetch.preconnect,
+        }),
+      );
+    const temporaryFailureAt = Date.now();
+    const transient = await processXOwnReplies(ownReplies, signal, unavailableSearch(503));
+    expect(transient.deferUntil.getTime()).toBeGreaterThanOrEqual(temporaryFailureAt + 60_000);
+    expect(transient.deferUntil.getTime()).toBeLessThanOrEqual(Date.now() + 60_000);
+    const rateLimitAt = Date.now();
+    const limited = await processXOwnReplies(
+      ownReplies,
+      signal,
+      unavailableSearch(429, { 'retry-after': '120' }),
+    );
+    expect(limited.deferUntil.getTime()).toBeGreaterThanOrEqual(rateLimitAt + 120_000);
+    expect(limited.deferUntil.getTime()).toBeLessThanOrEqual(Date.now() + 120_000);
     await processXOwnReplies(ownReplies, signal, {
       name: 'fixture',
       availability: () => ({ available: true }),

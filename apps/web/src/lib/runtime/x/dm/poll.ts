@@ -51,9 +51,9 @@ async function persistPage(
       connection.dmRepliesSince &&
       Date.parse(event.created_at) >= connection.dmRepliesSince.getTime();
     await tx.execute(sql`INSERT INTO x_dm_messages(thread_id, agent_id, account_id, connection_id,
-      event_id,sender_id,occurred_at,body,review_required,status) VALUES (${thread.id},${connection.agentId},
+      event_id,sender_id,occurred_at,ingested_at,body,review_required,status) VALUES (${thread.id},${connection.agentId},
       ${connection.userId},${connection.connectionId},${event.id},${event.sender_id},${event.created_at},
-      ${event.text},${shadow || connection.dmReplyMode !== 'automatic'},${stop ? 'Opted out' : eligible ? 'received' : 'History'})
+      now(),${event.text},${shadow || connection.dmReplyMode !== 'automatic'},${stop ? 'Opted out' : eligible ? 'received' : 'History'})
       ON CONFLICT(agent_id,account_id,event_id) DO NOTHING`);
   }
 }
@@ -65,8 +65,9 @@ async function releaseEvaluations(tx: Tx, c: Connection, configurationId: string
     conversation_id: string;
     peer_id: string;
     occurred_at: string;
+    ingested_at: string | null;
   }>(sql`
-    SELECT m.id, m.occurred_at, t.conversation_id, t.peer_id, (t.opted_out_event_id IS NULL AND m.occurred_at >= ${c.dmRepliesSince?.toISOString() ?? null}::timestamptz) IS TRUE AS eligible
+    SELECT m.id, m.occurred_at, m.ingested_at, t.conversation_id, t.peer_id, (t.opted_out_event_id IS NULL AND m.occurred_at >= ${c.dmRepliesSince?.toISOString() ?? null}::timestamptz) IS TRUE AS eligible
     FROM x_dm_messages m JOIN x_dm_threads t ON t.id=m.thread_id
     WHERE m.agent_id=${c.agentId} AND m.connection_id=${c.connectionId} AND m.status='received'
     ORDER BY m.occurred_at,m.event_id::numeric`);
@@ -76,7 +77,7 @@ async function releaseEvaluations(tx: Tx, c: Connection, configurationId: string
           agentId: c.agentId,
           routineId: X_DM_ROUTINE,
           sourceId: row.id,
-          receivedAt: new Date(),
+          receivedAt: row.ingested_at ? new Date(row.ingested_at) : new Date(),
           occurredAt: new Date(row.occurred_at),
           conversation: [c.userId, c.connectionId, row.conversation_id, row.peer_id],
         })

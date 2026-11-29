@@ -257,7 +257,7 @@ export async function routineResponseStatus(
   }
 }
 
-type PotentialResponse = {
+type RoutineAction = {
   agentId: string;
   type: string;
   runId?: string | null;
@@ -266,11 +266,20 @@ type PotentialResponse = {
   introductionWork?: boolean;
 };
 
-export async function routineResponsePolicy(tx: Tx, input: PotentialResponse) {
+export async function routineActionPolicy(tx: Tx, input: RoutineAction) {
   const routine = channelRoutines().find(
-    (row) => row.trigger === 'inbound' && row.action === input.type,
+    (row) => row.action === input.type && (row.trigger === 'inbound' || row.publication),
   );
   if (!routine) return {};
+  const settings = await latestRoutineSetting(tx, input.agentId, routine.id);
+  if (routine.publication)
+    return {
+      error:
+        settings.enabled === false || settings.mode === 'disabled'
+          ? 'This publishing routine is disabled.'
+          : undefined,
+      requiresApproval: settings.mode === 'approval',
+    };
   const source = z
     .uuid()
     .safeParse(routine.sourceField ? input.payload?.[routine.sourceField] : undefined);
@@ -298,7 +307,6 @@ export async function routineResponsePolicy(tx: Tx, input: PotentialResponse) {
   // Manual replies and scheduled follow-ups can reference the same source. Only
   // the run started by the incoming event inherits its response deadline.
   const response = bound?.runId === input.runId ? bound : undefined;
-  const settings = await latestRoutineSetting(tx, input.agentId, routine.id);
   const disabled = response && (settings.mode === 'disabled' || settings.enabled === false);
   const trustedRun = response?.runId && response.runId === input.runId && !input.introductionWork;
   return {

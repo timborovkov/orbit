@@ -26,8 +26,11 @@ export async function persistRoutineSetting(
   routineId: string,
   setting: RoutineSetting,
 ) {
-  if (!channelRoutines().some(({ id }) => id === routineId))
-    return { error: 'Choose a built-in routine.' };
+  const routine = channelRoutines().find(({ id }) => id === routineId);
+  if (!routine) return { error: 'Choose a built-in routine.' };
+  const minimumHours = routine.publication?.minimumIntervalHours ?? 1;
+  if (typeof setting.intervalHours === 'number' && setting.intervalHours < minimumHours)
+    return { error: `The minimum posting interval is ${minimumHours} hours.` };
   return db().transaction(async (tx) => {
     const current = await lockConfiguration(tx, agentId);
     if (!current || current.version !== version)
