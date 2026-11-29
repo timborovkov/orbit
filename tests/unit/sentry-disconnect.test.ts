@@ -1,72 +1,114 @@
 import { describe, expect, test } from 'bun:test';
 
-import { isClientDisconnectError, sentryBeforeSend } from '@/lib/observability/errors';
+import {
+  isResponseDisconnectError,
+  registerErrorCapture,
+  reportFailure,
+  sentryBeforeSend,
+} from '@/lib/observability/errors';
 
-describe('client disconnect errors', () => {
-  test('recognizes aborted Next.js RSC pipes and socket resets', () => {
+function systemError(message: string, props: { code: string; syscall?: string }) {
+  return Object.assign(new Error(message), props);
+}
+
+describe('web response disconnects', () => {
+  test('recognizes client-closed Next.js RSC response writes', () => {
     expect(
-      isClientDisconnectError(new Error('The destination stream errored while writing data.')),
+      isResponseDisconnectError(new Error('The destination stream errored while writing data.')),
     ).toBe(true);
-    const abort = new Error('The operation was aborted');
-    abort.name = 'AbortError';
-    expect(isClientDisconnectError(abort)).toBe(true);
-    const reset = new Error('read ECONNRESET');
-    (reset as Error & { code: string }).code = 'ECONNRESET';
-    expect(isClientDisconnectError(reset)).toBe(true);
     expect(
-      isClientDisconnectError(
+      isResponseDisconnectError(systemError('write EPIPE', { code: 'EPIPE', syscall: 'write' })),
+    ).toBe(true);
+    expect(
+      isResponseDisconnectError(
+        systemError('write ECONNRESET', { code: 'ECONNRESET', syscall: 'write' }),
+      ),
+    ).toBe(true);
+    const responseAborted = new Error('response aborted');
+    responseAborted.name = 'ResponseAborted';
+    expect(isResponseDisconnectError(responseAborted)).toBe(true);
+    expect(
+      isResponseDisconnectError(
         new Error('pipe failed', {
           cause: new Error('The destination stream errored while writing data.'),
         }),
       ),
     ).toBe(true);
     expect(
-      isClientDisconnectError(
+      isResponseDisconnectError(
         new AggregateError([new Error('The destination stream errored while writing data.')]),
       ),
     ).toBe(true);
   });
 
-  test('does not hide thrown render or request failures', () => {
-    expect(isClientDisconnectError(new Error('Failed to load agent workspace'))).toBe(false);
-    expect(isClientDisconnectError(new TypeError('Cannot read properties of undefined'))).toBe(
+  test('keeps database socket resets and application failures reportable', () => {
+    expect(
+      isResponseDisconnectError(
+        systemError('read ECONNRESET', { code: 'ECONNRESET', syscall: 'read' }),
+      ),
+    ).toBe(false);
+    expect(isResponseDisconnectError(systemError('read ECONNRESET', { code: 'ECONNRESET' }))).toBe(
       false,
     );
-    expect(isClientDisconnectError(new Error('Simulation aborted by policy'))).toBe(false);
-    const query = new Error('Failed query: select * from agents');
-    (query as Error & { code: string }).code = '42P01';
-    expect(isClientDisconnectError(query)).toBe(false);
+    const abort = new Error('The operation was aborted');
+    abort.name = 'AbortError';
+    expect(isResponseDisconnectError(abort)).toBe(false);
+    expect(isResponseDisconnectError(new Error('Failed to load agent workspace'))).toBe(false);
+    expect(isResponseDisconnectError(new TypeError('Cannot read properties of undefined'))).toBe(
+      false,
+    );
+    expect(isResponseDisconnectError(new Error('Simulation aborted by policy'))).toBe(false);
+    expect(
+      isResponseDisconnectError(systemError('Failed query: select 1', { code: '42P01' })),
+    ).toBe(false);
   });
 });
 
-describe('sentryBeforeSend disconnect filtering', () => {
-  test('drops destination-stream abort events and still redacts real failures', () => {
-    expect(
-      sentryBeforeSend(
-        {
-          exception: {
-            values: [
-              { type: 'Error', value: 'The destination stream errored while writing data.' },
-            ],
-          },
-        },
-        { originalException: new Error('The destination stream errored while writing data.') },
-      ),
-    ).toBeNull();
-    expect(
-      sentryBeforeSend({
-        exception: { values: [{ type: 'AbortError', value: 'The operation was aborted' }] },
-      }),
-    ).toBeNull();
+describe('worker and browser error reporting', () => {
+  test('reportFailure still captures socket and abort errors from worker queues', () => {
+    const captured: Array<{ operation: string; error?: unknown }> = [];
+    registerErrorCapture((event) => {
+      captured.push(event);
+    });
+    try {
+      reportFailure(
+        'worker.queue',
+        { jobId: 'job_1' },
+        systemError('read ECONNRESET', { code: 'ECONNRESET', syscall: 'read' }),
+      );
+      const abort = new Error('The operation was aborted');
+      abort.name = 'AbortError';
+      reportFailure('worker.dead_letter', {}, abort);
+    } finally {
+      registerErrorCapture(undefined);
+    }
 
+    expect(captured.map((event) => event.operation)).toEqual([
+      'worker.queue',
+      'worker.dead_letter',
+    ]);
+    expect(captured[0]?.error).toBeInstanceOf(Error);
+    expect((captured[0]?.error as Error).message).toBe('read ECONNRESET');
+    expect((captured[1]?.error as Error).name).toBe('AbortError');
+  });
+
+  test('sentryBeforeSend keeps socket and abort events while redacting them', () => {
     const event = sentryBeforeSend({
-      message: 'Bearer secret-token failed',
-      exception: { values: [{ type: 'Error', value: 'Failed to load agent workspace' }] },
+      message: 'read ECONNRESET with Bearer secret-token',
+      exception: {
+        values: [
+          { type: 'Error', value: 'read ECONNRESET' },
+          { type: 'AbortError', value: 'The operation was aborted' },
+        ],
+      },
       user: { email: 'admin@example.com' },
     });
-    expect(event).not.toBeNull();
-    expect(event?.exception?.values?.[0]?.value).toBe('Failed to load agent workspace');
-    expect(event?.user).toBeUndefined();
+
+    expect(event.exception?.values?.map((item) => item.value)).toEqual([
+      'read ECONNRESET',
+      'The operation was aborted',
+    ]);
+    expect(event.user).toBeUndefined();
     expect(JSON.stringify(event)).not.toMatch(/secret-token|admin@example.com/);
   });
 });

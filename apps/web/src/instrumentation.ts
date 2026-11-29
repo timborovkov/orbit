@@ -1,6 +1,6 @@
 import * as Sentry from '@sentry/nextjs';
 
-import { isClientDisconnectError } from '@/lib/observability/errors';
+import { isResponseDisconnectError } from '@/lib/observability/errors';
 
 export async function register() {
   if (
@@ -33,6 +33,6 @@ export async function register() {
 
 export const onRequestError: typeof Sentry.captureRequestError = (error, request, context) => {
   // Next.js still reports aborted RSC pipes as onRequestError; the page cannot see request.signal.
-  if (isClientDisconnectError(error)) return;
+  if (isResponseDisconnectError(error)) return;
   return Sentry.captureRequestError(error, request, context);
 };
