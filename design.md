@@ -305,6 +305,13 @@ its expression, post type, optional max age and **Test query** together. Show
 sample results inside the tested query, with the decision, reason and an
 **Open on X** link for each post. Preview uses unsaved settings.
 
+Place one native “How to build an X search query” disclosure above the query
+rows. Use copyable examples for combining terms and filtering geotagged posts.
+Distinguish post geotags, place names in post text, the author’s self-entered
+Profile location text rule and X’s inferred “Account based in” label. Explain
+that the last signal is unavailable through Orbit’s X API search.
+Chromium component checks verified keyboard toggling, a single guide across
+multiple rows, draft preservation and wrapping at 1440px (Light) and 320px (Dark).
 Keep shared filters and polling limits in disclosures beneath the queries.
 Show the current settings in their summaries. A blank query age inherits the
 agent default. On narrow screens, wrap the post type, age and test action

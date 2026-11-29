@@ -138,7 +138,7 @@ export const FIELD_LABELS: Record<DiscoveryFilterField, string> = {
   'author.verified': 'Author verified',
   'author.ageDays': 'Author age (days)',
   'author.bio': 'Author bio',
-  'author.location': 'Author location',
+  'author.location': 'Profile location text',
   'author.name': 'Author name',
   'author.handle': 'Author handle',
 };
