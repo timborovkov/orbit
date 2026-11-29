@@ -118,6 +118,7 @@ export function AgentWorkspaceTabs({
       items={[
         {
           id: 'configure',
+          group: 'Setup',
           label: 'Configuration',
           content: (
             <section id="configuration" className="configuration-workbench">
@@ -125,6 +126,7 @@ export function AgentWorkspaceTabs({
                 key={current.id}
                 action={saveConfiguration}
                 label="Save configuration"
+                saveHint={`Saving creates version ${current.version + 1} for ${agent.name}.`}
                 saveState
               >
                 <input type="hidden" name="agentId" value={id} />
@@ -148,6 +150,7 @@ export function AgentWorkspaceTabs({
         },
         {
           id: 'playground',
+          group: 'Setup',
           label: 'Playground',
           content: (
             <PlaygroundPanel
@@ -164,88 +167,8 @@ export function AgentWorkspaceTabs({
           ),
         },
         {
-          id: 'knowledge',
-          label: 'Knowledge',
-          count: knowledgeDocumentCount,
-          content: (
-            <KnowledgeWorkbench
-              agentId={id}
-              documents={knowledgeDocuments}
-              sharedLibraries={sharedLibraries}
-              storageReady={storageConfigured()}
-              searchEnabled={agent.enabledTools.includes(KNOWLEDGE_SEARCH_TOOL)}
-            />
-          ),
-        },
-        {
-          id: 'memory',
-          label: 'Memory',
-          content: (
-            <MemoryWorkbench
-              agentId={id}
-              rows={memory.rows}
-              page={memoryPage}
-              hasMore={memory.hasMore}
-              today={today}
-              retention={{
-                factDays: agent.memoryFactRetentionDays,
-                noteDays: agent.memoryNoteRetentionDays,
-                outcomeDays: agent.memoryOutcomeRetentionDays,
-                intervalDays: agent.memoryMaintenanceIntervalDays,
-              }}
-            />
-          ),
-        },
-        {
-          id: 'email',
-          label: 'Email',
-          content: (
-            <EmailInbox
-              agentId={id}
-              inbox={inbox}
-              page={emailPage}
-              messagePage={inbox.messagePage}
-            />
-          ),
-        },
-        {
-          id: 'follow-ups',
-          label: 'Follow-ups',
-          count: followUps.length,
-          content: <FollowUpsWorkbench agentId={id} items={followUps} />,
-        },
-        {
-          id: 'history',
-          label: 'History',
-          count: history.length + activityEvents.length,
-          content: (
-            <HistoryWorkbench
-              key={focusRunId ?? 'history'}
-              agentId={id}
-              history={history}
-              versions={versions}
-              activityEvents={activityEvents}
-              webResearch={webResearch}
-              focusRunId={focusRunId}
-              renderedAt={renderedAt}
-            />
-          ),
-        },
-        {
-          id: 'approvals',
-          label: 'Approvals',
-          count: reviews.filter((review) => review.status === 'pending').length,
-          content: (
-            <ProposalReview
-              agentId={id}
-              reviews={reviews}
-              lifecycle={lifecycle}
-              globalPaused={globalPaused}
-            />
-          ),
-        },
-        {
           id: 'access',
+          group: 'Setup',
           label: 'Access',
           content: (
             <Suspense fallback={<LoadingStatus>Loading access…</LoadingStatus>}>
@@ -288,6 +211,93 @@ export function AgentWorkspaceTabs({
                 research={webResearchAccess}
               />
             </Suspense>
+          ),
+        },
+        {
+          id: 'knowledge',
+          group: 'Resources',
+          label: 'Knowledge',
+          count: knowledgeDocumentCount,
+          content: (
+            <KnowledgeWorkbench
+              agentId={id}
+              documents={knowledgeDocuments}
+              sharedLibraries={sharedLibraries}
+              storageReady={storageConfigured()}
+              searchEnabled={agent.enabledTools.includes(KNOWLEDGE_SEARCH_TOOL)}
+            />
+          ),
+        },
+        {
+          id: 'memory',
+          group: 'Resources',
+          label: 'Memory',
+          content: (
+            <MemoryWorkbench
+              agentId={id}
+              rows={memory.rows}
+              page={memoryPage}
+              hasMore={memory.hasMore}
+              today={today}
+              retention={{
+                factDays: agent.memoryFactRetentionDays,
+                noteDays: agent.memoryNoteRetentionDays,
+                outcomeDays: agent.memoryOutcomeRetentionDays,
+                intervalDays: agent.memoryMaintenanceIntervalDays,
+              }}
+            />
+          ),
+        },
+        {
+          id: 'email',
+          group: 'Operations',
+          label: 'Email',
+          content: (
+            <EmailInbox
+              agentId={id}
+              inbox={inbox}
+              page={emailPage}
+              messagePage={inbox.messagePage}
+            />
+          ),
+        },
+        {
+          id: 'follow-ups',
+          group: 'Operations',
+          label: 'Follow-ups',
+          count: followUps.length,
+          content: <FollowUpsWorkbench agentId={id} items={followUps} />,
+        },
+        {
+          id: 'history',
+          group: 'Operations',
+          label: 'History',
+          count: history.length + activityEvents.length,
+          content: (
+            <HistoryWorkbench
+              key={focusRunId ?? 'history'}
+              agentId={id}
+              history={history}
+              versions={versions}
+              activityEvents={activityEvents}
+              webResearch={webResearch}
+              focusRunId={focusRunId}
+              renderedAt={renderedAt}
+            />
+          ),
+        },
+        {
+          id: 'approvals',
+          group: 'Operations',
+          label: 'Approvals',
+          count: reviews.filter((review) => review.status === 'pending').length,
+          content: (
+            <ProposalReview
+              agentId={id}
+              reviews={reviews}
+              lifecycle={lifecycle}
+              globalPaused={globalPaused}
+            />
           ),
         },
       ]}

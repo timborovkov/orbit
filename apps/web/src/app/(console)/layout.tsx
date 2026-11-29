@@ -3,27 +3,38 @@ import { type ReactNode, Suspense } from 'react';
 import { ConsoleNavHeader } from '@/app/console-nav-header';
 import { WorkspaceHeader } from '@/app/workspace-header';
 import { env } from '@/lib/env';
-import { getPendingApprovalCount } from '@/lib/server/workspace-queries';
+import { getConsoleHeader } from '@/lib/server/workspace-queries';
 
 export const dynamic = 'force-dynamic';
 
 async function PendingHeader() {
-  const pendingApprovalCount = await getPendingApprovalCount();
+  const { email, pendingApprovalCount } = await getConsoleHeader();
+  const authDisabled = env().AUTH_DISABLED;
   return (
-    <ConsoleNavHeader
-      pendingApprovalCount={pendingApprovalCount}
-      authDisabled={env().AUTH_DISABLED}
-    />
+    <>
+      <ConsoleNavHeader
+        email={email}
+        pendingApprovalCount={pendingApprovalCount}
+        authDisabled={authDisabled}
+      />
+      {authDisabled && (
+        <p className="console-local-notice" role="status">
+          Authentication disabled · Local development · {email}
+        </p>
+      )}
+    </>
   );
 }
 
 export default function ConsoleLayout({ children }: { children: ReactNode }) {
   return (
     <div className="console-shell">
-      <Suspense fallback={<WorkspaceHeader pendingApprovalCount={0} />}>
+      <Suspense
+        fallback={<WorkspaceHeader pendingApprovalCount={0} authDisabled={env().AUTH_DISABLED} />}
+      >
         <PendingHeader />
       </Suspense>
-      {children}
+      <div className="console-content">{children}</div>
     </div>
   );
 }

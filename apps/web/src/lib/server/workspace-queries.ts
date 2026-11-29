@@ -79,29 +79,69 @@ export async function getPendingApprovalCount() {
   return countPendingApprovals();
 }
 
+export async function getConsoleHeader() {
+  const email = await requireAdmin();
+  return { email, pendingApprovalCount: await countPendingApprovals() };
+}
+
 export async function listAgentOptions() {
   await requireAdmin();
   return db().select({ id: agents.id, name: agents.name }).from(agents).orderBy(asc(agents.name));
 }
 
 export async function getOverview() {
-  const email = await requireAdmin();
-  return { email, pendingApprovalCount: countPendingApprovals(), data: loadOverviewData() };
+  await requireAdmin();
+  return { pendingApprovalCount: countPendingApprovals(), data: loadOverviewData() };
 }
 
-async function loadOverviewData() {
-  const [team, events, state, presets] = await Promise.all([
-    db().select().from(agents).orderBy(desc(agents.createdAt)),
-    db().select().from(audit).orderBy(desc(audit.createdAt)).limit(12),
-    db().select().from(controls),
-    db().select().from(templates),
+async function loadAgentDirectory() {
+  const [team, presets] = await Promise.all([
+    db()
+      .select({
+        id: agents.id,
+        name: agents.name,
+        lifecycle: agents.lifecycle,
+        mission: agents.mission,
+        pictureKey: agents.pictureKey,
+      })
+      .from(agents)
+      .orderBy(desc(agents.createdAt), asc(agents.name)),
+    db().select().from(templates).orderBy(asc(templates.title)),
   ]);
   return {
     team,
-    events,
-    state,
-    presets,
+    presets: presets.map(({ id, title, config }) => ({
+      id,
+      title,
+      mission: config.mission,
+      role: config.role,
+      personality: config.personality,
+      instructions: config.instructions,
+    })),
   };
+}
+
+export async function getAgentDirectory() {
+  await requireAdmin();
+  return loadAgentDirectory();
+}
+
+async function loadOverviewData() {
+  const [directory, events, state] = await Promise.all([
+    loadAgentDirectory(),
+    db()
+      .select({
+        id: audit.id,
+        actor: audit.actor,
+        action: audit.action,
+        createdAt: audit.createdAt,
+      })
+      .from(audit)
+      .orderBy(desc(audit.createdAt))
+      .limit(12),
+    db().select({ paused: controls.paused }).from(controls).where(eq(controls.id, 1)).limit(1),
+  ]);
+  return { ...directory, events, state };
 }
 
 export async function getApprovalsInbox(filterAgentId?: string, filterRunId?: string) {

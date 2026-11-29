@@ -13,9 +13,11 @@ import {
 } from '@/lib/runtime/console-nav';
 
 export function ConsoleNavHeader({
+  email,
   pendingApprovalCount,
   authDisabled,
 }: {
+  email: string;
   pendingApprovalCount: number;
   authDisabled: boolean;
 }) {
@@ -65,6 +67,7 @@ export function ConsoleNavHeader({
 
   return (
     <WorkspaceHeader
+      email={email}
       current={currentConsoleNavFromPath(pathname)}
       pendingApprovalCount={count}
       authDisabled={authDisabled}

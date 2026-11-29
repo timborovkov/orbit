@@ -43,7 +43,10 @@ export function ProfilePictureEditor({
       <AgentAvatar id={id} name={name} pictureKey={pictureKey} className="picture-preview" />
       <div className="picture-controls">
         <h3>Profile picture</h3>
-        <p className="field-hint">JPEG, PNG or WebP, up to 5 MB. Cropped to a square.</p>
+        <p className="field-hint">
+          Picture changes save immediately. Choose a JPEG, PNG or WebP up to 5 MB. Orbit crops it to
+          a square.
+        </p>
         <div className="picture-buttons">
           <Button
             type="button"
@@ -75,6 +78,7 @@ export function ProfilePictureEditor({
           accept="image/jpeg,image/png,image/webp"
           hidden
           disabled={pending || !configured}
+          onInput={(event) => event.stopPropagation()}
           onChange={(event) => {
             event.stopPropagation();
             const file = event.currentTarget.files?.[0];

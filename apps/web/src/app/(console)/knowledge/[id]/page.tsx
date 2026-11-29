@@ -6,7 +6,6 @@ import { z } from 'zod';
 import { KnowledgeDocumentsSection } from '@/app/knowledge-documents-section';
 import { AgentKnowledgeGrant } from '@/app/knowledge/[id]/agent-grant';
 import { PendingRunRefresh } from '@/app/pending-run-refresh';
-import { env } from '@/lib/env';
 import { workspaceKnowledgeIndexingConfigured } from '@/lib/runtime/knowledge/provider';
 import { getKnowledgeLibrary } from '@/lib/server/knowledge-queries';
 import { storageConfigured } from '@/lib/storage/objects';
@@ -22,14 +21,9 @@ export default async function KnowledgeLibraryPage({
   if (!id.success) notFound();
   const detail = await getKnowledgeLibrary(id.data);
   if (!detail) notFound();
-  const { email, library, documents, agentAccess } = detail;
+  const { library, documents, agentAccess } = detail;
   return (
     <main className="workspace-main" id="main" tabIndex={-1}>
-      {env().AUTH_DISABLED && (
-        <p className="local-auth-notice" role="status">
-          Authentication disabled · Local development · {email}
-        </p>
-      )}
       <nav className="agent-breadcrumb" aria-label="Breadcrumb">
         <Link href="/knowledge">Knowledge</Link>
       </nav>

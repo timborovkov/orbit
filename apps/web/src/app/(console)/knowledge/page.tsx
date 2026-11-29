@@ -4,20 +4,14 @@ import { Library } from 'lucide-react';
 
 import { NewKnowledgeLibrary } from '@/app/knowledge/new-library';
 import { LibraryEmpty, LibraryPageHeading, LibraryTable } from '@/components/library-table';
-import { env } from '@/lib/env';
 import { listKnowledgeLibraries } from '@/lib/server/knowledge-queries';
 
 export const dynamic = 'force-dynamic';
 
 export default async function KnowledgePage() {
-  const { email, items } = await listKnowledgeLibraries();
+  const { items } = await listKnowledgeLibraries();
   return (
     <main className="workspace-main" id="main" tabIndex={-1}>
-      {env().AUTH_DISABLED && (
-        <p className="local-auth-notice" role="status">
-          Authentication disabled · Local development · {email}
-        </p>
-      )}
       <LibraryPageHeading
         title="Knowledge"
         description="Shared document libraries for agents."

@@ -101,7 +101,7 @@ export function McpConnectionForm({
                 }}
               />
               <FieldDescription id={`${formId}-name-hint`}>
-                Stable id used in tool names.
+                A short name used in tool IDs, such as support-desk.
               </FieldDescription>
             </Field>
             <Field>
@@ -130,7 +130,7 @@ export function McpConnectionForm({
                 </SelectContent>
               </Select>
               <FieldDescription id={`${formId}-transport-hint`}>
-                HTTP streamable or classic SSE.
+                Choose the protocol listed by your MCP provider.
               </FieldDescription>
             </Field>
           </div>
@@ -151,12 +151,19 @@ export function McpConnectionForm({
               }}
             />
             <FieldDescription id={`${formId}-url-hint`}>
-              Remote MCP endpoint the worker will call.
+              Paste the MCP endpoint URL from your provider.
             </FieldDescription>
           </Field>
 
+          <details className="form-disclosure" open={editor.hasHeaders || undefined}>
+            <summary>
+              Authentication headers{editor.hasHeaders ? ' · configured' : ' (optional)'}
+            </summary>
+            <div className="form-disclosure-body">
+              <McpHeaderRows editor={editor} setEditor={setEditor} pending={pending} />
+            </div>
+          </details>
           <McpToolAllowlist editor={editor} setEditor={setEditor} pending={pending} />
-          <McpHeaderRows editor={editor} setEditor={setEditor} pending={pending} />
         </FieldGroup>
       </div>
 

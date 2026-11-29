@@ -1,5 +1,4 @@
 import { EvaluationsWorkbench } from '@/app/evaluations-workbench';
-import { env } from '@/lib/env';
 import { listEvaluationWorkspace } from '@/lib/server/evaluation-queries';
 
 export const dynamic = 'force-dynamic';
@@ -15,11 +14,6 @@ export default async function EvaluationsPage({
 
   return (
     <main className="workspace-main" id="main" tabIndex={-1}>
-      {env().AUTH_DISABLED && (
-        <p className="local-auth-notice" role="status">
-          Authentication disabled · Local development
-        </p>
-      )}
       <EvaluationsWorkbench
         agentId={agentId}
         agents={workspace.agents}

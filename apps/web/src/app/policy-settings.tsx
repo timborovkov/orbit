@@ -243,6 +243,7 @@ export function ConsentSettings({
           <p className="muted consent-records-empty">No consent records yet.</p>
         )}
       </div>
+      <h3 className="form-subheading">Record a recipient’s decision</h3>
       <WorkspaceForm action={saveConsent} label="Save consent">
         <input type="hidden" name="agentId" value={agentId} />
         <FieldGroup className="form-fields">
@@ -252,7 +253,7 @@ export function ConsentSettings({
             label="Recipient ID"
             maxLength={120}
             required
-            description="For X replies: x: plus the author’s numeric user ID."
+            description="For X replies, enter the author’s numeric user ID with the x: prefix, such as x:12345."
           />
           <div className="form-grid">
             <WorkspaceSelect
@@ -279,7 +280,7 @@ export function ConsentSettings({
             label="Evidence reference"
             maxLength={1000}
             required
-            description="Link or note for where this was recorded."
+            description="Add a link or a note showing where the recipient gave or withdrew permission."
           />
         </FieldGroup>
       </WorkspaceForm>

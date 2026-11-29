@@ -7,61 +7,48 @@ import { useSearchParams } from 'next/navigation';
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
 
-const linkableTabs = new Set([
-  'configure',
-  'playground',
-  'approvals',
-  'access',
-  'email',
-  'memory',
-  'history',
-]);
-
 export function WorkspaceTabs({
   items,
 }: {
-  items: { id: string; label: string; count?: number; content: React.ReactNode }[];
+  items: {
+    group: 'Setup' | 'Resources' | 'Operations';
+    id: string;
+    label: string;
+    count?: number;
+    content: React.ReactNode;
+  }[];
 }) {
   const prefix = useId();
-  const [selectedTab, setSelectedTab] = useState<string>();
+  const groups = ['Setup', 'Resources', 'Operations'].map((label) => ({
+    label,
+    tasks: items.filter((item) => item.group === label),
+  }));
   const [compact, setCompact] = useState(false);
   const openedHistoryRun = useRef<HTMLDetailsElement | null>(null);
   const search = useSearchParams();
   const historyRunId = search.get('run');
   const requestedTab = search.get('tab');
-  const linkedTab = historyRunId
+  const selected = historyRunId
     ? 'history'
-    : requestedTab &&
-        linkableTabs.has(requestedTab) &&
-        items.some((item) => item.id === requestedTab)
-      ? requestedTab
-      : undefined;
-  const selected = linkedTab ?? selectedTab ?? items.at(0)?.id;
+    : (items.find((item) => item.id === requestedTab)?.id ?? items[0]?.id);
 
   function selectTab(id: string) {
-    if (linkedTab && id !== linkedTab) {
-      const url = new URL(window.location.href);
-      for (const key of [
-        'run',
-        'tab',
-        'access',
-        'emailThread',
-        'emailMessage',
-        'emailPage',
-        'messagePage',
-        'memoryPage',
-      ]) {
-        url.searchParams.delete(key);
-      }
-      window.history.replaceState(null, '', url);
-      openedHistoryRun.current = null;
-    }
-    setSelectedTab(id);
+    if (id === selected) return;
+    const url = new URL(window.location.href);
+    // Email and memory paging describe the server-loaded records in the mounted panels.
+    // Keep them when switching tasks so a reload restores those same records.
+    url.searchParams.delete('run');
+    url.hash = '';
+    url.searchParams.set('tab', id);
+    openedHistoryRun.current = null;
+    window.history.pushState(null, '', url);
   }
 
   useEffect(() => {
@@ -86,13 +73,6 @@ export function WorkspaceTabs({
     };
   }, []);
 
-  useEffect(() => {
-    if (!selected || compact || historyRunId) return;
-    document
-      .getElementById(`${prefix}-${selected}-tab`)
-      ?.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: 'smooth' });
-  }, [compact, historyRunId, prefix, selected]);
-
   return (
     <>
       {compact ? (
@@ -114,11 +94,16 @@ export function WorkspaceTabs({
               <SelectValue placeholder="Section" />
             </SelectTrigger>
             <SelectContent>
-              {items.map((item) => (
-                <SelectItem key={item.id} value={item.id}>
-                  {item.label}
-                  {item.count !== undefined ? ` ${item.count}` : ''}
-                </SelectItem>
+              {groups.map((group) => (
+                <SelectGroup key={group.label}>
+                  <SelectLabel className="task-group-label">{group.label}</SelectLabel>
+                  {group.tasks.map((item) => (
+                    <SelectItem key={item.id} value={item.id}>
+                      {item.label}
+                      {item.count !== undefined ? ` ${item.count}` : ''}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
               ))}
             </SelectContent>
           </Select>
@@ -126,35 +111,45 @@ export function WorkspaceTabs({
       ) : (
         <div className="agent-tabs-shell">
           <div className="agent-tabs" role="tablist" aria-label="Agent workspace">
-            {items.map((item, index) => (
-              <button
-                key={item.id}
-                type="button"
-                role="tab"
-                id={`${prefix}-${item.id}-tab`}
-                aria-controls={`${prefix}-${item.id}`}
-                aria-selected={selected === item.id}
-                tabIndex={selected === item.id ? 0 : -1}
-                onClick={() => {
-                  selectTab(item.id);
-                }}
-                onKeyDown={(event) => {
-                  let next: number;
-                  if (event.key === 'ArrowRight') next = (index + 1) % items.length;
-                  else if (event.key === 'ArrowLeft')
-                    next = (index - 1 + items.length) % items.length;
-                  else if (event.key === 'Home') next = 0;
-                  else if (event.key === 'End') next = items.length - 1;
-                  else return;
-                  event.preventDefault();
-                  const target = items[next];
-                  selectTab(target.id);
-                  document.getElementById(`${prefix}-${target.id}-tab`)?.focus();
-                }}
-              >
-                {item.label}
-                {item.count !== undefined && <span className="tab-count">{item.count}</span>}
-              </button>
+            {groups.map((group) => (
+              <div className="task-group" key={group.label} role="presentation">
+                <span className="task-group-label" aria-hidden="true">
+                  {group.label}
+                </span>
+                <div className="task-choices" role="presentation">
+                  {group.tasks.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="tab"
+                      id={`${prefix}-${item.id}-tab`}
+                      aria-controls={`${prefix}-${item.id}`}
+                      aria-selected={selected === item.id}
+                      tabIndex={selected === item.id ? 0 : -1}
+                      onClick={() => {
+                        selectTab(item.id);
+                      }}
+                      onKeyDown={(event) => {
+                        const index = items.indexOf(item);
+                        let next: number;
+                        if (event.key === 'ArrowRight') next = (index + 1) % items.length;
+                        else if (event.key === 'ArrowLeft')
+                          next = (index - 1 + items.length) % items.length;
+                        else if (event.key === 'Home') next = 0;
+                        else if (event.key === 'End') next = items.length - 1;
+                        else return;
+                        event.preventDefault();
+                        const target = items[next];
+                        selectTab(target.id);
+                        document.getElementById(`${prefix}-${target.id}-tab`)?.focus();
+                      }}
+                    >
+                      {item.label}
+                      {item.count !== undefined && <span className="tab-count">{item.count}</span>}
+                    </button>
+                  ))}
+                </div>
+              </div>
             ))}
           </div>
         </div>

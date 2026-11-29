@@ -189,7 +189,12 @@ function RetentionForm({ agentId, retention }: { agentId: string; retention: Ret
         <ChevronDown size={14} className="disclosure-chevron" aria-hidden="true" />
       </summary>
       <div className="memory-detail-body">
-        <WorkspaceForm action={configureMemoryRetention} label="Save retention">
+        <WorkspaceForm
+          action={configureMemoryRetention}
+          label="Save retention"
+          saveState
+          saveHint="These retention periods apply to this agent’s memories."
+        >
           <input type="hidden" name="agentId" value={agentId} />
           <p className="muted" id={`${id}-days`}>
             Automatically remove older memories after this many days. Blank keeps entries until

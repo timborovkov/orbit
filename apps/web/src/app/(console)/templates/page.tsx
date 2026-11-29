@@ -3,19 +3,13 @@ import { ChevronDown, Layers } from 'lucide-react';
 import { saveTemplate } from '@/actions/workspace';
 import { ConfigFields } from '@/app/config-fields';
 import { WorkspaceForm } from '@/app/workspace-form';
-import { env } from '@/lib/env';
 import { getTemplates } from '@/lib/server/workspace-queries';
 
 export const dynamic = 'force-dynamic';
 export default async function Templates() {
-  const { email, items } = await getTemplates();
+  const { items } = await getTemplates();
   return (
     <main className="workspace-main" id="main" tabIndex={-1}>
-      {env().AUTH_DISABLED && (
-        <p className="local-auth-notice" role="status">
-          Authentication disabled · Local development · {email}
-        </p>
-      )}
       <div className="page-heading">
         <div>
           <h1>Templates</h1>
@@ -40,6 +34,7 @@ export default async function Templates() {
               key={template.revision}
               action={saveTemplate}
               label="Save template defaults"
+              saveHint="These defaults apply to agents created from this template in the future."
               saveState
             >
               <input type="hidden" name="templateId" value={template.id} />

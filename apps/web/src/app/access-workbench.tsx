@@ -27,7 +27,9 @@ import { WorkspaceForm } from '@/app/workspace-form';
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
@@ -43,16 +45,21 @@ import { cn } from '@/lib/utils';
 type Workspace = NonNullable<Awaited<ReturnType<typeof getAgentWorkspace>>>;
 
 const sections = [
-  { id: 'lifecycle', title: 'Lifecycle', icon: PauseCircle },
-  { id: 'budgets', title: 'Budgets', icon: WalletCards },
-  { id: 'approvals', title: 'Approval rules', icon: Scale },
-  { id: 'commitments', title: 'Commitments', icon: CalendarClock },
-  { id: 'consent', title: 'Consent', icon: ShieldCheck },
-  { id: 'skills', title: 'Skills', icon: BookOpen },
-  { id: 'mcp', title: 'MCP', icon: Plug },
-  { id: 'research', title: 'Web research', icon: Globe },
-  { id: 'openrouter', title: 'OpenRouter', icon: KeyRound },
+  { id: 'lifecycle', category: 'Operation', title: 'Lifecycle', icon: PauseCircle },
+  { id: 'budgets', category: 'Operation', title: 'Budgets', icon: WalletCards },
+  { id: 'approvals', category: 'Permissions', title: 'Approval rules', icon: Scale },
+  { id: 'commitments', category: 'Permissions', title: 'Commitments', icon: CalendarClock },
+  { id: 'consent', category: 'Permissions', title: 'Consent', icon: ShieldCheck },
+  { id: 'skills', category: 'Tools and connections', title: 'Skills', icon: BookOpen },
+  { id: 'mcp', category: 'Tools and connections', title: 'MCP', icon: Plug },
+  { id: 'research', category: 'Tools and connections', title: 'Web research', icon: Globe },
+  { id: 'openrouter', category: 'Tools and connections', title: 'OpenRouter', icon: KeyRound },
 ] as const;
+
+const sectionGroups = ['Operation', 'Permissions', 'Tools and connections'].map((title) => ({
+  title,
+  entries: sections.filter((section) => section.category === title),
+}));
 
 export function AccessWorkbench({
   agentId,
@@ -104,15 +111,16 @@ export function AccessWorkbench({
   research: Omit<Parameters<typeof ResearchAccess>[0], 'agentId'>;
 }) {
   const requestedSection = useSearchParams().get('access');
-  const linkedSection = sections.find((section) => section.id === requestedSection)?.id;
-  const [active, setActive] = useState<(typeof sections)[number]['id']>(
-    linkedSection ?? 'lifecycle',
-  );
-  const [seenSection, setSeenSection] = useState(requestedSection);
-  if (requestedSection !== seenSection) {
-    setSeenSection(requestedSection);
-    if (linkedSection) setActive(linkedSection);
+  const active = sections.find((section) => section.id === requestedSection)?.id ?? 'lifecycle';
+
+  function selectSection(id: string) {
+    if (id === active) return;
+    const url = new URL(window.location.href);
+    url.searchParams.set('tab', 'access');
+    url.searchParams.set('access', id);
+    window.history.pushState(null, '', url);
   }
+
   const [compact, setCompact] = useState(false);
 
   useEffect(() => {
@@ -126,13 +134,6 @@ export function AccessWorkbench({
       media.removeEventListener('change', sync);
     };
   }, []);
-
-  useEffect(() => {
-    if (compact) return;
-    document
-      .querySelector<HTMLButtonElement>(`.access-sections button[aria-pressed='true']`)
-      ?.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: 'smooth' });
-  }, [active, compact]);
 
   const commitmentToolSet = new Set(enabledCommitmentTools);
   const panels: Record<(typeof sections)[number]['id'], ReactNode> = {
@@ -221,13 +222,13 @@ export function AccessWorkbench({
     <div className="access-editor">
       {compact ? (
         <div className="access-sections-compact">
-          <label className="sr-only" htmlFor="access-section-compact">
-            Access section
+          <label className="field-hint" htmlFor="access-section-compact">
+            Access settings
           </label>
           <Select
             value={active}
             onValueChange={(value) => {
-              setActive(value as (typeof sections)[number]['id']);
+              selectSection(value);
             }}
           >
             <SelectTrigger
@@ -238,10 +239,15 @@ export function AccessWorkbench({
               <SelectValue placeholder="Section" />
             </SelectTrigger>
             <SelectContent>
-              {sections.map((section) => (
-                <SelectItem key={section.id} value={section.id}>
-                  {section.title}
-                </SelectItem>
+              {sectionGroups.map((group) => (
+                <SelectGroup key={group.title}>
+                  <SelectLabel className="task-group-label">{group.title}</SelectLabel>
+                  {group.entries.map((section) => (
+                    <SelectItem key={section.id} value={section.id}>
+                      {section.title}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
               ))}
             </SelectContent>
           </Select>
@@ -249,19 +255,24 @@ export function AccessWorkbench({
       ) : (
         <div className="access-sections-shell">
           <nav className="access-sections" aria-label="Access sections">
-            {sections.map((section) => (
-              <button
-                key={section.id}
-                type="button"
-                aria-pressed={active === section.id}
-                className={cn(active === section.id && 'is-active')}
-                onClick={() => {
-                  setActive(section.id);
-                }}
-              >
-                <section.icon size={16} aria-hidden="true" />
-                {section.title}
-              </button>
+            {sectionGroups.map((group) => (
+              <div className="access-nav-group" key={group.title}>
+                <p className="task-group-label">{group.title}</p>
+                {group.entries.map((section) => (
+                  <button
+                    key={section.id}
+                    type="button"
+                    aria-pressed={active === section.id}
+                    className={cn(active === section.id && 'is-active')}
+                    onClick={() => {
+                      selectSection(section.id);
+                    }}
+                  >
+                    <section.icon size={16} aria-hidden="true" />
+                    {section.title}
+                  </button>
+                ))}
+              </div>
             ))}
           </nav>
         </div>

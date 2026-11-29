@@ -25,8 +25,8 @@ type PreviewPost = {
   filterReasons: string[];
 };
 
-function newRow(value = ''): QueryRow {
-  return { id: crypto.randomUUID(), value };
+function newRow(): QueryRow {
+  return { id: crypto.randomUUID(), value: '' };
 }
 
 export function DiscoveryFields({
@@ -45,7 +45,10 @@ export function DiscoveryFields({
   prefix: string;
 }) {
   const [queries, setQueries] = useState<QueryRow[]>(() =>
-    (initialQueries.length ? initialQueries : ['']).map((value) => newRow(value)),
+    (initialQueries.length ? initialQueries : ['']).map((value, index) => ({
+      id: `initial-${index}`,
+      value,
+    })),
   );
   const [paused, setPaused] = useState(initialPaused);
   const [maxPosts, setMaxPosts] = useState(initialMaxPosts);
@@ -104,46 +107,6 @@ export function DiscoveryFields({
       {filledQueries.map((query) => (
         <input key={`hidden-${query}`} type="hidden" name="xSearchQuery" value={query} />
       ))}
-
-      <Field
-        orientation="horizontal"
-        className="discovery-pause-row items-center justify-between gap-4"
-      >
-        <div className="space-y-1">
-          <FieldLabel htmlFor={`${prefix}-x-discovery-paused`}>Polling</FieldLabel>
-          <FieldDescription>
-            When paused, queries stay saved but Orbit does not call X until you resume.
-          </FieldDescription>
-        </div>
-        <Switch
-          id={`${prefix}-x-discovery-paused`}
-          checked={!paused}
-          onCheckedChange={(enabled) => {
-            setPaused(!enabled);
-          }}
-          aria-label="X discovery polling"
-        />
-      </Field>
-
-      <Field>
-        <FieldLabel htmlFor={`${prefix}-x-discovery-max-posts`}>Posts per poll</FieldLabel>
-        <Input
-          id={`${prefix}-x-discovery-max-posts`}
-          name="xDiscoveryMaxPostsPerPoll"
-          type="number"
-          min={1}
-          max={50}
-          value={maxPosts}
-          onChange={(event) => {
-            const next = Number(event.target.value);
-            setMaxPosts(Number.isFinite(next) ? next : 10);
-          }}
-          className="max-w-[140px]"
-        />
-        <FieldDescription>Hard cap across all queries for each poll cycle (1–50).</FieldDescription>
-      </Field>
-
-      <DiscoveryFilterFields prefix={prefix} initial={initialFilters} />
 
       <div className="discovery-query-list" role="group" aria-label="X search queries">
         {queries.map((row, index) => (
@@ -219,6 +182,53 @@ export function DiscoveryFields({
         </Button>
       )}
 
+      <Field
+        orientation="horizontal"
+        className="discovery-pause-row items-center justify-between gap-4"
+      >
+        <div className="space-y-1">
+          <FieldLabel htmlFor={`${prefix}-x-discovery-paused`}>Automatic searches</FieldLabel>
+          <FieldDescription id={`${prefix}-automatic-searches-help`}>
+            Turn this on to run saved queries on the polling schedule. Turning it off keeps the
+            queries for later.
+          </FieldDescription>
+        </div>
+        <Switch
+          id={`${prefix}-x-discovery-paused`}
+          checked={!paused}
+          onCheckedChange={(enabled) => {
+            setPaused(!enabled);
+          }}
+          aria-describedby={`${prefix}-automatic-searches-help`}
+        />
+      </Field>
+
+      <details className="form-disclosure">
+        <summary>Search limits and post filters</summary>
+        <div className="form-disclosure-body">
+          <Field>
+            <FieldLabel htmlFor={`${prefix}-x-discovery-max-posts`}>
+              Posts per search cycle
+            </FieldLabel>
+            <Input
+              id={`${prefix}-x-discovery-max-posts`}
+              name="xDiscoveryMaxPostsPerPoll"
+              type="number"
+              min={1}
+              max={50}
+              value={maxPosts}
+              onChange={(event) => {
+                const next = Number(event.target.value);
+                setMaxPosts(Number.isFinite(next) ? next : 10);
+              }}
+              className="max-w-[140px]"
+            />
+            <FieldDescription>Choose 1–50 posts across all queries in one cycle.</FieldDescription>
+          </Field>
+
+          <DiscoveryFilterFields prefix={prefix} initial={initialFilters} />
+        </div>
+      </details>
       <p className="field-hint discovery-cost-hint">{costHint}</p>
       <p className="field-hint">
         Filters run before the relevance pre-filter and model evaluation. Test query shows which

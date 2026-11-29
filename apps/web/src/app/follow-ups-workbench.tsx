@@ -113,7 +113,7 @@ export function FollowUpsWorkbench({ agentId, items }: { agentId: string; items:
               label="Subject"
               required
               maxLength={200}
-              description="Short commitment the durable queue will record when due."
+              description="What should the agent follow up on?"
             />
             <Field>
               <FieldLabel htmlFor={`${formId}-due`}>
@@ -132,8 +132,7 @@ export function FollowUpsWorkbench({ agentId, items }: { agentId: string; items:
                 aria-describedby={`${formId}-due-hint`}
               />
               <FieldDescription id={`${formId}-due-hint`}>
-                Converted to an offset-bearing UTC instant before save; claimed by the durable job
-                queue.
+                Choose the date and time in your local time zone.
               </FieldDescription>
             </Field>
             <Field>
@@ -143,11 +142,11 @@ export function FollowUpsWorkbench({ agentId, items }: { agentId: string; items:
                 name="note"
                 maxLength={2000}
                 rows={3}
-                placeholder="Optional context for the internal outcome"
+                placeholder="For example, check whether the customer received the replacement."
                 aria-describedby={`${formId}-note-hint`}
               />
               <FieldDescription id={`${formId}-note-hint`}>
-                Plain-text context stored with the commitment. External sends stay suppressed.
+                Optional details for the agent. This reminder stays inside Orbit.
               </FieldDescription>
             </Field>
           </FieldGroup>

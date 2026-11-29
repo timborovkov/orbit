@@ -128,7 +128,7 @@ export function SkillEditorForm({
               }}
             />
             <FieldDescription id={`${formId}-description-hint`}>
-              Short guidance the model sees before loading the body.
+              Describe when to use this skill, such as when a customer asks for a refund.
             </FieldDescription>
           </Field>
           <Field>
@@ -141,7 +141,7 @@ export function SkillEditorForm({
               maxLength={100000}
               disabled={pending}
               value={editor.body}
-              placeholder="# Instructions"
+              placeholder="Write the steps the agent should follow when it uses this skill."
               onValueChange={(body) => {
                 setEditor((previous) => ({ ...previous, body }));
               }}

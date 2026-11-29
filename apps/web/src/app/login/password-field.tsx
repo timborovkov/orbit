@@ -12,9 +12,7 @@ export function PasswordField({ error }: { error: boolean }) {
   const [visible, setVisible] = useState(false);
   return (
     <Field data-invalid={error || undefined}>
-      <FieldLabel htmlFor="password">
-        Password <span className="field-required">Required</span>
-      </FieldLabel>
+      <FieldLabel htmlFor="password">Password</FieldLabel>
       <div className="password-field m-0">
         <Input
           id="password"

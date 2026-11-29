@@ -37,6 +37,24 @@ test('template copies, independent versions, encrypted keys and durable manual r
   const staleTab = await page.context().newPage();
 
   await staleTab.goto(page.url());
+  const formatting = page.getByRole('button', { name: 'Formatting options' }).first();
+  await expect(formatting).toHaveAttribute('aria-expanded', 'false');
+  await formatting.click();
+  await page.getByRole('tab', { name: 'Preview', exact: true }).click();
+  await formatting.click();
+  await expect(page.getByLabel('Mission', { exact: true })).toBeEditable();
+  await page.getByRole('button', { name: 'Discovery', exact: true }).click();
+  const limits = page.getByText('Search limits and post filters', { exact: true });
+  await limits.click();
+  const cap = page.getByLabel('Posts per search cycle');
+  const originalCap = await cap.inputValue();
+  await cap.fill('51');
+  await limits.click();
+  await page.getByRole('button', { name: 'Identity', exact: true }).click();
+  await page.getByRole('button', { name: 'Save configuration' }).click();
+  await expect(cap).toBeFocused();
+  await cap.fill(originalCap);
+  await page.getByRole('button', { name: 'Identity', exact: true }).click();
   await expect(page.getByLabel('Role', { exact: true })).toHaveValue('Sales representative');
   await page
     .getByLabel('Personality', { exact: true })
@@ -103,9 +121,11 @@ test('template copies, independent versions, encrypted keys and durable manual r
   const version2 = (
     await sql`SELECT id FROM agent_configurations WHERE agent_id=${john.id} AND version=2`
   )[0].id;
-  await expect(page.getByLabel('Configuration version')).toContainText('Version 2 · John');
+  await expect(
+    page.getByRole('combobox', { name: 'Configuration version', exact: true }),
+  ).toContainText('Version 2 · John');
   expect(version2).toBeTruthy();
-  await page.getByLabel('Configuration version').click();
+  await page.getByRole('combobox', { name: 'Configuration version', exact: true }).click();
   await page.getByRole('option', { name: 'Version 1 · John', exact: true }).click();
   await openWorkspaceTab(page, 'Playground');
   await page.getByLabel(/^Post or question/).fill(input);
@@ -116,10 +136,12 @@ test('template copies, independent versions, encrypted keys and durable manual r
       .getByText('No OpenRouter credential available.', { exact: false }),
   ).toBeVisible({ timeout: 15000 });
   await expect(page.getByText('Simulation queued. Watching for results…')).toBeHidden();
-  await expect(page.getByLabel('Configuration version')).toContainText('Version 1 · John');
+  await expect(
+    page.getByRole('combobox', { name: 'Configuration version', exact: true }),
+  ).toContainText('Version 1 · John');
   await openWorkspaceTab(page, /^History/);
   await expect
-    .poll(async () => page.locator('#history .state-label').first().textContent(), {
+    .poll(async () => page.locator('#history .history-run-status').first().textContent(), {
       timeout: 30000,
     })
     .toMatch(/failed|completed|interrupted/);
@@ -218,7 +240,7 @@ test('template copies, independent versions, encrypted keys and durable manual r
   const support = page
     .locator('details')
     .filter({ has: page.locator('summary', { hasText: 'Customer Support' }) });
-  await support.locator('summary').click();
+  await support.locator(':scope > summary').click();
   const [originalTemplate] = await sql`SELECT revision FROM templates WHERE id='support'`;
   const original = await support.getByLabel('Personality', { exact: true }).inputValue();
   for (const mode of ['Light', 'Dark']) {
@@ -242,7 +264,7 @@ test('template copies, independent versions, encrypted keys and durable manual r
   try {
     await support.getByLabel('Personality', { exact: true }).fill('New template voice');
     await support.getByRole('button', { name: 'Save template defaults' }).click();
-    await expect(support.locator('summary')).toContainText(
+    await expect(support.locator(':scope > summary')).toContainText(
       `Revision ${originalTemplate.revision + 1}`,
     );
     const [sarah] =

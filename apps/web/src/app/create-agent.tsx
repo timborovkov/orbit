@@ -32,6 +32,7 @@ const empty = {
   name: '',
   mission: '',
   templateId: 'blank',
+  customMission: false,
   error: '',
   errors: {} as { name?: string[]; mission?: string[] },
 };
@@ -105,7 +106,8 @@ export function CreateAgent({ templates }: { templates: Template[] }) {
             <X size={18} aria-hidden="true" />
           </Button>
           <DialogDescription>
-            Starts in shadow mode. External writes stay off until you change lifecycle.
+            Start with a name and a mission. In Shadow mode the agent can prepare responses without
+            sending them.
           </DialogDescription>
         </DialogHeader>
         <form
@@ -160,7 +162,9 @@ export function CreateAgent({ templates }: { templates: Template[] }) {
                     setForm((previous) => ({
                       ...previous,
                       templateId: value,
-                      mission: template?.mission ?? '',
+                      mission: previous.customMission
+                        ? previous.mission
+                        : (template?.mission ?? ''),
                     }));
                   }}
                 >
@@ -181,18 +185,9 @@ export function CreateAgent({ templates }: { templates: Template[] }) {
                   </SelectContent>
                 </Select>
                 <FieldDescription id="agent-template-hint">
-                  Choosing a template fills in the mission.
+                  A template supplies a starting mission, voice and instructions. You can edit them
+                  later.
                 </FieldDescription>
-                {preview.length ? (
-                  <dl className="template-preview" aria-label="Template preview">
-                    {preview.map(([label, key]) => (
-                      <div key={key}>
-                        <dt>{label}</dt>
-                        <dd>{selectedTemplate?.[key]}</dd>
-                      </div>
-                    ))}
-                  </dl>
-                ) : null}
               </Field>
               <Field data-invalid={nameInvalid || undefined}>
                 <FieldLabel htmlFor="agent-name">
@@ -204,10 +199,16 @@ export function CreateAgent({ templates }: { templates: Template[] }) {
                   name="name"
                   value={form.name}
                   onChange={(e) => {
-                    setForm((previous) => ({ ...previous, name: e.target.value }));
+                    setForm((previous) => ({
+                      ...previous,
+                      name: e.target.value,
+                      errors: { ...previous.errors, name: undefined },
+                    }));
                   }}
                   readOnly={pending}
                   maxLength={80}
+                  placeholder="e.g. Sarah"
+                  aria-required="true"
                   autoComplete="off"
                   aria-invalid={nameInvalid || undefined}
                   aria-describedby={nameInvalid ? 'name-error' : undefined}
@@ -227,11 +228,18 @@ export function CreateAgent({ templates }: { templates: Template[] }) {
                   name="mission"
                   value={form.mission}
                   onChange={(e) => {
-                    setForm((previous) => ({ ...previous, mission: e.target.value }));
+                    setForm((previous) => ({
+                      ...previous,
+                      mission: e.target.value,
+                      errors: { ...previous.errors, mission: undefined },
+                      customMission: true,
+                    }));
                   }}
                   readOnly={pending}
                   maxLength={2000}
-                  rows={5}
+                  placeholder="Help customers resolve billing questions and flag cases that need a specialist."
+                  aria-required="true"
+                  rows={3}
                   aria-invalid={missionInvalid || undefined}
                   aria-describedby={missionInvalid ? 'mission-error' : 'mission-hint'}
                   className="m-0 min-h-28"
@@ -246,6 +254,39 @@ export function CreateAgent({ templates }: { templates: Template[] }) {
                   </FieldDescription>
                 )}
               </Field>
+              {form.customMission &&
+                selectedTemplate?.mission &&
+                form.mission !== selectedTemplate.mission && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="w-fit"
+                    disabled={pending}
+                    onClick={() =>
+                      setForm((previous) => ({
+                        ...previous,
+                        mission: selectedTemplate.mission,
+                        errors: { ...previous.errors, mission: undefined },
+                        customMission: false,
+                      }))
+                    }
+                  >
+                    Use template mission
+                  </Button>
+                )}
+              {preview.length > 0 && (
+                <details className="form-disclosure">
+                  <summary>View template defaults</summary>
+                  <dl className="template-preview" aria-label="Template preview">
+                    {preview.map(([label, key]) => (
+                      <div key={key}>
+                        <dt>{label}</dt>
+                        <dd>{selectedTemplate?.[key]}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </details>
+              )}
             </FieldGroup>
           </fieldset>
           <div className="form-dialog-footer">

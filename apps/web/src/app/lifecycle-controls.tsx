@@ -22,7 +22,8 @@ export function LifecycleControls({
       <div className="editor-section-heading">
         <h2>Lifecycle</h2>
         <p className="muted">
-          Administrator-only. Live sends still need channel access and policy.
+          Setting a mode applies it immediately. In Live mode, the agent can send through its
+          permitted channels.
         </p>
       </div>
       <ul className="lifecycle-cards" role="list" aria-label="Agent lifecycle">

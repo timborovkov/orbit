@@ -10,7 +10,6 @@ import { ApprovalPendingNotice } from '@/app/approval-pending-notice';
 import { LoadingStatus } from '@/app/loading-status';
 import { PendingRunRefresh } from '@/app/pending-run-refresh';
 import { requireAdmin } from '@/lib/auth';
-import { env } from '@/lib/env';
 import { canEnqueueSimulation } from '@/lib/lifecycle';
 import { ACTIVE_CRAWL_STATES, type CrawlStatus } from '@/lib/research';
 import { followUpWorkspaceRefresh } from '@/lib/runtime/follow-ups/refresh';
@@ -59,7 +58,7 @@ export default async function AgentWorkspace({
   params: Promise<{ id: string }>;
   searchParams: Promise<WorkspaceSearch>;
 }) {
-  const email = await requireAdmin();
+  await requireAdmin();
   const { id } = await params;
   if (!z.uuid().safeParse(id).success) notFound();
   const { focusRunId, selectedThread, focusMessageId, emailPage, messagePage, memoryPage } =
@@ -142,9 +141,6 @@ export default async function AgentWorkspace({
   return (
     <div className="agent-shell">
       <main className="workspace-main" id="main" tabIndex={-1}>
-        {env().AUTH_DISABLED && (
-          <p className="local-auth-notice">Authentication disabled · Local development · {email}</p>
-        )}
         <AgentWorkspaceHeader
           id={id}
           name={agent.name}

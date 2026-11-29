@@ -24,12 +24,15 @@ import {
 
 type RuleRow = DiscoveryFilterRule & { id: string };
 
-function newRule(partial?: Partial<DiscoveryFilterRule>): RuleRow {
+function newRule(
+  partial?: Partial<DiscoveryFilterRule>,
+  id: string = crypto.randomUUID(),
+): RuleRow {
   const field = partial?.field ?? 'post.lang';
   const ops = FIELD_OPERATORS[field];
   const fallbackOp = ops[0] ?? 'eq';
   return {
-    id: crypto.randomUUID(),
+    id,
     field,
     op: partial?.op && ops.includes(partial.op) ? partial.op : fallbackOp,
     value: partial?.value ?? '',
@@ -66,7 +69,9 @@ export function DiscoveryFilterFields({
     initial.skipRecentlyEngagedAuthors,
   );
   const [recentWindow, setRecentWindow] = useState(initial.recentlyEngagedWithinHours);
-  const [rules, setRules] = useState<RuleRow[]>(() => initial.rules.map((rule) => newRule(rule)));
+  const [rules, setRules] = useState<RuleRow[]>(() =>
+    initial.rules.map((rule, index) => newRule(rule, `initial-${index}`)),
+  );
 
   const payload = useMemo(
     () =>

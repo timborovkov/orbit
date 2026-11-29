@@ -63,21 +63,21 @@ const groups = [
   },
   {
     id: 'requests',
-    title: 'Request quotas',
-    description: 'Maximum evaluator and main-model calls.',
+    title: 'Model calls',
+    description: 'Set how many times the agent can call its evaluator and main models.',
     keys: ['dailyRequests', 'monthlyRequests'] as const,
   },
   {
     id: 'outbound',
     title: 'Outbound actions',
-    description: 'Maximum policy-allowed external writes.',
+    description: 'Limit actions the agent can take outside Orbit, such as sending a reply.',
     keys: ['dailyOutboundActions', 'monthlyOutboundActions'] as const,
   },
   {
     id: 'run',
     title: 'Run limits',
     description:
-      'Queued, running and awaiting-approval runs share the concurrency limit. Tool steps and the wall-clock deadline apply to each run.',
+      'Queued runs and runs waiting for approval count towards the simultaneous run limit.',
     keys: ['maxConcurrentRuns', 'maxToolStepsPerRun', 'runDeadlineSeconds'] as const,
   },
 ] as const;
@@ -92,9 +92,9 @@ const fieldMeta: Record<
   monthlyRequests: { shortLabel: 'Monthly requests', min: 0 },
   dailyOutboundActions: { shortLabel: 'Daily outbound', min: 0 },
   monthlyOutboundActions: { shortLabel: 'Monthly outbound', min: 0 },
-  maxConcurrentRuns: { shortLabel: 'Concurrency', min: 1 },
-  maxToolStepsPerRun: { shortLabel: 'Max tool steps', min: 1 },
-  runDeadlineSeconds: { shortLabel: 'Deadline', suffix: 'sec', min: 30 },
+  maxConcurrentRuns: { shortLabel: 'Simultaneous runs', min: 1 },
+  maxToolStepsPerRun: { shortLabel: 'Tool steps per run', min: 1 },
+  runDeadlineSeconds: { shortLabel: 'Time per run', suffix: 'sec', min: 30 },
 };
 
 function BudgetUsage({ id, text }: { id?: string; text: string | null }) {
@@ -227,11 +227,16 @@ export function BudgetSettings({
       <div className="editor-section-heading">
         <h2>Budgets</h2>
         <p className="muted">
-          Spend caps are independent and need verified OpenRouter pricing. Request quotas always
+          Spend caps are independent and need verified OpenRouter pricing. Model call limits always
           apply.
         </p>
       </div>
-      <WorkspaceForm action={saveAgentBudgets} label="Save budgets" saveState>
+      <WorkspaceForm
+        action={saveAgentBudgets}
+        label="Save budgets"
+        saveState
+        saveHint="These limits apply to this agent."
+      >
         <input type="hidden" name="agentId" value={agentId} />
         <div className="budget-groups">
           {groups.map((group) => (

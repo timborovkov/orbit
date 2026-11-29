@@ -39,16 +39,6 @@ const actionLabels = {
   escalate: 'Escalate',
 } as Record<string, string>;
 
-const actionHints = {
-  reply: 'Draft replies wait for an administrator before any send path.',
-  like: 'Like proposals stay pending until approved.',
-  repost: 'Repost proposals stay pending until approved.',
-  follow: 'Follow proposals stay pending until approved.',
-  bookmark: 'Bookmark proposals stay pending until approved.',
-  introduce: 'Introduction proposals stay pending until approved when enabled.',
-  escalate: 'Escalation proposals stay pending until approved when enabled.',
-} as Record<string, string>;
-
 export function ApprovalToolsForm({
   agentId,
   configurationVersion,
@@ -78,7 +68,12 @@ export function ApprovalToolsForm({
   const onRejectRef = useRef<HTMLInputElement>(null);
 
   return (
-    <WorkspaceForm action={saveApprovalTools} label="Save approval requirements" saveState>
+    <WorkspaceForm
+      action={saveApprovalTools}
+      label="Save approval requirements"
+      saveState
+      saveHint="Saving these rules creates a new configuration version for this agent."
+    >
       <input type="hidden" name="agentId" value={agentId} />
       <input type="hidden" name="configurationVersion" value={configurationVersion} />
       <input
@@ -94,6 +89,9 @@ export function ApprovalToolsForm({
       )}
       <FieldSet>
         <FieldLegend variant="label">Actions requiring approval</FieldLegend>
+        <FieldDescription>
+          Turn on each action that an administrator must review before it can proceed.
+        </FieldDescription>
         <FieldGroup className="approval-tool-list gap-0" data-slot="checkbox-group">
           {tools.map(({ type: tool, label }) => {
             const id = `approval-tool-${tool}`;
@@ -103,9 +101,6 @@ export function ApprovalToolsForm({
                   <FieldLabel htmlFor={id} className="font-medium">
                     {label}
                   </FieldLabel>
-                  <FieldDescription className="text-pretty">
-                    {actionHints[tool] ?? 'Wait for an administrator before delivery.'}
-                  </FieldDescription>
                 </div>
                 <Switch
                   id={id}
@@ -121,6 +116,7 @@ export function ApprovalToolsForm({
         </FieldGroup>
       </FieldSet>
 
+      <h3 className="form-subheading">Spend and review timing</h3>
       <FieldGroup className="gap-5 pt-2">
         <Field>
           <FieldLabel htmlFor="approval-spend">Spend threshold</FieldLabel>
@@ -130,6 +126,8 @@ export function ApprovalToolsForm({
             </InputGroupAddon>
             <InputGroupInput
               id="approval-spend"
+              aria-describedby="approval-spend-help"
+              max={1_000_000}
               name="approvalSpendDollars"
               type="number"
               inputMode="decimal"
@@ -140,7 +138,7 @@ export function ApprovalToolsForm({
               className="approval-spend-input border-0 bg-transparent shadow-none focus-visible:border-0 focus-visible:ring-0"
             />
           </InputGroup>
-          <FieldDescription>
+          <FieldDescription id="approval-spend-help">
             When set, write actions need approval once today’s recorded spend reaches this amount.
           </FieldDescription>
         </Field>
@@ -148,6 +146,7 @@ export function ApprovalToolsForm({
           <FieldLabel htmlFor="approval-expiry">Auto-reject after (hours)</FieldLabel>
           <Input
             id="approval-expiry"
+            aria-describedby="approval-expiry-help"
             name="approvalExpiresAfterHours"
             type="number"
             inputMode="numeric"
@@ -157,7 +156,9 @@ export function ApprovalToolsForm({
             placeholder="Optional"
             className="max-w-[240px] m-0"
           />
-          <FieldDescription>Leave blank to keep pending items until reviewed.</FieldDescription>
+          <FieldDescription id="approval-expiry-help">
+            Leave blank to keep pending items until reviewed.
+          </FieldDescription>
         </Field>
         <Field>
           <FieldLabel htmlFor="approval-on-reject">When a proposal is rejected</FieldLabel>

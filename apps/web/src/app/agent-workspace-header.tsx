@@ -26,7 +26,7 @@ export function AgentWorkspaceHeader({
       <nav className="agent-breadcrumb" aria-label="Breadcrumb">
         <ol>
           <li>
-            <Link href="/#agents">Agents</Link>
+            <Link href="/agents">Agents</Link>
           </li>
           <li aria-current="page">{name}</li>
         </ol>
@@ -37,8 +37,8 @@ export function AgentWorkspaceHeader({
           <div>
             <div className="agent-name-line">
               <h1>{name}</h1>
-              <span className="state-label">
-                <span className="status-dot" />
+              <span className="lifecycle-pill" data-state={lifecycle}>
+                <i />
                 {lifecycleLabels[lifecycle]}
               </span>
             </div>

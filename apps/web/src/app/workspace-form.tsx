@@ -10,14 +10,17 @@ export function WorkspaceForm({
   children,
   label,
   saveState = false,
+  saveHint,
   disabled = false,
 }: {
   action: (form: FormData) => Promise<{ error?: string; message?: string }>;
   children: React.ReactNode;
   label: string;
   saveState?: boolean;
+  saveHint?: string;
   disabled?: boolean;
 }) {
+  const formRef = useRef<HTMLFormElement>(null);
   const [dirty, setDirty] = useState(false);
   const [error, setError] = useState<string>();
   const [pending, startTransition] = useTransition();
@@ -32,28 +35,36 @@ export function WorkspaceForm({
     }
   }
 
+  function submit(data: FormData) {
+    if (disabled || pending) return;
+    startTransition(async () => {
+      setError(undefined);
+      try {
+        const result = await action(data);
+        if (result.error) {
+          setError(result.error);
+          toastId.current = toast(result.error, { variant: 'error' });
+          return;
+        }
+        if (!saveState) formRef.current?.reset();
+        setDirty(false);
+        toastId.current = toast(result.message ?? 'Saved');
+      } catch {
+        const message = 'Unable to save. Check your connection and try again.';
+        setError(message);
+        toastId.current = toast(message, { variant: 'error' });
+      }
+    });
+  }
+
   return (
     <form
-      action={(data) => {
-        if (disabled) return;
-        startTransition(async () => {
-          setError(undefined);
-          try {
-            const result = await action(data);
-            if (result.error) {
-              setError(result.error);
-              toastId.current = toast(result.error, { variant: 'error' });
-              return;
-            }
-            setDirty(false);
-            toastId.current = toast(result.message ?? 'Saved');
-          } catch {
-            const message =
-              'Unable to save. Check your connection and try again. Re-enter the API key if saving credentials.';
-            setError(message);
-            toastId.current = toast(message, { variant: 'error' });
-          }
-        });
+      ref={formRef}
+      action={submit}
+      onSubmit={(event) => {
+        // Native resets also reset Radix controls. Reset only completed entry forms.
+        event.preventDefault();
+        submit(new FormData(event.currentTarget));
       }}
       onInput={markDirty}
       onChange={markDirty}
@@ -67,10 +78,16 @@ export function WorkspaceForm({
       )}
       <div className="workspace-form-footer">
         {saveState && (
-          <span className="save-status">{dirty ? 'Unsaved changes' : 'All changes saved'}</span>
+          <div className="save-status" aria-live="polite">
+            {dirty && <strong>Unsaved changes</strong>}
+            <span>{saveHint ?? 'Save to apply these settings to this agent.'}</span>
+          </div>
         )}
-        <SubmitButton disabled={pending || disabled} pendingLabel="Working…">
-          {pending ? 'Working…' : label}
+        <SubmitButton
+          disabled={pending || disabled}
+          pendingLabel={saveState ? 'Saving…' : 'Working…'}
+        >
+          {pending ? (saveState ? 'Saving…' : 'Working…') : label}
         </SubmitButton>
       </div>
     </form>

@@ -109,6 +109,12 @@ test('private login, persisted workspace, keyboard dialog, themes and screenshot
   await template.click();
   await page.getByRole('option', { name: 'Customer Support' }).click();
   await expect(template).toHaveText('Customer Support');
+  await page.getByLabel(/^Mission/).fill('A custom mission');
+  await template.click();
+  await page.getByRole('option', { name: 'Sales and GTM' }).click();
+  await expect(page.getByLabel(/^Mission/)).toHaveValue('A custom mission');
+  await page.getByRole('button', { name: 'Use template mission' }).click();
+  await expect(page.getByLabel(/^Mission/)).not.toHaveValue('A custom mission');
   await expect(page.getByLabel(/^Mission/)).not.toHaveValue('');
   await page.keyboard.press('Escape');
   await expect(trigger).toBeFocused();
@@ -259,8 +265,11 @@ test('worst-case content, full missions, text zoom, RTL and touch controls', asy
   await create(page, name.slice(0, 80), mission);
   await page.setViewportSize({ width: 320, height: 844 });
   await noOverflow(page);
-  await expect(page.locator('.agent-mission')).toBeVisible();
-  await expect(page.locator('.agent-mission')).toHaveText(mission.trim());
+  const missionText = page
+    .getByRole('region', { name: 'Agents', exact: true })
+    .getByText(mission.trim(), { exact: true });
+  await expect(missionText).toBeVisible();
+  await expect(missionText).toHaveText(mission.trim());
   await noOverflow(page);
   await accessible(page);
   await page.screenshot({ path: 'test-results/stress-mobile.png', fullPage: true });
@@ -359,4 +368,36 @@ test('login layout, password visibility and errors across themes and screen size
   });
   await noOverflow(page);
   await expect(page.getByRole('button', { name: 'Show password', exact: true })).toBeVisible();
+});
+
+test('agent directory filters and agent tasks can be reopened by URL', async ({ page }) => {
+  await signIn(page);
+  await create(page, 'Atlas', 'Review incoming reports.');
+  await page
+    .getByRole('navigation', { name: 'Workspace', exact: true })
+    .getByRole('link', { name: 'Agents', exact: true })
+    .click();
+  const search = page.getByRole('searchbox', { name: 'Search agents or missions' });
+  await search.pressSequentially('incoming');
+  await expect(search).toHaveValue('incoming');
+  await expect(page.getByRole('link', { name: 'Atlas', exact: true })).toBeVisible();
+  await page.reload();
+  await expect(search).toHaveValue('incoming');
+  await search.fill('no matches');
+  await expect(page.getByRole('heading', { name: 'No matching agents' })).toBeVisible();
+  await page.getByRole('button', { name: 'Clear filters' }).click();
+  await page.getByRole('link', { name: 'Atlas', exact: true }).click();
+  await page.getByRole('tab', { name: /^Knowledge/ }).click();
+  await expect(page).toHaveURL(/tab=knowledge/);
+  await page.reload();
+  await expect(page.getByRole('tab', { name: /^Knowledge/ })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await page.getByRole('tab', { name: /^Follow-ups/ }).click();
+  await page.goBack();
+  await expect(page.getByRole('tab', { name: /^Knowledge/ })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
 });

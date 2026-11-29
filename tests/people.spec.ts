@@ -143,7 +143,12 @@ test('the email and X surfaces share a People record and unlink preserves both s
     await authorLink.click();
     await expect(page.getByRole('heading', { name: sender })).toBeVisible();
     await page.locator('summary').filter({ hasText: 'Add a phone number' }).click();
-    await page.getByLabel('Phone number in international format').fill('+442079460000');
+    const phone = page.getByLabel('Phone number in international format');
+    await phone.fill('02079460000');
+    await page.getByRole('button', { name: 'Add phone number', exact: true }).click();
+    await expect(page.locator('.workspace-form .form-error')).toContainText('international format');
+    await expect(phone).toHaveValue('02079460000');
+    await phone.fill('+442079460000');
     await page.getByRole('button', { name: 'Add phone number', exact: true }).click();
     await expect(page.getByText('Phone · SMS and voice')).toBeVisible();
     await page.locator('summary').filter({ hasText: 'Add an Instagram account' }).click();

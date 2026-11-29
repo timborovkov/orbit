@@ -2,6 +2,7 @@
 
 const CONSOLE_NAV_HREFS = [
   '/',
+  '/agents',
   '/approvals',
   '/people',
   '/evaluations',
@@ -18,7 +19,9 @@ export const PENDING_APPROVAL_COUNT_POLL_MS = 30_000;
 
 export function currentConsoleNavFromPath(pathname: string): ConsoleNavHref | undefined {
   if (pathname === '/') return '/';
-  return CONSOLE_NAV_HREFS.find((href) => href !== '/' && pathname.startsWith(href));
+  return CONSOLE_NAV_HREFS.find(
+    (href) => href !== '/' && (pathname === href || pathname.startsWith(`${href}/`)),
+  );
 }
 
 /**
