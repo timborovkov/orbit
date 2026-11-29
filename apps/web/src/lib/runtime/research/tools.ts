@@ -35,7 +35,7 @@ const crawlInput = readInput.extend({
   depthLimit: z.number().int().min(0).max(crawlLimits.maxDepth).optional(),
 });
 
-function addWebCitation(result: SimulationResult, source: WebGroundedSource) {
+export function addWebCitation(result: SimulationResult, source: WebGroundedSource) {
   const web = (result.web ??= { sources: [] });
   const existing = web.sources.findIndex((entry) => entry.url === source.url);
   if (existing >= 0) return existing + 1;

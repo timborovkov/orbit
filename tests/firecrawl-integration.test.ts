@@ -12,6 +12,7 @@ import { executeSimulation } from '@/lib/runtime/execute';
 import { loadFirecrawlConfig } from '@/lib/runtime/research/connection';
 import { processWebCrawl } from '@/lib/runtime/research/crawls';
 import { webResearchTools } from '@/lib/runtime/research/tools';
+import type { SimulationResult } from '@/lib/runtime/simulation';
 import { availableStageTools } from '@/lib/runtime/tool-availability';
 import { modelToolStage } from '@/lib/runtime/tool-context';
 import { createToolStepGate } from '@/lib/runtime/tool-steps';
@@ -622,4 +623,38 @@ test('a granted catalog job validates its contract, reserves cost, resumes once 
     globalThis.fetch = previous;
     await sql`delete from treg_operations where contract->>'endpoint'=${endpoint}`;
   }
+});
+
+test('replay restores source numbers when a web result is used in a different order', async () => {
+  const scope = await setup([WEB_SEARCH]);
+  const requests: string[] = [];
+  const tools = toolsFor(scope, mockProvider(requests, 'complete'), [WEB_SEARCH]);
+  const live: SimulationResult = { steps: [], actions: [], error: null };
+  const input = { query: 'public documentation' };
+  const record = availableStageTools(scope.policy, [], 'main', tools, {
+    result: live,
+    gate: createToolStepGate(2),
+  });
+  await record.web_search.execute!(input, call('record'));
+  expect(live.toolFixtures).toHaveLength(1);
+  const replay: SimulationResult = {
+    steps: [],
+    actions: [],
+    error: null,
+    web: {
+      sources: [
+        { url: 'https://example.com/earlier', title: 'Earlier', excerpt: 'Another source' },
+      ],
+    },
+  };
+  const playback = availableStageTools(scope.policy, [], 'main', tools, {
+    result: replay,
+    gate: createToolStepGate(2),
+    fixtures: live.toolFixtures,
+  });
+  expect(await playback.web_search.execute!(input, call('replay'))).toMatchObject({
+    untrustedResults: [{ citation: 2 }],
+  });
+  expect(replay.web?.sources[1]?.url).toBe('https://1.1.1.1/docs/guide');
+  expect(requests).toHaveLength(1);
 });

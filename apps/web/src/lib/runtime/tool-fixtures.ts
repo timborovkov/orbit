@@ -5,6 +5,8 @@ import { db } from '@/lib/db';
 import { mcpToolId, mcpToolIsReadOnly, normalizeMcpAllowlist } from '@/lib/mcp-allowlist';
 import { redactValue } from '@/lib/observability/redact';
 import { loadPolicyContext, type PolicyContext } from '@/lib/policy/gateway';
+import { addWebCitation } from '@/lib/runtime/research/tools';
+import { publicPageUrl } from '@/lib/runtime/research/urls';
 import type { SimulationResult } from '@/lib/runtime/simulation';
 import type { ToolStepGate } from '@/lib/runtime/tool-steps';
 import { agentTregKey, hashContract } from '@/lib/runtime/treg/catalog';
@@ -24,6 +26,11 @@ async function canReplay(policy: PolicyContext, id: string, stage: ToolStage) {
   if (
     !fresh ||
     ['paused', 'stopped'].includes(fresh.lifecycle) ||
+    (id.startsWith('skill:') &&
+      matchingException(fresh.toolExceptions ?? [], 'load_skill', {
+        ...fresh.toolContext,
+        stage,
+      })) ||
     matchingException(fresh.toolExceptions ?? [], id, { ...fresh.toolContext, stage })
   )
     return false;
@@ -108,13 +115,48 @@ export function fixtureTool(
         if (!saved) return { error };
         const output = structuredClone(saved.output);
         if (
+          id.startsWith('web.') &&
+          output &&
+          typeof output === 'object' &&
+          'untrustedResults' in output &&
+          Array.isArray(output.untrustedResults)
+        ) {
+          return {
+            ...output,
+            untrustedResults: output.untrustedResults.map((page: unknown) => {
+              if (
+                !page ||
+                typeof page !== 'object' ||
+                !('url' in page) ||
+                typeof page.url !== 'string' ||
+                !publicPageUrl(page.url) ||
+                !('title' in page) ||
+                typeof page.title !== 'string' ||
+                !('excerpt' in page) ||
+                typeof page.excerpt !== 'string'
+              )
+                return { citation: null };
+              return {
+                ...page,
+                citation: addWebCitation(result, {
+                  url: page.url,
+                  title: page.title,
+                  excerpt: page.excerpt,
+                }),
+              };
+            }),
+          };
+        }
+        if (
+          id.startsWith('treg.') &&
           output &&
           typeof output === 'object' &&
           'untrustedResult' in output &&
           typeof output.untrustedResult === 'string'
         ) {
           const evidence = (result.treg ??= []);
-          if (evidence.length < 20)
+          if (evidence.length >= 20) return { ...output, tregCitation: undefined };
+          if (output.untrustedResult)
             return {
               ...output,
               tregCitation: evidence.push({
