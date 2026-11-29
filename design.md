@@ -695,10 +695,9 @@ contact entry without retyping it. The People regression twice timed out
 following an author link from History before reaching the contact form. The
 complete flow passed on a traced rerun.
 
-The [agent setup walkthrough](docs/screenshots/agent-setup/) follows a Customer
-Support agent from creation to its first email draft. It covers creating an
-inbox at phone width, reviewing a background run in History, saving an optional
-X search and inspecting the operating mode. Show the incoming subject and body
+The setup walkthrough follows a support agent from creation to its first
+email draft. It covers creating an inbox at phone width, reviewing a background
+run in History, saving an optional X search and inspecting the operating mode. Show the incoming subject and body
 above the draft. Keep the full email input in a disclosure for inspection.
 The local walkthrough used a signed test webhook, the queue and worker, and
 fixture email and model responses. It kept the agent in Shadow.
