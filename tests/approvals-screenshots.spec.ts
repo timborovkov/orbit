@@ -144,7 +144,7 @@ test('Discovery keeps preview results with the tested query and reveals invalid 
     else process.env.DATABASE_URL = originalDatabaseUrl;
   }
   await page.goto(`/agents/${DEMO_AGENTS.john}?tab=configure`);
-  await page.getByRole('button', { name: 'Discovery', exact: true }).click();
+  await page.getByRole('button', { name: /^Discovery\b/ }).click();
   const source = page.getByRole('region', { name: 'X search', exact: true });
   const editor = page.locator('.config-editor:visible');
   await expect(source.getByLabel('Posts per poll')).toBeHidden();
@@ -170,7 +170,7 @@ test('Discovery keeps preview results with the tested query and reveals invalid 
   const cap = source.getByLabel('Posts per poll');
   await cap.fill('51');
   await limits.click();
-  await page.getByRole('button', { name: 'Identity', exact: true }).click();
+  await page.getByRole('button', { name: /^Identity\b/ }).click();
   await page.getByRole('button', { name: 'Save configuration', exact: true }).click();
   await expect(cap).toBeFocused();
 });

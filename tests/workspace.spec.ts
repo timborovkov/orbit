@@ -47,18 +47,18 @@ test('template copies, independent versions, encrypted keys and durable manual r
   await page.getByRole('tab', { name: 'Preview', exact: true }).click();
   await formatting.click();
   await expect(page.getByLabel('Mission', { exact: true })).toBeEditable();
-  await page.getByRole('button', { name: 'Discovery', exact: true }).click();
+  await page.getByRole('button', { name: /^Discovery\b/ }).click();
   const limits = page.getByText('Polling limits', { exact: true });
   await limits.click();
   const cap = page.getByLabel('Posts per poll');
   const originalCap = await cap.inputValue();
   await cap.fill('51');
   await limits.click();
-  await page.getByRole('button', { name: 'Identity', exact: true }).click();
+  await page.getByRole('button', { name: /^Identity\b/ }).click();
   await page.getByRole('button', { name: 'Save configuration' }).click();
   await expect(cap).toBeFocused();
   await cap.fill(originalCap);
-  await page.getByRole('button', { name: 'Identity', exact: true }).click();
+  await page.getByRole('button', { name: /^Identity\b/ }).click();
   await expect(page.getByLabel('Role', { exact: true })).toHaveValue('Sales representative');
   await page
     .getByLabel('Personality', { exact: true })
@@ -184,12 +184,12 @@ test('template copies, independent versions, encrypted keys and durable manual r
     page.locator('#history .run-content').getByText(input, { exact: true }),
   ).toBeVisible();
   await openWorkspaceTab(page, 'Configuration');
-  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  await page.getByRole('button', { name: /^Models\b/ }).click();
   await expect(page.getByLabel(/^Main model/)).toHaveValue('deepseek/deepseek-v4.1-flash-1017');
   await expect(page.getByLabel(/^Evaluator model/)).toHaveValue(
     'deepseek/deepseek-v4.1-flash-1017',
   );
-  await page.getByRole('button', { name: 'Identity', exact: true }).click();
+  await page.getByRole('button', { name: /^Identity\b/ }).click();
   for (const mode of ['Light', 'Dark']) {
     await page.getByRole('radio', { name: mode, exact: true }).check();
     for (const width of [1440, 1024, 768, 390, 320]) {
@@ -210,7 +210,7 @@ test('template copies, independent versions, encrypted keys and durable manual r
           await page.getByRole('button', { name: section, exact: true }).click();
           await capturePage(page, `test-results/agent-${section}-${mode}-${width}.png`);
         }
-        await page.getByRole('button', { name: 'Identity', exact: true }).click();
+        await page.getByRole('button', { name: /^Identity\b/ }).click();
         for (const tab of ['Playground', 'History', 'Access']) {
           await openWorkspaceTab(page, new RegExp('^' + tab));
           if (tab === 'Access') {
