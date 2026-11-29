@@ -2,19 +2,24 @@
 
 import { useId, useState, useTransition } from 'react';
 
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 
 import { reviewProposal } from '@/actions/policy';
+import { ApprovalDraftField } from '@/app/approval-draft-field';
 import { Button } from '@/components/ui/button';
-import { Field, FieldLabel } from '@/components/ui/field';
-import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/components/ui/toast';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { approvalBlockReason, clarifyApprovalError } from '@/lib/approvals/block-reason';
 import type { LifecycleState } from '@/lib/lifecycle';
 import { INTRODUCTION_REVIEW } from '@/lib/runtime/introductions/types';
 import { EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
-import { X_REPLY_ACTION, xReplyDraftLength } from '@/lib/runtime/x/reply-input';
+import { dmReviewHref } from '@/lib/runtime/x/dm/input';
+import { X_POST_ACTION, xOriginalPost } from '@/lib/runtime/x/publication-input';
+
+function invalidOriginalDraft(actionType: string, draft: string) {
+  return actionType === X_POST_ACTION && !xOriginalPost.safeParse(draft).success;
+}
 
 export function ProposalReviewCard({
   agentId,
@@ -25,6 +30,7 @@ export function ProposalReviewCard({
   agentId: string;
   proposal: {
     id: string;
+    dmThreadId?: string | null;
     actionType: string;
     draft: string | null;
     status: string | null;
@@ -80,7 +86,12 @@ export function ProposalReviewCard({
     });
   }
 
-  const approveDisabled = pending || Boolean(blockReason);
+  if (proposal.actionType === 'x_dm.reply')
+    return (
+      <Link href={dmReviewHref(agentId, proposal.dmThreadId, proposal.id)}>Review in X DMs</Link>
+    );
+  const approveDisabled =
+    pending || Boolean(blockReason) || invalidOriginalDraft(proposal.actionType, draft);
   const approveButton = (
     <Button
       type="button"
@@ -101,19 +112,13 @@ export function ProposalReviewCard({
       {readOnly ? (
         <blockquote className="approvals-preview">{proposal.draft}</blockquote>
       ) : (
-        <Field>
-          <FieldLabel htmlFor={draftId}>Draft</FieldLabel>
-          <Textarea
-            id={draftId}
-            rows={3}
-            value={draft}
-            readOnly={pending}
-            maxLength={proposal.actionType === X_REPLY_ACTION ? xReplyDraftLength : 8000}
-            onChange={(event) => {
-              setDraft(event.target.value);
-            }}
-          />
-        </Field>
+        <ApprovalDraftField
+          id={draftId}
+          actionType={proposal.actionType}
+          draft={draft}
+          readOnly={pending}
+          onChange={setDraft}
+        />
       )}
       {error ? (
         <p role="alert" className="form-error">

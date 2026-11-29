@@ -9,6 +9,7 @@ import { AgentWorkspaceTabs } from '@/app/agent-workspace-tabs';
 import { ApprovalPendingNotice } from '@/app/approval-pending-notice';
 import { LoadingStatus } from '@/app/loading-status';
 import { PendingRunRefresh } from '@/app/pending-run-refresh';
+import { DmInbox } from '@/app/x-dm-inbox';
 import { requireAdmin } from '@/lib/auth';
 import { canEnqueueSimulation } from '@/lib/lifecycle';
 import { ACTIVE_CRAWL_STATES, type CrawlStatus } from '@/lib/research';
@@ -16,6 +17,7 @@ import { followUpWorkspaceRefresh } from '@/lib/runtime/follow-ups/refresh';
 import { openRouterConnectionLabel } from '@/lib/runtime/openrouter-key';
 import { getEmailInbox } from '@/lib/server/email-queries';
 import { listActivityEventsForAgent, listFollowUpsForAgent } from '@/lib/server/follow-up-queries';
+import { getIntroductionRecipientSettings } from '@/lib/server/introduction-recipient-queries';
 import {
   listGrantedKnowledgeLibraries,
   listKnowledgeDocuments,
@@ -25,6 +27,7 @@ import { listAgentMemories } from '@/lib/server/memory-queries';
 import { getWebResearchAccess, getWebResearchActivity } from '@/lib/server/research-queries';
 import { listSkillSummaries } from '@/lib/server/skills-queries';
 import { getAgentWorkspace } from '@/lib/server/workspace-queries';
+import { getDmInbox } from '@/lib/server/x-dm';
 import { getXReplyConnection } from '@/lib/server/x-reply-connection';
 
 interface WorkspaceSearch {
@@ -34,6 +37,11 @@ interface WorkspaceSearch {
   emailPage?: string;
   messagePage?: string;
   memoryPage?: string;
+  xConnection?: string;
+  dmThread?: string;
+  dmIntent?: string;
+  dmPage?: string;
+  dmMessagePage?: string;
 }
 
 function workspaceLocation(search: WorkspaceSearch) {
@@ -61,8 +69,12 @@ export default async function AgentWorkspace({
   await requireAdmin();
   const { id } = await params;
   if (!z.uuid().safeParse(id).success) notFound();
+  const search = await searchParams;
   const { focusRunId, selectedThread, focusMessageId, emailPage, messagePage, memoryPage } =
-    workspaceLocation(await searchParams);
+    workspaceLocation(search);
+  const page = z.coerce.number().int().min(1).max(100000);
+  const dmPage = page.safeParse(search.dmPage).data ?? 1;
+  const dmMessagePage = page.safeParse(search.dmMessagePage).data ?? 1;
   const workspace = await getAgentWorkspace(id, focusRunId);
   if (!workspace) notFound();
   const {
@@ -92,6 +104,8 @@ export default async function AgentWorkspace({
     memory,
     webResearch,
     webResearchAccess,
+    recipientSettings,
+    dmInbox,
   ] = await Promise.all([
     listKnowledgeDocuments(id),
     listGrantedKnowledgeLibraries(id),
@@ -100,13 +114,24 @@ export default async function AgentWorkspace({
     getEmailInbox(id, selectedThread, emailPage, messagePage, focusMessageId),
     listFollowUpsForAgent(id),
     listActivityEventsForAgent(id),
-    getXReplyConnection(id),
+    getXReplyConnection(
+      id,
+      z.enum(['connected', 'cancelled', 'failed']).safeParse(search.xConnection).data,
+    ),
     listAgentMemories(id, memoryPage),
     getWebResearchActivity(
       id,
       history.map(({ id: runId }) => runId),
     ),
     getWebResearchAccess(id),
+    getIntroductionRecipientSettings(id),
+    getDmInbox(
+      id,
+      z.uuid().safeParse(search.dmThread).data,
+      dmPage,
+      dmMessagePage,
+      z.uuid().safeParse(search.dmIntent).data,
+    ),
   ]);
   const lifecycle = agent.lifecycle;
   const canSimulate = canEnqueueSimulation(lifecycle);
@@ -168,6 +193,7 @@ export default async function AgentWorkspace({
         >
           <AgentWorkspaceTabs
             id={id}
+            recipientSettings={recipientSettings}
             agent={agent}
             current={current}
             versions={versions}
@@ -187,10 +213,20 @@ export default async function AgentWorkspace({
             sharedLibraries={sharedLibraries}
             librarySkills={librarySkills}
             libraryMcp={libraryMcp}
+            dmInbox={
+              <DmInbox
+                agentId={id}
+                inbox={dmInbox}
+                username={xReplyConnection.connection?.username}
+                canApprove={lifecycle === 'live' && !globalPaused}
+                page={dmInbox.threadPage}
+                messagesPage={dmInbox.messagePage}
+              />
+            }
             inbox={inbox}
             followUps={followUps}
             activityEvents={activityEvents}
-            xAccount={xReplyConnection?.username ?? null}
+            xAccount={xReplyConnection}
             memory={memory}
             memoryPage={memoryPage}
             emailPage={emailPage}

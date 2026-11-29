@@ -1,6 +1,7 @@
 import { expect, type Page, test } from '@playwright/test';
 import postgres from 'postgres';
 
+import { truncateWorkspaceFixtures } from './fixture-cleanup';
 import { capturePage } from './screenshot';
 import { openAccessSection, openWorkspaceTab } from './workspace-nav';
 
@@ -27,7 +28,10 @@ async function createAgent(page: Page, name: string) {
 }
 
 test.beforeEach(async () => {
-  await sql`TRUNCATE web_citations, web_crawls, agent_firecrawl_credentials, agent_memory_evidence_revisions, agent_memories, person_relationship_notes, person_identity_changes, person_link_rejections, person_contacts, person_identities, people, evaluation_comparisons, evaluation_cases, agent_activity_events, follow_ups, outbound_actions, source_events, discovery_cursors, email_messages, email_threads, email_mailboxes, knowledge_chunks, knowledge_documents, knowledge_library_grants, knowledge_libraries, recipient_consents, introduction_proposals, policy_decisions, action_intents, usage_counters, simulation_runs, jobs, agent_credentials, x_reply_credentials, agent_configurations, agent_skills, agent_mcp_connections, skills, mcp_connections, sessions, agents, audit, login_attempts`;
+  await truncateWorkspaceFixtures(
+    sql,
+    'web_citations, web_crawls, agent_firecrawl_credentials, agent_memory_evidence_revisions, agent_memories, person_relationship_notes, person_identity_changes, person_link_rejections, person_contacts, person_identities, people, evaluation_comparisons, evaluation_cases, agent_activity_events, follow_ups, outbound_actions, source_events, discovery_cursors, email_messages, email_threads, email_mailboxes, knowledge_chunks, knowledge_documents, knowledge_library_grants, knowledge_libraries, recipient_consents, introduction_proposals, policy_decisions, action_intents, usage_counters, simulation_runs, jobs, agent_credentials, x_reply_credentials, agent_configurations, agent_skills, agent_mcp_connections, skills, mcp_connections, sessions, agents, audit, login_attempts',
+  );
   await sql`UPDATE controls SET paused=true`;
 });
 
@@ -104,6 +108,9 @@ test('administrators control independent spend caps, consent and proposal review
   await page.getByLabel('Monthly spend', { exact: true }).fill('4.50');
   await page.getByRole('button', { name: 'Save budgets', exact: true }).click();
   await expect(page.getByText('Budgets saved.')).toBeVisible();
+  await expect(dailyCap).toBeChecked();
+  await expect(page.getByLabel('Daily spend', { exact: true })).toBeDisabled();
+  await expect(page.locator('#budgets').getByText('All changes saved')).toBeVisible();
   const [agent] = await sql`SELECT id, budgets FROM agents WHERE name='Review Agent'`;
   expect(agent.budgets).toMatchObject({ dailySpendCents: null, monthlySpendCents: 450 });
 
@@ -113,6 +120,8 @@ test('administrators control independent spend caps, consent and proposal review
   await introductionConsent.uncheck();
   await page.getByRole('button', { name: 'Save consent requirements', exact: true }).click();
   await expect(page.getByText('Consent requirements saved.')).toBeVisible();
+  await expect(introductionConsent).not.toBeChecked();
+  await expect(page.getByRole('checkbox', { name: 'Escalations', exact: true })).toBeChecked();
   const [consentPolicy] = await sql`SELECT consent_required_tools FROM agents WHERE id=${agent.id}`;
   expect(consentPolicy.consent_required_tools).toEqual(['escalate']);
   await page
@@ -143,6 +152,8 @@ test('administrators control independent spend caps, consent and proposal review
   );
   await page.getByRole('button', { name: 'Save approval requirements', exact: true }).click();
   await expect(page.getByText('Approval requirements saved.')).toBeVisible();
+  await expect(replyApproval).toBeChecked();
+  await expect(introduceApproval).toBeChecked();
   const [approvalPolicy] = await sql`SELECT approval_tools FROM agents WHERE id=${agent.id}`;
   expect(approvalPolicy.approval_tools).toEqual(['reply', 'introduce']);
   await sql`UPDATE controls SET paused=false`;

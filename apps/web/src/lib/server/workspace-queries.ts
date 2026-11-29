@@ -1,5 +1,4 @@
 import 'server-only';
-
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 
 import { requireAdmin } from '@/lib/auth';
@@ -7,9 +6,12 @@ import { budgetViolationMessage, parseBudgets } from '@/lib/budgets';
 import { db } from '@/lib/db';
 import { ACTIVE_CRAWL_STATES } from '@/lib/research';
 import { channelForRun, channelItemHref, channelLabel } from '@/lib/runtime/channels/registry';
+import { emailIntroductionReviewFailure } from '@/lib/runtime/email/introduction';
 import { openRouterKeySource } from '@/lib/runtime/openrouter-key';
+import { EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
 import { latestPersistedRun } from '@/lib/runtime/playground-ui';
 import { isExpiredSimulationRun } from '@/lib/runtime/simulation-watch';
+import { readXThreadContext } from '@/lib/runtime/x/thread-context';
 import {
   actionIntents,
   agentMcpConnections,
@@ -37,6 +39,7 @@ const approvalPostSelection = {
   authorUsername: sourceEvents.authorUsername,
   authorName: sourceEvents.authorName,
   text: sourceEvents.text,
+  thread: sql<unknown>`${sourceEvents.payload}->'discoveryThread'`,
 };
 
 const approvalRunId = sql<
@@ -52,6 +55,7 @@ function describeApprovalPost(
   post: {
     id: string;
     provider: string;
+    thread: unknown;
     authorUsername: string | null;
     authorName: string | null;
     text: string;
@@ -63,6 +67,7 @@ function describeApprovalPost(
     author: post.authorUsername ? `@${post.authorUsername}` : post.authorName,
     text: post.text,
     href: channelItemHref(post.provider, post.id),
+    thread: readXThreadContext(post.thread),
   };
 }
 
@@ -163,6 +168,8 @@ export async function getApprovalsInbox(filterAgentId?: string, filterRunId?: st
         agentLifecycle: agents.lifecycle,
         runId: approvalRunId,
         introductionId: introductionProposals.id,
+        assignedIntroduction: sql<boolean>`${introductionProposals.secondDisclosure}->>'sourceKind' = 'assignment'`,
+        payload: actionIntents.payload,
         actionType: actionIntents.actionType,
         draft: sql<string | null>`${actionIntents.payload}->>'draft'`,
         subject: sql<string | null>`${actionIntents.payload}->>'subject'`,
@@ -194,10 +201,22 @@ export async function getApprovalsInbox(filterAgentId?: string, filterRunId?: st
   const agentStates = Object.fromEntries(team.map((agent) => [agent.id, agent.lifecycle]));
   return {
     team: team.map(({ id, name }) => ({ id, name })),
-    items: items.map(({ sourcePost, ...item }) => ({
-      ...item,
-      sourcePost: describeApprovalPost(sourcePost),
-    })),
+    items: await Promise.all(
+      items.map(async ({ assignedIntroduction, payload, sourcePost, ...item }) => ({
+        ...item,
+        dmThreadId:
+          item.actionType === 'x_dm.reply' && typeof payload.threadId === 'string'
+            ? payload.threadId
+            : null,
+        sourcePost: describeApprovalPost(sourcePost),
+        blockedReason:
+          assignedIntroduction &&
+          item.status === 'pending' &&
+          item.actionType === EMAIL_INTRODUCTION_ACTION
+            ? await emailIntroductionReviewFailure(db(), { ...item, payload })
+            : undefined,
+      })),
+    ),
     pendingCount: pending[0]?.count ?? 0,
     totalPendingCount: pendingTotal,
     globalPaused: controlRows[0]?.paused ?? true,
@@ -287,6 +306,7 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
     db()
       .select({
         id: actionIntents.id,
+        dmThreadId: sql<string | null>`${actionIntents.payload}->>'threadId'`,
         actionType: actionIntents.actionType,
         draft: sql<string | null>`${actionIntents.payload}->>'draft'`,
         subject: sql<string | null>`${actionIntents.payload}->>'subject'`,

@@ -54,6 +54,7 @@ export type DiscoveryPostSnapshot = {
   createdAt: string | null;
   lang: string | null;
   type: DiscoveryPostType;
+  isReply?: boolean;
   hasLinks: boolean;
   hasMedia: boolean;
   likes: number | null;

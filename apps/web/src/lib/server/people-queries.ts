@@ -73,7 +73,7 @@ export async function listPeople(query: string, page: number, linkIdentityId?: s
   const omitSource = linkSource ? sql`and person.id <> ${linkSource.personId}` : sql``;
   const match = query
     ? sql`
-    and (exists (
+    and (position(lower(${query}) in lower(coalesce(person.internal_name, ''))) > 0 or exists (
       select 1 from person_identities identity ${latestPeopleSources}
       where identity.person_id = person.id and position(lower(${query}) in lower(concat_ws(
         ' ', identity.identity_key, mail.sender, post.author_name, post.author_username, '@' || post.author_username
@@ -96,7 +96,7 @@ export async function listPeople(query: string, page: number, linkIdentityId?: s
     lastSeen: string | null;
     channels: string[];
   }>(sql`
-    select person.id, coalesce(primary_identity.label, primary_contact.label) as name,
+    select person.id, coalesce(person.internal_name, primary_identity.label, primary_contact.label) as name,
       primary_identity.handle, source_agent.id as "sourceAgentId", source_agent.name as "sourceAgentName",
       latest_activity.excerpt as relevance,
       latest_activity.channel as "relevanceChannel",
@@ -117,7 +117,7 @@ export async function listPeople(query: string, page: number, linkIdentityId?: s
     ) primary_contact on true
     left join lateral (${personActivity(sql`true`)}) latest_activity on true
     left join agents source_agent on source_agent.id = latest_activity.agent_id
-    where (primary_identity.label is not null or primary_contact.label is not null) ${omitSource} ${match}
+    where (person.internal_name is not null or primary_identity.label is not null or primary_contact.label is not null) ${omitSource} ${match}
     order by person.created_at desc, person.id desc limit ${peoplePerPage + 1} offset ${(page - 1) * peoplePerPage}
   `);
   return {
@@ -148,6 +148,7 @@ type IdentitySummary = {
   linkState: 'standalone' | 'inferred' | 'confirmed';
   linkedViaId: string | null;
   revision: number;
+  emailConfirmed: boolean;
   sourceId: string | null;
   agentId: string | null;
   threadId: string | null;
@@ -168,6 +169,10 @@ function loadIdentities(condition: ReturnType<typeof sql>) {
     select identity.id, identity.person_id as "personId", identity.channel,
       identity.identity_key as "identityKey", identity.link_state as "linkState",
       identity.linked_via_id as "linkedViaId", identity.revision,
+      exists (select 1 from person_email_confirmations confirmation
+        where confirmation.identity_id = identity.id and confirmation.person_id = identity.person_id
+          and confirmation.identity_revision = identity.revision and confirmation.address = identity.identity_key
+          and identity.channel = 'email') as "emailConfirmed",
       ${displayNameSql} as "displayName", post.author_username as handle,
       coalesce(mail.id, post.id) as "sourceId", coalesce(mail.agent_id, post.agent_id) as "agentId",
       mail.thread_id as "threadId", post.run_id as "runId", post.provider_event_id as "postId",
@@ -200,7 +205,7 @@ export async function getPerson(
   await requireAdmin();
   const store = db();
   const [person] = await store
-    .select({ id: people.id })
+    .select({ id: people.id, internalName: people.internalName })
     .from(people)
     .where(eq(people.id, personId));
   if (!person) return null;
@@ -230,7 +235,7 @@ export async function getPerson(
       .orderBy(desc(personIdentityChanges.createdAt), desc(personIdentityChanges.id))
       .limit(30),
   ]);
-  if (!identities.length && !contacts.length) {
+  if (!identities.length && !contacts.length && !person.internalName) {
     const [current] = await store
       .select({ personId: personIdentities.personId })
       .from(personIdentities)
@@ -284,7 +289,8 @@ export async function getPerson(
     ...history,
     memories,
     id: personId,
-    name: identities[0]?.displayName ?? contacts[0].label,
+    name: person.internalName ?? identities[0]?.displayName ?? contacts[0].label,
+    internalName: person.internalName,
     identities,
     contacts,
     agents: agentsList,

@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import {
   bigint,
   boolean,
+  check,
   date,
   foreignKey,
   index,
@@ -148,6 +149,44 @@ export const xReplyCredentials = pgTable('x_reply_credentials', {
   userId: text('user_id').notNull().unique(),
   username: text('username').notNull(),
   encryptedToken: text('encrypted_token').notNull(),
+  encryptedRefreshToken: text('encrypted_refresh_token'),
+  expiresAt: timestamp('expires_at', { withTimezone: true }),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  aiReplyApprovedAt: timestamp('ai_reply_approved_at', { withTimezone: true }),
+  aiReplyApprovedBy: text('ai_reply_approved_by'),
+  connectionId: uuid('connection_id').defaultRandom().notNull(),
+  oauthScopes: text('oauth_scopes').array().notNull().default([]),
+  dmEnabledAt: timestamp('dm_enabled_at', { withTimezone: true }),
+  dmReplyMode: text('dm_reply_mode')
+    .$type<'disabled' | 'approval' | 'automatic'>()
+    .default('disabled')
+    .notNull(),
+  dmRepliesSince: timestamp('dm_replies_since', { withTimezone: true }),
+  dmAutomaticSince: timestamp('dm_automatic_since', { withTimezone: true }),
+  dmPageToken: text('dm_page_token'),
+  dmWatermark: text('dm_watermark'),
+  dmHighWater: text('dm_high_water'),
+  dmPolledAt: timestamp('dm_polled_at', { withTimezone: true }),
+  dmPollResult: text('dm_poll_result'),
+  mentionsEnabled: boolean('mentions_enabled').default(false).notNull(),
+  mentionsSinceId: text('mentions_since_id'),
+  mentionsPageToken: text('mentions_page_token'),
+  mentionsHighWaterId: text('mentions_high_water_id'),
+  mentionsPolledAt: timestamp('mentions_polled_at', { withTimezone: true }),
+  mentionsPollResult: text('mentions_poll_result'),
+  postIntervalHours: integer('post_interval_hours'),
+  postAutomatic: boolean('post_automatic').default(false).notNull(),
+  postPublicMaterial: text('post_public_material').default('').notNull(),
+});
+
+export const xOAuthAttempts = pgTable('x_oauth_attempts', {
+  agentId: uuid('agent_id')
+    .primaryKey()
+    .references(() => agents.id, { onDelete: 'cascade' }),
+  stateHash: text('state_hash').notNull().unique(),
+  encryptedVerifier: text('encrypted_verifier').notNull(),
+  adminBinding: text('admin_binding').notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
 });
 
 export const firecrawlCredentials = pgTable('agent_firecrawl_credentials', {
@@ -211,6 +250,7 @@ export const runs = pgTable(
 
 export const people = pgTable('people', {
   id: uuid('id').defaultRandom().primaryKey(),
+  internalName: text('internal_name'),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 });
 
@@ -243,6 +283,33 @@ export const personIdentities = pgTable(
     index('person_identities_person').on(table.personId),
   ],
 );
+
+export const personEmailConfirmations = pgTable('person_email_confirmations', {
+  identityId: uuid('identity_id')
+    .primaryKey()
+    .references(() => personIdentities.id, { onDelete: 'cascade' }),
+  id: uuid('id').defaultRandom().notNull().unique(),
+  personId: uuid('person_id')
+    .notNull()
+    .references(() => people.id),
+  identityRevision: integer('identity_revision').notNull(),
+  address: text('address').notNull(),
+  confirmedBy: text('confirmed_by').notNull(),
+  confirmedAt: timestamp('confirmed_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const agentIntroductionRecipients = pgTable('agent_introduction_recipients', {
+  agentId: uuid('agent_id')
+    .primaryKey()
+    .references(() => agents.id, { onDelete: 'cascade' }),
+  id: uuid('id').defaultRandom().notNull().unique(),
+  personId: uuid('person_id')
+    .notNull()
+    .references(() => people.id),
+  identityId: uuid('identity_id').references(() => personIdentities.id, { onDelete: 'set null' }),
+  confirmationId: uuid('confirmation_id').notNull(),
+  address: text('address').notNull(),
+});
 
 export const personContacts = pgTable(
   'person_contacts',
@@ -441,9 +508,15 @@ export const introductionProposals = pgTable(
     reviewIntentId: uuid('review_intent_id')
       .unique()
       .references(() => actionIntents.id, { onDelete: 'set null' }),
+    dismissedAt: timestamp('dismissed_at', { withTimezone: true }),
+    dismissedBy: text('dismissed_by'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
+    check(
+      'introduction_proposals_dismissal_pair',
+      sql`(${table.dismissedAt} IS NULL) = (${table.dismissedBy} IS NULL)`,
+    ),
     unique().on(table.id, table.agentId),
     foreignKey({
       columns: [table.agentId, table.runId],
@@ -882,6 +955,8 @@ export const discoveryCursors = pgTable(
       .notNull()
       .references(() => agents.id, { onDelete: 'cascade' }),
     provider: text('provider').$type<SourceEventProvider>().notNull(),
+    untilId: text('until_id'),
+    highWaterId: text('high_water_id'),
     sinceId: text('since_id'),
     lastPolledAt: timestamp('last_polled_at', { withTimezone: true }),
     lastStatus: text('last_status').notNull().default('idle'),

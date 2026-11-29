@@ -274,6 +274,13 @@ draft. While submitting, keep text fields read-only and disable dismissal
 and duplicate submissions. On validation failure, retain entries and focus
 the first invalid field. On success, close after the server action completes.
 
+After creation, open the Setup guide. Let the administrator save an OpenRouter
+key and create an inbound mailbox from the guide. Show inherited keys and
+already-enabled inboxes from saved settings. Offer Discovery as an alternative
+source. Link to the latest channel run and keep Playground available for manual
+tests. Show the operating mode separately so a first background run can happen
+in Shadow. Returning to an agent from the directory opens Configuration.
+
 ## Agent workspace
 
 Show agent identity, lifecycle, current configuration version and OpenRouter
@@ -292,12 +299,19 @@ while switching tasks to preserve drafts.
 Use one editor and one save bar. Identity, Behaviour, Discovery and Models
 each expose one field group. Restore an agent’s selected group on save, reload
 and browser navigation. Template rows keep independent section selections while editing.
-Discovery holds admin-authored X search queries,
-poll controls, and deterministic discovery filters (2h max post age and
-English-only by default, plus engagement skip and field/operator/value rules
-as a compact list). Start with queries and the automatic search switch.
-Group limits and post filters in a disclosure. Blank queries disable polling. Test query shows which
-sample posts pass or fail filters and why.
+Discovery groups each source under its own heading.
+Keep the polling switch beside **X search**. Lead with queries. Each query keeps
+its expression, post type, optional max age and **Test query** together. Show
+sample results inside the tested query, with the decision, reason and an
+**Open on X** link for each post. Preview uses unsaved settings.
+
+Keep shared filters and polling limits in disclosures beneath the queries.
+Show the current settings in their summaries. A blank query age inherits the
+agent default. On narrow screens, wrap the post type, age and test action
+within their query. In Approvals, label the matched reply and group its saved
+ancestors and conversation under **Reply context**. Mark partial threads in
+the summary and show the missing evidence beside the available posts.
+
 The section navigator is 192px wide and reduces to 156px at 900px and narrower.
 At 600px and below it becomes a compact grid above the fields, and identity fields stack.
 
@@ -447,7 +461,11 @@ Keep the selected section in the URL and preserve drafts while switching panels.
 - **Budgets** group related values in a two-column desktop grid. Align each No cap Switch with its spend label on wide screens and put it below the label on phones. Keep units next to the input.
 - **Approvals** explains once what enabling an action means, then lists the switches. Group the spend threshold, expiry and rejection behavior below them. Saving these settings creates a configuration version.
 - **Commitments** shows the two independent opt-in grants with their current state and enable or disable controls.
-- **Consent** shows independent People search and proposal grants. Scenario consent settings and evidence records follow. People proposals collect both participants’ decisions on the introduction detail page.
+- **Consent** shows the assigned introduction recipient and confirmed email, with
+  a People link, controls to change or remove it, and a blocker when the
+  confirmation changes. Keep People search and the open-ended proposal grant
+  separate. Scenario consent settings and evidence records follow. People proposals
+  collect both participants’ decisions on the introduction detail page.
 - **Skills and MCP** use checkboxes to assign library entries. Attached MCP connections show a nested checklist of administrator-classified read-only tools. New attachments start with an empty checklist.
 - **Web research** shows independent grant checkboxes and a multiline list of
   approved crawl targets. The Firecrawl key uses the shared credential form.
@@ -468,6 +486,10 @@ shows the observing agents. Choosing one agent narrows the timeline and
 reveals only that agent’s private notes and their supporting excerpts. Manage
 identities and contacts from the all-agents view.
 
+Use a disclosure in the directory to add an internal contact. In Identities,
+let an administrator confirm an address and show a confirmed state with a
+revocation action. Internal contacts use the same People detail page.
+
 Show active private memory facts with source links below the timeline when an
 agent is selected. Place each fact on the current person of its source identity.
 
@@ -485,6 +507,19 @@ two independently labelled consent cards. Stack the cards on narrow screens.
 Show each person’s display name and blurb beside the name of the person who
 would receive them. Record an explicit decision and evidence reference for
 each person. Keep a revocation action available after agreement.
+
+Offer **Dismiss proposal** on unsent introductions, including those awaiting
+an email. Confirm the action in an alert dialog. Keep the proposal in the list
+with a Dismissed label and show who dismissed it and when on the detail page.
+Keep existing consent and approval history visible after dismissal.
+Chromium checked dialog cancellation and focus return, dismissal, and the
+retained decisions on the 390px detail page.
+
+For an X-only founder, show the saved post and its source link beside the
+Scout’s rationale. When an eligible address is missing, show the pending
+state, a selectable private opt-in message with a copy button, and a link to
+the People email linking form. After the link is saved, return to the original
+proposal and show the exact disclosure there.
 
 For email introductions, put both visible To addresses, the subject and the
 full body above the consent cards. Explain that each recipient will see both
@@ -509,6 +544,12 @@ Chromium verified that both visible addresses, the subject and the full body
 match the consent preview and the read-only email approval at 390px. It also
 checked that the approval is disabled in Shadow and the consent view fits
 without horizontal overflow.
+
+Chromium verified the Scout’s recipient setup at 1440px. At 390px it copied
+the private opt-in message, linked the founder’s email, and returned to the
+same proposal for exact consent. It also checked the changed-confirmation and
+removed-assignment blockers, viewport overflow, and automated accessibility
+while awaiting the founder’s email.
 
 ## Workspace libraries and approvals
 
@@ -564,6 +605,43 @@ The Chromium approval flow verifies the saved post, author and URL in the
 It checks that the source remains visible after review. The flow also covers
 editing in Shadow, approving in Live, the fixture outcome in History, and
 horizontal overflow on mobile.
+
+### X account settings
+
+Keep per-agent X settings in **Access → Approval rules**. Show the verified
+handle and connection health together. Offer OAuth connection and reconnection
+when configured and keep the user token entry masked. After X returns to Orbit,
+the callback page automatically returns the administrator to the agent's
+settings and provides a **Return to Orbit** link. Require explicit
+confirmation of written X approval on the connected account. Provide separate
+controls for mention polling, the posting interval, approved public material
+and automatic Live posting. Preview creates a reviewable draft through the
+same execution path as scheduled opportunities. Activity links the original
+post to X once the provider confirms delivery.
+
+Chromium verified two distinct seeded accounts, enabling the X post grant,
+saving a schedule and public material, the Shadow preview in Approvals, and
+the fixture post ID and outbound link in Activity. The cross-site OAuth
+fixture returned to authenticated settings after authorization and cancellation.
+The mobile Dark view
+passed the Access card accessibility scan and keyboard focus check. Checked
+horizontal overflow at 320, 390, 768 and 1024px. Captures are in
+`test-results/approvals-artifacts/` with the `x-` prefix.
+
+### X direct messages
+
+Keep inbox enablement, DM permission readiness and reply mode in the connected
+X account card. Disabled replies leave the enabled inbox available for reading.
+Show the connected handle in the **X DMs** task, with conversation navigation,
+chronological plain-text messages, opt-outs, draft review and delivery status.
+Keep the recipient and original conversation fixed during review. Link global
+approval entries to the owning private thread and link the sender to People.
+
+Headless Chromium verified login, DM enablement, reconnect readiness, and the
+private review link. At 390px it opened the thread by keyboard, edited and
+queued the draft, and checked horizontal overflow with visual capture disabled.
+
+Approval links open the page containing the selected private reply and anchor to its message, including in long conversations. The headless inbox fixture covers this path with more than 50 messages.
 
 ### Evaluations
 

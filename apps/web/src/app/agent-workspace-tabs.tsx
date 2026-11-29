@@ -2,6 +2,7 @@ import { Suspense } from 'react';
 
 import { saveConfiguration } from '@/actions/workspace';
 import { AccessWorkbench } from '@/app/access-workbench';
+import { AgentSetupGuide } from '@/app/agent-setup-guide';
 import type { BudgetUsageView } from '@/app/budget-settings';
 import { ConfigFields } from '@/app/config-fields';
 import { EmailInbox } from '@/app/email-inbox';
@@ -17,14 +18,16 @@ import { WorkspaceForm } from '@/app/workspace-form';
 import { WorkspaceTabs } from '@/app/workspace-tabs';
 import { KNOWLEDGE_SEARCH_TOOL } from '@/lib/knowledge/types';
 import type { LifecycleState } from '@/lib/lifecycle';
-import { channelGrantOptions } from '@/lib/runtime/channels/registry';
+import { channelForRun, channelGrantOptions } from '@/lib/runtime/channels/registry';
 import { isCommitmentTool } from '@/lib/runtime/follow-ups/types';
 import type { OpenRouterKeySource } from '@/lib/runtime/openrouter-key';
+import { configuredXQueries } from '@/lib/runtime/x/search-query';
 import type { getEmailInbox } from '@/lib/server/email-queries';
 import type {
   listActivityEventsForAgent,
   listFollowUpsForAgent,
 } from '@/lib/server/follow-up-queries';
+import type { getIntroductionRecipientSettings } from '@/lib/server/introduction-recipient-queries';
 import type {
   listGrantedKnowledgeLibraries,
   listKnowledgeDocuments,
@@ -34,6 +37,7 @@ import type { listAgentMemories } from '@/lib/server/memory-queries';
 import type { getWebResearchAccess, getWebResearchActivity } from '@/lib/server/research-queries';
 import type { listSkillSummaries } from '@/lib/server/skills-queries';
 import type { getAgentWorkspace } from '@/lib/server/workspace-queries';
+import type { getXReplyConnection } from '@/lib/server/x-reply-connection';
 import { storageConfigured } from '@/lib/storage/objects';
 
 type Workspace = NonNullable<Awaited<ReturnType<typeof getAgentWorkspace>>>;
@@ -50,6 +54,7 @@ export function AgentWorkspaceTabs({
   skillIds,
   mcpSelections,
   consents,
+  recipientSettings,
   hasAgentCredential,
   keySource,
   canSimulate,
@@ -65,6 +70,7 @@ export function AgentWorkspaceTabs({
   xAccount,
   memory,
   memoryPage,
+  dmInbox,
   emailPage,
   today,
   focusRunId,
@@ -84,6 +90,7 @@ export function AgentWorkspaceTabs({
   skillIds: Workspace['skillIds'];
   mcpSelections: Workspace['mcpSelections'];
   consents: Workspace['consents'];
+  recipientSettings: Awaited<ReturnType<typeof getIntroductionRecipientSettings>>;
   hasAgentCredential: boolean;
   keySource: OpenRouterKeySource;
   canSimulate: boolean;
@@ -96,9 +103,10 @@ export function AgentWorkspaceTabs({
   inbox: Awaited<ReturnType<typeof getEmailInbox>>;
   followUps: Awaited<ReturnType<typeof listFollowUpsForAgent>>;
   activityEvents: Awaited<ReturnType<typeof listActivityEventsForAgent>>;
-  xAccount: string | null;
+  xAccount: Awaited<ReturnType<typeof getXReplyConnection>>;
   memory: Awaited<ReturnType<typeof listAgentMemories>>;
   memoryPage: number;
+  dmInbox: React.ReactNode;
   emailPage: number;
   today: string;
   focusRunId?: string;
@@ -107,6 +115,7 @@ export function AgentWorkspaceTabs({
   knowledgeDocumentCount: number;
   renderedAt: string;
 }) {
+  const latestChannelRun = history.find((run) => channelForRun(run));
   const approvalSettings = current.approvalSettings ?? agent;
   const versionFor = (configurationId: string) =>
     versions.find((version) => version.id === configurationId)?.version ?? '—';
@@ -192,6 +201,7 @@ export function AgentWorkspaceTabs({
                 consentRequiredTools={agent.consentRequiredTools}
                 enabledTools={agent.enabledTools}
                 consents={consents}
+                recipientSettings={recipientSettings}
                 hasAgentCredential={hasAgentCredential}
                 keySource={keySource}
                 skills={librarySkills}
@@ -211,6 +221,31 @@ export function AgentWorkspaceTabs({
                 research={webResearchAccess}
               />
             </Suspense>
+          ),
+        },
+        {
+          id: 'setup',
+          group: 'Setup',
+          label: 'Setup guide',
+          content: (
+            <AgentSetupGuide
+              agentId={id}
+              agentName={agent.name}
+              keySource={keySource}
+              emailConfigured={inbox.configured}
+              mailbox={inbox.mailbox}
+              queryCount={configuredXQueries(current.config).length}
+              pollingPaused={current.config.xDiscoveryPaused}
+              lifecycle={lifecycle}
+              globalPaused={globalPaused}
+              latestRun={
+                latestChannelRun && {
+                  id: latestChannelRun.id,
+                  title: latestChannelRun.sourceTitle,
+                  status: latestChannelRun.displayStatus,
+                }
+              }
+            />
           ),
         },
         {
@@ -247,6 +282,12 @@ export function AgentWorkspaceTabs({
               }}
             />
           ),
+        },
+        {
+          id: 'x-dms',
+          group: 'Operations',
+          label: 'X DMs',
+          content: dmInbox,
         },
         {
           id: 'email',

@@ -9,6 +9,7 @@ import { discoveryModule } from '@/lib/seed/modules/discovery';
 import { emailModule } from '@/lib/seed/modules/email';
 import { evaluationsModule } from '@/lib/seed/modules/evaluations';
 import { followUpsModule } from '@/lib/seed/modules/follow-ups';
+import { introductionRecipientsModule } from '@/lib/seed/modules/introduction-recipients';
 import { introductionsModule } from '@/lib/seed/modules/introductions';
 import { knowledgeModule } from '@/lib/seed/modules/knowledge';
 import { knowledgeLibrariesModule } from '@/lib/seed/modules/knowledge-libraries';
@@ -17,6 +18,7 @@ import { peopleModule } from '@/lib/seed/modules/people';
 import { researchModule } from '@/lib/seed/modules/research';
 import { runsModule } from '@/lib/seed/modules/runs';
 import { usageModule } from '@/lib/seed/modules/usage';
+import { xAccountsModule } from '@/lib/seed/modules/x-accounts';
 import type { SeedModule } from '@/lib/seed/types';
 
 /**
@@ -38,8 +40,10 @@ export const seedModules: SeedModule[] = [
   emailModule,
   memoryModule,
   discoveryModule,
+  xAccountsModule,
   peopleModule,
   introductionsModule,
+  introductionRecipientsModule,
   followUpsModule,
   evaluationsModule,
   auditModule,

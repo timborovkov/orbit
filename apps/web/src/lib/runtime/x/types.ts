@@ -1,3 +1,4 @@
+import type { XThreadContext } from '@/lib/runtime/x/thread-context';
 /** Normalized X (Twitter) post from recent search. */
 export interface XSearchPost {
   id: string;
@@ -33,6 +34,9 @@ export interface XSearchPost {
 export interface XSearchRequest {
   query: string;
   sinceId?: string | null;
+  startTime?: string;
+  untilId?: string;
+  postType?: 'original' | 'reply' | 'both';
   maxResults?: number;
   /** Stop walking pages once this many posts are collected. */
   maxPosts?: number;
@@ -50,6 +54,7 @@ export interface XSearchResult {
    * Callers advance since_id only after every page has been consumed.
    */
   newestId: string | null;
+  hasMore?: boolean;
 }
 
 /**
@@ -60,6 +65,7 @@ export interface XSearchResult {
 export interface XSearchAdapter {
   readonly name: 'fixture' | 'x-api';
   availability(): XSearchAvailability;
+  threadContext?(post: XSearchPost, signal?: AbortSignal): Promise<XThreadContext>;
   searchRecent(request: XSearchRequest): Promise<XSearchResult>;
 }
 
@@ -68,3 +74,6 @@ export const X_DISCOVERY_POLL_JOB = 'x.discovery.poll';
 export const X_DISCOVERY_ACTOR = 'system:x-discovery';
 /** Default shadow poll cadence. Tests inject a shorter interval. */
 export const X_DISCOVERY_POLL_INTERVAL_MS = 5 * 60 * 1000;
+
+export const X_MENTIONS_JOB = 'x.mentions.poll';
+export const X_PUBLICATION_JOB = 'x.publication.opportunity';

@@ -133,7 +133,7 @@ export function CreateAgent({ templates }: { templates: Template[] }) {
                   close();
                   setForm(empty);
                   toast('Created');
-                  router.push(`/agents/${result.agentId}`);
+                  router.push(`/agents/${result.agentId}?tab=setup`);
                 } else {
                   setForm((previous) => ({ ...previous, errors: result.errors }));
                   if (result.errors.name?.length) nameInput.current?.focus();

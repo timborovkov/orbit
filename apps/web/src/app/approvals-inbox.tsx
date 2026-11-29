@@ -8,6 +8,7 @@ import { useRouter } from 'next/navigation';
 import { Inbox, Pencil } from 'lucide-react';
 
 import { reviewProposal, reviewProposalsBulk } from '@/actions/policy';
+import { ApprovalDraftField } from '@/app/approval-draft-field';
 import { type ApprovalPost, ApprovalSourcePost } from '@/app/approval-source-post';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -19,8 +20,6 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from '@/components/ui/empty';
-import { Field, FieldLabel } from '@/components/ui/field';
-import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/components/ui/toast';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { approvalBlockReason, clarifyApprovalError } from '@/lib/approvals/block-reason';
@@ -28,12 +27,16 @@ import { approvalReviewLimit } from '@/lib/approvals/rules';
 import { formatAge, formatUtcTimestamp } from '@/lib/format';
 import { INTRODUCTION_REVIEW } from '@/lib/runtime/introductions/types';
 import { EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
-import { X_REPLY_ACTION, xReplyDraftLength } from '@/lib/runtime/x/reply-input';
+import { dmReviewHref } from '@/lib/runtime/x/dm/input';
+import { X_POST_ACTION, xOriginalPost } from '@/lib/runtime/x/publication-input';
+import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 import { cn } from '@/lib/utils';
 
 const actionLabels = {
+  'x_dm.reply': 'X DM reply',
   reply: 'Reply',
   [X_REPLY_ACTION]: 'X reply',
+  [X_POST_ACTION]: 'X post',
   like: 'Like',
   repost: 'Repost',
   follow: 'Follow',
@@ -47,6 +50,7 @@ const actionLabels = {
 
 export interface ApprovalItem {
   id: string;
+  dmThreadId?: string | null;
   agentId: string;
   agentName: string;
   agentLifecycle?: string;
@@ -58,6 +62,7 @@ export interface ApprovalItem {
   draft: string | null;
   subject?: string | null;
   reason: string | null;
+  blockedReason?: string;
   status: 'pending' | 'approved' | 'rejected' | 'expired' | null;
   createdAt: Date | string;
   reviewedBy: string | null;
@@ -147,21 +152,16 @@ function PendingDraftBlock({
   onStartEdit: () => void;
 }) {
   if (editing) {
+    const isPost = item.actionType === X_POST_ACTION;
     return (
       <div className="approvals-draft-block">
-        <Field>
-          <FieldLabel htmlFor={draftId}>Draft</FieldLabel>
-          <Textarea
-            id={draftId}
-            rows={3}
-            readOnly={pendingUi}
-            value={draft}
-            maxLength={item.actionType === X_REPLY_ACTION ? xReplyDraftLength : 8000}
-            onChange={(event) => {
-              onChangeDraft(event.target.value);
-            }}
-          />
-        </Field>
+        <ApprovalDraftField
+          id={draftId}
+          actionType={item.actionType}
+          draft={draft}
+          readOnly={pendingUi}
+          onChange={onChangeDraft}
+        />
         <div className="approvals-draft-toolbar">
           <Button type="button" size="sm" variant="ghost" onClick={onCancel}>
             Cancel
@@ -169,7 +169,11 @@ function PendingDraftBlock({
           <Button
             type="button"
             size="sm"
-            disabled={pendingUi || Boolean(approveBlockedReason)}
+            disabled={
+              pendingUi ||
+              Boolean(approveBlockedReason) ||
+              (isPost && !xOriginalPost.safeParse(draft).success)
+            }
             title={approveBlockedReason ?? undefined}
             onClick={onSaveApprove}
           >
@@ -465,6 +469,14 @@ function PendingList({
       </div>
       <ul className="approvals-card-list" aria-label="Pending approvals">
         {pending.map((item) => {
+          if (item.actionType === 'x_dm.reply')
+            return (
+              <li key={item.id} className="approvals-card">
+                <Link href={dmReviewHref(item.agentId, item.dmThreadId, item.id)}>
+                  Review private X DM reply for {item.agentName}
+                </Link>
+              </li>
+            );
           const key = keyFor(item);
           return (
             <PendingCard
@@ -532,6 +544,7 @@ export function ApprovalsInbox({
   const [messageTone, setMessageTone] = useState<'status' | 'error'>('status');
   const [pendingUi, startTransition] = useTransition();
   const blockFor = (item: ApprovalItem) =>
+    item.blockedReason ??
     approvalBlockReason({
       lifecycle: item.agentLifecycle ?? agentStates[item.agentId] ?? 'shadow',
       globalPaused,
@@ -540,7 +553,10 @@ export function ApprovalsInbox({
   const selectAllId = useId();
 
   const keyFor = (item: ApprovalItem) => `${item.agentId}:${item.id}`;
-  const pendingKeys = useMemo(() => pending.map(keyFor), [pending]);
+  const pendingKeys = useMemo(
+    () => pending.filter((item) => item.actionType !== 'x_dm.reply').map(keyFor),
+    [pending],
+  );
   const pendingKeySet = useMemo(() => new Set(pendingKeys), [pendingKeys]);
   // Derive against the current filter so stale keys from a previous agent filter are ignored.
   const visibleSelected = useMemo(

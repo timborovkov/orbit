@@ -35,5 +35,5 @@ export function discoveryCostHint(options: {
   }
   const requests = estimateDiscoverySearchRequests({ queryCount: options.queryCount });
   const queryLabel = options.queryCount === 1 ? '1 query' : `${options.queryCount} queries`;
-  return `Each poll may use up to ${requests} X search request${requests === 1 ? '' : 's'} (${queryLabel}, cap ${clampDiscoveryMaxPosts(options.maxPostsPerPoll)} posts). Full agent runs still count against the daily request quota.`;
+  return `Each poll searches with up to ${requests} X search request${requests === 1 ? '' : 's'} (${queryLabel}, cap ${clampDiscoveryMaxPosts(options.maxPostsPerPoll)} posts). Each matched reply can add two context requests. Full agent runs still count against the daily request quota.`;
 }

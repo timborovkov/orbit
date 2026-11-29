@@ -7,7 +7,7 @@ import type { CommitmentConversation } from '@/lib/runtime/follow-ups/types';
 import { emailMessages, followUps } from '@/lib/schema';
 
 type ReplyEvidence =
-  | { kind: 'event'; id: string }
+  | { kind: 'event'; id: string; occurredAt?: Date | null }
   | {
       kind: 'email';
       id: string;
@@ -25,6 +25,7 @@ export async function resolveConversationReply(
   evidence: ReplyEvidence,
 ) {
   const now = await commitmentClock(tx);
+  const occurredAt = evidence.kind === 'event' ? (evidence.occurredAt ?? now) : now;
   // A late ancestor can merge a provisional thread without answering a wait
   // created on one of its descendants.
   const messageId = evidence.kind === 'email' ? evidence.messageId : null;
@@ -56,7 +57,8 @@ export async function resolveConversationReply(
         eq(followUps.conversationId, scope.conversationId),
         eq(followUps.waitForEvent, 'reply'),
         eq(followUps.status, 'scheduled'),
-        lte(followUps.createdAt, now),
+        lte(followUps.createdAt, occurredAt),
+        gt(followUps.dueAt, occurredAt),
         gt(followUps.dueAt, now),
         followsAnchor,
       ),

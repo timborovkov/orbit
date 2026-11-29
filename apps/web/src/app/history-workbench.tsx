@@ -338,7 +338,13 @@ export function HistoryWorkbench({
                     {typeof value === 'string'
                       ? value || '—'
                       : Array.isArray(value)
-                        ? value.join(', ') || '—'
+                        ? value
+                            .map((entry) =>
+                              typeof entry === 'string'
+                                ? entry
+                                : `${entry.query} (${entry.postType}, ${entry.maxAgeHours === undefined ? 'default age' : `${entry.maxAgeHours}h`})`,
+                            )
+                            .join(', ') || '—'
                         : typeof value === 'boolean' || typeof value === 'number'
                           ? String(value)
                           : '—'}

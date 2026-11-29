@@ -66,14 +66,15 @@ test('edits independent grants, cancels a pending crawl and imports a cited page
     await expect(grant).not.toBeChecked();
     await grant.click();
   }
+  const fixtureKey = 'playwright-firecrawl-agent-override';
+  await page.getByLabel('Firecrawl agent API key', { exact: true }).fill(fixtureKey);
   await page.getByLabel('Approved crawl sites or paths').fill(target);
   await page.getByRole('button', { name: 'Save web research access' }).click();
   await expect(page.getByText('Web research access saved.')).toBeVisible();
   const [agent] = await sql`SELECT enabled_tools FROM agents WHERE id = ${agentId}`;
   expect(agent.enabled_tools).toEqual(['web.search', 'web.read', 'web.crawl']);
 
-  const fixtureKey = 'playwright-firecrawl-agent-override';
-  await page.getByLabel('Firecrawl agent API key', { exact: true }).fill(fixtureKey);
+  await expect(page.getByLabel('Firecrawl agent API key', { exact: true })).toHaveValue(fixtureKey);
   await page.getByRole('button', { name: 'Save agent key', exact: true }).click();
   await expect(page.getByText('Agent key saved.', { exact: true })).toBeVisible();
   await expect(page.getByLabel('Firecrawl agent API key', { exact: true })).toHaveValue('');

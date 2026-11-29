@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react';
 
-import { Plus, Trash2 } from 'lucide-react';
+import { ChevronDown, ListFilter, Plus, Trash2 } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
@@ -70,8 +70,20 @@ export function DiscoveryFilterFields({
   );
   const [recentWindow, setRecentWindow] = useState(initial.recentlyEngagedWithinHours);
   const [rules, setRules] = useState<RuleRow[]>(() =>
-    initial.rules.map((rule, index) => newRule(rule, `initial-${index}`)),
+    initial.rules.map((rule, i) => newRule(rule, String(i))),
   );
+
+  const firstRule = rules[0];
+  const ruleSummary =
+    rules.length === 1 && firstRule
+      ? [
+          FIELD_LABELS[firstRule.field],
+          OP_LABELS[firstRule.op],
+          Array.isArray(firstRule.value) ? firstRule.value.join(', ') : firstRule.value,
+        ]
+          .filter(Boolean)
+          .join(' ')
+      : `${rules.length} rules`;
 
   const payload = useMemo(
     () =>
@@ -115,208 +127,210 @@ export function DiscoveryFilterFields({
   );
 
   return (
-    <div className="discovery-filters" role="group" aria-label="Discovery filters">
-      <input type="hidden" name="xDiscoveryFilters" value={payload} />
+    <details className="discovery-setting">
+      <summary>
+        <ListFilter size={16} aria-hidden="true" />
+        <span>
+          <strong>Shared filters</strong>
+          <small>
+            {maxPostAgeHours}h default age · {ruleSummary}
+            {skipRecentlyEngaged ? ' · Recently engaged authors excluded' : ''}
+          </small>
+        </span>
+        <ChevronDown size={16} className="disclosure-chevron" aria-hidden="true" />
+      </summary>
+      <div
+        className="discovery-setting-body discovery-filters"
+        role="group"
+        aria-label="Discovery filters"
+      >
+        <input type="hidden" name="xDiscoveryFilters" value={payload} />
 
-      <div className="discovery-filter-basics">
-        <Field>
-          <FieldLabel htmlFor={`${prefix}-max-post-age`}>Max post age (hours)</FieldLabel>
-          <Input
-            id={`${prefix}-max-post-age`}
-            type="number"
-            min={0.25}
-            max={168}
-            step={0.25}
-            value={maxPostAgeHours}
-            onChange={(event) => {
-              const next = Number(event.target.value);
-              setMaxPostAgeHours(Number.isFinite(next) ? next : DEFAULT_MAX_POST_AGE_HOURS);
-            }}
-            className="max-w-[140px]"
-          />
-          <FieldDescription>
-            Replies to older posts are skipped and cannot be approved.
-          </FieldDescription>
-        </Field>
-
-        <Field orientation="horizontal" className="items-center justify-between gap-4">
-          <div className="space-y-1">
-            <FieldLabel htmlFor={`${prefix}-skip-engaged`}>
-              Skip recently engaged authors
-            </FieldLabel>
-            <FieldDescription>
-              Ignore authors this agent already contacted within the window.
-            </FieldDescription>
-          </div>
-          <Switch
-            id={`${prefix}-skip-engaged`}
-            checked={skipRecentlyEngaged}
-            onCheckedChange={setSkipRecentlyEngaged}
-          />
-        </Field>
-
-        {skipRecentlyEngaged && (
+        <div className="discovery-filter-basics">
           <Field>
-            <FieldLabel htmlFor={`${prefix}-engaged-window`}>Engagement window (hours)</FieldLabel>
+            <FieldLabel htmlFor={`${prefix}-max-post-age`}>Default max age (hours)</FieldLabel>
             <Input
-              id={`${prefix}-engaged-window`}
+              id={`${prefix}-max-post-age`}
               type="number"
-              min={1}
-              max={720}
-              value={recentWindow}
+              min={0.25}
+              max={168}
+              step={0.25}
+              value={maxPostAgeHours}
               onChange={(event) => {
                 const next = Number(event.target.value);
-                setRecentWindow(
-                  Number.isFinite(next) ? next : DEFAULT_RECENTLY_ENGAGED_WITHIN_HOURS,
-                );
+                setMaxPostAgeHours(Number.isFinite(next) ? next : DEFAULT_MAX_POST_AGE_HOURS);
               }}
               className="max-w-[140px]"
             />
+            <FieldDescription>Applies to queries with a blank max age.</FieldDescription>
           </Field>
-        )}
-      </div>
 
-      <div className="discovery-filter-rules">
-        <div className="discovery-filter-rules-heading">
-          <h3>Rules</h3>
-          <p className="muted">All rules must pass (AND).</p>
+          <Field orientation="horizontal" className="items-center justify-between gap-4">
+            <div className="space-y-1">
+              <FieldLabel htmlFor={`${prefix}-skip-engaged`}>
+                Skip recently engaged authors
+              </FieldLabel>
+              <FieldDescription>
+                Ignore authors this agent already contacted within the window.
+              </FieldDescription>
+            </div>
+            <Switch
+              id={`${prefix}-skip-engaged`}
+              checked={skipRecentlyEngaged}
+              onCheckedChange={setSkipRecentlyEngaged}
+            />
+          </Field>
+
+          {skipRecentlyEngaged && (
+            <Field>
+              <FieldLabel htmlFor={`${prefix}-engaged-window`}>
+                Engagement window (hours)
+              </FieldLabel>
+              <Input
+                id={`${prefix}-engaged-window`}
+                type="number"
+                min={1}
+                max={720}
+                value={recentWindow}
+                onChange={(event) => {
+                  const next = Number(event.target.value);
+                  setRecentWindow(
+                    Number.isFinite(next) ? next : DEFAULT_RECENTLY_ENGAGED_WITHIN_HOURS,
+                  );
+                }}
+                className="max-w-[140px]"
+              />
+            </Field>
+          )}
         </div>
 
-        <ul className="discovery-filter-rule-list" aria-label="Filter rules">
-          {rules.map((row, index) => {
-            const ops = FIELD_OPERATORS[row.field];
-            const listValue = valueNeedsList(row.op);
-            const noValue = valueNeedsNone(row.op);
-            return (
-              <li key={row.id} className="discovery-filter-rule">
-                <Field className="discovery-filter-field">
-                  <FieldLabel
-                    htmlFor={`${prefix}-rule-field-${row.id}`}
-                    className={index > 0 ? 'sr-only' : undefined}
-                  >
-                    Field
-                  </FieldLabel>
-                  <select
-                    id={`${prefix}-rule-field-${row.id}`}
-                    aria-label={`Rule ${index + 1} field`}
-                    value={row.field}
-                    onChange={(event) => {
-                      const field = event.target.value as DiscoveryFilterField;
-                      const nextOps = FIELD_OPERATORS[field];
-                      const nextOpSet = new Set<DiscoveryFilterOp>(nextOps);
-                      const fallbackOp = nextOps[0] ?? 'eq';
-                      setRules((current) =>
-                        current.map((entry) =>
-                          entry.id === row.id
-                            ? {
-                                ...entry,
-                                field,
-                                op: nextOpSet.has(entry.op) ? entry.op : fallbackOp,
-                                value: '',
-                              }
-                            : entry,
-                        ),
-                      );
-                    }}
-                  >
-                    {DISCOVERY_FILTER_FIELDS.map((field) => (
-                      <option key={field} value={field}>
-                        {FIELD_LABELS[field]}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
+        <div className="discovery-filter-rules">
+          <div className="discovery-filter-rules-heading">
+            <h4>Filter rules</h4>
+            <p className="muted">Posts must match every rule.</p>
+          </div>
 
-                <Field className="discovery-filter-op">
-                  <FieldLabel
-                    htmlFor={`${prefix}-rule-op-${row.id}`}
-                    className={index > 0 ? 'sr-only' : undefined}
-                  >
-                    Operator
-                  </FieldLabel>
-                  <select
-                    id={`${prefix}-rule-op-${row.id}`}
-                    aria-label={`Rule ${index + 1} operator`}
-                    value={row.op}
-                    onChange={(event) => {
-                      const op = event.target.value as DiscoveryFilterOp;
-                      setRules((current) =>
-                        current.map((entry) =>
-                          entry.id === row.id
-                            ? { ...entry, op, value: valueNeedsNone(op) ? undefined : '' }
-                            : entry,
-                        ),
-                      );
-                    }}
-                  >
-                    {ops.map((op) => (
-                      <option key={op} value={op}>
-                        {OP_LABELS[op]}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
-
-                {!noValue && (
-                  <Field className="discovery-filter-value min-w-0 flex-1">
-                    <FieldLabel
-                      htmlFor={`${prefix}-rule-value-${row.id}`}
-                      className={index > 0 ? 'sr-only' : undefined}
-                    >
-                      Value
-                    </FieldLabel>
-                    <Input
-                      id={`${prefix}-rule-value-${row.id}`}
-                      value={
-                        Array.isArray(row.value)
-                          ? row.value.join(', ')
-                          : row.value === undefined || row.value === null
-                            ? ''
-                            : String(row.value)
-                      }
-                      placeholder={listValue ? 'comma-separated values' : 'value'}
+          <ul className="discovery-filter-rule-list" aria-label="Filter rules">
+            {rules.map((row, index) => {
+              const ops = FIELD_OPERATORS[row.field];
+              const listValue = valueNeedsList(row.op);
+              const noValue = valueNeedsNone(row.op);
+              return (
+                <li key={row.id} className="discovery-filter-rule">
+                  <Field className="discovery-filter-field">
+                    <FieldLabel htmlFor={`${prefix}-rule-field-${row.id}`}>Field</FieldLabel>
+                    <select
+                      id={`${prefix}-rule-field-${row.id}`}
+                      aria-label={`Rule ${index + 1} field`}
+                      value={row.field}
                       onChange={(event) => {
-                        const value = event.target.value;
+                        const field = event.target.value as DiscoveryFilterField;
+                        const nextOps = FIELD_OPERATORS[field];
+                        const nextOpSet = new Set<DiscoveryFilterOp>(nextOps);
+                        const fallbackOp = nextOps[0] ?? 'eq';
                         setRules((current) =>
                           current.map((entry) =>
-                            entry.id === row.id ? { ...entry, value } : entry,
+                            entry.id === row.id
+                              ? {
+                                  ...entry,
+                                  field,
+                                  op: nextOpSet.has(entry.op) ? entry.op : fallbackOp,
+                                  value: '',
+                                }
+                              : entry,
                           ),
                         );
                       }}
-                    />
+                    >
+                      {DISCOVERY_FILTER_FIELDS.map((field) => (
+                        <option key={field} value={field}>
+                          {FIELD_LABELS[field]}
+                        </option>
+                      ))}
+                    </select>
                   </Field>
-                )}
 
-                <Button
-                  type="button"
-                  size="icon-sm"
-                  variant="ghost"
-                  aria-label={`Remove rule ${index + 1}`}
-                  onClick={() => {
-                    setRules((current) => current.filter((entry) => entry.id !== row.id));
-                  }}
-                >
-                  <Trash2 size={14} aria-hidden="true" />
-                </Button>
-              </li>
-            );
-          })}
-        </ul>
+                  <Field className="discovery-filter-op">
+                    <FieldLabel htmlFor={`${prefix}-rule-op-${row.id}`}>Operator</FieldLabel>
+                    <select
+                      id={`${prefix}-rule-op-${row.id}`}
+                      aria-label={`Rule ${index + 1} operator`}
+                      value={row.op}
+                      onChange={(event) => {
+                        const op = event.target.value as DiscoveryFilterOp;
+                        setRules((current) =>
+                          current.map((entry) =>
+                            entry.id === row.id
+                              ? { ...entry, op, value: valueNeedsNone(op) ? undefined : '' }
+                              : entry,
+                          ),
+                        );
+                      }}
+                    >
+                      {ops.map((op) => (
+                        <option key={op} value={op}>
+                          {OP_LABELS[op]}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
 
-        {rules.length < 50 && (
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => {
-              setRules((current) => [...current, newRule()]);
-            }}
-          >
-            <Plus size={14} aria-hidden="true" />
-            Add rule
-          </Button>
-        )}
+                  {!noValue && (
+                    <Field className="discovery-filter-value min-w-0 flex-1">
+                      <FieldLabel htmlFor={`${prefix}-rule-value-${row.id}`}>Value</FieldLabel>
+                      <Input
+                        id={`${prefix}-rule-value-${row.id}`}
+                        value={
+                          Array.isArray(row.value)
+                            ? row.value.join(', ')
+                            : row.value === undefined || row.value === null
+                              ? ''
+                              : String(row.value)
+                        }
+                        placeholder={listValue ? 'comma-separated values' : 'value'}
+                        onChange={(event) => {
+                          const value = event.target.value;
+                          setRules((current) =>
+                            current.map((entry) =>
+                              entry.id === row.id ? { ...entry, value } : entry,
+                            ),
+                          );
+                        }}
+                      />
+                    </Field>
+                  )}
+
+                  <Button
+                    type="button"
+                    size="icon-sm"
+                    variant="ghost"
+                    aria-label={`Remove rule ${index + 1}`}
+                    onClick={() => {
+                      setRules((current) => current.filter((entry) => entry.id !== row.id));
+                    }}
+                  >
+                    <Trash2 size={14} aria-hidden="true" />
+                  </Button>
+                </li>
+              );
+            })}
+          </ul>
+
+          {rules.length < 50 && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setRules((current) => [...current, newRule()]);
+              }}
+            >
+              <Plus size={14} aria-hidden="true" />
+              Add rule
+            </Button>
+          )}
+        </div>
       </div>
-    </div>
+    </details>
   );
 }

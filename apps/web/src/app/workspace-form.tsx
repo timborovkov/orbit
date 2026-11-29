@@ -11,6 +11,7 @@ export function WorkspaceForm({
   label,
   saveState = false,
   saveHint,
+  preserveValues = saveState,
   disabled = false,
 }: {
   action: (form: FormData) => Promise<{ error?: string; message?: string }>;
@@ -18,6 +19,7 @@ export function WorkspaceForm({
   label: string;
   saveState?: boolean;
   saveHint?: string;
+  preserveValues?: boolean;
   disabled?: boolean;
 }) {
   const formRef = useRef<HTMLFormElement>(null);
@@ -46,7 +48,7 @@ export function WorkspaceForm({
           toastId.current = toast(result.error, { variant: 'error' });
           return;
         }
-        if (!saveState) formRef.current?.reset();
+        if (!preserveValues) formRef.current?.reset();
         setDirty(false);
         toastId.current = toast(result.message ?? 'Saved');
       } catch {
@@ -66,6 +68,15 @@ export function WorkspaceForm({
         event.preventDefault();
         submit(new FormData(event.currentTarget));
       }}
+      onResetCapture={
+        preserveValues
+          ? (event) => {
+              // Radix controls also handle reset and restore their initial selection.
+              event.preventDefault();
+              event.stopPropagation();
+            }
+          : undefined
+      }
       onInput={markDirty}
       onChange={markDirty}
       className="workspace-form"

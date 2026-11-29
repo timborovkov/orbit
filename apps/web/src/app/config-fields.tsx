@@ -7,9 +7,10 @@ import { useSearchParams } from 'next/navigation';
 
 import { Cpu, Fingerprint, Radar, SlidersHorizontal } from 'lucide-react';
 
-import { DiscoveryFields } from '@/app/discovery-fields';
+import { XSearchFields } from '@/app/discovery-fields';
 import { WorkspaceField } from '@/app/workspace-field';
 import { type AgentConfig, configFields, discoverySettings } from '@/lib/runtime/config';
+import { configuredXQueries } from '@/lib/runtime/x/search-query';
 
 const shortFields = new Set(['name', 'role', 'mainModel', 'evaluatorModel']);
 const requiredFields = new Set(['name', 'mainModel', 'evaluatorModel']);
@@ -173,17 +174,11 @@ export function ConfigFields({
               </p>
             </div>
             {group.id === 'discovery' ? (
-              <DiscoveryFields
-                key={[
-                  discovery.queries.join('\u0001'),
-                  String(discovery.paused),
-                  String(discovery.maxPosts),
-                  String(discovery.filters.maxPostAgeHours),
-                  String(discovery.filters.rules.length),
-                ].join('|')}
+              <XSearchFields
+                key={JSON.stringify([discovery, config.xSearchQuerySettings])}
                 agentId={agentId}
                 prefix={prefix}
-                initialQueries={discovery.queries}
+                initialQueries={configuredXQueries(config)}
                 initialPaused={discovery.paused}
                 initialMaxPosts={discovery.maxPosts}
                 initialFilters={discovery.filters}

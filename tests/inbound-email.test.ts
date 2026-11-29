@@ -29,6 +29,7 @@ import {
   processSimulationJob,
 } from '@/lib/runtime/execute';
 import { FOLLOW_UP_JOB_TYPE, processFollowUpJob } from '@/lib/runtime/follow-ups/process';
+import { observedProfiles } from '@/lib/runtime/introductions/profiles';
 import { PEOPLE_INTRODUCE, PEOPLE_SEARCH } from '@/lib/runtime/introductions/types';
 import { stubEmbedders } from '@/lib/runtime/knowledge/embed';
 import { searchKnowledge } from '@/lib/runtime/knowledge/search';
@@ -218,6 +219,50 @@ model.quote = async () => ({
   upperBoundMicros: 100,
   endpoint: 'Fixture',
   maxPrice: { prompt: 1, completion: 1, request: 0 },
+});
+
+test('Resend From names make observed People eligible without changing their email identity', async () => {
+  const agent = await createAgent('Inbound sender fixture', 'paused');
+  const first = delivery([agent.address]);
+  const second = delivery([agent.address]);
+  second.data.from = 'other@example.test';
+  expect((await POST(request(first))).status).toBe(200);
+  expect((await POST(request(second))).status).toBe(200);
+  await receive(
+    new Map([
+      [
+        first.data.email_id,
+        {
+          text: 'A smoke test founder.',
+          headers: { From: '"Test Founder" <customer@example.test>' },
+        },
+      ],
+      [
+        second.data.email_id,
+        {
+          text: 'A different sender.',
+          headers: { From: 'Wrong Identity <different@example.test>' },
+        },
+      ],
+    ]),
+    2,
+  );
+
+  const messages = await sql`SELECT email.resend_email_id, email.sender, identity.identity_key
+    FROM email_messages email JOIN person_identities identity ON identity.id = email.person_identity_id
+    WHERE email.agent_id = ${agent.id}`;
+  expect(messages.find((row) => row.resend_email_id === first.data.email_id)).toMatchObject({
+    sender: 'Test Founder <customer@example.test>',
+    identity_key: 'customer@example.test',
+  });
+  expect(messages.find((row) => row.resend_email_id === second.data.email_id)).toMatchObject({
+    sender: 'other@example.test',
+    identity_key: 'other@example.test',
+  });
+  const profiles = await observedProfiles(db(), agent.id);
+  expect(profiles.map(({ name, sourceKind }) => ({ name, sourceKind }))).toEqual([
+    { name: 'Test Founder', sourceKind: 'email' },
+  ]);
 });
 
 test('signed inbound mail isolates Sarah and a Live agent, threads replies, and stays draft-only', async () => {

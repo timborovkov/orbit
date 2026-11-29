@@ -4,8 +4,11 @@ import { notFound } from 'next/navigation';
 import { z } from 'zod';
 
 import { saveIntroductionConsent } from '@/actions/introductions';
+import { CopyOptInMessage } from '@/app/copy-opt-in-message';
+import { DismissIntroductionButton } from '@/app/dismiss-introduction-button';
 import { WorkspaceField, WorkspaceSelect } from '@/app/workspace-field';
 import { WorkspaceForm } from '@/app/workspace-form';
+import { ExternalLink } from '@/components/external-link';
 import { Badge } from '@/components/ui/badge';
 import { FieldGroup } from '@/components/ui/field';
 import { formatUtcTimestamp } from '@/lib/format';
@@ -27,6 +30,7 @@ function PartyConsent({
   counterpart,
   identitiesCurrent,
   canAgree,
+  dismissed,
   disclosureDigest,
 }: {
   introductionId: string;
@@ -34,12 +38,14 @@ function PartyConsent({
   counterpart: string;
   identitiesCurrent: boolean;
   canAgree: boolean;
+  dismissed: boolean;
   disclosureDigest?: string | null;
 }) {
   const decisionId = `decision-${party.personId}`;
   const evidenceId = `evidence-${party.personId}`;
   const canRecord =
-    party.decision === 'agreed' || (party.decision === 'waiting' && identitiesCurrent);
+    !dismissed &&
+    (party.decision === 'agreed' || (party.decision === 'waiting' && identitiesCurrent));
   return (
     <section
       className="rounded-lg border border-border p-4 space-y-4"
@@ -49,7 +55,11 @@ function PartyConsent({
         <h3 id={`party-${party.personId}`}>
           <Link href={personHref(party.personId)}>{party.name}</Link>
         </h3>
-        <Badge variant="secondary">{consentLabels[party.decision]}</Badge>
+        <Badge variant="secondary">
+          {dismissed && party.decision === 'waiting'
+            ? 'No decision recorded'
+            : consentLabels[party.decision]}
+        </Badge>
       </div>
       <div className="space-y-1">
         <p className="muted">Would share with {counterpart}</p>
@@ -104,6 +114,60 @@ function PartyConsent({
   );
 }
 
+function IntroductionSource({ introduction }: { introduction: Introduction }) {
+  return (
+    <>
+      <section className="space-y-2" aria-labelledby="introduction-rationale">
+        <h2 id="introduction-rationale">Why this match</h2>
+        <Link
+          href={`/agents/${introduction.agentId}?run=${introduction.runId}#run-${introduction.runId}`}
+        >
+          Proposed by {introduction.agentName} · View run
+        </Link>
+        <p className="wrap-break-word">{introduction.rationale}</p>
+      </section>
+      {introduction.sourcePost && (
+        <section className="space-y-2" aria-labelledby="introduction-source-post">
+          <h2 id="introduction-source-post">Original X post</h2>
+          <blockquote className="approvals-preview">{introduction.sourcePost.text}</blockquote>
+          {introduction.sourcePost.href && (
+            <ExternalLink href={introduction.sourcePost.href}>View original X post</ExternalLink>
+          )}
+        </section>
+      )}
+      {introduction.privateOptInMessage && introduction.canLinkFounderEmail && (
+        <section className="space-y-2" aria-labelledby="introduction-founder-email">
+          <h2 id="introduction-founder-email">Ask the founder privately</h2>
+          <CopyOptInMessage message={introduction.privateOptInMessage} />
+          <p className="muted">
+            A reply expresses interest. Record consent once both people can review the exact email
+            below.
+          </p>
+          <Link
+            className="underline"
+            href={`${personHref(introduction.parties[0].personId)}/link-email?introduction=${introduction.id}`}
+          >
+            Link eligible email
+          </Link>
+        </section>
+      )}
+    </>
+  );
+}
+
+function Dismissal({ introduction }: { introduction: Introduction }) {
+  if (introduction.dismissedAt) {
+    return (
+      <p className="muted wrap-break-word">
+        Dismissed by {introduction.dismissedBy} · {formatUtcTimestamp(introduction.dismissedAt)}
+      </p>
+    );
+  }
+  return introduction.canDismiss ? (
+    <DismissIntroductionButton introductionId={introduction.id} />
+  ) : null;
+}
+
 export default async function IntroductionPage({ params }: { params: Promise<{ id: string }> }) {
   const parsed = z.uuid().safeParse((await params).id);
   if (!parsed.success) notFound();
@@ -114,19 +178,19 @@ export default async function IntroductionPage({ params }: { params: Promise<{ i
       <Link href="/people/introductions">Back to Introductions</Link>
       <div className="people-heading">
         <h1>{introduction.parties.map(({ name }) => name).join(' and ')}</h1>
-        <Badge variant={introduction.blockedReason ? 'destructive' : 'outline'}>
+        <Badge
+          variant={
+            introduction.blockedReason && !introduction.canLinkFounderEmail
+              ? 'destructive'
+              : 'outline'
+          }
+        >
           {introduction.status}
         </Badge>
       </div>
       {introduction.blockedReason && <p>{introduction.blockedReason}</p>}
-      <div className="space-y-2">
-        <Link
-          href={`/agents/${introduction.agentId}?run=${introduction.runId}#run-${introduction.runId}`}
-        >
-          Proposed by {introduction.agentName} · View run
-        </Link>
-        <p className="wrap-break-word">{introduction.rationale}</p>
-      </div>
+      <Dismissal introduction={introduction} />
+      <IntroductionSource introduction={introduction} />
       <section className="space-y-4" aria-labelledby="introduction-scope">
         <h2 id="introduction-scope">Disclosure and consent</h2>
         {introduction.legacy && (
@@ -150,6 +214,7 @@ export default async function IntroductionPage({ params }: { params: Promise<{ i
               counterpart={introduction.parties[1 - i].name}
               identitiesCurrent={introduction.identitiesCurrent}
               canAgree={introduction.canAgree}
+              dismissed={Boolean(introduction.dismissedAt)}
               disclosureDigest={introduction.disclosureDigest}
               introductionId={introduction.id}
             />

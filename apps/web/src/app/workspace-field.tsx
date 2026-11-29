@@ -25,6 +25,7 @@ export function WorkspaceField({
   compactMarkdown = false,
   pattern,
   patternHint,
+  type,
   description,
   error,
 }: {
@@ -38,6 +39,7 @@ export function WorkspaceField({
   compactMarkdown?: boolean;
   pattern?: string;
   patternHint?: string;
+  type?: 'email';
   description?: string;
   error?: string;
 }) {
@@ -90,6 +92,7 @@ export function WorkspaceField({
       ) : (
         <Input
           {...props}
+          type={type}
           pattern={pattern}
           title={patternHint}
           onInvalid={(event) => setFormatError(event.currentTarget.validity.patternMismatch)}

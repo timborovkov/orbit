@@ -985,3 +985,92 @@ html:has(.console-bar) {
     scroll-margin-block-end: 6rem;
   }
 }
+
+.setup-guide {
+  max-width: 56rem;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.setup-guide > header,
+.setup-guide > footer,
+.setup-steps > li {
+  padding: 20px clamp(16px, 3vw, 32px);
+}
+.setup-guide h2 {
+  font-size: 1.4rem;
+  font-weight: 600;
+}
+.setup-guide h3 {
+  font-size: 1rem;
+  font-weight: 600;
+}
+.setup-guide p {
+  color: var(--muted);
+  font-size: 0.875rem;
+  margin-top: 5px;
+  line-height: 1.5;
+}
+.setup-guide a {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--workspace-accent);
+  font-size: 0.85rem;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.setup-steps {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.setup-steps > li {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr);
+  gap: 14px;
+  border-top: 1px solid var(--border);
+}
+.setup-step-icon {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--workspace-selection);
+  color: var(--workspace-accent);
+}
+.setup-steps .workspace-form {
+  max-width: 32rem;
+  margin: 12px 0;
+}
+.setup-steps .workspace-form-footer {
+  margin-top: 10px;
+  justify-content: start;
+}
+.setup-guide .setup-address {
+  color: var(--ink);
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 0.82rem;
+  user-select: all;
+}
+.setup-saved,
+.setup-links {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.setup-links {
+  flex-wrap: wrap;
+  margin-top: 10px;
+  gap: 8px 20px;
+}
+.setup-guide > footer {
+  border-top: 1px solid var(--border);
+  background: var(--subtle);
+  border-radius: 0 0 10px 10px;
+}
+.setup-guide > footer a {
+  margin-top: 6px;
+}

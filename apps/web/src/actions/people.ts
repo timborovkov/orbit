@@ -1,13 +1,18 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
+import { redirect } from 'next/navigation';
 
 import { z } from 'zod';
 
 import { checkOrigin, requireAdmin } from '@/lib/auth';
+import { internalPersonName, introductionEmailAddress } from '@/lib/runtime/introductions/types';
 import {
+  confirmInternalEmail,
+  linkIntroductionFounderEmail,
   removePersonContact,
   removePersonLink,
+  revokeInternalEmail,
   savePersonContact,
   savePersonLink,
 } from '@/lib/server/people-mutations';
@@ -32,8 +37,63 @@ function refreshPeople(result: { error?: string; message?: string }) {
     revalidatePath('/people');
     revalidatePath('/people/[id]', 'page');
     revalidatePath('/agents/[id]', 'page');
+    revalidatePath('/people/introductions/[id]', 'page');
+    revalidatePath('/approvals');
   }
   return result;
+}
+
+export async function saveInternalEmail(form: FormData) {
+  await checkOrigin();
+  const actor = await requireAdmin();
+  const input = z
+    .object({
+      personId: z.uuid().optional(),
+      name: internalPersonName.optional(),
+      address: z.string().trim().toLowerCase().pipe(introductionEmailAddress),
+      confirmed: z.literal('on'),
+    })
+    .safeParse({
+      personId: form.get('personId') ?? undefined,
+      name: form.get('name') ?? undefined,
+      address: form.get('address'),
+      confirmed: form.get('confirmed'),
+    });
+  if (!input.success)
+    return {
+      error: 'Enter a valid name and email, and confirm that the address belongs to this person.',
+    };
+  return refreshPeople(await confirmInternalEmail(actor, input.data));
+}
+
+export async function removeInternalEmailConfirmation(form: FormData) {
+  await checkOrigin();
+  const actor = await requireAdmin();
+  const input = z.object({ personId: z.uuid(), identityId: z.uuid() }).safeParse({
+    personId: form.get('personId'),
+    identityId: form.get('identityId'),
+  });
+  if (!input.success) return { error: 'Choose an email confirmation.' };
+  return refreshPeople(
+    await revokeInternalEmail(actor, input.data.personId, input.data.identityId),
+  );
+}
+
+export async function linkFounderEmail(form: FormData) {
+  await checkOrigin();
+  const actor = await requireAdmin();
+  const input = z
+    .object({
+      introductionId: z.uuid(),
+      personId: z.uuid(),
+      address: z.string().trim().toLowerCase().pipe(introductionEmailAddress),
+      reason,
+    })
+    .safeParse(Object.fromEntries(form));
+  if (!input.success) return { error: 'Enter a valid email address and a reason for linking.' };
+  const result = refreshPeople(await linkIntroductionFounderEmail(actor, input.data));
+  if (result.error) return result;
+  redirect(`/people/introductions/${input.data.introductionId}`);
 }
 
 export async function linkPersonIdentity(form: FormData) {

@@ -4,6 +4,7 @@ import { expect, test } from '@playwright/test';
 import postgres from 'postgres';
 
 import { orbitTestWebServer } from '../playwright.config';
+import { truncateWorkspaceFixtures } from './fixture-cleanup';
 import { openWorkspaceTab } from './workspace-nav';
 
 const sql = postgres(orbitTestWebServer.env.DATABASE_URL);
@@ -13,7 +14,10 @@ test.afterAll(async () => {
 });
 
 test('Playground recovers a queued simulation and shows its persisted result', async ({ page }) => {
-  await sql`TRUNCATE web_citations, web_crawls, agent_firecrawl_credentials, agent_memory_evidence_revisions, agent_memories, person_relationship_notes, person_identity_changes, person_link_rejections, person_contacts, person_identities, people, evaluation_comparisons, evaluation_cases, agent_activity_events, follow_ups, outbound_actions, source_events, discovery_cursors, email_messages, email_threads, email_mailboxes, knowledge_chunks, knowledge_documents, knowledge_library_grants, knowledge_libraries, recipient_consents, introduction_proposals, policy_decisions, action_intents, usage_counters, simulation_runs, jobs, agent_credentials, x_reply_credentials, agent_configurations, agent_skills, agent_mcp_connections, skills, mcp_connections, sessions, agents, audit, login_attempts`;
+  await truncateWorkspaceFixtures(
+    sql,
+    'web_citations, web_crawls, agent_firecrawl_credentials, agent_memory_evidence_revisions, agent_memories, person_relationship_notes, person_identity_changes, person_link_rejections, person_contacts, person_identities, people, evaluation_comparisons, evaluation_cases, agent_activity_events, follow_ups, outbound_actions, source_events, discovery_cursors, email_messages, email_threads, email_mailboxes, knowledge_chunks, knowledge_documents, knowledge_library_grants, knowledge_libraries, recipient_consents, introduction_proposals, policy_decisions, action_intents, usage_counters, simulation_runs, jobs, agent_credentials, x_reply_credentials, agent_configurations, agent_skills, agent_mcp_connections, skills, mcp_connections, sessions, agents, audit, login_attempts',
+  );
   await sql`UPDATE controls SET paused=false`;
 
   await page.goto('/login');
@@ -54,7 +58,9 @@ test('Playground recovers a queued simulation and shows its persisted result', a
   await page.getByRole('link', { name: 'Open run in History', exact: true }).click();
   const historyRun = page.locator(`#run-${run.id}`);
   await expect(historyRun.locator('.run-content')).toBeVisible();
-  await expect(historyRun.locator('.state-label')).toHaveText('queued');
+  await expect(
+    historyRun.locator(':scope > summary').getByText('queued', { exact: true }),
+  ).toBeVisible();
 
   // Verify the History link survives a workspace refresh before reloading the pending run.
   await page.waitForResponse(

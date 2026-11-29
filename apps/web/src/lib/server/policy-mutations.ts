@@ -1,6 +1,6 @@
 import 'server-only';
 
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 
 import { approvalReviewLimit } from '@/lib/approvals/rules';
 import { db } from '@/lib/db';
@@ -20,6 +20,8 @@ import { INTRODUCTION_REVIEW } from '@/lib/runtime/introductions/types';
 import { enqueueOutbound } from '@/lib/runtime/outbound/dispatch';
 import { EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
 import { recordApprovalDecision } from '@/lib/runtime/telemetry';
+import { DM_ACTION, replyText } from '@/lib/runtime/x/dm/input';
+import { X_POST_ACTION } from '@/lib/runtime/x/publication-input';
 import { actionIntents, agents, audit, policyDecisions, recipientConsents } from '@/lib/schema';
 
 export async function persistConsentRequirements(
@@ -92,7 +94,8 @@ export async function persistChannelGrant(
   enabled: boolean,
 ) {
   const action = channelAction(type)?.action;
-  if (!action || action.usesProviderGrant) return { error: 'Choose a valid channel action.' };
+  if (!action || action.usesProviderGrant || type === DM_ACTION)
+    return { error: 'Choose a valid channel action.' };
   return persistAgentToolGrant(actor, agentId, type, enabled, 'Channel permission saved.');
 }
 
@@ -137,7 +140,11 @@ export async function reviewProposedAction(
   agentId: string,
   intentId: string,
   reviewStatus: ReviewDecision,
-  options: { editedPayload?: Record<string, unknown>; note?: string | null } = {},
+  options: {
+    dmReview?: { threadId: string; draft: string };
+    editedPayload?: Record<string, unknown>;
+    note?: string | null;
+  } = {},
 ): Promise<ReviewResult> {
   const result = await db().transaction(async (tx) => {
     const agent = await lockApprovalAgent(tx, agentId);
@@ -153,6 +160,12 @@ export async function reviewProposedAction(
       return { error: 'This proposal is no longer awaiting review.' };
     }
 
+    if (
+      intent.actionType === DM_ACTION &&
+      (options.editedPayload || options.dmReview?.threadId !== intent.payload.threadId)
+    )
+      return { error: 'Review this private reply in its X DM thread.' };
+    if (options.dmReview && intent.actionType !== DM_ACTION) return { error: 'Choose a DM reply.' };
     const now = new Date();
     if (intent.reviewExpiresAt && intent.reviewExpiresAt <= now) {
       await expireApproval(tx, agent, intent, now);
@@ -198,7 +211,9 @@ export async function reviewProposedAction(
       const ctx = await loadPolicyContext(agentId, actor, intent.runId, tx);
       if (!ctx) return { error: 'Agent not found.' };
       if (ctx.lifecycle === 'shadow' && channelAction(intent.actionType)?.action.reviewInShadow) {
-        return { error: 'Switch the agent to Live before approving this reply.' };
+        return {
+          error: `Switch the agent to Live before approving this ${intent.actionType === X_POST_ACTION ? 'post' : 'reply'}.`,
+        };
       }
       const consent = await recipientConsentFailure(
         tx,
@@ -249,6 +264,10 @@ export async function reviewProposedAction(
         ? 'Administrator approved this proposal with edits.'
         : 'Administrator approved this proposal.'
       : 'Administrator rejected this proposal.';
+    if (approved && options.dmReview) {
+      await tx.execute(sql`UPDATE x_dm_messages SET draft=${replyText(options.dmReview.draft)}
+        WHERE intent_id=${intent.id} AND agent_id=${agentId} AND thread_id=${options.dmReview.threadId}`);
+    }
     await recordApprovalReviews(tx, [intent], {
       actor,
       agentName: agent.name,

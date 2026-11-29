@@ -3,7 +3,10 @@ import { sql } from 'drizzle-orm';
 import type { Db, Tx } from '@/lib/db';
 import type { IntroductionDisclosure } from '@/lib/runtime/introductions/types';
 
-type ObservedProfile = Omit<IntroductionDisclosure, 'blurb'> & { personId: string };
+type ObservedProfile = Omit<IntroductionDisclosure, 'blurb' | 'sourceKind'> & {
+  personId: string;
+  sourceKind: 'email' | 'event';
+};
 
 const directionalFormatting = '[\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]';
 

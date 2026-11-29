@@ -47,6 +47,23 @@ describe('Railway deploy migration config', () => {
     expect(workerDockerfile).toContain('COPY --chown=bun:bun apps/web/drizzle ./apps/web/drizzle');
   });
 
+  test('Compose web build differs from Railway only by its Sentry upload inputs', () => {
+    const railway = readFileSync('docker/web.Dockerfile', 'utf8');
+    const sentry = readFileSync('docker/web.sentry.Dockerfile', 'utf8');
+    const compose = readFileSync('docker-compose.yml', 'utf8');
+    const sentryInputs = [
+      'ARG SENTRY_ORG',
+      'ARG SENTRY_PROJECT',
+      'RUN --mount=type=secret,id=sentry_auth_token,env=SENTRY_AUTH_TOKEN \\',
+      '    bun run --filter @orbit/web build',
+    ].join('\n');
+
+    expect(compose).toContain('dockerfile: docker/web.sentry.Dockerfile');
+    expect(sentry).toContain(sentryInputs);
+    expect(railway).not.toContain('type=secret');
+    expect(sentry.replace(sentryInputs, 'RUN bun run --filter @orbit/web build')).toBe(railway);
+  });
+
   test('Full validation web smoke supplies DATABASE_URL for startup migrations', () => {
     const ci = readFileSync('.github/workflows/ci.yml', 'utf8');
     expect(ci).toContain('Smoke test web container');

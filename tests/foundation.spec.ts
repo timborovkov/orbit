@@ -4,6 +4,8 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page, test } from '@playwright/test';
 import postgres from 'postgres';
 
+import { truncateWorkspaceFixtures } from './fixture-cleanup';
+
 const sql = postgres('postgres://orbit:orbit_dev@localhost:5432/orbit_test');
 const email = 'admin@example.com';
 const password = 'test-only-password-123456';
@@ -38,7 +40,10 @@ async function noOverflow(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 }
 test.beforeEach(async () => {
-  await sql`TRUNCATE web_citations, web_crawls, agent_firecrawl_credentials, agent_memory_evidence_revisions, agent_memories, person_relationship_notes, person_identity_changes, person_link_rejections, person_contacts, person_identities, people, evaluation_comparisons, evaluation_cases, agent_activity_events, follow_ups, outbound_actions, source_events, discovery_cursors, email_messages, email_threads, email_mailboxes, knowledge_chunks, knowledge_documents, knowledge_library_grants, knowledge_libraries, recipient_consents, introduction_proposals, policy_decisions, action_intents, usage_counters, simulation_runs, jobs, agent_credentials, x_reply_credentials, agent_configurations, agent_skills, agent_mcp_connections, skills, mcp_connections, sessions, agents, audit, login_attempts`;
+  await truncateWorkspaceFixtures(
+    sql,
+    'web_citations, web_crawls, agent_firecrawl_credentials, agent_memory_evidence_revisions, agent_memories, person_relationship_notes, person_identity_changes, person_link_rejections, person_contacts, person_identities, people, evaluation_comparisons, evaluation_cases, agent_activity_events, follow_ups, outbound_actions, source_events, discovery_cursors, email_messages, email_threads, email_mailboxes, knowledge_chunks, knowledge_documents, knowledge_library_grants, knowledge_libraries, recipient_consents, introduction_proposals, policy_decisions, action_intents, usage_counters, simulation_runs, jobs, agent_credentials, x_reply_credentials, agent_configurations, agent_skills, agent_mcp_connections, skills, mcp_connections, sessions, agents, audit, login_attempts',
+  );
   await sql`UPDATE controls SET paused=true`;
 });
 test.afterAll(async () => {
@@ -400,4 +405,28 @@ test('agent directory filters and agent tasks can be reopened by URL', async ({ 
     'aria-selected',
     'true',
   );
+});
+
+test('a new agent can connect a model and enable an automatic inbox from setup', async ({
+  page,
+}) => {
+  await signIn(page);
+  await page.getByRole('button', { name: 'Create agent', exact: true }).click();
+  await page.getByLabel(/^Name/).fill('Billing assistant');
+  await page.getByLabel(/^Mission/).fill('Help customers with invoices.');
+  await page.getByRole('button', { name: 'Create shadow agent' }).click();
+  const guide = page.getByRole('region', { name: 'Set up Billing assistant' });
+  await expect(guide).toBeVisible();
+  await guide.getByLabel('OpenRouter key for setup').fill('local-test-key');
+  await guide.getByRole('button', { name: 'Save agent key' }).click();
+  await expect(guide.getByText('Agent key saved')).toBeVisible();
+  await guide.getByRole('button', { name: 'Create agent inbox' }).click();
+  const address = guide.getByText(/@inbound\.example\.test$/);
+  await expect(address).toBeVisible();
+  const registered = await address.textContent();
+  await page.reload();
+  await expect(address).toHaveText(registered!);
+  await expect(guide.getByText('Shadow mode', { exact: true })).toBeVisible();
+  await guide.getByRole('link', { name: 'Set up X search' }).click();
+  await expect(page.getByRole('heading', { name: 'X search' })).toBeVisible();
 });

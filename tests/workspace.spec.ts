@@ -2,6 +2,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import postgres from 'postgres';
 
+import { truncateWorkspaceFixtures } from './fixture-cleanup';
 import { capturePage } from './screenshot';
 import { openAccessSection, openWorkspaceTab } from './workspace-nav';
 
@@ -13,7 +14,10 @@ test('template copies, independent versions, encrypted keys and durable manual r
   page,
 }) => {
   test.setTimeout(240_000);
-  await sql`TRUNCATE web_citations, web_crawls, agent_firecrawl_credentials, agent_memory_evidence_revisions, agent_memories, person_relationship_notes, person_identity_changes, person_link_rejections, person_contacts, person_identities, people, evaluation_comparisons, evaluation_cases, agent_activity_events, follow_ups, outbound_actions, source_events, discovery_cursors, email_messages, email_threads, email_mailboxes, knowledge_chunks, knowledge_documents, knowledge_library_grants, knowledge_libraries, recipient_consents, introduction_proposals, policy_decisions, action_intents, usage_counters, simulation_runs, jobs, agent_credentials, x_reply_credentials, agent_configurations, agent_skills, agent_mcp_connections, skills, mcp_connections, sessions, agents, audit, login_attempts`;
+  await truncateWorkspaceFixtures(
+    sql,
+    'web_citations, web_crawls, agent_firecrawl_credentials, agent_memory_evidence_revisions, agent_memories, person_relationship_notes, person_identity_changes, person_link_rejections, person_contacts, person_identities, people, evaluation_comparisons, evaluation_cases, agent_activity_events, follow_ups, outbound_actions, source_events, discovery_cursors, email_messages, email_threads, email_mailboxes, knowledge_chunks, knowledge_documents, knowledge_library_grants, knowledge_libraries, recipient_consents, introduction_proposals, policy_decisions, action_intents, usage_counters, simulation_runs, jobs, agent_credentials, x_reply_credentials, agent_configurations, agent_skills, agent_mcp_connections, skills, mcp_connections, sessions, agents, audit, login_attempts',
+  );
   await page.goto('/login');
   await page.getByLabel(/^Email/).fill('admin@example.com');
   await page.getByLabel(/^Password/).fill('test-only-password-123456');
@@ -44,9 +48,9 @@ test('template copies, independent versions, encrypted keys and durable manual r
   await formatting.click();
   await expect(page.getByLabel('Mission', { exact: true })).toBeEditable();
   await page.getByRole('button', { name: 'Discovery', exact: true }).click();
-  const limits = page.getByText('Search limits and post filters', { exact: true });
+  const limits = page.getByText('Polling limits', { exact: true });
   await limits.click();
-  const cap = page.getByLabel('Posts per search cycle');
+  const cap = page.getByLabel('Posts per poll');
   const originalCap = await cap.inputValue();
   await cap.fill('51');
   await limits.click();
@@ -121,11 +125,10 @@ test('template copies, independent versions, encrypted keys and durable manual r
   const version2 = (
     await sql`SELECT id FROM agent_configurations WHERE agent_id=${john.id} AND version=2`
   )[0].id;
-  await expect(
-    page.getByRole('combobox', { name: 'Configuration version', exact: true }),
-  ).toContainText('Version 2 · John');
+  const versionPicker = page.getByRole('combobox', { name: 'Configuration version', exact: true });
+  await expect(versionPicker).toContainText('Version 2 · John');
   expect(version2).toBeTruthy();
-  await page.getByRole('combobox', { name: 'Configuration version', exact: true }).click();
+  await versionPicker.click();
   await page.getByRole('option', { name: 'Version 1 · John', exact: true }).click();
   await openWorkspaceTab(page, 'Playground');
   await page.getByLabel(/^Post or question/).fill(input);
@@ -136,22 +139,17 @@ test('template copies, independent versions, encrypted keys and durable manual r
       .getByText('No OpenRouter credential available.', { exact: false }),
   ).toBeVisible({ timeout: 15000 });
   await expect(page.getByText('Simulation queued. Watching for results…')).toBeHidden();
-  await expect(
-    page.getByRole('combobox', { name: 'Configuration version', exact: true }),
-  ).toContainText('Version 1 · John');
+  await expect(versionPicker).toContainText('Version 1 · John');
   await openWorkspaceTab(page, /^History/);
-  await expect
-    .poll(async () => page.locator('#history .history-run-status').first().textContent(), {
-      timeout: 30000,
-    })
-    .toMatch(/failed|completed|interrupted/);
-  await page.locator('#history .run-detail > summary').click();
+  const runSummary = page.locator('#history .run-detail > summary').filter({ hasText: input });
+  await expect(runSummary.getByText('failed', { exact: true })).toBeVisible({ timeout: 30000 });
+  await runSummary.click();
   await expect(
     page.locator('#history').getByText('No OpenRouter credential available.', { exact: false }),
   ).toBeVisible();
   await page.reload();
   await openWorkspaceTab(page, /^History/);
-  await page.locator('#history .run-detail > summary').click();
+  await runSummary.click();
   await expect(
     page.locator('#history .run-content').getByText(input, { exact: true }),
   ).toBeVisible();
@@ -240,7 +238,8 @@ test('template copies, independent versions, encrypted keys and durable manual r
   const support = page
     .locator('details')
     .filter({ has: page.locator('summary', { hasText: 'Customer Support' }) });
-  await support.locator(':scope > summary').click();
+  const templateSummary = support.locator(':scope > summary');
+  await templateSummary.click();
   const [originalTemplate] = await sql`SELECT revision FROM templates WHERE id='support'`;
   const original = await support.getByLabel('Personality', { exact: true }).inputValue();
   for (const mode of ['Light', 'Dark']) {
@@ -264,9 +263,7 @@ test('template copies, independent versions, encrypted keys and durable manual r
   try {
     await support.getByLabel('Personality', { exact: true }).fill('New template voice');
     await support.getByRole('button', { name: 'Save template defaults' }).click();
-    await expect(support.locator(':scope > summary')).toContainText(
-      `Revision ${originalTemplate.revision + 1}`,
-    );
+    await expect(templateSummary).toContainText(`Revision ${originalTemplate.revision + 1}`);
     const [sarah] =
       await sql`SELECT c.config FROM agent_configurations c JOIN agents a ON a.id=c.agent_id WHERE a.name='Sarah'`;
     expect(sarah.config.personality).toBe(original);
