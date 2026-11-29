@@ -1,4 +1,5 @@
 import { configSchema } from '@/lib/runtime/config';
+import { compactModelProfiles } from '@/lib/runtime/model-profiles';
 import { clampDiscoveryMaxPosts } from '@/lib/runtime/x/discovery-cost';
 import { normalizeDiscoveryFilters } from '@/lib/runtime/x/discovery-filters';
 
@@ -38,9 +39,19 @@ export function parseConfigForm(form: FormData, overrides: Record<string, unknow
       : undefined;
   const filters = parseFiltersField(form.get('xDiscoveryFilters'));
 
-  return configSchema.safeParse({
+  const modelsField = form.get('models');
+  let models: unknown;
+  if (modelsField !== null) {
+    try {
+      models = typeof modelsField === 'string' ? JSON.parse(modelsField) : null;
+    } catch {
+      models = null;
+    }
+  }
+  const parsed = configSchema.safeParse({
     ...entries,
     ...overrides,
+    models,
     xSearchQuerySettings,
     xSearchQueries: queries,
     xSearchQuery: queries[0] ?? '',
@@ -49,4 +60,6 @@ export function parseConfigForm(form: FormData, overrides: Record<string, unknow
     xDiscoveryFilters: filters,
     ...(maxPosts !== undefined ? { xDiscoveryMaxPostsPerPoll: maxPosts } : {}),
   });
+  if (parsed.success) parsed.data.models = compactModelProfiles(parsed.data.models);
+  return parsed;
 }

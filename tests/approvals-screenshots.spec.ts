@@ -22,7 +22,7 @@ import { runDemoSeed } from '@/lib/seed';
 import { DEMO_AGENTS, DEMO_INTENTS } from '@/lib/seed/ids';
 
 import { truncateWorkspaceFixtures } from './fixture-cleanup';
-import { openAccessSection, openWorkspaceTab } from './workspace-nav';
+import { openAccessSection, openConfigurationSection, openWorkspaceTab } from './workspace-nav';
 
 const databaseUrl = 'postgres://orbit:orbit_dev@127.0.0.1:5432/orbit_test';
 const sql = postgres(databaseUrl);
@@ -144,7 +144,7 @@ test('Discovery keeps preview results with the tested query and reveals invalid 
     else process.env.DATABASE_URL = originalDatabaseUrl;
   }
   await page.goto(`/agents/${DEMO_AGENTS.john}?tab=configure`);
-  await page.getByRole('button', { name: /^Discovery\b/ }).click();
+  await openConfigurationSection(page, 'Discovery');
   const source = page.getByRole('region', { name: 'X search', exact: true });
   const editor = page.locator('.config-editor:visible');
   await expect(source.getByLabel('Posts per poll')).toBeHidden();
@@ -170,7 +170,7 @@ test('Discovery keeps preview results with the tested query and reveals invalid 
   const cap = source.getByLabel('Posts per poll');
   await cap.fill('51');
   await limits.click();
-  await page.getByRole('button', { name: /^Identity\b/ }).click();
+  await openConfigurationSection(page, 'Identity');
   await page.getByRole('button', { name: 'Save configuration', exact: true }).click();
   await expect(cap).toBeFocused();
 });

@@ -10,6 +10,7 @@ import {
 
 import { KnowledgeCitations } from '@/app/knowledge-citations';
 import { MemoryCitations } from '@/app/memory-citations';
+import { ModelCallDetails } from '@/app/model-call-details';
 import { TregCitations } from '@/app/treg-citations';
 import { WebCitations } from '@/app/web-citations';
 import { formatUtcTimestamp } from '@/lib/format';
@@ -63,14 +64,44 @@ function RunInput({ run }: { run: typeof runs.$inferSelect }) {
   );
 }
 
+function ModelCallHistory({
+  run,
+  sourceLabel,
+}: {
+  run: typeof runs.$inferSelect;
+  sourceLabel?: string;
+}) {
+  const { modelCalls, steps } = run.result;
+  if (!modelCalls?.length && !steps.length) return null;
+  const fallbackSource = run.origin === 'replay' ? 'Evaluation replay' : 'Playground';
+  return (
+    <section>
+      <h3>Model calls</h3>
+      {modelCalls?.length ? (
+        modelCalls.map((call) => (
+          <ModelCallDetails
+            key={`${call.stage}-${call.generation}`}
+            call={call}
+            source={call.channel ? (sourceLabel ?? call.channel) : fallbackSource}
+          />
+        ))
+      ) : (
+        <p className="muted">Model settings unavailable for this run.</p>
+      )}
+    </section>
+  );
+}
+
 export function RunContent({
   run,
   interrupted = false,
+  sourceLabel,
   /** Email drafting (and email evaluation replay) show uncited drafts, matching the inbox. */
   preferDraftAnswer = false,
 }: {
   run: typeof runs.$inferSelect;
   interrupted?: boolean;
+  sourceLabel?: string;
   preferDraftAnswer?: boolean;
 }) {
   const pending =
@@ -139,6 +170,7 @@ export function RunContent({
           </p>
         </details>
       ))}
+      <ModelCallHistory run={run} sourceLabel={sourceLabel} />
       <ProposedActions run={run} pending={pending} />
       <RunResources result={run.result} />
       <details className="run-metadata">

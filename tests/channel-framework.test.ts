@@ -99,7 +99,7 @@ test('a new channel uses shared intake, policy, dispatch, memory, People and rep
   const unregister = registerChannel({
     id: channel,
     label: 'Fixture chat',
-    run: { mode: 'evaluate' },
+    run: { mode: 'evaluate', stages: ['evaluator', 'main'] },
     actions: [
       {
         type: actionType,
@@ -441,7 +441,7 @@ test('accepted channel events retry admission when quota returns and persist rej
   const unregister = registerChannel({
     id: channel,
     label: 'Fixture chat',
-    run: { mode: 'draft' },
+    run: { mode: 'draft', stages: ['evaluator', 'main'] },
   });
   const encryptionKey = process.env.ORBIT_ENCRYPTION_KEY;
   try {
@@ -517,7 +517,7 @@ test('a channel run keeps conversation context within its own agent, account and
   const unregister = registerChannel({
     id: channel,
     label: 'Fixture chat',
-    run: { mode: 'draft' },
+    run: { mode: 'draft', stages: ['evaluator', 'main'] },
   });
   const encryptionKey = process.env.ORBIT_ENCRYPTION_KEY;
   try {
@@ -605,12 +605,12 @@ test('persisted replies match the agent, channel, account and conversation throu
   const unregister = registerChannel({
     id: 'fixture-replies',
     label: 'Fixture replies',
-    run: { mode: 'evaluate' },
+    run: { mode: 'evaluate', stages: ['evaluator', 'main'] },
   });
   const unregisterOther = registerChannel({
     id: 'wrong-replies',
     label: 'Wrong channel',
-    run: { mode: 'evaluate' },
+    run: { mode: 'evaluate', stages: ['evaluator', 'main'] },
   });
   try {
     process.env.ORBIT_ENCRYPTION_KEY = 'a'.repeat(64);

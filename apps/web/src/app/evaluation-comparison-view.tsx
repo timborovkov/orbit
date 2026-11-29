@@ -12,10 +12,12 @@ function SideColumn({
   label,
   side,
   preferDraftAnswer,
+  sourceLabel,
 }: {
   label: string;
   side: Detail['left'];
   preferDraftAnswer: boolean;
+  sourceLabel: string;
 }) {
   return (
     <section className="evaluation-side" aria-label={label}>
@@ -38,6 +40,7 @@ function SideColumn({
           run={side.run}
           interrupted={side.run.status === 'interrupted'}
           preferDraftAnswer={preferDraftAnswer}
+          sourceLabel={sourceLabel}
         />
       ) : (
         <p className="muted">Replay has not produced a run for this side yet.</p>
@@ -91,11 +94,13 @@ export function EvaluationComparisonView({ detail }: { detail: Detail }) {
           label="Configuration A"
           side={detail.left}
           preferDraftAnswer={preferDraftAnswer}
+          sourceLabel={sourceLabel}
         />
         <SideColumn
           label="Configuration B"
           side={detail.right}
           preferDraftAnswer={preferDraftAnswer}
+          sourceLabel={sourceLabel}
         />
       </div>
     </div>

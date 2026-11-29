@@ -1224,8 +1224,17 @@ test('a matching reply waits for budget to return and continues without refetchi
 
 test('a deadline and an expired worker claim produce one Sarah follow-up approval', async () => {
   const { sarah, parent, commitment } = await sarahCommitment();
-  await sql`UPDATE agents SET budgets=${sql.json({ ...budgetDefaults, maxConcurrentRuns: 2 })}
+  const maxToolStepsPerRun = 2;
+  await sql`UPDATE agents SET budgets=${sql.json({ ...budgetDefaults, maxConcurrentRuns: 2, maxToolStepsPerRun })}
     WHERE id=${sarah.id}`;
+  await sql`UPDATE agent_configurations SET config=config || ${sql.json({
+    models: {
+      defaults: { evaluator: { modelId: 'fixture/eval' }, main: { modelId: 'fixture/main' } },
+      overrides: {
+        email: { evaluator: { modelId: 'fixture/email-eval' }, main: { maxOutputTokens: 8000 } },
+      },
+    },
+  })}::jsonb WHERE agent_id=${sarah.id}`;
   await sql.begin(async (tx) => {
     await tx`UPDATE follow_ups SET due_at=now() WHERE id=${commitment.id}`;
     await tx`UPDATE jobs SET available_at=now() WHERE id=${commitment.job_id}`;
@@ -1253,7 +1262,10 @@ test('a deadline and an expired worker claim produce one Sarah follow-up approva
   expect(jobs).toHaveLength(2);
   const generate: ModelCall = async (modelRequest) => {
     const isFollowUp = modelRequest.input.includes('Check back about the invoice');
+    if (modelRequest.stage === 'evaluator') expect(modelRequest.model).toBe('fixture/email-eval');
     if (isFollowUp && modelRequest.stage === 'main') {
+      expect(modelRequest.model).toBe('fixture/main');
+      expect(modelRequest.profile?.maxOutputTokens).toBe(8000);
       expect(modelRequest.tools?.wait_for_reply).toBeDefined();
       expect(modelRequest.system).toContain('one concise plain-text follow-up');
     }
@@ -1273,7 +1285,11 @@ test('a deadline and an expired worker claim produce one Sarah follow-up approva
       costMicros: 1,
     };
   };
-  generate.quote = model.quote;
+  generate.quote = async (_model, _signal, options) => ({
+    endpoint: 'Fixture',
+    upperBoundMicros: options?.profile?.maxOutputTokens ?? 0,
+    maxPrice: { prompt: 1, completion: 1, request: 0 },
+  });
   for (const job of jobs) {
     const claim = { workerId, jobId: job.id };
     await processEmailDraftJob(job.payload, () => generate, signal, claim);
@@ -1281,6 +1297,21 @@ test('a deadline and an expired worker claim produce one Sarah follow-up approva
     await completeJob(job.id, workerId);
   }
 
+  const [followUpRun] =
+    await sql`SELECT result FROM simulation_runs WHERE id=${pending!.draft_run_id}`;
+  const reservedRequests = maxToolStepsPerRun + 1;
+  expect(followUpRun?.result.quotaReservations).toMatchObject([
+    { stage: 'evaluator', reservedMicros: String(3000 * reservedRequests), reservedRequests },
+    { stage: 'main', reservedMicros: String(8000 * reservedRequests), reservedRequests },
+  ]);
+  expect(followUpRun?.result.modelCalls).toMatchObject([
+    { channel: 'email', stage: 'evaluator', profile: { modelId: 'fixture/email-eval' } },
+    {
+      channel: 'email',
+      stage: 'main',
+      profile: { modelId: 'fixture/main', maxOutputTokens: 8000 },
+    },
+  ]);
   const results = await sql`
     SELECT f.status, f.outcome_kind, i.review_status, i.payload->>'draft' AS draft,
       i.payload->>'threadId' AS thread

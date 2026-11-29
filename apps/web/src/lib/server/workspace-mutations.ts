@@ -4,8 +4,10 @@ import { and, desc, eq, isNotNull } from 'drizzle-orm';
 
 import { db, type Tx } from '@/lib/db';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
-import { scheduleChannelWork } from '@/lib/runtime/channels/registry';
-import type { AgentConfig } from '@/lib/runtime/config';
+import { channelModelOptions, scheduleChannelWork } from '@/lib/runtime/channels/registry';
+import { type AgentConfig, configSchema, type StoredAgentConfig } from '@/lib/runtime/config';
+import { modelProfileIssueLabel, modelProfileIssues } from '@/lib/runtime/model-capabilities';
+import { modelProfiles } from '@/lib/runtime/model-profiles';
 import { environmentOpenRouterKey } from '@/lib/runtime/openrouter-key';
 import { encryptCredential } from '@/lib/runtime/secrets';
 import {
@@ -16,14 +18,44 @@ import {
   discoveryCursors,
   templates,
 } from '@/lib/schema';
+import { loadModelCatalog } from '@/lib/server/model-catalog';
+
+export async function validateModels(config: StoredAgentConfig, previous: StoredAgentConfig) {
+  const baseline = modelProfiles(previous);
+  const proposed = modelProfiles(config);
+  const channels = channelModelOptions();
+  const catalog =
+    JSON.stringify(proposed) === JSON.stringify(baseline) ? undefined : await loadModelCatalog();
+  const issues = modelProfileIssues(
+    proposed,
+    baseline,
+    channels,
+    catalog?.available ? catalog.models : [],
+  );
+  return issues.length
+    ? [
+        ...new Set(
+          issues.map((issue) => `${modelProfileIssueLabel(issue, channels)} — ${issue.message}`),
+        ),
+      ].join(' ')
+    : undefined;
+}
 
 // Internal mutations: callers must authenticate, validate inputs and supply the audit actor.
 export async function persistConfiguration(
   actor: string,
   agentId: string,
   version: number,
-  config: AgentConfig,
+  candidate: StoredAgentConfig,
 ) {
+  const config = configSchema.parse(candidate);
+  const [previous] = await db()
+    .select({ config: configurations.config })
+    .from(configurations)
+    .where(and(eq(configurations.agentId, agentId), eq(configurations.version, version)));
+  if (!previous) return false;
+  const error = await validateModels(config, previous.config);
+  if (error) return { error };
   return db().transaction(async (tx) => {
     const current = await lockConfiguration(tx, agentId);
     if (!current || current.version !== version) return false;
@@ -56,7 +88,7 @@ export async function saveNextConfiguration(
   tx: Tx,
   actor: string,
   current: NonNullable<Awaited<ReturnType<typeof lockConfiguration>>>,
-  config: AgentConfig,
+  config: StoredAgentConfig,
 ) {
   const { version, agent } = current;
   const agentId = agent.id;
@@ -88,7 +120,7 @@ export async function saveNextConfiguration(
     .insert(audit)
     .values({ actor, action: `Saved configuration v${version + 1} for ${config.name}` });
   if (canAcceptBackgroundWork(agent.lifecycle)) {
-    await scheduleChannelWork(tx, agentId, config);
+    await scheduleChannelWork(tx, agentId, configSchema.parse(config));
   }
 }
 
@@ -98,6 +130,13 @@ export async function persistTemplate(
   revision: number,
   config: AgentConfig,
 ) {
+  const [previous] = await db()
+    .select({ config: templates.config })
+    .from(templates)
+    .where(and(eq(templates.id, id), eq(templates.revision, revision)));
+  if (!previous) return false;
+  const error = await validateModels(config, previous.config);
+  if (error) return { error };
   return await db().transaction(async (tx) => {
     const rows = await tx
       .update(templates)
