@@ -12,6 +12,7 @@ import {
   reconcilePeople,
   xEmailClaim,
 } from '@/lib/runtime/people/identity';
+import { configuredRoutine, X_DISCOVERY_ROUTINE } from '@/lib/runtime/routines/settings';
 import { createXSearchAdapter } from '@/lib/runtime/x/adapter';
 import {
   clampDiscoveryMaxPosts,
@@ -434,7 +435,7 @@ export async function processDiscoveryPoll(
   const pollIntervalMs = options.pollIntervalMs ?? X_DISCOVERY_POLL_INTERVAL_MS;
   const evaluate = options.evaluate !== false;
   const now = options.now ?? new Date();
-  const nextPoll = new Date(now.getTime() + pollIntervalMs);
+  let nextPoll = new Date(now.getTime() + pollIntervalMs);
   const capacityRetry = new Date(now.getTime() + Math.min(pollIntervalMs, 5_000));
   const jobId = options.jobId ?? job.id;
 
@@ -504,6 +505,9 @@ export async function processDiscoveryPoll(
     }
 
     const config = readConfig(version.config);
+    const intervalMinutes = configuredRoutine(config, X_DISCOVERY_ROUTINE).intervalMinutes;
+    if (options.pollIntervalMs === undefined && intervalMinutes)
+      nextPoll = new Date(now.getTime() + intervalMinutes * 60_000);
     const queries = discoveryQueries(config);
     if (!queries.length) {
       const cursor = await readCursor(tx, agentId);

@@ -57,7 +57,11 @@ import {
   memoryRunSource,
   verifiedMemoryCandidates,
 } from '@/lib/runtime/memory/store';
-import { type MemoryCandidate, memoryCaptureOrigin } from '@/lib/runtime/memory/types';
+import {
+  HISTORY_SEARCH,
+  type MemoryCandidate,
+  memoryCaptureOrigin,
+} from '@/lib/runtime/memory/types';
 import type { ModelCallRecord } from '@/lib/runtime/model-profiles';
 import { openRouterInference } from '@/lib/runtime/openrouter';
 import { resolveOpenRouterApiKey } from '@/lib/runtime/openrouter-key';
@@ -68,6 +72,9 @@ import {
   storeRelationshipNote,
 } from '@/lib/runtime/people/history';
 import { prepareRunTools } from '@/lib/runtime/resources';
+import { publishingBriefing } from '@/lib/runtime/routines/history';
+import { configuredRoutine } from '@/lib/runtime/routines/settings';
+import { publishingTools } from '@/lib/runtime/routines/tools';
 import { concurrencyBusyMessage, laneForOrigin, laneHasCapacity } from '@/lib/runtime/run-lanes';
 import {
   hasSimulationProgress,
@@ -394,6 +401,7 @@ export async function admitRun(
     introductionWork = false,
     recipients = [],
     channel,
+    priority,
   }: {
     actor: string;
     configurationId: string;
@@ -403,6 +411,7 @@ export async function admitRun(
     toolFlow?: ToolFlow;
     recipients?: string[];
     channel?: string;
+    priority?: number;
   },
 ) {
   const adapter = channelForRun({ origin, channel });
@@ -508,6 +517,7 @@ export async function admitRun(
   const jobType = adapter?.run.jobType ?? SIMULATION_JOB_TYPE;
   const job = await enqueueJob(tx, {
     type: jobType,
+    priority,
     payload: { runId: run.id, agentId, configurationId, actor },
     idempotencyKey: `${adapter?.run.jobType ?? 'simulation'}:${run.id}`,
     maxAttempts: 3,
@@ -861,6 +871,11 @@ async function processSimulationRun(
       sourceEvent.externalId.startsWith('publication:')
         ? adapter?.publication
         : undefined;
+    const publishingRoutine =
+      publication &&
+      adapter?.routines?.find(
+        ({ trigger, action }) => trigger === 'schedule' && action === publication.actionType,
+      );
     const publicMaterial =
       publication && typeof sourceEvent?.payload.publicMaterial === 'string'
         ? sourceEvent.payload.publicMaterial
@@ -964,6 +979,35 @@ async function processSimulationRun(
               replay?.fixtures?.some((f) => f.tool === 'history.search') ?? false,
             ];
       const deepKnowledge = budgets.maxToolStepsPerRun > 0 && knowledgeEnabled;
+      const briefing =
+        publication &&
+        (allowsEvidence('main', HISTORY_SEARCH) || allowsEvidence('evaluator', HISTORY_SEARCH))
+          ? await retryableStore(() => publishingBriefing(run.agentId, run.id))
+          : undefined;
+      const publicationInput = publication
+        ? [
+            run.input,
+            publicMaterial &&
+              `Administrator-provided reference material:
+${publicMaterial}`,
+          ]
+            .filter(Boolean)
+            .join('\n\n')
+        : run.input;
+      if (origin !== 'playground' && origin !== 'replay' && !adminChat) {
+        Object.assign(
+          resources.tools,
+          publishingTools({
+            agentId: run.agentId,
+            runId: run.id,
+            executionToken,
+            policy: basePolicy,
+            gate: resources.toolSteps,
+            isPublication: Boolean(publication),
+            signal,
+          }),
+        );
+      }
       let settle!: ((billedMicros: number, actualProviderCalls?: number) => Promise<void>) & {
         reservedMicros?: bigint;
       };
@@ -974,9 +1018,7 @@ async function processSimulationRun(
       const result = await telemetry.inRunContext(() =>
         simulate(
           config.config,
-          publication && publicMaterial
-            ? `${run.input}\nAdministrator-approved public material:\n${publicMaterial}`
-            : run.input,
+          publicationInput,
           async (request) => {
             const stage = request.stage === 'main' ? 'main' : 'evaluator';
             const dispatch = { recorded: false };
@@ -1097,6 +1139,12 @@ async function processSimulationRun(
                 ? { id: adapter.id, stages: adapter.run.stages }
                 : undefined,
             publicationInstruction: publication?.instruction,
+            publicationBriefing: briefing,
+            publishingGuidance: publication
+              ? (publishingRoutine &&
+                  configuredRoutine(config.config, publishingRoutine.id).publishingInstructions) ||
+                config.config.instructions
+              : undefined,
             channelThread,
             followUpDraft: isFollowUpDraft,
             replyCommitments,
@@ -1114,7 +1162,6 @@ async function processSimulationRun(
             recallMemory:
               adminChat ||
               dmReplay ||
-              publication ||
               !(
                 allowsEvidence('main', 'memory.search') ||
                 allowsEvidence('evaluator', 'memory.search')
@@ -1370,6 +1417,13 @@ async function processSimulationRun(
                       effect: 'The publication draft is invalid.',
                     };
                   }
+                  if (target?.restriction && xReply)
+                    return {
+                      ...action,
+                      type: actionType,
+                      policy: 'deny' as const,
+                      effect: target.restriction,
+                    };
                   const xDraft = xReply ? xReplyDraft.safeParse(action.draft) : null;
                   if (xReplyLive && (!target || !xDraft?.success)) {
                     return {

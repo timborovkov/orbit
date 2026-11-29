@@ -13,6 +13,7 @@ import {
   inboundEmailDomain,
   inboundWebhookSecret,
 } from '@/lib/runtime/email/settings';
+import { inboundJobPriority } from '@/lib/runtime/routines/responses';
 import {
   agents,
   audit,
@@ -157,6 +158,7 @@ async function persistAgentEmail(
         sender: data.from,
         subject: data.subject ?? '',
         receivedAt: new Date(data.created_at),
+        ingestedAt: new Date(),
         configurationId: config?.id,
         skipReason: !canAcceptBackgroundWork(agent.lifecycle)
           ? `Agent is ${agent.lifecycle}.`
@@ -167,6 +169,7 @@ async function persistAgentEmail(
   if (!message) throw new Error('Inbound email insert failed');
   const job = await enqueueJob(tx, {
     type: EMAIL_RECEIVE_JOB,
+    priority: inboundJobPriority,
     payload: { messageId: message.id, agentId },
     idempotencyKey: `email.receive:${agentId}:${data.email_id}`,
   });

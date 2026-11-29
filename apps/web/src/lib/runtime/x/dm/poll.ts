@@ -5,6 +5,8 @@ import { db, type Tx } from '@/lib/db';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
 import { enqueueJob } from '@/lib/queue/jobs';
 import type { JobRecord } from '@/lib/queue/types';
+import { inboundJobPriority, registerRoutineResponse } from '@/lib/runtime/routines/responses';
+import { X_DM_ROUTINE } from '@/lib/runtime/routines/settings';
 import { DM_EVALUATE, dmOptOut, dmPeer, dmReady } from '@/lib/runtime/x/dm/input';
 import { dmPage } from '@/lib/runtime/x/dm/provider';
 import { reconcileDmDelivery } from '@/lib/runtime/x/dm/reconcile';
@@ -49,27 +51,46 @@ async function persistPage(
       connection.dmRepliesSince &&
       Date.parse(event.created_at) >= connection.dmRepliesSince.getTime();
     await tx.execute(sql`INSERT INTO x_dm_messages(thread_id, agent_id, account_id, connection_id,
-      event_id,sender_id,occurred_at,body,review_required,status) VALUES (${thread.id},${connection.agentId},
+      event_id,sender_id,occurred_at,ingested_at,body,review_required,status) VALUES (${thread.id},${connection.agentId},
       ${connection.userId},${connection.connectionId},${event.id},${event.sender_id},${event.created_at},
-      ${event.text},${shadow || connection.dmReplyMode !== 'automatic'},${stop ? 'Opted out' : eligible ? 'received' : 'History'})
+      now(),${event.text},${shadow || connection.dmReplyMode !== 'automatic'},${stop ? 'Opted out' : eligible ? 'received' : 'History'})
       ON CONFLICT(agent_id,account_id,event_id) DO NOTHING`);
   }
 }
 
 async function releaseEvaluations(tx: Tx, c: Connection, configurationId: string) {
-  const rows = await tx.execute<{ id: string; eligible: boolean }>(sql`
-    SELECT m.id, (t.opted_out_event_id IS NULL AND m.occurred_at >= ${c.dmRepliesSince?.toISOString() ?? null}::timestamptz) IS TRUE AS eligible
+  const rows = await tx.execute<{
+    id: string;
+    eligible: boolean;
+    conversation_id: string;
+    peer_id: string;
+    occurred_at: string;
+    ingested_at: string | null;
+  }>(sql`
+    SELECT m.id, m.occurred_at, m.ingested_at, t.conversation_id, t.peer_id, (t.opted_out_event_id IS NULL AND m.occurred_at >= ${c.dmRepliesSince?.toISOString() ?? null}::timestamptz) IS TRUE AS eligible
     FROM x_dm_messages m JOIN x_dm_threads t ON t.id=m.thread_id
     WHERE m.agent_id=${c.agentId} AND m.connection_id=${c.connectionId} AND m.status='received'
     ORDER BY m.occurred_at,m.event_id::numeric`);
   for (const row of rows) {
+    const reason = row.eligible
+      ? await registerRoutineResponse(tx, {
+          agentId: c.agentId,
+          routineId: X_DM_ROUTINE,
+          sourceId: row.id,
+          receivedAt: row.ingested_at ? new Date(row.ingested_at) : new Date(),
+          occurredAt: new Date(row.occurred_at),
+          conversation: [c.userId, c.connectionId, row.conversation_id, row.peer_id],
+        })
+      : null;
+    const eligible = row.eligible && !reason;
     await tx.execute(
-      sql`UPDATE x_dm_messages SET status=${row.eligible ? 'Queued for evaluation' : 'History'},
-        evaluation_configuration_id=${row.eligible ? configurationId : null} WHERE id=${row.id}`,
+      sql`UPDATE x_dm_messages SET status=${eligible ? 'Queued for evaluation' : 'History'},
+        evaluation_configuration_id=${eligible ? configurationId : null} WHERE id=${row.id}`,
     );
-    if (row.eligible)
+    if (eligible)
       await enqueueJob(tx, {
         type: DM_EVALUATE,
+        priority: inboundJobPriority,
         payload: { agentId: c.agentId, connectionId: c.connectionId, messageId: row.id },
         idempotencyKey: DM_EVALUATE + ':' + row.id,
       });

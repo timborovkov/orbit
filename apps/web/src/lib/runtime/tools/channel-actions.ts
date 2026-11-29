@@ -17,6 +17,7 @@ import { DM_ACTION, replyText } from '@/lib/runtime/x/dm/input';
 import { X_POST_ACTION, xOriginalPost } from '@/lib/runtime/x/publication-input';
 import { loadXReplyTarget, resolveXReplyKey } from '@/lib/runtime/x/reply';
 import { X_REPLY_ACTION, xReplyDraft } from '@/lib/runtime/x/reply-input';
+import { xPublicationSettings } from '@/lib/runtime/x/work';
 import {
   actionIntents,
   emailMailboxes,
@@ -62,11 +63,14 @@ async function bind(
         error:
           'An original post needs a connected X account and up to 280 characters without mentions.',
       };
+    const settings = await xPublicationSettings(tx, connection);
+    if (!settings.enabled) return { error: 'The X publishing routine is disabled.' };
     return {
       candidate: {
         ...candidate,
         idempotencyKey: type + ':' + agentId + ':' + runId,
-        requiresReview: !connection.postAutomatic || !connection.postIntervalHours,
+        requiresReview:
+          settings.mode !== 'automatic' || (!settings.intervalHours && !settings.explicitlyEnabled),
         payload: {
           draft,
           accountId: connection.userId,
@@ -81,6 +85,7 @@ async function bind(
     const x = await loadXReplyTarget(tx, agentId, source);
     if (!x || !xReplyDraft.safeParse(draft).success)
       return { error: 'Choose an eligible source post and a valid X reply draft.' };
+    if (x.restriction) return { error: x.restriction };
     const block = await discoveryRunBlockReason(tx, agentId, source);
     if (block) return { error: block };
     return {

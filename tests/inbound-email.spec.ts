@@ -4,10 +4,17 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import postgres from 'postgres';
 
+import { capturePage } from './screenshot';
 import { openWorkspaceTab } from './workspace-nav';
 
-test('the admin can enable Sarah’s inbox and inspect a draft on mobile', async ({ page }) => {
-  const sql = postgres('postgres://orbit:orbit_dev@localhost:5432/orbit_test');
+test('the admin can enable Sarah’s inbox and inspect a draft on mobile', async ({
+  page,
+  browser,
+}, testInfo) => {
+  test.setTimeout(60_000);
+  const sql = postgres(
+    process.env.TEST_DATABASE_URL ?? 'postgres://orbit:orbit_dev@localhost:5432/orbit_test',
+  );
   const agentId = randomUUID();
   const threadId = randomUUID();
   const subject = 'Invoice history fixture';
@@ -15,7 +22,7 @@ test('the admin can enable Sarah’s inbox and inspect a draft on mobile', async
     await sql`TRUNCATE sessions, login_attempts`;
     await sql`INSERT INTO agents(id,name,mission,budgets) VALUES (${agentId},'Sarah','Answer email','{}'::jsonb)`;
     const [version] = await sql`INSERT INTO agent_configurations(agent_id,version,config,actor)
-      SELECT ${agentId},1,config,'fixture' FROM templates WHERE id='support' RETURNING id`;
+      SELECT ${agentId},1,config || '{"name":"Sarah"}'::jsonb,'fixture' FROM templates WHERE id='support' RETURNING id`;
 
     const url = `/agents/${agentId}?tab=email`;
     await page.goto(url);
@@ -35,6 +42,56 @@ test('the admin can enable Sarah’s inbox and inspect a draft on mobile', async
     await page.getByRole('button', { name: 'Disable email' }).click();
     await page.getByRole('button', { name: 'Enable email' }).click();
     await expect(address).toHaveText(assigned);
+    await expect(page.getByRole('button', { name: 'Disable email' })).toBeVisible();
+
+    await openWorkspaceTab(page, 'Routines');
+    const emailRoutine = page.getByRole('region', { name: 'Email replies', exact: true });
+    await expect(emailRoutine.getByLabel('Enable routine')).toBeChecked();
+    await expect(emailRoutine.getByLabel('Minimum response delay (seconds)')).toHaveValue('60');
+    await expect(emailRoutine.getByLabel('Sending mode')).toHaveValue('approval');
+    const originalSize = page.viewportSize();
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(emailRoutine).toBeVisible();
+      const audit = await new AxeBuilder({ page })
+        .include('[role=tabpanel]')
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'])
+        .analyze();
+      expect(audit.violations).toEqual([]);
+      await capturePage(page, testInfo.outputPath(`routines-${width}.png`));
+    }
+    if (originalSize) await page.setViewportSize(originalSize);
+
+    const recording = await browser.newContext({
+      storageState: await page.context().storageState(),
+      viewport: { width: 1100, height: 760 },
+      recordVideo: { dir: testInfo.outputPath('routine-recording') },
+    });
+    const recordedPage = await recording.newPage();
+    const video = recordedPage.video();
+    try {
+      await recordedPage.goto(page.url());
+      const recordedRoutine = recordedPage.getByRole('region', {
+        name: 'Email replies',
+        exact: true,
+      });
+      const versionInput = recordedRoutine.locator('input[name=version]');
+      await expect(versionInput).toHaveValue('1');
+      await recordedRoutine.getByLabel('Minimum response delay (seconds)').fill('30');
+      await recordedRoutine.getByRole('button', { name: 'Save Email replies routine' }).click();
+      await expect(versionInput).toHaveValue('2');
+      await recordedPage.reload();
+      await expect(recordedRoutine.getByLabel('Minimum response delay (seconds)')).toHaveValue(
+        '30',
+      );
+    } finally {
+      await recording.close();
+    }
+    await video?.saveAs(testInfo.outputPath('routine-delay.webm'));
+    await page.reload();
+    await expect(emailRoutine.getByLabel('Minimum response delay (seconds)')).toHaveValue('30');
+    await expect(emailRoutine.getByLabel('Enable routine')).toBeChecked();
+    await openWorkspaceTab(page, 'Email');
 
     const result = {
       error: null,

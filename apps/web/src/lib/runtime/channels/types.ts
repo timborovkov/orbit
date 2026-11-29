@@ -4,6 +4,8 @@ import type { JobRecord } from '@/lib/queue/types';
 import type { AgentConfig } from '@/lib/runtime/config';
 import type { CommitmentAnchor } from '@/lib/runtime/follow-ups/types';
 import type { ModelStage } from '@/lib/runtime/model-profiles';
+import type { PublicationCounts } from '@/lib/runtime/routines/metrics';
+import type { ChannelRoutine } from '@/lib/runtime/routines/settings';
 import type { SimulationResult } from '@/lib/runtime/simulation';
 import type { actionIntents, outboundActions, runs } from '@/lib/schema';
 
@@ -115,13 +117,20 @@ export interface ChannelAdapter {
       payload: Record<string, unknown>;
     } | null>;
   };
-  /** A provider's original publication opportunities use an isolated public context. */
+  /** A provider's original publication and performance capabilities. */
   publication?: {
     actionType: string;
+    minimumIntervalHours?: number;
     validateDraft: (draft: string | null) => boolean;
     instruction: string;
+    readMetrics?: (
+      intent: ActionIntent,
+      providerId: string,
+      signal: AbortSignal,
+    ) => Promise<PublicationCounts | null>;
   };
   actions?: readonly ChannelAction[];
+  routines?: readonly ChannelRoutine[];
   schedule?: (tx: Tx, agentId: string, config: AgentConfig) => Promise<unknown>;
   jobs?: (workerId: string) => Record<string, ChannelJobHandler>;
 }

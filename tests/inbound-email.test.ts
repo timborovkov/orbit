@@ -378,7 +378,6 @@ test('signed inbound mail isolates Sarah and a Live agent, threads replies, and 
     headers: { 'Message-Id': '<three@example.test>' },
   });
   await receive(fixtures, 1);
-  await draft(model, 1);
 
   const rows = await sql`SELECT m.agent_id,m.thread_id,m.resend_email_id,r.origin,r.status,r.result
     FROM email_messages m LEFT JOIN simulation_runs r ON r.id=m.run_id
@@ -391,7 +390,9 @@ test('signed inbound mail isolates Sarah and a Live agent, threads replies, and 
   const live = rows.find((row) => row.agent_id === john.id)!;
   expect(live.thread_id).not.toBe(sarahRows[0]!.thread_id);
   expect(draftAnswerFromResult(live.result)?.sources).toEqual([]);
-  for (const row of [live, ...sarahRows.slice(1)]) {
+  expect(sarahRows[2]!.resend_email_id).toBe(parent.data.email_id);
+  expect(sarahRows[2]!.status).toBeNull();
+  for (const row of [live, sarahRows[1]!, sarahRows[3]!]) {
     expect(row).toMatchObject({ origin: 'email', status: 'completed' });
     expect(row.result.actions).toEqual([]);
     expect(draftAnswerFromResult(row.result)?.answer).toContain('under Billing');
@@ -404,8 +405,11 @@ test('signed inbound mail isolates Sarah and a Live agent, threads replies, and 
         AND action_type NOT IN ('knowledge.search')`;
   expect(intents.length).toBeGreaterThan(0);
   expect(intents.every((row) => row.action_type === 'email.send')).toBe(true);
+  expect(intents.filter(({ review_status }) => review_status === 'pending')).toHaveLength(3);
   expect(
-    intents.every((row) => row.decision === 'needs-approval' && row.review_status === 'pending'),
+    intents.every(({ decision, review_status }) =>
+      review_status === 'pending' ? decision === 'needs-approval' : decision === 'deny',
+    ),
   ).toBe(true);
   expect(
     await sql`SELECT 1 FROM outbound_actions WHERE agent_id IN (${sarah.id}, ${john.id})`,
@@ -1161,7 +1165,9 @@ test('a late ancestor and a redelivered Message-ID leave a newer wait open', asy
   });
   expect((await POST(request(ancestor.event))).status).toBe(200);
   await receive(ancestor.fixtures, 1);
-  await draft(model, 1);
+  const [late] =
+    await sql`SELECT skip_reason FROM email_messages WHERE resend_email_id=${ancestor.event.data.email_id}`;
+  expect(late?.skip_reason).toContain('superseded');
   const [waiting] = await sql`
     SELECT f.status, f.conversation_id, ancestor.thread_id AS canonical_thread_id
     FROM follow_ups f JOIN email_messages ancestor ON ancestor.resend_email_id=${ancestor.event.data.email_id}
@@ -1410,4 +1416,83 @@ test('an unanswered Sarah conversation produces one draft awaiting administrator
   expect(approvals).toHaveLength(1);
   expect(approvals[0]?.review_status).toBe('pending');
   expect(await sql`SELECT 1 FROM outbound_actions WHERE agent_id=${sarah.id}`).toHaveLength(0);
+});
+
+test('ordinary inbound Email can opt into automatic delivery with the routine deadline', async () => {
+  const [controls] = await sql`SELECT paused FROM controls WHERE id=1`;
+  try {
+    await sql`UPDATE controls SET paused=false WHERE id=1`;
+    const live = await createAgent('Automatic Email', 'live');
+    await sql`UPDATE agent_configurations SET config=config || ${sql.json({
+      routines: { 'email.inbox': { enabled: true, mode: 'automatic', delaySeconds: 60 } },
+    })} WHERE agent_id=${live.id}`;
+    const event = delivery([live.address]);
+    expect((await POST(request(event))).status).toBe(200);
+    await receive(
+      new Map([
+        [
+          event.data.email_id,
+          {
+            html: '<p>Where are my invoices?</p>',
+            headers: { 'Message-ID': '<automatic@example.test>' },
+          },
+        ],
+      ]),
+      1,
+    );
+    await draft(model, 1);
+    const [outbound] = await sql`SELECT i.decision, i.review_status, j.available_at, j.priority,
+      r.eligible_at, r.received_at
+      FROM action_intents i JOIN outbound_actions o ON o.intent_id=i.id
+      JOIN jobs j ON j.id=o.job_id JOIN routine_responses r ON r.run_id=i.run_id
+      WHERE i.agent_id=${live.id} AND i.action_type='email.send'`;
+    expect(outbound).toMatchObject({ decision: 'allow', review_status: null, priority: 10 });
+    expect(outbound!.available_at).toEqual(outbound!.eligible_at);
+    expect(outbound!.eligible_at.getTime() - outbound!.received_at.getTime()).toBe(60_000);
+  } finally {
+    await sql`UPDATE controls SET paused=${controls!.paused} WHERE id=1`;
+  }
+});
+
+test('merging provisional Email siblings retires the older pending reply', async () => {
+  const agent = await createAgent('Email threads');
+  const start = Date.now() - 5000;
+
+  async function receiveMessage(offset: number, messageId: string, reference?: string) {
+    const event = delivery([agent.address], new Date(start + offset));
+    expect((await POST(request(event))).status).toBe(200);
+    await receive(
+      new Map([
+        [
+          event.data.email_id,
+          {
+            html: '<p>Where are my invoices?</p>',
+            headers: { 'Message-ID': messageId, ...(reference ? { References: reference } : {}) },
+          },
+        ],
+      ]),
+      1,
+    );
+  }
+
+  await receiveMessage(1000, '<older@example.test>', '<root@example.test>');
+  await draft(model, 1);
+  await receiveMessage(2000, '<newer@example.test>', '<root@example.test>');
+  await draft(model, 1);
+  expect(
+    await sql`SELECT 1 FROM action_intents WHERE agent_id=${agent.id} AND review_status='pending'`,
+  ).toHaveLength(2);
+
+  await receiveMessage(0, '<root@example.test>');
+  const rows = await sql`SELECT m.message_id, m.thread_id, r.eligible_at, i.review_status
+    FROM email_messages m JOIN routine_responses r ON r.source_id=m.id
+    LEFT JOIN action_intents i ON i.run_id=r.run_id AND i.action_type='email.send'
+    WHERE m.agent_id=${agent.id} ORDER BY m.received_at`;
+  expect(new Set(rows.map(({ thread_id }) => thread_id)).size).toBe(1);
+  expect(rows.map(({ message_id, review_status }) => ({ message_id, review_status }))).toEqual([
+    { message_id: 'root@example.test', review_status: null },
+    { message_id: 'older@example.test', review_status: 'rejected' },
+    { message_id: 'newer@example.test', review_status: 'pending' },
+  ]);
+  expect(rows[1]?.eligible_at).toEqual(rows[2]?.eligible_at);
 });

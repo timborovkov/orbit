@@ -9,10 +9,21 @@ import {
   EMAIL_SEND_ACTION,
   EMAIL_SEND_JOB,
 } from '@/lib/runtime/outbound/types';
+import { EMAIL_REPLY_ROUTINE } from '@/lib/runtime/routines/settings';
 import { emailMailboxes, emailMessages } from '@/lib/schema';
 
 export const emailChannel: ChannelAdapter = {
   id: 'email',
+  routines: [
+    {
+      id: EMAIL_REPLY_ROUTINE,
+      label: 'Email replies',
+      trigger: 'inbound',
+      action: EMAIL_SEND_ACTION,
+      sourceField: 'emailMessageId',
+      approvalOutsideRoutine: true,
+    },
+  ],
   label: 'Email',
   legacyOrigin: 'email',
   activity: { receivedLabel: 'Received email', sentLabel: 'Sent email reply' },

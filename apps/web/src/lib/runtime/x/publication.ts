@@ -1,12 +1,21 @@
-import { and, eq, isNotNull, ne, or, sql } from 'drizzle-orm';
+import { and, desc, eq, isNotNull, ne, or, sql } from 'drizzle-orm';
 
 import type { Tx } from '@/lib/db';
 import type { ActionIntent, ChannelAction, OutboundRow } from '@/lib/runtime/channels/types';
+import { configuredRoutine, X_PUBLISH_ROUTINE } from '@/lib/runtime/routines/settings';
 import { getXUserToken, markXTokenRevoked } from '@/lib/runtime/x/oauth';
 import { X_POST_ACTION, xOriginalPost } from '@/lib/runtime/x/publication-input';
 import { createXPost } from '@/lib/runtime/x/reply-provider';
 import { X_PROVIDER } from '@/lib/runtime/x/types';
-import { actionIntents, outboundActions, sourceEvents, xReplyCredentials } from '@/lib/schema';
+import { xPublicationSettings } from '@/lib/runtime/x/work';
+import {
+  actionIntents,
+  configurations,
+  outboundActions,
+  runs,
+  sourceEvents,
+  xReplyCredentials,
+} from '@/lib/schema';
 
 async function publicationConnection(tx: Tx, intent: ActionIntent) {
   if (!intent.runId || intent.recipients.length) return;
@@ -27,7 +36,7 @@ async function publicationConnection(tx: Tx, intent: ActionIntent) {
       source: {
         payload: {
           publicMaterial: intent.payload.publicMaterial,
-          requiresReview: !c.postAutomatic,
+          requiresReview: (await xPublicationSettings(tx, c)).mode !== 'automatic',
         },
       },
     };
@@ -103,13 +112,44 @@ async function hasPriorXPublication(
 
 const publicMaterialChanged = 'The approved public material changed. Request a fresh X draft.';
 
+const publishingInstructionsChanged =
+  'The publishing instructions changed. Request a fresh X draft.';
+
+async function guidanceChanged(tx: Tx, intent: ActionIntent) {
+  if (!intent.runId) return false;
+  const [[draft], [current]] = await Promise.all([
+    tx
+      .select({ config: configurations.config })
+      .from(runs)
+      .innerJoin(
+        configurations,
+        and(eq(configurations.id, runs.configurationId), eq(configurations.agentId, runs.agentId)),
+      )
+      .where(and(eq(runs.id, intent.runId), eq(runs.agentId, intent.agentId))),
+    tx
+      .select({ config: configurations.config })
+      .from(configurations)
+      .where(eq(configurations.agentId, intent.agentId))
+      .orderBy(desc(configurations.version))
+      .limit(1),
+  ]);
+  const effective = (config: typeof configurations.$inferSelect.config) =>
+    configuredRoutine(config, X_PUBLISH_ROUTINE).publishingInstructions ||
+    config.instructions ||
+    '';
+  return Boolean(draft && current && effective(draft.config) !== effective(current.config));
+}
+
 export async function validateXPublication(tx: Tx, intent: ActionIntent) {
   if (!xOriginalPost.safeParse(intent.payload.draft).success)
     return 'Enter an original post of up to 280 weighted characters without mentions.';
   const target = await publicationConnection(tx, intent);
   if (!target) return 'This post needs the X connection that was active when it was drafted.';
+  if (!(await xPublicationSettings(tx, target.connection)).enabled)
+    return 'The X publishing routine is disabled.';
   if (target.source.payload.publicMaterial !== target.connection.postPublicMaterial)
     return publicMaterialChanged;
+  if (await guidanceChanged(tx, intent)) return publishingInstructionsChanged;
 }
 
 export const prepareXPublication: ChannelAction['prepareDelivery'] = async (
@@ -121,11 +161,14 @@ export const prepareXPublication: ChannelAction['prepareDelivery'] = async (
   if (!target) return { error: 'This post belongs to a different or disconnected X account.' };
   if (target.source.payload.publicMaterial !== target.connection.postPublicMaterial)
     return { error: publicMaterialChanged };
+  if (await guidanceChanged(tx, intent)) return { error: publishingInstructionsChanged };
+  const settings = await xPublicationSettings(tx, target.connection);
+  if (!settings.enabled) return { error: 'The X publishing routine is disabled.' };
   if (
     intent.reviewStatus !== 'approved' &&
     (target.source.payload.requiresReview ||
-      !target.connection.postAutomatic ||
-      !target.connection.postIntervalHours)
+      settings.mode !== 'automatic' ||
+      (!settings.intervalHours && !settings.explicitlyEnabled))
   ) {
     return { error: 'Automatic X posting is disabled or this post requires review.' };
   }

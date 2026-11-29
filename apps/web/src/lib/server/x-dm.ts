@@ -2,7 +2,7 @@ import 'server-only';
 import { and, eq, sql } from 'drizzle-orm';
 
 import { requireAdmin } from '@/lib/auth';
-import { db } from '@/lib/db';
+import { db, type Tx } from '@/lib/db';
 import { lockApprovalAgent } from '@/lib/runtime/approval-work';
 import { DM_ACTION, DM_POLL, type dmMode } from '@/lib/runtime/x/dm/input';
 import { scheduleXWork } from '@/lib/runtime/x/work';
@@ -14,8 +14,9 @@ export async function saveDmSettings(
   connectionId: string,
   enabled: boolean,
   mode: typeof dmMode._output,
+  store?: Tx,
 ) {
-  return db().transaction(async (tx) => {
+  const save = async (tx: Tx) => {
     const agent = await lockApprovalAgent(tx, agentId);
     const where = and(
       eq(xReplyCredentials.agentId, agentId),
@@ -61,7 +62,8 @@ export async function saveDmSettings(
         ')',
     });
     return { message: 'DM settings saved.' };
-  });
+  };
+  return store ? save(store) : db().transaction(save);
 }
 
 export async function getDmInbox(

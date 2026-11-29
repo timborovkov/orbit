@@ -59,7 +59,10 @@ export async function persistConfiguration(
   return db().transaction(async (tx) => {
     const current = await lockConfiguration(tx, agentId);
     if (!current || current.version !== version) return false;
-    await saveNextConfiguration(tx, actor, current, config);
+    await saveNextConfiguration(tx, actor, current, {
+      ...config,
+      routines: previous.config.routines,
+    });
     return true;
   });
 }
@@ -75,6 +78,7 @@ export async function lockConfiguration(tx: Tx, agentId: string) {
     .select({
       id: configurations.id,
       version: configurations.version,
+      config: configurations.config,
       approvalSettings: configurations.approvalSettings,
     })
     .from(configurations)
@@ -89,6 +93,7 @@ export async function saveNextConfiguration(
   actor: string,
   current: NonNullable<Awaited<ReturnType<typeof lockConfiguration>>>,
   config: StoredAgentConfig,
+  options: { resetDiscovery?: boolean } = {},
 ) {
   const { version, agent } = current;
   const agentId = agent.id;
@@ -102,16 +107,18 @@ export async function saveNextConfiguration(
   // A new query can match posts above the old window's descending boundary.
   // Resume at the last completed cursor and let source-event deduplication
   // handle already-consumed matches from the interrupted window.
-  await tx
-    .update(discoveryCursors)
-    .set({ untilId: null, highWaterId: null })
-    .where(
-      and(
-        eq(discoveryCursors.agentId, agentId),
-        eq(discoveryCursors.provider, 'x'),
-        isNotNull(discoveryCursors.untilId),
-      ),
-    );
+  if (options.resetDiscovery !== false) {
+    await tx
+      .update(discoveryCursors)
+      .set({ untilId: null, highWaterId: null })
+      .where(
+        and(
+          eq(discoveryCursors.agentId, agentId),
+          eq(discoveryCursors.provider, 'x'),
+          isNotNull(discoveryCursors.untilId),
+        ),
+      );
+  }
   await tx
     .update(agents)
     .set({ name: config.name, mission: config.mission })

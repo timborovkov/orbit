@@ -75,5 +75,6 @@ export const X_DISCOVERY_ACTOR = 'system:x-discovery';
 /** Default shadow poll cadence. Tests inject a shorter interval. */
 export const X_DISCOVERY_POLL_INTERVAL_MS = 5 * 60 * 1000;
 
+export const X_OWN_REPLIES_JOB = 'x.own-replies.poll';
 export const X_MENTIONS_JOB = 'x.mentions.poll';
 export const X_PUBLICATION_JOB = 'x.publication.opportunity';

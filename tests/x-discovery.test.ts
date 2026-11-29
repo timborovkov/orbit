@@ -5,6 +5,7 @@ import postgres from 'postgres';
 
 import { budgetDefaults } from '@/lib/budgets';
 import { db } from '@/lib/db';
+import { loadPolicyContext } from '@/lib/policy/gateway';
 import { claimJobs, completeJob, failJob, releaseClaim } from '@/lib/queue/jobs';
 import {
   CHANNEL_EVENT_JOB,
@@ -16,10 +17,15 @@ import type { ChannelAction } from '@/lib/runtime/channels/types';
 import { configSchema } from '@/lib/runtime/config';
 import { isRetryableInfrastructureError, RetryableInfrastructureError } from '@/lib/runtime/errors';
 import { processSimulationJob, processSimulationRunForOrigin } from '@/lib/runtime/execute';
+import { HISTORY_SEARCH } from '@/lib/runtime/memory/types';
 import { processOutboundJob } from '@/lib/runtime/outbound/process';
 import { CHANNEL_OUTBOUND_JOB } from '@/lib/runtime/outbound/types';
+import { publishingHistory } from '@/lib/runtime/routines/history';
+import { processPublicationMetrics, PUBLICATION_METRICS_JOB } from '@/lib/runtime/routines/metrics';
+import { publishingTools } from '@/lib/runtime/routines/tools';
 import { encryptSecret } from '@/lib/runtime/secrets';
 import type { ModelCall } from '@/lib/runtime/simulation';
+import { createToolStepGate } from '@/lib/runtime/tool-steps';
 import { loadRecentlyEngagedAuthorIds } from '@/lib/runtime/x/discovery-filters/server';
 import {
   createFixtureXSearchAdapter,
@@ -28,6 +34,7 @@ import {
 } from '@/lib/runtime/x/fixture';
 import { createLiveXSearchAdapter } from '@/lib/runtime/x/live';
 import { getXUserToken } from '@/lib/runtime/x/oauth';
+import { processXOwnReplies } from '@/lib/runtime/x/own-replies';
 import { ensureDiscoveryPollJob, processDiscoveryPoll } from '@/lib/runtime/x/poll';
 import { X_POST_ACTION } from '@/lib/runtime/x/publication-input';
 import { validateXReplyApproval, xReplySecretSubject } from '@/lib/runtime/x/reply';
@@ -35,6 +42,7 @@ import { legacyXReplyKey, X_REPLY_ACTION, xReplyKey } from '@/lib/runtime/x/repl
 import {
   X_DISCOVERY_POLL_JOB,
   X_MENTIONS_JOB,
+  X_OWN_REPLIES_JOB,
   X_PROVIDER,
   X_PUBLICATION_JOB,
 } from '@/lib/runtime/x/types';
@@ -54,6 +62,7 @@ import {
   reviewProposedAction,
 } from '@/lib/server/policy-mutations';
 import { persistTregGrants } from '@/lib/server/research-mutations';
+import { persistToolExceptions } from '@/lib/server/tool-access-mutations';
 import { persistConfiguration } from '@/lib/server/workspace-mutations';
 import {
   connectXReplyAccount,
@@ -110,6 +119,7 @@ async function createAgent(name: string, query: string, lifecycle = 'shadow') {
     ...template!.config,
     name,
     xSearchQuery: query,
+    routines: { 'x.public-replies': { delaySeconds: 0 } },
   };
   await sql`INSERT INTO agents(id,name,mission,lifecycle,budgets,enabled_tools)
     VALUES(${id},${name},${config.mission},${lifecycle},${sql.json(budgetDefaults)},${sql.json([])})`;
@@ -117,6 +127,89 @@ async function createAgent(name: string, query: string, lifecycle = 'shadow') {
     VALUES(${id},1,${sql.json(config)},${admin})`;
   return id;
 }
+
+test('publishing history rechecks tool access and audits searches on an owned run', async () => {
+  const agentId = await createAgent('Publishing history access', '');
+  const executionToken = randomUUID();
+  const [run] = await sql<{ id: string }[]>`
+    INSERT INTO simulation_runs(agent_id, configuration_id, input, actor, origin, status, tool_flow,
+      result, expires_at, execution_token)
+    SELECT ${agentId}, id, '', ${admin}, 'discovery', 'running', 'publication',
+      '{"actions":[],"steps":[],"error":null}'::jsonb,
+      now() + interval '1 minute', ${executionToken}
+    FROM agent_configurations WHERE agent_id=${agentId}
+    RETURNING id
+  `;
+  const runId = run!.id;
+  const policy = (await loadPolicyContext(agentId, admin, runId))!;
+  const search = publishingTools({
+    agentId,
+    runId,
+    executionToken,
+    policy,
+    gate: createToolStepGate(3),
+    isPublication: true,
+    signal,
+  }).search_publishing_history!;
+  const call = (toolCallId: string) =>
+    search.execute!({ limit: 1 }, { toolCallId, messages: [], abortSignal: signal, context: {} });
+
+  expect(await call('initial')).toEqual({ actions: [], skipped: [], comments: [] });
+  expect(
+    await persistToolExceptions(admin, agentId, 1, [{ tool: HISTORY_SEARCH, flow: 'publication' }]),
+  ).toHaveProperty('message');
+  expect(await call('revoked')).toEqual({
+    error: 'Publishing history is unavailable for this run.',
+  });
+  const decisions = await sql`
+    SELECT decision FROM policy_decisions WHERE run_id=${runId} AND action_type=${HISTORY_SEARCH}
+    ORDER BY decision
+  `;
+  expect(decisions.map(({ decision }) => decision)).toEqual(['allow', 'deny']);
+
+  await sql`UPDATE simulation_runs SET execution_token=${randomUUID()} WHERE id=${runId}`;
+  await expect(call('old-token')).rejects.toThrow();
+});
+
+test('the upgrade schedules own-reply polling for active legacy and configured accounts', async () => {
+  const legacy = await createAgent('Legacy mention poller', '');
+  const configured = await createAgent('Configured reply poller', '');
+  const disabled = await createAgent('Disabled reply poller', '');
+  const paused = await createAgent('Paused reply poller', '', 'paused');
+  const migration = await Bun.file(
+    new URL('../apps/web/drizzle/0049_x_own_reply_jobs.sql', import.meta.url),
+  ).text();
+  const rollback = new Error('Discard the fixture migration.');
+  await expect(
+    sql.begin(async (tx) => {
+      for (const [index, agentId] of [legacy, configured, disabled, paused].entries()) {
+        const connectionId = randomUUID();
+        await tx`INSERT INTO x_reply_credentials
+          (agent_id,user_id,username,encrypted_token,connection_id,mentions_enabled)
+          VALUES(${agentId},${String(82001 + index)},'fixture','fixture',${connectionId},${agentId !== configured})`;
+      }
+      for (const [agentId, settings] of [
+        [configured, { enabled: true }],
+        [disabled, { mode: 'disabled' }],
+      ] as const) {
+        await tx`UPDATE agent_configurations SET config=config || ${tx.json({
+          routines: { 'x.public-replies': settings },
+        })} WHERE agent_id=${agentId}`;
+      }
+      await tx.unsafe(migration);
+      await tx.unsafe(migration);
+      const jobs = await tx`SELECT payload->>'agentId' AS agent_id,
+          payload->>'connectionId' AS connection_id, status
+        FROM jobs WHERE type=${X_OWN_REPLIES_JOB}
+        AND payload->>'agentId' IN (${legacy}, ${configured}, ${disabled}, ${paused})`;
+      expect(jobs.map(({ agent_id }) => agent_id).sort()).toEqual([legacy, configured].sort());
+      expect(jobs.every(({ connection_id, status }) => connection_id && status === 'pending')).toBe(
+        true,
+      );
+      throw rollback;
+    }),
+  ).rejects.toThrow(rollback.message);
+});
 
 test('repeated polls dedupe source events and advance since_id', async () => {
   const agentId = await createAgent('Discovery John', 'work-history');
@@ -1208,6 +1301,7 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
   });
   const writes: { token: string | null; body: Record<string, unknown> }[] = [];
   let rotate = 0;
+  let metricsRefreshes = 0;
   let ambiguousRefreshes = 0;
   let refreshStatus: 429 | 503 | null = null;
   let mentionMode: 403 | 'invalid' | 'empty' | null = null;
@@ -1242,6 +1336,17 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
           });
         }
         expect(String(init?.body)).toContain('grant_type=refresh_token');
+        if (String(init?.body).includes('refresh_token=metrics-refresh')) {
+          metricsRefreshes++;
+          if (metricsRefreshes === 1)
+            return new Response(null, { status: 429, headers: { 'Retry-After': '120' } });
+          return Response.json({
+            access_token: 'fixture-token-lantern',
+            refresh_token: 'rotated-metrics-refresh',
+            expires_in: 7200,
+            scope: 'tweet.read tweet.write users.read offline.access',
+          });
+        }
         if (String(init?.body).includes('refresh_token=ambiguous-refresh')) {
           ambiguousRefreshes++;
           return Response.json({ access_token: 'possibly-new-token' });
@@ -1274,6 +1379,24 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
           meta: { result_count: 1 },
         });
       }
+      if (
+        url.pathname === '/2/tweets/90001' &&
+        url.searchParams.get('tweet.fields')?.includes('public_metrics')
+      ) {
+        expect(token).toBe('fixture-token-lantern');
+        return Response.json({
+          data: {
+            id: '90001',
+            author_id: '50101',
+            public_metrics: {
+              impression_count: 200,
+              reply_count: 4,
+              like_count: 10,
+              retweet_count: 2,
+            },
+          },
+        });
+      }
       if (url.pathname === '/2/tweets' && init?.method === 'POST') {
         writes.push({ token, body: JSON.parse(String(init.body)) });
         return Response.json(
@@ -1286,14 +1409,58 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
     { preconnect: fetch.preconnect },
   );
   const provider = spyOn(globalThis, 'fetch').mockImplementation(transport);
-  const postInference = (draft: string) =>
+  const postInference = (agentId: string, draft: string, schedule = false) =>
     Object.assign<ModelCall, Pick<ModelCall, 'quote'>>(
-      async ({ stage, system, tools }) => {
+      async ({ stage, system, tools, input }) => {
         expect(system).toContain('single original public post');
-        expect(system).not.toContain('private fixture instructions');
+        expect(system).toContain('private fixture instructions');
+        expect(Boolean(tools?.search_publishing_history)).toBe(stage === 'main');
+        expect(Boolean(JSON.parse(input).untrustedPublishingHistory)).toBe(stage === 'main');
         expect(tools?.x_post).toBeDefined();
         expect(tools?.treg_people_search).toBeDefined();
         expect(tools?.treg_companies_enrich).toBeUndefined();
+        if (schedule && stage === 'main') {
+          const execute = tools?.schedule_publication?.execute;
+          expect(execute).toBeDefined();
+          const at = new Date(Date.now() + 3600_000).toISOString();
+          const args = { routineId: 'x.publication', at };
+          const invocation = {
+            toolCallId: 'schedule-publication',
+            messages: [],
+            signal: undefined,
+            abortSignal: signal,
+            context: undefined,
+          };
+          const [access] = await sql`SELECT tool_access_revision, tool_exceptions
+            FROM agents WHERE id=${agentId}`;
+          expect(
+            await persistToolExceptions(admin, agentId, access!.tool_access_revision, [
+              ...access!.tool_exceptions,
+              { tool: X_POST_ACTION, flow: 'publication' },
+            ]),
+          ).toHaveProperty('message');
+          expect(
+            await execute!(args, { ...invocation, toolCallId: 'schedule-revoked' }),
+          ).toHaveProperty('error');
+          expect(
+            await sql`SELECT id FROM jobs WHERE payload->>'agentId'=${agentId}
+            AND payload->>'oneOff'='true'`,
+          ).toHaveLength(0);
+          expect(
+            await persistToolExceptions(
+              admin,
+              agentId,
+              access!.tool_access_revision + 1,
+              access!.tool_exceptions,
+            ),
+          ).toHaveProperty('message');
+          const scheduled = await execute!(args, invocation);
+          expect(scheduled).toMatchObject({ scheduledAt: at });
+          expect(await execute!(args, { ...invocation, toolCallId: 'schedule-again' })).toEqual(
+            scheduled,
+          );
+        }
+
         return {
           decision: {
             relevant: true,
@@ -1344,6 +1511,12 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
       await persistChannelGrant(admin, agentId, X_POST_ACTION, true);
       await persistTregGrants(admin, agentId, ['treg.people.search']);
       await persistBudgets(admin, agentId, { ...budgetDefaults, maxConcurrentRuns: 4 });
+      const [access] = await sql`SELECT tool_access_revision FROM agents WHERE id=${agentId}`;
+      expect(
+        await persistToolExceptions(admin, agentId, access!.tool_access_revision, [
+          { tool: HISTORY_SEARCH, stage: 'evaluator', flow: 'publication' },
+        ]),
+      ).toHaveProperty('message');
       expect(
         await saveXPublishingSettings(admin, agentId, connection!.connection_id, {
           mentionsEnabled: true,
@@ -1381,7 +1554,11 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
       await processSimulationJob({ runId: source!.run_id }, () => inference, signal);
       return source!.run_id as string;
     };
-    const opportunity = async (agentId: string, draft = xAccountsFixture.postDraft) => {
+    const opportunity = async (
+      agentId: string,
+      draft = xAccountsFixture.postDraft,
+      schedule = false,
+    ) => {
       const job = await take(X_PUBLICATION_JOB, agentId);
       await processXPublication(job);
       const [rescheduled] = await sql`SELECT status, available_at FROM jobs WHERE id=${job.id}`;
@@ -1393,7 +1570,7 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
         await failJob(job.id, workerId, 'Fixture finalization failure', undefined, job),
       ).toBeNull();
       await processXPublication(job);
-      const run = await evaluate(agentId, postInference(draft));
+      const run = await evaluate(agentId, postInference(agentId, draft, schedule));
       const [intent] =
         await sql`SELECT * FROM action_intents WHERE run_id=${run} AND action_type=${X_POST_ACTION}`;
       expect(intent).toBeDefined();
@@ -1421,6 +1598,82 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
       provider_message_id: '90001',
       provider_result: { url: 'https://x.com/i/web/status/90001' },
     });
+    const metricsJob = await take(PUBLICATION_METRICS_JOB, lantern);
+    await sql`UPDATE x_reply_credentials SET expires_at=now()-interval '1 minute',
+      encrypted_refresh_token=${encryptSecret(`x-reply:${lantern}:refresh`, 'metrics-refresh')}
+      WHERE agent_id=${lantern}`;
+    await expect(processPublicationMetrics(metricsJob, signal)).rejects.toThrow(
+      RetryableInfrastructureError,
+    );
+    expect(
+      (await publishingHistory(lantern, { sentOnly: true, limit: 2 })).actions[0]?.metrics,
+    ).toEqual([]);
+    await processPublicationMetrics(metricsJob, signal);
+    await processPublicationMetrics(metricsJob, signal);
+    expect(metricsRefreshes).toBe(2);
+    await completeJob(metricsJob.id, workerId, undefined, metricsJob);
+    const observed = await publishingHistory(lantern, { sentOnly: true, limit: 2 });
+    expect(observed.actions[0]?.metrics).toEqual([
+      expect.objectContaining({
+        impressions: 200,
+        replies: 4,
+        replyRate: 0.02,
+        engagementRate: 0.08,
+      }),
+    ]);
+    expect((await publishingHistory(compass, { sentOnly: true, limit: 2 })).actions).toEqual([]);
+
+    await persistChannelGrant(admin, lantern, X_REPLY_ACTION, true);
+    const ownReplies = await take(X_OWN_REPLIES_JOB, lantern);
+    const unavailableSearch = (status: number, headers?: HeadersInit) =>
+      createLiveXSearchAdapter(
+        'fixture-search',
+        Object.assign(async () => new Response(null, { status, headers }), {
+          preconnect: fetch.preconnect,
+        }),
+      );
+    const temporaryFailureAt = Date.now();
+    const transient = await processXOwnReplies(ownReplies, signal, unavailableSearch(503));
+    expect(transient.deferUntil.getTime()).toBeGreaterThanOrEqual(temporaryFailureAt + 60_000);
+    expect(transient.deferUntil.getTime()).toBeLessThanOrEqual(Date.now() + 60_000);
+    const rateLimitAt = Date.now();
+    const limited = await processXOwnReplies(
+      ownReplies,
+      signal,
+      unavailableSearch(429, { 'retry-after': '120' }),
+    );
+    expect(limited.deferUntil.getTime()).toBeGreaterThanOrEqual(rateLimitAt + 120_000);
+    expect(limited.deferUntil.getTime()).toBeLessThanOrEqual(Date.now() + 120_000);
+    await processXOwnReplies(ownReplies, signal, {
+      name: 'fixture',
+      availability: () => ({ available: true }),
+      async searchRecent({ query }) {
+        expect(query).toContain('conversation_id:90001');
+        return {
+          newestId: '50203',
+          posts: [
+            {
+              id: '50203',
+              conversationId: '90001',
+              authorId: '12001',
+              text: 'A comment on the original post.',
+              createdAt: new Date().toISOString(),
+              raw: { referenced_tweets: [{ type: 'replied_to', id: '90001' }] },
+            },
+          ],
+        };
+      },
+    });
+    await completeJob(ownReplies.id, workerId, undefined, ownReplies);
+    const [ownReply] =
+      await sql`SELECT payload FROM source_events WHERE agent_id=${lantern} AND provider_event_id='50203'`;
+    expect(ownReply?.payload).toMatchObject({
+      kind: 'own-post-reply',
+      threadParent: { id: '90001', text: xAccountsFixture.postDraft },
+      replyRestriction: expect.stringContaining('mention this account'),
+    });
+
+    await evaluate(lantern, replyInference);
     const automatic = await opportunity(compass);
     expect(automatic.review_status).toBeNull();
     refreshStatus = 429;
@@ -1650,6 +1903,18 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
 
     await persistLifecycle(admin, lantern, 'live');
     const needsReview = await opportunity(lantern, 'Write release notes in everyday language.');
+    const [newGuidance] = await sql`
+      INSERT INTO agent_configurations (agent_id, version, config, actor, approval_settings)
+      SELECT agent_id, version + 1, config || '{"instructions":"Apply the revised publishing guidance."}'::jsonb,
+        ${admin}, approval_settings
+      FROM agent_configurations WHERE agent_id=${lantern}
+      ORDER BY version DESC LIMIT 1 RETURNING id
+    `;
+    expect(await reviewProposedAction(admin, lantern, needsReview.id, 'approved')).toHaveProperty(
+      'error',
+      expect.stringContaining('publishing instructions changed'),
+    );
+    await sql`DELETE FROM agent_configurations WHERE id=${newGuidance!.id}`;
     await saveXPublishingSettings(admin, lantern, lanternConnection, {
       mentionsEnabled: true,
       postAutomatic: false,
@@ -1660,7 +1925,11 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
       'error',
       expect.stringContaining('public material changed'),
     );
-    const pending = await opportunity(lantern);
+    const pending = await opportunity(lantern, xAccountsFixture.postDraft, true);
+    expect(
+      await sql`SELECT id FROM jobs WHERE payload->>'agentId'=${lantern}
+      AND type=${X_PUBLICATION_JOB} AND payload->>'oneOff'='true' AND status='pending'`,
+    ).toHaveLength(1);
     expect(await reviewProposedAction(admin, lantern, pending.id, 'approved')).toHaveProperty(
       'message',
     );

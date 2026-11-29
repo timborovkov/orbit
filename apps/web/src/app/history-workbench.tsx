@@ -78,6 +78,7 @@ export function HistoryWorkbench({
   history,
   versions,
   activityEvents,
+  publishingActivity,
   webResearch,
   focusRunId,
   renderedAt,
@@ -86,6 +87,7 @@ export function HistoryWorkbench({
   history: WorkspaceHistory;
   versions: WorkspaceVersions;
   activityEvents: ActivityEventRow[];
+  publishingActivity?: React.ReactNode;
   webResearch: WebResearchActivity;
   focusRunId?: string;
   /** Server render/refresh clock so ages advance on PendingRunRefresh without hydration drift. */
@@ -118,6 +120,7 @@ export function HistoryWorkbench({
     <div className="history-workbench">
       <div className="history-primary">
         {activityEvents.length > 0 && <ActivityTimeline events={activityEvents} />}
+        {publishingActivity}
         <section id="history">
           <div className="editor-section-heading">
             <h2>Runs</h2>
@@ -242,6 +245,7 @@ export function HistoryWorkbench({
                         </div>
                         <ChevronDown size={14} className="disclosure-chevron" aria-hidden="true" />
                       </summary>
+                      {run.replyRestriction && <p className="muted">{run.replyRestriction}</p>}
                       {(run.personId || run.sourceHref || run.externalSourceHref) && (
                         <div className="flex flex-wrap gap-x-4 gap-y-1">
                           {run.personId && (

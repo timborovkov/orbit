@@ -6,6 +6,7 @@ import { channelAction } from '@/lib/runtime/channels/registry';
 import type { ActionIntent } from '@/lib/runtime/channels/types';
 import { INTRODUCTION_REVIEW } from '@/lib/runtime/introductions/types';
 import { CHANNEL_OUTBOUND_JOB, type OutboundActionStatus } from '@/lib/runtime/outbound/types';
+import { inboundJobPriority, routineActionPolicy } from '@/lib/runtime/routines/responses';
 import { actionIntents, outboundActions, usageCounters } from '@/lib/schema';
 
 /** Queue a policy-approved intent while holding the agent lock. */
@@ -15,11 +16,19 @@ export async function enqueueOutbound(
   actor: string,
 ): Promise<{ outboundId: string; jobId: string; status: OutboundActionStatus } | null> {
   const adapter = channelAction(intent.actionType)?.action;
+  if (!adapter || intent.actionType === INTRODUCTION_REVIEW || intent.decision !== 'allow')
+    return null;
+  const timing = await routineActionPolicy(tx, {
+    agentId: intent.agentId,
+    type: intent.actionType,
+    runId: intent.runId,
+    targetRunId: intent.toolTargetRunId,
+    payload: intent.payload,
+  });
   if (
-    !adapter ||
-    intent.actionType === INTRODUCTION_REVIEW ||
-    intent.decision !== 'allow' ||
-    (adapter.alwaysRequiresApproval && intent.reviewStatus !== 'approved')
+    timing.error ||
+    (intent.reviewStatus !== 'approved' &&
+      (timing.requiresApproval || (adapter.alwaysRequiresApproval && !timing.automatic)))
   )
     return null;
   const body = typeof intent.payload.draft === 'string' ? intent.payload.draft.trim() : '';
@@ -73,6 +82,8 @@ export async function enqueueOutbound(
 
   const job = await enqueueJob(tx, {
     type: adapter.jobType ?? CHANNEL_OUTBOUND_JOB,
+    availableAt: timing.response?.eligibleAt,
+    priority: timing.response ? inboundJobPriority : undefined,
     payload: {
       outboundId: outbound.id,
       intentId: intent.id,

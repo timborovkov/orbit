@@ -15,6 +15,8 @@ import type { ModelEditorOptions } from '@/app/model-profiles-editor';
 import { PlaygroundPanel } from '@/app/playground-panel';
 import { ProfilePictureEditor } from '@/app/profile-picture-editor';
 import { ProposalReview } from '@/app/proposal-review';
+import { PublicationActivity } from '@/app/publication-activity';
+import { RoutinesWorkbench } from '@/app/routines-workbench';
 import { WorkspaceForm } from '@/app/workspace-form';
 import { WorkspaceTabs } from '@/app/workspace-tabs';
 import { KNOWLEDGE_SEARCH_TOOL } from '@/lib/knowledge/types';
@@ -220,6 +222,13 @@ export function AgentWorkspaceTabs({
             </Suspense>
           ),
         },
+        routinesTab(
+          id,
+          current,
+          xAccount,
+          Boolean(inbox.mailbox?.enabled),
+          approvalSettings.approvalTools,
+        ),
         {
           id: 'setup',
           group: 'Setup',
@@ -306,24 +315,7 @@ export function AgentWorkspaceTabs({
           count: followUps.length,
           content: <FollowUpsWorkbench agentId={id} items={followUps} />,
         },
-        {
-          id: 'history',
-          group: 'Operations',
-          label: 'History',
-          count: history.length + activityEvents.length,
-          content: (
-            <HistoryWorkbench
-              key={focusRunId ?? 'history'}
-              agentId={id}
-              history={history}
-              versions={versions}
-              activityEvents={activityEvents}
-              webResearch={webResearch}
-              focusRunId={focusRunId}
-              renderedAt={renderedAt}
-            />
-          ),
-        },
+        historyTab({ id, history, versions, activityEvents, webResearch, focusRunId, renderedAt }),
         {
           id: 'approvals',
           group: 'Operations',
@@ -341,6 +333,72 @@ export function AgentWorkspaceTabs({
       ]}
     />
   );
+}
+
+function routinesTab(
+  agentId: string,
+  current: Workspace['current'],
+  xAccount: Awaited<ReturnType<typeof getXReplyConnection>>,
+  emailEnabled: boolean,
+  approvalTools: string[],
+) {
+  return {
+    id: 'routines',
+    group: 'Setup' as const,
+    label: 'Routines',
+    content: (
+      <RoutinesWorkbench
+        agentId={agentId}
+        version={current.version}
+        config={current.config}
+        xAccount={xAccount}
+        emailEnabled={emailEnabled}
+        approvalTools={approvalTools}
+      />
+    ),
+  };
+}
+
+function historyTab({
+  id,
+  history,
+  versions,
+  activityEvents,
+  webResearch,
+  focusRunId,
+  renderedAt,
+}: {
+  id: string;
+  history: Workspace['history'];
+  versions: Workspace['versions'];
+  activityEvents: Awaited<ReturnType<typeof listActivityEventsForAgent>>;
+  webResearch: Awaited<ReturnType<typeof getWebResearchActivity>>;
+  focusRunId?: string;
+  renderedAt: string;
+}) {
+  return {
+    id: 'history',
+    group: 'Operations' as const,
+    label: 'History',
+    count: history.length + activityEvents.length,
+    content: (
+      <HistoryWorkbench
+        key={focusRunId ?? 'history'}
+        agentId={id}
+        history={history}
+        versions={versions}
+        activityEvents={activityEvents}
+        webResearch={webResearch}
+        focusRunId={focusRunId}
+        renderedAt={renderedAt}
+        publishingActivity={
+          <Suspense key="publication-activity" fallback={null}>
+            <PublicationActivity agentId={id} />
+          </Suspense>
+        }
+      />
+    ),
+  };
 }
 
 function ConfigurationPanel({

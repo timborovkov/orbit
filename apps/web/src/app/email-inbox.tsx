@@ -24,7 +24,8 @@ function MailboxSettings({
       <div>
         <h2 id="mailbox-heading">Inbound email</h2>
         <p className="muted">
-          Drafts are saved in Shadow and Live. Live + administrator approval can send replies.
+          Drafts are saved in Shadow and Live. In Live, the Email replies routine controls sending,
+          including delay and approval.
         </p>
         {mailbox && <p className="email-address">{mailbox.address}</p>}
         {!configured && <p className="muted">Configure Resend receiving to enable email.</p>}

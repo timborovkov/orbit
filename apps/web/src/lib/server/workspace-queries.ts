@@ -317,6 +317,10 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
         authorHandle: runMemoryEvidence.author,
         sourceProvider: sourceEvents.provider,
         sourceProviderId: sourceEvents.providerEventId,
+        replyRestriction: sql<
+          string | null
+        >`CASE WHEN ${sourceEvents.payload}->>'kind' = 'own-post-reply'
+          THEN ${sourceEvents.payload}->>'replyRestriction' END`,
       })
       .from(runs)
       .leftJoin(
@@ -406,6 +410,7 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
     authorHandle,
     sourceProvider,
     sourceProviderId,
+    replyRestriction,
   }: (typeof history)[number]) => {
     // awaiting_approval waits on reviewExpiresAt, not the execution deadline.
     const expired = isExpiredSimulationRun(run);
@@ -413,6 +418,7 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
     return {
       ...run,
       personId,
+      replyRestriction,
       sourceTitle: sourceTitle || (run.channel === 'x_dm' ? 'Private reply evaluation' : run.input),
       authorHandle,
       sourceHref: dmThreadId
@@ -482,6 +488,7 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
             authorHandle: null,
             sourceProvider: null,
             sourceProviderId: null,
+            replyRestriction: null,
           })
         : undefined),
     reviews: reviews.map(({ sourcePost, ...review }) => ({

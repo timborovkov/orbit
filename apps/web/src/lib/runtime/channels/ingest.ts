@@ -10,6 +10,12 @@ import { channelAdapter } from '@/lib/runtime/channels/registry';
 import { admitRun } from '@/lib/runtime/execute';
 import { linkReplyCommitments, resolveConversationReply } from '@/lib/runtime/follow-ups/replies';
 import {
+  bindRoutineResponse,
+  inboundJobPriority,
+  registerRoutineResponse,
+  routineResponseStatus,
+} from '@/lib/runtime/routines/responses';
+import {
   agentIntroductionRecipients,
   agents,
   configurations,
@@ -25,6 +31,7 @@ const eventInput = z.object({
   externalId: z.string().min(1).max(500),
   accountId: z.string().min(1).max(500).optional(),
   threadId: z.string().min(1).max(500).optional(),
+  responseBranch: z.string().max(500).optional(),
   isReply: z.boolean().default(false),
   text: z.string().trim().min(1).max(16000),
   authorId: z.string().min(1).max(500).optional(),
@@ -122,8 +129,32 @@ export async function enqueueChannelEvent(
     { isReply: event.isReply },
   );
   if (!source) return null;
+  const routine = inboundEventRoutine(event.channel, event.payload.kind);
+  if (routine) {
+    const reason = await registerRoutineResponse(tx, {
+      agentId: source.agentId,
+      routineId: routine.id,
+      sourceId: source.id,
+      receivedAt: source.ingestedAt,
+      occurredAt: event.occurredAt,
+      conversation: [
+        event.accountId ?? '',
+        event.threadId ?? event.externalId,
+        event.authorId ?? event.externalId,
+        event.responseBranch ?? '',
+      ],
+    });
+    if (reason) {
+      await tx
+        .update(sourceEvents)
+        .set({ admissionStatus: 'rejected', admissionReason: reason })
+        .where(eq(sourceEvents.id, source.id));
+      return null;
+    }
+  }
   const job = await enqueueJob(tx, {
     type: CHANNEL_EVENT_JOB,
+    priority: routine ? inboundJobPriority : undefined,
     payload: {
       agentId: event.agentId,
       sourceId: source.id,
@@ -133,6 +164,14 @@ export async function enqueueChannelEvent(
     idempotencyKey: `channel.event:${source.id}`,
   });
   return { sourceId: source.id, jobId: job.id };
+}
+
+function inboundEventRoutine(channel: string, kind: unknown) {
+  return typeof kind === 'string'
+    ? channelAdapter(channel)?.routines?.find(
+        (routine) => routine.trigger === 'inbound' && routine.eventKinds?.includes(kind),
+      )
+    : undefined;
 }
 
 const eventJob = z.object({
@@ -198,6 +237,15 @@ export async function admitChannelEvent(
   const adapter = channelAdapter(source.provider);
   if (!adapter || source.agentId !== agent.id || source.runId)
     return { error: 'Channel source is unavailable.' };
+  const routine = inboundEventRoutine(source.provider, source.payload.kind);
+  if (routine) {
+    const stale = await routineResponseStatus(tx, {
+      agentId: agent.id,
+      routineId: routine.id,
+      sourceId: source.id,
+    });
+    if (stale) return { error: stale };
+  }
   const discovery = input.actor === 'system:x-discovery';
   const assigned =
     discovery &&
@@ -210,6 +258,7 @@ export async function admitChannelEvent(
     )[0];
   const admitted = await admitRun(tx, agent, {
     ...input,
+    priority: routine ? inboundJobPriority : undefined,
     toolFlow:
       source.providerEventId.startsWith('publication:') && source.payload.kind === 'publication'
         ? 'publication'
@@ -221,6 +270,16 @@ export async function admitChannelEvent(
     channel: adapter.id,
   });
   if ('runId' in admitted && admitted.runId) {
+    if (routine)
+      await bindRoutineResponse(
+        tx,
+        {
+          agentId: agent.id,
+          routineId: routine.id,
+          sourceId: source.id,
+        },
+        admitted.runId,
+      );
     await linkReplyCommitments(tx, agent.id, { kind: 'event', id: source.id }, admitted.runId);
     await tx
       .update(sourceEvents)

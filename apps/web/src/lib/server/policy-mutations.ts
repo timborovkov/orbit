@@ -19,6 +19,7 @@ import { introductionDisclosureFailure } from '@/lib/runtime/introductions/discl
 import { INTRODUCTION_REVIEW } from '@/lib/runtime/introductions/types';
 import { enqueueOutbound } from '@/lib/runtime/outbound/dispatch';
 import { EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
+import { routineActionPolicy } from '@/lib/runtime/routines/responses';
 import { recordApprovalDecision } from '@/lib/runtime/telemetry';
 import { DM_ACTION, replyText } from '@/lib/runtime/x/dm/input';
 import { X_POST_ACTION } from '@/lib/runtime/x/publication-input';
@@ -178,6 +179,14 @@ export async function reviewProposedAction(
 
     const approved = reviewStatus === 'approved';
     if (approved) {
+      const response = await routineActionPolicy(tx, {
+        agentId,
+        type: intent.actionType,
+        runId: intent.runId,
+        targetRunId: intent.toolTargetRunId,
+        payload: intent.payload,
+      });
+      if (response.error) return { error: response.error };
       const { discoveryApprovalBlockReason } =
         await import('@/lib/runtime/x/discovery-filters/server');
       const stale = await discoveryApprovalBlockReason(tx, intent, now);
@@ -188,7 +197,14 @@ export async function reviewProposedAction(
     }
     const payload =
       approved && options.editedPayload
-        ? { ...intent.payload, ...options.editedPayload }
+        ? {
+            ...intent.payload,
+            ...(typeof intent.payload.draft === 'string' &&
+            options.editedPayload.draft !== undefined
+              ? { originalDraft: intent.payload.originalDraft ?? intent.payload.draft }
+              : {}),
+            ...options.editedPayload,
+          }
         : intent.payload;
     let approvalDecision: 'allow' | 'suppressed' = 'suppressed';
     if (approved && intent.actionType === INTRODUCTION_REVIEW) {

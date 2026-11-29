@@ -4,13 +4,14 @@ import { randomUUID } from 'node:crypto';
 import postgres from 'postgres';
 
 import { budgetDefaults } from '@/lib/budgets';
+import { authorizeAction, loadPolicyContext } from '@/lib/policy/gateway';
 import { claimJobs, completeJob, releaseClaim } from '@/lib/queue/jobs';
 import {
   CHANNEL_EVENT_JOB,
   ingestChannelEvent,
   processChannelEventJob,
 } from '@/lib/runtime/channels/ingest';
-import { registerChannel } from '@/lib/runtime/channels/registry';
+import { channelRoutines, registerChannel } from '@/lib/runtime/channels/registry';
 import {
   EVALUATION_REPLAY_JOB,
   processEvaluationReplayJob,
@@ -26,11 +27,13 @@ import {
 import { processOutboundJob } from '@/lib/runtime/outbound/process';
 import { CHANNEL_OUTBOUND_JOB } from '@/lib/runtime/outbound/types';
 import { getPersonContextForAgent } from '@/lib/runtime/people/history';
+import { publishingHistory } from '@/lib/runtime/routines/history';
 import { encryptCredential } from '@/lib/runtime/secrets';
 import type { ModelCall } from '@/lib/runtime/simulation';
 import { saveMemoryRetention } from '@/lib/server/memory-mutations';
 import { selectAgentMemoryEvidence } from '@/lib/server/memory-queries';
 import { persistChannelGrant, reviewProposedAction } from '@/lib/server/policy-mutations';
+import { persistRoutineSetting } from '@/lib/server/routine-mutations';
 
 const databaseUrl =
   process.env.TEST_DATABASE_URL ??
@@ -75,6 +78,10 @@ async function seedAgent(enabledTools: string[]) {
   const config = {
     name: 'Channel fixture',
     mission: 'Help with pilots',
+    role: '',
+    personality: '',
+    instructions: '',
+    engagementCriteria: '',
     mainModel: 'fixture/main',
     evaluatorModel: 'fixture/eval',
   };
@@ -671,5 +678,251 @@ test('persisted replies match the agent, channel, account and conversation throu
     else process.env.ORBIT_ENCRYPTION_KEY = lastKey;
     unregister();
     unregisterOther();
+  }
+});
+
+test('a fixture routine keeps the original deadline and retires stale approvals', async () => {
+  const routineId = 'fixture-chat.inbound';
+  const unregister = registerChannel({
+    id: channel,
+    label: 'Fixture chat',
+    run: { mode: 'evaluate', stages: ['evaluator', 'main'] },
+    routines: [
+      {
+        id: routineId,
+        label: 'Fixture replies',
+        trigger: 'inbound',
+        eventKinds: ['message'],
+        action: actionType,
+      },
+    ],
+    actions: [
+      {
+        type: actionType,
+        provider: channel,
+        alwaysRequiresApproval: false,
+        async prepareDelivery(_tx, _outbound, intent) {
+          return {
+            recipients: intent.recipients,
+            async send() {
+              return { ok: true, id: 'routine-send', raw: {} };
+            },
+          };
+        },
+      },
+    ],
+  });
+  const [controls] = await sql`SELECT paused FROM controls WHERE id=1`;
+  const key = process.env.ORBIT_ENCRYPTION_KEY;
+  try {
+    process.env.ORBIT_ENCRYPTION_KEY = 'a'.repeat(64);
+    await sql`UPDATE controls SET paused=false WHERE id=1`;
+    const { id } = await seedAgent([actionType]);
+    const author = randomUUID();
+    await sql`UPDATE agent_configurations SET config=config || ${sql.json({
+      routines: { [routineId]: { mode: 'approval' } },
+    })} WHERE agent_id=${id}`;
+    const source = {
+      agentId: id,
+      channel,
+      threadId: 'thread',
+      authorId: author,
+      text: 'This is the first message.',
+      recipients: [author],
+      payload: { kind: 'message' },
+    };
+
+    async function propose(externalId: string, threadId = source.threadId) {
+      const event = await ingestChannelEvent({ ...source, externalId, threadId });
+      expect(event).not.toBeNull();
+      const job = await claim(CHANNEL_EVENT_JOB, id);
+      await processChannelEventJob(job);
+      await completeJob(job.id, workerId);
+      const [saved] = await sql`SELECT run_id FROM source_events WHERE id=${event!.sourceId}`;
+      const policy = await loadPolicyContext(id, admin, saved!.run_id);
+      expect(policy).not.toBeNull();
+      const intent = await authorizeAction(policy!, {
+        type: actionType,
+        recipients: [author],
+        idempotencyKey: id + ':' + externalId,
+        payload: { draft: 'Thanks for the details.' },
+      });
+      expect(intent).toMatchObject({ decision: 'needs-approval' });
+      await sql`UPDATE simulation_runs SET status='completed' WHERE id=${saved!.run_id}`;
+      const [response] =
+        await sql`SELECT received_at,eligible_at FROM routine_responses WHERE source_id=${event!.sourceId}`;
+      return { intent, event, response: response! };
+    }
+
+    const first = await propose('first');
+    expect(first.response.eligible_at.getTime() - first.response.received_at.getTime()).toBe(
+      60_000,
+    );
+    const replacement = await propose('newer');
+    expect(replacement.response.eligible_at).toEqual(first.response.eligible_at);
+    expect(await reviewProposedAction(admin, id, first.intent.intentId, 'approved')).toHaveProperty(
+      'error',
+    );
+    expect(
+      await reviewProposedAction(admin, id, replacement.intent.intentId, 'approved'),
+    ).toHaveProperty('message');
+    const [scheduled] =
+      await sql`SELECT available_at, priority FROM jobs WHERE idempotency_key=${'outbound:' + id + ':newer'}`;
+    expect(scheduled).toMatchObject({ available_at: first.response.eligible_at, priority: 10 });
+    expect(
+      (await claimJobs({ workerId, types: [CHANNEL_OUTBOUND_JOB], limit: 20 })).some(
+        (job) => job.payload.intentId === replacement.intent.intentId,
+      ),
+    ).toBe(false);
+
+    await sql`UPDATE agent_configurations SET config=config || ${sql.json({
+      routines: { [routineId]: { mode: 'approval', delaySeconds: 0 } },
+    })} WHERE agent_id=${id}`;
+    const independent = await propose('other', 'another-thread');
+    expect(independent.response.eligible_at).toEqual(independent.response.received_at);
+    expect(
+      await reviewProposedAction(admin, id, independent.intent.intentId, 'approved'),
+    ).toHaveProperty('message');
+    const outbound = await claim(CHANNEL_OUTBOUND_JOB, id);
+    expect(outbound.payload.intentId).toBe(independent.intent.intentId);
+    await processOutboundJob(outbound, signal);
+    await completeJob(outbound.id, workerId);
+    const [delivery] =
+      await sql`SELECT status FROM outbound_actions WHERE intent_id=${independent.intent.intentId}`;
+    expect(delivery?.status).toBe('sent');
+  } finally {
+    await sql`UPDATE controls SET paused=${controls!.paused} WHERE id=1`;
+    if (key === undefined) delete process.env.ORBIT_ENCRYPTION_KEY;
+    else process.env.ORBIT_ENCRYPTION_KEY = key;
+    unregister();
+  }
+});
+
+test('another provider can configure publishing, require review and retrieve outcomes', async () => {
+  const action = 'fixture-chat.publish';
+  const routineId = 'fixture-chat.publication';
+  const unregister = registerChannel({
+    id: channel,
+    label: 'Fixture chat',
+    run: { mode: 'evaluate', stages: ['main'] },
+    publication: {
+      actionType: action,
+      minimumIntervalHours: 2,
+      instruction: 'Write a fixture announcement.',
+      validateDraft: Boolean,
+    },
+    routines: [{ id: routineId, label: 'Fixture publishing', trigger: 'schedule', action }],
+    actions: [
+      {
+        type: action,
+        provider: channel,
+        alwaysRequiresApproval: false,
+        async prepareDelivery() {
+          return {
+            recipients: [],
+            send: async () => ({ ok: true, id: 'fixture-post', raw: {} }),
+          };
+        },
+      },
+    ],
+  });
+  const [controls] = await sql`SELECT paused FROM controls WHERE id=1`;
+  const key = process.env.ORBIT_ENCRYPTION_KEY;
+  try {
+    process.env.ORBIT_ENCRYPTION_KEY = 'a'.repeat(64);
+    await sql`UPDATE controls SET paused=false WHERE id=1`;
+    const { id } = await seedAgent([action]);
+    const setting = {
+      enabled: true,
+      intervalHours: 2,
+      mode: 'approval' as const,
+      publishingInstructions: 'Publish concise migration guides.',
+    };
+    expect(channelRoutines().find(({ id }) => id === routineId)?.publication).toMatchObject({
+      actionType: action,
+      minimumIntervalHours: 2,
+    });
+    expect(
+      await persistRoutineSetting(admin, id, 2, routineId, { ...setting, intervalHours: 1 }),
+    ).toHaveProperty('error');
+    expect(await persistRoutineSetting(admin, id, 2, routineId, setting)).toHaveProperty('message');
+
+    async function runOpportunity(name: string, draft?: string) {
+      const opportunity = await ingestChannelEvent({
+        agentId: id,
+        channel,
+        accountId: 'fixture-owner',
+        externalId: 'publication:' + name,
+        text: 'Consider an original post.',
+        payload: { kind: 'publication' },
+      });
+      const eventJob = await claim(CHANNEL_EVENT_JOB, id);
+      await processChannelEventJob(eventJob);
+      await completeJob(eventJob.id, workerId);
+      const [source] =
+        await sql`SELECT run_id FROM source_events WHERE id=${opportunity!.sourceId}`;
+      const job = await claim(SIMULATION_JOB_TYPE, id);
+      const model: ModelCall = async ({ system, grounded }) => {
+        expect(system).toContain(setting.publishingInstructions);
+        return {
+          decision: {
+            relevant: Boolean(draft),
+            priority: 1,
+            reason: draft ? 'Share the update' : 'The migration guide is still incomplete.',
+            ...(grounded ? { answer: null, citations: [], memoryCitations: [] } : {}),
+            actions: draft ? [{ type: action, draft, reason: 'Share progress' }] : [],
+          },
+          inputTokens: 1,
+          outputTokens: 1,
+          costMicros: 0,
+        };
+      };
+      await processSimulationJob(job.payload, () => model, signal, { jobId: job.id, workerId });
+      await completeJob(job.id, workerId);
+      return source!.run_id;
+    }
+
+    const skippedRun = await runOpportunity('skip');
+    const publishedRun = await runOpportunity('publish', 'The new release is available.');
+    const [intent] = await sql`
+      SELECT id, review_status FROM action_intents WHERE run_id=${publishedRun} AND action_type=${action}
+    `;
+    expect(intent?.review_status).toBe('pending');
+    expect(await reviewProposedAction(admin, id, intent!.id, 'approved')).toHaveProperty('message');
+    const outbound = await claim(CHANNEL_OUTBOUND_JOB, id);
+    await processOutboundJob(outbound, signal);
+    await completeJob(outbound.id, workerId);
+    const [delivery] = await sql`SELECT status FROM outbound_actions WHERE intent_id=${intent!.id}`;
+    expect(delivery?.status).toBe('sent');
+
+    for (const accountId of ['fixture-owner', 'other-account']) {
+      await ingestChannelEvent({
+        agentId: id,
+        channel,
+        accountId,
+        externalId: 'comment',
+        threadId: 'fixture-post',
+        isReply: true,
+        text: 'Could you add a migration guide?',
+      });
+    }
+    const history = await publishingHistory(id, { limit: 1 });
+    expect(history.actions[0]?.text).toBe('The new release is available.');
+    expect(history.skipped[0]?.id).toBe(skippedRun);
+    const matches = await publishingHistory(id, { query: 'migration guide', limit: 5 });
+    expect(matches.skipped).toEqual([
+      expect.objectContaining({
+        id: skippedRun,
+        reason: 'The migration guide is still incomplete.',
+      }),
+    ]);
+    expect(matches.comments).toEqual([
+      expect.objectContaining({ postId: 'fixture-post', text: 'Could you add a migration guide?' }),
+    ]);
+  } finally {
+    await sql`UPDATE controls SET paused=${controls!.paused} WHERE id=1`;
+    if (key === undefined) delete process.env.ORBIT_ENCRYPTION_KEY;
+    else process.env.ORBIT_ENCRYPTION_KEY = key;
+    unregister();
   }
 });

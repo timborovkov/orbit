@@ -57,15 +57,15 @@ test.afterAll(async () => {
 });
 
 test('X DM model calls are visible in History with a link to the thread', async ({ page }) => {
-  await page.goto('/login');
+  await page.goto('/login', { waitUntil: 'domcontentloaded' });
   await page.getByLabel(/^Email/).fill(actor);
   await page.getByLabel(/^Password/).fill('test-only-password-123456');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/agents/' + id + '?tab=history');
-  const dmRun = page.locator('#history [data-channel="x_dm"]');
-  await dmRun.locator(':scope > summary').click();
+  await page.goto('/agents/' + id + '?run=' + message, { waitUntil: 'domcontentloaded' });
+  const dmRun = page.locator(`#run-${message}[data-channel="x_dm"]`);
+  await expect(dmRun.locator(':scope > summary')).toBeFocused();
   await dmRun.getByText('Main · Call 1', { exact: true }).click();
   await expect(dmRun.getByText('fixture/private', { exact: true })).toBeVisible();
   await expect(dmRun.getByText('4,500 tokens', { exact: true })).toBeVisible();

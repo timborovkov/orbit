@@ -9,16 +9,24 @@ import { activeJobClaim, enqueueJob, releaseClaim } from '@/lib/queue/jobs';
 import type { JobRecord } from '@/lib/queue/types';
 import { lockApprovalAgent, recordApprovalReviews } from '@/lib/runtime/approval-work';
 import { enqueueChannelEvent } from '@/lib/runtime/channels/ingest';
+import { configureRoutineJob } from '@/lib/runtime/routines/jobs';
+import { latestRoutineSetting } from '@/lib/runtime/routines/responses';
+import { X_PUBLISH_ROUTINE, X_REPLY_ROUTINE } from '@/lib/runtime/routines/settings';
 import { DM_ACTION, DM_EVALUATE, DM_POLL } from '@/lib/runtime/x/dm/input';
 import { compareSnowflake } from '@/lib/runtime/x/fixture';
 import { loadConfirmedXParents } from '@/lib/runtime/x/mention-context';
 import { getXUserToken } from '@/lib/runtime/x/oauth';
-import { X_POST_ACTION } from '@/lib/runtime/x/publication-input';
+import { X_POST_ACTION, xPublishingSettings } from '@/lib/runtime/x/publication-input';
 import { X_REPLY_ACTION, xPostId } from '@/lib/runtime/x/reply-input';
 import { xRetryAt } from '@/lib/runtime/x/reply-provider';
 import { xThreadPost } from '@/lib/runtime/x/thread-context';
-import { X_MENTIONS_JOB, X_PROVIDER, X_PUBLICATION_JOB } from '@/lib/runtime/x/types';
-import { actionIntents, agents, configurations, jobs, xReplyCredentials } from '@/lib/schema';
+import {
+  X_MENTIONS_JOB,
+  X_OWN_REPLIES_JOB,
+  X_PROVIDER,
+  X_PUBLICATION_JOB,
+} from '@/lib/runtime/x/types';
+import { actionIntents, agents, configurations, jobs, runs, xReplyCredentials } from '@/lib/schema';
 
 const mentionInterval = 15 * 60_000;
 type Connection = typeof xReplyCredentials.$inferSelect;
@@ -44,42 +52,52 @@ async function currentConfiguration(tx: Tx, agentId: string) {
 export async function scheduleXWork(tx: Tx, agentId: string, reset = false, only?: string) {
   const connection = await loadConnection(tx, agentId);
   if (!connection) return;
+  const [publishing, replies] = await Promise.all([
+    xPublicationSettings(tx, connection),
+    latestRoutineSetting(tx, agentId, X_REPLY_ROUTINE),
+  ]);
+  const checkReplies =
+    (replies.enabled ?? connection.mentionsEnabled) && replies.mode !== 'disabled';
   const schedules = [
     [DM_POLL, connection.dmEnabledAt ? 0 : null],
-    [X_MENTIONS_JOB, connection.mentionsEnabled ? 0 : null],
+    [X_MENTIONS_JOB, checkReplies ? 0 : null],
+    [X_OWN_REPLIES_JOB, checkReplies ? 0 : null],
     [
       X_PUBLICATION_JOB,
-      connection.postIntervalHours ? connection.postIntervalHours * 3600_000 : null,
+      publishing.enabled && publishing.intervalHours ? publishing.intervalHours * 3600_000 : null,
     ],
   ] as const;
   await Promise.all(
     schedules.map(async ([type, delay]) => {
       if (only && type !== only) return;
       if (reset && !only && type === DM_POLL) return;
-      const key = `${type}:${agentId}:${connection.connectionId}`;
-      const [existing] = await tx.select().from(jobs).where(eq(jobs.idempotencyKey, key));
-      if (existing) {
-        const active = existing.status === 'pending' || existing.status === 'claimed';
-        if (!reset && active) return;
-        await tx
-          .update(jobs)
-          .set({
-            idempotencyKey: null,
-            ...(active ? { status: 'cancelled', finishedAt: new Date() } : {}),
-          })
-          .where(eq(jobs.id, existing.id));
-      }
-      if (delay !== null) {
-        await enqueueJob(tx, {
+      await configureRoutineJob(
+        tx,
+        {
           type,
           payload: { agentId, connectionId: connection.connectionId },
-          idempotencyKey: key,
-          availableAt: new Date(Date.now() + delay),
+          idempotencyKey: `${type}:${agentId}:${connection.connectionId}`,
+          availableAt: new Date(Date.now() + (delay ?? 0)),
           maxAttempts: 20,
-        });
-      }
+        },
+        delay !== null,
+        reset,
+      );
     }),
   );
+}
+
+export async function xPublicationSettings(tx: Tx, connection: Connection) {
+  const settings = await latestRoutineSetting(tx, connection.agentId, X_PUBLISH_ROUTINE);
+  const interval = xPublishingSettings.shape.postIntervalHours.safeParse(settings.intervalHours);
+  const intervalHours = interval.success ? interval.data : connection.postIntervalHours;
+  const mode = settings.mode ?? (connection.postAutomatic ? 'automatic' : 'approval');
+  return {
+    enabled: settings.enabled !== false && mode !== 'disabled',
+    mode,
+    intervalHours,
+    explicitlyEnabled: settings.enabled === true,
+  };
 }
 
 async function enqueueXPublication(
@@ -100,7 +118,8 @@ async function enqueueXPublication(
       payload: {
         kind: 'publication',
         connectionId: connection.connectionId,
-        requiresReview: preview || !connection.postAutomatic,
+        requiresReview:
+          preview || (await xPublicationSettings(tx, connection)).mode !== 'automatic',
         publicMaterial: connection.postPublicMaterial,
       },
     },
@@ -128,7 +147,11 @@ export async function previewXPublication(tx: Tx, agentId: string, connectionId:
   return { message: 'X post preview queued for the agent.' };
 }
 
-const workPayload = z.object({ agentId: z.uuid(), connectionId: z.uuid() });
+const workPayload = z.object({
+  agentId: z.uuid(),
+  connectionId: z.uuid(),
+  oneOff: z.boolean().optional(),
+});
 
 export async function lockXWork(tx: Tx, job: JobRecord) {
   const { agentId, connectionId } = workPayload.parse(job.payload);
@@ -148,15 +171,62 @@ export async function lockXWork(tx: Tx, job: JobRecord) {
   return { agent, connection, configurationId };
 }
 
+export async function scheduleXPublicationOpportunity(
+  tx: Tx,
+  agentId: string,
+  runId: string,
+  executionToken: string,
+  availableAt: Date,
+) {
+  const agent = await lockApprovalAgent(tx, agentId);
+  if (
+    !agent ||
+    !canAcceptBackgroundWork(agent.lifecycle) ||
+    !agent.enabledTools.includes(X_POST_ACTION)
+  )
+    return { error: 'The X publishing grant is unavailable.' };
+  const [[run], connection] = await Promise.all([
+    tx
+      .select({ id: runs.id })
+      .from(runs)
+      .where(
+        and(
+          eq(runs.id, runId),
+          eq(runs.agentId, agentId),
+          eq(runs.executionToken, executionToken),
+          eq(runs.status, 'running'),
+          sql`${runs.expiresAt} > now()`,
+        ),
+      ),
+    loadConnection(tx, agentId),
+  ]);
+  if (!run || !connection || connection.revokedAt)
+    return { error: 'The run or connected X account is unavailable.' };
+  const settings = await xPublicationSettings(tx, connection);
+  if (!settings.enabled || (!settings.explicitlyEnabled && !settings.intervalHours))
+    return { error: 'Enable the X publishing routine first.' };
+  if (availableAt.getTime() <= Date.now()) return { error: 'Choose a future time.' };
+  const job = await enqueueJob(tx, {
+    type: X_PUBLICATION_JOB,
+    idempotencyKey: `routine:once:${agentId}:${runId}:x.publication`,
+    availableAt,
+    payload: { agentId, connectionId: connection.connectionId, oneOff: true },
+  });
+  return { jobId: job.id, scheduledAt: job.availableAt.toISOString() };
+}
+
 export async function processXPublication(job: JobRecord) {
   return db().transaction(async (tx) => {
     const work = await lockXWork(tx, job);
-    const interval = work?.connection.postIntervalHours;
-    if (!work || !interval) return;
-    // Advance the recurrence in the same transaction as the event. A worker
-    // finalization error can no longer retry a committed opportunity.
-    const next = new Date(Date.now() + interval * 3600_000);
-    if (!(await releaseClaim(job.id, job.claimedBy ?? '', tx, next, job))) return;
+    if (!work) return;
+    const { enabled, intervalHours } = await xPublicationSettings(tx, work.connection);
+    const { oneOff } = workPayload.parse(job.payload);
+    if (!enabled || (!oneOff && !intervalHours)) return;
+    if (!oneOff && intervalHours) {
+      // Advance the recurrence in the same transaction as the event.
+      const next = new Date(Date.now() + intervalHours * 3600_000);
+      if (!(await releaseClaim(job.id, job.claimedBy ?? '', tx, next, job))) return;
+    }
 
     if (
       canAcceptBackgroundWork(work.agent.lifecycle) &&
@@ -167,7 +237,7 @@ export async function processXPublication(job: JobRecord) {
         tx,
         work.connection,
         work.configurationId,
-        `${job.id}:${job.availableAt.toISOString()}`,
+        oneOff ? job.id : `${job.id}:${job.availableAt.toISOString()}`,
         false,
       );
     }
@@ -248,7 +318,10 @@ export async function processXMentions(job: JobRecord, signal: AbortSignal, fetc
   const defer = (ms = mentionInterval) => ({ deferUntil: new Date(Date.now() + ms) });
   const snapshot = await db().transaction(async (tx) => {
     const work = await lockXWork(tx, job);
-    if (!work?.connection.mentionsEnabled) return;
+    if (!work) return;
+    const routine = await latestRoutineSetting(tx, work.agent.id, X_REPLY_ROUTINE);
+    if (!(routine.enabled ?? work.connection.mentionsEnabled) || routine.mode === 'disabled')
+      return;
     if (!canAcceptBackgroundWork(work.agent.lifecycle)) return { paused: true } as const;
     const credential = await getXUserToken(tx, work.agent.id);
     if (!credential.token) {
@@ -294,7 +367,10 @@ export async function processXMentions(job: JobRecord, signal: AbortSignal, fetc
     : null;
   return db().transaction(async (tx) => {
     const work = await lockXWork(tx, job);
-    if (!work?.connection.mentionsEnabled) return;
+    if (!work) return;
+    const routine = await latestRoutineSetting(tx, work.agent.id, X_REPLY_ROUTINE);
+    if (!(routine.enabled ?? work.connection.mentionsEnabled) || routine.mode === 'disabled')
+      return;
     if (!canAcceptBackgroundWork(work.agent.lifecycle)) return defer();
     const current = work.connection;
     if (
@@ -367,6 +443,7 @@ export async function processXMentions(job: JobRecord, signal: AbortSignal, fetc
               externalId: post.id,
               accountId: current.userId,
               threadId: post.conversation_id,
+              responseBranch: replyTo,
               authorId: post.author_id,
               authorUsername: author.username,
               authorName: author.name,
@@ -454,7 +531,13 @@ export async function cancelXWork(tx: Tx, agentId: string, agentName: string, ac
     .set({ status: 'cancelled', finishedAt: new Date(), idempotencyKey: null })
     .where(
       and(
-        inArray(jobs.type, [X_MENTIONS_JOB, X_PUBLICATION_JOB, DM_POLL, DM_EVALUATE]),
+        inArray(jobs.type, [
+          X_MENTIONS_JOB,
+          X_OWN_REPLIES_JOB,
+          X_PUBLICATION_JOB,
+          DM_POLL,
+          DM_EVALUATE,
+        ]),
         inArray(jobs.status, ['pending', 'claimed']),
         sql`${jobs.payload}->>'agentId' = ${agentId}`,
       ),

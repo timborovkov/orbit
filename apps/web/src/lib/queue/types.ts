@@ -26,6 +26,7 @@ export interface EnqueueInput {
   idempotencyKey?: string | null;
   availableAt?: Date;
   maxAttempts?: number;
+  priority?: number;
 }
 
 export interface ClaimOptions {

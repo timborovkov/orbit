@@ -31,29 +31,24 @@ opportunities and unfinished connection attempts.
 
 ## Posts and mentions
 
-Enable **X post** under **Channel permissions**. Add only public material
-approved for this account and optionally set a schedule from 6 to 168 hours.
-A schedule creates an opportunity for the agent to publish or skip. The first
-opportunity is due one interval after saving the schedule. **Preview X post**
-queues the same workflow and requires review. Shadow also requires review,
-with approval available after the agent switches to Live. For automatic Live
-posting, explicitly allow automatic scheduled posts. Approval rules can
-still require review. Delivery rechecks current policy and the exact
-connection. **History → Activity** shows the result, post ID and link.
+Enable **X post** under **Channel permissions**. Set the interval, sending
+mode and optional publishing instructions under **Routines → X publishing**.
+A schedule creates an opportunity for the agent to publish or skip.
+**Preview X post** queues the same workflow for review. Shadow requires review
+and the agent must be Live before sending. Delivery checks the current policy
+and connection. Publishing history shows the sent text and available metrics.
 [Create post](https://docs.x.com/x-api/posts/create-post).
 
 The approval editor displays X's weighted text count. CJK characters and
 emoji can weigh two, and valid URLs count as 23 characters.
 [X character counting](https://docs.x.com/fundamentals/counting-characters).
 
-Turn on **Check for mentions every 15 minutes** for that account. The account
-settings show the latest poll time and result, including access errors. Each poll
-reads up to ten entries from the official mention timeline and saves the cursor
-and event jobs together. Replies can include the original post as thread context. Orbit accepts public mentions addressed to the
-connected account within the last 48 hours. It preserves the author and
-conversation ID and deduplicates repeat fetches. The agent can choose no
-action. Inbound mentions never grant recipient consent. Record prior written
-X approval for AI replies and record the author's permission before delivery.
+Enable **Routines → X public replies and mentions**. The account settings show
+the latest mention poll result. Replies to recent posts created from Orbit
+also use X recent search through the deployment’s `X_BEARER_TOKEN`. Search
+access is separate from access to the mentions timeline. Both feeds use the
+same deduplication and response delay. Record prior written X approval for AI
+replies and the author’s permission before delivery.
 X enforces its own reply eligibility at send time.
 [Get mentions](https://docs.x.com/x-api/users/get-mentions)
 · [X automation rules](https://help.x.com/en/rules-and-policies/x-automation).
@@ -61,7 +56,7 @@ X enforces its own reply eligibility at send time.
 An uncertain provider write is recorded as failed with an unconfirmed
 outcome. Check the account on X for the post. Orbit blocks identical text
 for the same agent and account after a confirmed or uncertain submission.
-Changing the approved public material invalidates earlier drafts.
+Changing the publishing instructions or approved public material invalidates earlier drafts.
 Orbit retries confirmed write rate limits and temporary token endpoint
 failures within its queue retry limits. Reconnect if X rejects the refresh
 token or the outcome of refresh rotation cannot be established.
