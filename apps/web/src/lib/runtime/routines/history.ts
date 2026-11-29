@@ -1,6 +1,6 @@
 import { and, desc, eq, ilike, inArray, isNull, lt, ne, or, sql } from 'drizzle-orm';
 
-import { db } from '@/lib/db';
+import { type Db, db, type Tx } from '@/lib/db';
 import { channelRoutines } from '@/lib/runtime/channels/registry';
 import { publicationRates } from '@/lib/runtime/routines/metrics';
 import { actionIntents, followUps, outboundActions, publicationMetrics, runs } from '@/lib/schema';
@@ -14,13 +14,14 @@ export async function publishingHistory(
     sentOnly?: boolean;
     excludeRun?: string;
   },
+  store: Db | Tx = db(),
 ) {
   const actionTypes = channelRoutines().flatMap(({ trigger, action }) =>
     action && (trigger === 'schedule' || !options.sentOnly) ? [action] : [],
   );
   if (!actionTypes.length) return { actions: [], skipped: [] };
   const query = options.query ? '%' + options.query.replace(/[\\%_]/g, '\\$&') + '%' : undefined;
-  const rows = await db()
+  const rows = await store
     .select({
       id: actionIntents.id,
       runId: actionIntents.runId,
@@ -66,7 +67,7 @@ export async function publishingHistory(
     .limit(options.limit);
   const ids = rows.flatMap(({ outboundId }) => (outboundId ? [outboundId] : []));
   const measurements = ids.length
-    ? await db()
+    ? await store
         .select()
         .from(publicationMetrics)
         .where(inArray(publicationMetrics.outboundId, ids))
@@ -75,7 +76,7 @@ export async function publishingHistory(
   const skipped =
     options.sentOnly || query
       ? []
-      : await db()
+      : await store
           .select({
             id: runs.id,
             createdAt: runs.createdAt,

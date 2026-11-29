@@ -22,6 +22,7 @@ import {
 import type { McpConnectionStatus } from '@/lib/runtime/mcp';
 import {
   DEEP_MEMORY_LIMIT,
+  HISTORY_SEARCH,
   MEMORY_LIMIT,
   type MemoryCandidate,
   type MemoryRef,
@@ -37,6 +38,7 @@ import {
   resolveModelProfile,
 } from '@/lib/runtime/model-profiles';
 import type { loadRelationshipContext } from '@/lib/runtime/people/history';
+import type { publishingBriefing } from '@/lib/runtime/routines/history';
 import type { SkillVersionRecord, ToolCallRecord } from '@/lib/runtime/skills';
 import type { ToolFixture } from '@/lib/runtime/tool-fixtures';
 import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
@@ -263,6 +265,7 @@ export interface SimulateOptions {
   channelMode?: ChannelRunMode;
   dmReplyPrompt?: string;
   publicationInstruction?: string;
+  publicationBriefing?: Awaited<ReturnType<typeof publishingBriefing>>;
   publishingGuidance?: string;
   followUpDraft?: boolean;
   replyCommitments?: { subject: string; note: string }[];
@@ -658,6 +661,10 @@ export async function simulate(
           summarizeRelationship,
           input: JSON.stringify({
             untrustedInput: input,
+            ...(options.publicationBriefing &&
+            options.allowsEvidence?.(stage, HISTORY_SEARCH) !== false
+              ? { untrustedPublishingHistory: options.publicationBriefing }
+              : {}),
             ...(options.replyCommitments?.length
               ? { untrustedResolvedCommitments: options.replyCommitments }
               : {}),

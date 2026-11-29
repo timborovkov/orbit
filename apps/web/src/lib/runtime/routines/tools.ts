@@ -2,8 +2,9 @@ import { tool } from 'ai';
 import { z } from 'zod';
 
 import { db } from '@/lib/db';
-import type { PolicyContext } from '@/lib/policy/gateway';
+import { authorizeAction, type PolicyContext } from '@/lib/policy/gateway';
 import { channelRoutines } from '@/lib/runtime/channels/registry';
+import { HISTORY_SEARCH } from '@/lib/runtime/memory/types';
 import { publishingHistory } from '@/lib/runtime/routines/history';
 import type { ToolStepGate } from '@/lib/runtime/tool-steps';
 import { matchingException } from '@/lib/tool-access';
@@ -40,14 +41,33 @@ export function publishingTools(options: {
               before: z.iso.datetime({ offset: true }).optional(),
               limit: z.number().int().min(1).max(12).default(6),
             }),
-            async execute({ query, before, limit }) {
+            async execute({ query, before, limit }, { toolCallId }) {
               signal.throwIfAborted();
               if (!gate.tryConsume()) return { error: 'Maximum tool steps reached.' };
-              return publishingHistory(agentId, {
-                query,
-                before: before ? new Date(before) : undefined,
-                limit,
-                excludeRun: runId,
+              return db().transaction(async (tx) => {
+                const decision = await authorizeAction(
+                  policy,
+                  {
+                    type: HISTORY_SEARCH,
+                    idempotencyKey: `${HISTORY_SEARCH}:publication:${runId}:${toolCallId}`,
+                    readOnly: true,
+                    executionToken,
+                  },
+                  tx,
+                );
+                if (decision.decision !== 'allow')
+                  return { error: 'Publishing history is unavailable for this run.' };
+                signal.throwIfAborted();
+                return publishingHistory(
+                  agentId,
+                  {
+                    query,
+                    before: before ? new Date(before) : undefined,
+                    limit,
+                    excludeRun: runId,
+                  },
+                  tx,
+                );
               });
             },
           }),

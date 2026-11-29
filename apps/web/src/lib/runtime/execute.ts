@@ -57,7 +57,11 @@ import {
   memoryRunSource,
   verifiedMemoryCandidates,
 } from '@/lib/runtime/memory/store';
-import { type MemoryCandidate, memoryCaptureOrigin } from '@/lib/runtime/memory/types';
+import {
+  HISTORY_SEARCH,
+  type MemoryCandidate,
+  memoryCaptureOrigin,
+} from '@/lib/runtime/memory/types';
 import type { ModelCallRecord } from '@/lib/runtime/model-profiles';
 import { openRouterInference } from '@/lib/runtime/openrouter';
 import { resolveOpenRouterApiKey } from '@/lib/runtime/openrouter-key';
@@ -976,7 +980,8 @@ async function processSimulationRun(
             ];
       const deepKnowledge = budgets.maxToolStepsPerRun > 0 && knowledgeEnabled;
       const briefing =
-        publication && allowsEvidence('main', 'history.search')
+        publication &&
+        (allowsEvidence('main', HISTORY_SEARCH) || allowsEvidence('evaluator', HISTORY_SEARCH))
           ? await retryableStore(() => publishingBriefing(run.agentId, run.id))
           : undefined;
       const publicationInput = publication
@@ -985,9 +990,6 @@ async function processSimulationRun(
             publicMaterial &&
               `Administrator-provided reference material:
 ${publicMaterial}`,
-            briefing &&
-              `Agent activity and outcomes (historical evidence):
-${JSON.stringify(briefing)}`,
           ]
             .filter(Boolean)
             .join('\n\n')
@@ -1137,6 +1139,7 @@ ${JSON.stringify(briefing)}`,
                 ? { id: adapter.id, stages: adapter.run.stages }
                 : undefined,
             publicationInstruction: publication?.instruction,
+            publicationBriefing: briefing,
             publishingGuidance: publication
               ? (publishingRoutine &&
                   configuredRoutine(config.config, publishingRoutine.id).publishingInstructions) ||

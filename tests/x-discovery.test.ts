@@ -5,6 +5,7 @@ import postgres from 'postgres';
 
 import { budgetDefaults } from '@/lib/budgets';
 import { db } from '@/lib/db';
+import { loadPolicyContext } from '@/lib/policy/gateway';
 import { claimJobs, completeJob, failJob, releaseClaim } from '@/lib/queue/jobs';
 import {
   CHANNEL_EVENT_JOB,
@@ -16,12 +17,15 @@ import type { ChannelAction } from '@/lib/runtime/channels/types';
 import { configSchema } from '@/lib/runtime/config';
 import { isRetryableInfrastructureError, RetryableInfrastructureError } from '@/lib/runtime/errors';
 import { processSimulationJob, processSimulationRunForOrigin } from '@/lib/runtime/execute';
+import { HISTORY_SEARCH } from '@/lib/runtime/memory/types';
 import { processOutboundJob } from '@/lib/runtime/outbound/process';
 import { CHANNEL_OUTBOUND_JOB } from '@/lib/runtime/outbound/types';
 import { publishingHistory } from '@/lib/runtime/routines/history';
 import { processPublicationMetrics, PUBLICATION_METRICS_JOB } from '@/lib/runtime/routines/metrics';
+import { publishingTools } from '@/lib/runtime/routines/tools';
 import { encryptSecret } from '@/lib/runtime/secrets';
 import type { ModelCall } from '@/lib/runtime/simulation';
+import { createToolStepGate } from '@/lib/runtime/tool-steps';
 import { loadRecentlyEngagedAuthorIds } from '@/lib/runtime/x/discovery-filters/server';
 import {
   createFixtureXSearchAdapter,
@@ -58,6 +62,7 @@ import {
   reviewProposedAction,
 } from '@/lib/server/policy-mutations';
 import { persistTregGrants } from '@/lib/server/research-mutations';
+import { persistToolExceptions } from '@/lib/server/tool-access-mutations';
 import { persistConfiguration } from '@/lib/server/workspace-mutations';
 import {
   connectXReplyAccount,
@@ -122,6 +127,49 @@ async function createAgent(name: string, query: string, lifecycle = 'shadow') {
     VALUES(${id},1,${sql.json(config)},${admin})`;
   return id;
 }
+
+test('publishing history rechecks tool access and audits searches on an owned run', async () => {
+  const agentId = await createAgent('Publishing history access', '');
+  const executionToken = randomUUID();
+  const [run] = await sql<{ id: string }[]>`
+    INSERT INTO simulation_runs(agent_id, configuration_id, input, actor, origin, status, tool_flow,
+      result, expires_at, execution_token)
+    SELECT ${agentId}, id, '', ${admin}, 'discovery', 'running', 'publication',
+      '{"actions":[],"steps":[],"error":null}'::jsonb,
+      now() + interval '1 minute', ${executionToken}
+    FROM agent_configurations WHERE agent_id=${agentId}
+    RETURNING id
+  `;
+  const runId = run!.id;
+  const policy = (await loadPolicyContext(agentId, admin, runId))!;
+  const search = publishingTools({
+    agentId,
+    runId,
+    executionToken,
+    policy,
+    gate: createToolStepGate(3),
+    isPublication: true,
+    signal,
+  }).search_publishing_history!;
+  const call = (toolCallId: string) =>
+    search.execute!({ limit: 1 }, { toolCallId, messages: [], abortSignal: signal, context: {} });
+
+  expect(await call('initial')).toEqual({ actions: [], skipped: [] });
+  expect(
+    await persistToolExceptions(admin, agentId, 1, [{ tool: HISTORY_SEARCH, flow: 'publication' }]),
+  ).toHaveProperty('message');
+  expect(await call('revoked')).toEqual({
+    error: 'Publishing history is unavailable for this run.',
+  });
+  const decisions = await sql`
+    SELECT decision FROM policy_decisions WHERE run_id=${runId} AND action_type=${HISTORY_SEARCH}
+    ORDER BY decision
+  `;
+  expect(decisions.map(({ decision }) => decision)).toEqual(['allow', 'deny']);
+
+  await sql`UPDATE simulation_runs SET execution_token=${randomUUID()} WHERE id=${runId}`;
+  await expect(call('old-token')).rejects.toThrow();
+});
 
 test('repeated polls dedupe source events and advance since_id', async () => {
   const agentId = await createAgent('Discovery John', 'work-history');
@@ -1311,10 +1359,11 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
   const provider = spyOn(globalThis, 'fetch').mockImplementation(transport);
   const postInference = (draft: string, schedule = false) =>
     Object.assign<ModelCall, Pick<ModelCall, 'quote'>>(
-      async ({ stage, system, tools }) => {
+      async ({ stage, system, tools, input }) => {
         expect(system).toContain('single original public post');
         expect(system).toContain('private fixture instructions');
-        expect(tools?.search_publishing_history).toBeDefined();
+        expect(Boolean(tools?.search_publishing_history)).toBe(stage === 'main');
+        expect(Boolean(JSON.parse(input).untrustedPublishingHistory)).toBe(stage === 'main');
         expect(tools?.x_post).toBeDefined();
         expect(tools?.treg_people_search).toBeDefined();
         expect(tools?.treg_companies_enrich).toBeUndefined();
@@ -1387,6 +1436,12 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
       await persistChannelGrant(admin, agentId, X_POST_ACTION, true);
       await persistTregGrants(admin, agentId, ['treg.people.search']);
       await persistBudgets(admin, agentId, { ...budgetDefaults, maxConcurrentRuns: 4 });
+      const [access] = await sql`SELECT tool_access_revision FROM agents WHERE id=${agentId}`;
+      expect(
+        await persistToolExceptions(admin, agentId, access!.tool_access_revision, [
+          { tool: HISTORY_SEARCH, stage: 'evaluator', flow: 'publication' },
+        ]),
+      ).toHaveProperty('message');
       expect(
         await saveXPublishingSettings(admin, agentId, connection!.connection_id, {
           mentionsEnabled: true,
