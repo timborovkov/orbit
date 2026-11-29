@@ -10,6 +10,28 @@ import { actionIntents, outboundActions, sourceEvents, xReplyCredentials } from 
 
 async function publicationConnection(tx: Tx, intent: ActionIntent) {
   if (!intent.runId || intent.recipients.length) return;
+  if (intent.toolTargetRunId) {
+    const [c] = await tx
+      .select()
+      .from(xReplyCredentials)
+      .where(eq(xReplyCredentials.agentId, intent.agentId));
+    if (
+      !c ||
+      c.revokedAt ||
+      c.userId !== intent.payload.accountId ||
+      c.connectionId !== intent.payload.connectionId
+    )
+      return;
+    return {
+      connection: c,
+      source: {
+        payload: {
+          publicMaterial: intent.payload.publicMaterial,
+          requiresReview: !c.postAutomatic,
+        },
+      },
+    };
+  }
   const [result] = await tx
     .select({
       connection: xReplyCredentials,

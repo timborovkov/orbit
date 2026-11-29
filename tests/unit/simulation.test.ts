@@ -1104,6 +1104,7 @@ test('web-only retrieval preserves a cited answer for Playground rendering', asy
   });
   expect(groundedAnswerFromResult(result)).toEqual({
     answer: 'The docs describe the public API.',
+    tregSources: [],
     sources: [],
     memories: [],
     webSources: [

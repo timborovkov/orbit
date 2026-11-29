@@ -55,13 +55,17 @@ export async function executeKnowledgeSearchTool(input: KnowledgeSearchToolInput
       query,
       limit,
       signal,
-      embedQuery: async (value) => {
-        const provider = await resolveKnowledgeEmbedders(
-          input.agentId,
-          input.execution && { ...input.execution, requiredTool: KNOWLEDGE_SEARCH_TOOL },
-        );
-        return provider.embedOne(value, signal);
-      },
+      // Replay searches the currently granted text index without dispatching a paid embedding.
+      embedQuery:
+        ctx.runOrigin === 'replay'
+          ? undefined
+          : async (value) => {
+              const provider = await resolveKnowledgeEmbedders(
+                input.agentId,
+                input.execution && { ...input.execution, requiredTool: KNOWLEDGE_SEARCH_TOOL },
+              );
+              return provider.embedOne(value, signal);
+            },
     });
     return { policy, result };
   } catch (error) {

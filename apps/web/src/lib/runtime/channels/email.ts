@@ -29,7 +29,7 @@ export const emailChannel: ChannelAdapter = {
         .where(and(eq(emailMessages.id, sourceId), eq(emailMessages.agentId, agentId)));
       if (!source) return null;
       const { buildEmailDraftInput } = await import('@/lib/runtime/email/receive');
-      return buildEmailDraftInput(tx, source);
+      return { input: await buildEmailDraftInput(tx, source), runId: source.runId };
     },
     async complete(input) {
       const { proposeEmailReplyFromDraft } = await import('@/lib/runtime/email/propose');

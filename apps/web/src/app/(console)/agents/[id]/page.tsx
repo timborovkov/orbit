@@ -206,6 +206,9 @@ export default async function AgentWorkspace({
             consents={consents}
             hasAgentCredential={hasAgentCredential}
             keySource={keySource}
+            tregKeySource={workspace.tregKeySource}
+            tregActivity={workspace.tregActivity}
+            tregGrants={workspace.tregGrants}
             canSimulate={canSimulate}
             lifecycle={lifecycle}
             globalPaused={globalPaused}

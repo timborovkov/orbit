@@ -59,7 +59,7 @@ test('an administrator can review a proposal and approve its exact change on mob
 
   await page.getByRole('link', { name: 'Edit configuration' }).click();
   await expect(page.getByRole('textbox', { name: 'Name', exact: true })).toBeEditable();
-  await page.getByRole('button', { name: 'Behaviour', exact: true }).click();
+  await page.getByRole('button', { name: /^Behaviour\b/ }).click();
   await expect(page.getByRole('textbox', { name: /^Engagement criteria/ })).toHaveValue(
     proposedText,
   );

@@ -17,6 +17,7 @@ import {
   reviewProposedAction,
   reviewProposedActionsBulk,
 } from '@/lib/server/policy-mutations';
+import { isCatalogCapability } from '@/lib/treg';
 
 export async function saveApprovalTools(form: FormData) {
   await checkOrigin();
@@ -32,7 +33,16 @@ export async function saveApprovalTools(form: FormData) {
       .filter((option) => !option.alwaysRequiresApproval)
       .map(({ type }) => type),
   ];
-  const tools = z.array(z.enum(allowed)).max(allowed.length).safeParse(form.getAll('tool'));
+  const tools = z
+    .array(
+      z
+        .string()
+        .refine(
+          (id) => allowed.includes(id) || (isCatalogCapability(id) && id.startsWith('treg.write.')),
+        ),
+    )
+    .max(500)
+    .safeParse(form.getAll('tool'));
   if (!tools.success) return { error: 'Choose valid action types.' };
 
   const expiresValue = form.get('approvalExpiresAfterHours');

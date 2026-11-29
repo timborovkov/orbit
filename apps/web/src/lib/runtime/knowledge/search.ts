@@ -51,7 +51,7 @@ export async function searchKnowledge(input: {
   agentId: string;
   query: string;
   limit?: number;
-  embedQuery: EmbedOneFn;
+  embedQuery?: EmbedOneFn;
   signal?: AbortSignal;
 }): Promise<KnowledgeSearchResult> {
   const query = input.query.trim();
@@ -71,14 +71,17 @@ export async function searchKnowledge(input: {
   `;
   const compatible = client`chunk.embedding IS NOT NULL AND chunk.embedding_model = ${model}
     AND chunk.embedding_dimensions = ${dimensions}`;
-  const [index] = await client`SELECT EXISTS (
+  const [index] = input.embedQuery
+    ? await client`SELECT EXISTS (
     SELECT 1 ${readyChunks} AND ${compatible}
-  ) AS searchable`;
-  const embedding = index?.searchable
-    ? vectorLiteral(
-        validateKnowledgeVector(await input.embedQuery(query, input.signal), dimensions),
-      )
-    : null;
+  ) AS searchable`
+    : [];
+  const embedding =
+    input.embedQuery && index?.searchable
+      ? vectorLiteral(
+          validateKnowledgeVector(await input.embedQuery(query, input.signal), dimensions),
+        )
+      : null;
 
   // Both rankings use one fresh snapshot after embedding. Materializing the vector scope
   // prevents the global HNSW index from selecting unrelated agents' nearest neighbors.
