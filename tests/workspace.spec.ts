@@ -207,7 +207,7 @@ test('template copies, independent versions, encrypted keys and durable manual r
       if ([1440, 390].includes(width)) {
         await capturePage(page, `test-results/agent-${mode}-${width}.png`);
         for (const section of ['Behaviour', 'Models']) {
-          await page.getByRole('button', { name: section, exact: true }).click();
+          await page.getByRole('button', { name: new RegExp('^' + section) }).click();
           await capturePage(page, `test-results/agent-${section}-${mode}-${width}.png`);
         }
         await page.getByRole('button', { name: /^Identity\b/ }).click();

@@ -251,6 +251,7 @@ export interface SimulationResult {
 export interface SimulateOptions {
   adminChatPrompt?: Pick<Parameters<ModelCall>[0], 'system' | 'input'>;
   channelMode?: ChannelRunMode;
+  dmReplyPrompt?: string;
   publicationInstruction?: string;
   followUpDraft?: boolean;
   replyCommitments?: { subject: string; note: string }[];
@@ -457,7 +458,7 @@ export async function simulate(
           (result.memory?.length ?? 0) > 0 ||
           Boolean(options.retrievalTools)));
     for (const stage of ['evaluator', 'main'] as const) {
-      if (options.adminChatPrompt && stage === 'evaluator') continue;
+      if ((options.adminChatPrompt || options.dmReplyPrompt) && stage === 'evaluator') continue;
       const existing = result.steps.find((step) => step.stage === stage);
       if (existing) {
         // Model call already paid and checkpointed. Skip fully-finished stages; redo policy
@@ -600,6 +601,18 @@ export async function simulate(
             maxToolSteps: providerToolSteps,
           };
         }
+        if (options.dmReplyPrompt) {
+          return {
+            model,
+            stage,
+            signal,
+            input,
+            system: options.dmReplyPrompt + skillBlock,
+            actionTypes: options.actionTypes,
+            tools,
+            maxToolSteps: options.maxToolSteps,
+          };
+        }
         const memoryAnswerInstructions =
           (useMemory || canRetrieve) && stage === 'main'
             ? `\nIn memoryCitations, cite only supplied memory IDs or memoryCitation numbers that directly support the answer. Return an empty array when none apply. Keep those IDs separate from the Knowledge source IDs in citations.${hasWebTools ? ' In webCitations, cite only web citation numbers returned by web tools that directly support the answer. Return an empty array when none apply.' : ''}${drafting ? '' : ' Where the sources or memories do not support an answer, leave it null.'}`
@@ -733,15 +746,16 @@ export async function simulate(
       const schema = simulationDecisionSchema({
         adminChat: Boolean(options.adminChatPrompt),
         grounded:
-          Boolean(options.adminChatPrompt) ||
-          grounded ||
-          (stage === 'main' &&
-            Boolean(
-              result.knowledge?.hits.length ||
-              result.memory?.length ||
-              result.web?.sources.length ||
-              hasRetrievalTools,
-            )),
+          !options.dmReplyPrompt &&
+          (Boolean(options.adminChatPrompt) ||
+            grounded ||
+            (stage === 'main' &&
+              Boolean(
+                result.knowledge?.hits.length ||
+                result.memory?.length ||
+                result.web?.sources.length ||
+                hasRetrievalTools,
+              ))),
         useMemory:
           useMemory ||
           (stage === 'main' && Boolean(result.memory?.length || result.web?.sources.length)),

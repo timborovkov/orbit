@@ -80,6 +80,7 @@ import { modelToolStage } from '@/lib/runtime/tool-context';
 import { agentLookupTools } from '@/lib/runtime/tools/agent-lookups';
 import { nativeTools } from '@/lib/runtime/tools/native';
 import { discoveryRunBlockReason } from '@/lib/runtime/x/discovery-filters/staleness';
+import { dmReplyPrompt } from '@/lib/runtime/x/dm/input';
 import { loadXReplyTarget, resolveXReplyKey } from '@/lib/runtime/x/reply';
 import { X_REPLY_ACTION, xReplyDraft } from '@/lib/runtime/x/reply-input';
 import { readXThreadContext } from '@/lib/runtime/x/thread-context';
@@ -860,6 +861,7 @@ async function processSimulationRun(
         : '';
     // Replay still evaluates x.reply against the case's author binding; only live
     // discovery loads the source-event target used for dispatch keys and delivery.
+    const dmReplay = origin === 'replay' && adapter?.id === 'x_dm';
     const xChannel = adapter?.id === X_PROVIDER;
     const xReplyEnabled =
       !publication && xChannel && basePolicy.enabledTools.includes(X_REPLY_ACTION);
@@ -1070,6 +1072,7 @@ async function processSimulationRun(
           },
           {
             adminChatPrompt,
+            dmReplyPrompt: dmReplay ? dmReplyPrompt(config.config) : undefined,
             channelMode,
             publicationInstruction: publication?.instruction,
             channelThread,
@@ -1088,6 +1091,7 @@ async function processSimulationRun(
             allowsEvidence,
             recallMemory:
               adminChat ||
+              dmReplay ||
               publication ||
               !(
                 allowsEvidence('main', 'memory.search') ||
@@ -1157,7 +1161,10 @@ async function processSimulationRun(
             mcpConnections: resources.mcpConnections,
             toolCalls: resources.toolCalls,
             retrieveKnowledge:
-              !adminChat && knowledgeEnabled && allowsEvidence('main', KNOWLEDGE_SEARCH_TOOL)
+              !adminChat &&
+              !dmReplay &&
+              knowledgeEnabled &&
+              allowsEvidence('main', KNOWLEDGE_SEARCH_TOOL)
                 ? async (requestSignal) => {
                     const query = (
                       profile?.knowledgeQuery?.(run.input) ??

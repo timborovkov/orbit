@@ -19,6 +19,8 @@ import {
   startEvaluationComparison,
 } from '@/lib/runtime/evaluation';
 import { processSimulationRunForOrigin } from '@/lib/runtime/execute';
+import { knowledgeEmbeddingModelId } from '@/lib/runtime/knowledge/embed';
+import { CHANNEL_OUTBOUND_JOB } from '@/lib/runtime/outbound/types';
 import { encryptCredential } from '@/lib/runtime/secrets';
 import { draftAnswerFromResult, type ModelCall } from '@/lib/runtime/simulation';
 import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
@@ -947,4 +949,81 @@ test('stop during claimed replay admission cancels without deadlock', async () =
 
   const [job] = await sql`SELECT status FROM jobs WHERE id=${started.jobId}`;
   expect(job.status).toBe('cancelled');
+});
+
+test('saved DM cases compare one private reply per configuration with locally cited knowledge', async () => {
+  const { id, v1, v2 } = await seedAgent();
+  const input = JSON.stringify({ history: [], incoming: 'Do you offer refunds?' });
+  const body = 'Refunds are available within thirty days.';
+  await sql`update agents set enabled_tools=${sql.json(['x_dm.reply', 'knowledge.search'])} where id=${id}`;
+  const [doc] =
+    await sql`insert into knowledge_documents(agent_id,filename,title,content_kind,mime_type,byte_size,object_key,status)
+    values(${id},'refund.txt','Refund policy','plain','text/plain',40,'test-only','ready') returning id`;
+  const [chunk] =
+    await sql`insert into knowledge_chunks(agent_id,document_id,chunk_index,content,content_hash,source_filename,source_title,start_offset,end_offset,embedding,embedding_model,embedding_dimensions)
+    values(${id},${doc.id},0,${body},'refund','refund.txt','Refund policy',0,${body.length},array_fill(0.01::real,array[1536])::vector,${knowledgeEmbeddingModelId()},1536) returning id`;
+  const [original] =
+    await sql`insert into simulation_runs(agent_id,configuration_id,origin,channel,tool_flow,status,input,actor,expires_at,result)
+    values(${id},${v1.id},'channel','x_dm','replies','completed',${input},${admin},now(),${sql.json({ steps: [], actions: [], error: null })}) returning id`;
+  const saved = await saveEvaluationCase({
+    actor: admin,
+    agentId: id,
+    title: 'Private reply',
+    sourceKind: 'channel',
+    sourceRunId: original.id,
+    caseInput: '',
+  });
+  if (!('caseId' in saved)) throw new Error(saved.error);
+  const comparison = await startEvaluationComparison({
+    actor: admin,
+    agentId: id,
+    caseId: saved.caseId,
+    leftConfigurationId: v1.id,
+    rightConfigurationId: v2.id,
+  });
+  if (!('comparisonId' in comparison)) throw new Error(comparison.error);
+  const calls: string[] = [];
+  const inference = (): ModelCall => async (request) => {
+    expect(request.stage).toBe('main');
+    expect(request.actionTypes).toEqual(['x_dm.reply']);
+    expect(request.system).toContain('You handle one private X conversation.');
+    expect(request.input).toBe(input);
+    const result = await request.tools!.search_knowledge.execute!(
+      { query: 'refunds' },
+      { toolCallId: 'refund', messages: [], context: {} },
+    );
+    expect(result).toMatchObject({ untrustedResults: [{ passage: body, citation: 1 }] });
+    calls.push(request.model);
+    return {
+      decision: {
+        relevant: true,
+        priority: 0.7,
+        reason: 'Question',
+        actions: [{ type: 'x_dm.reply', reason: 'Reply', draft: body }],
+      },
+      inputTokens: 2,
+      outputTokens: 3,
+      costMicros: 0,
+    };
+  };
+  await processEvaluationReplayJob(
+    { comparisonId: comparison.comparisonId, agentId: id, actor: admin },
+    inference,
+  );
+  expect(calls).toEqual(['fixture/main', 'fixture/main']);
+  const rows =
+    await sql`select status,result from simulation_runs where origin='replay' and agent_id=${id}`;
+  expect(rows).toHaveLength(2);
+  for (const row of rows) {
+    expect(row.status).toBe('completed');
+    expect(row.result.steps).toHaveLength(1);
+    expect(row.result.steps[0].decision.actions[0]).toMatchObject({
+      type: 'x_dm.reply',
+      draft: body,
+    });
+    expect(row.result.knowledge.hits[0].chunkId).toBe(chunk.id);
+  }
+  const deliveries =
+    await sql`select id from jobs where type=${CHANNEL_OUTBOUND_JOB} and payload->>'agentId'=${id}`;
+  expect(deliveries).toHaveLength(0);
 });

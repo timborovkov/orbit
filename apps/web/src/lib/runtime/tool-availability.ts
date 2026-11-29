@@ -49,9 +49,9 @@ export function availableStageTools(
         );
         if (!visible) return [];
       }
-      // Local catalog and skill reads keep their grant checks and never call an external provider.
+      // Local replay reads use current grants and rebuild their own citation registries.
       const exposed =
-        recording && name !== 'treg_find' && name !== 'load_skill'
+        recording && !['treg_find', 'load_skill', 'search_knowledge'].includes(name)
           ? fixtureTool(
               tool,
               name,
