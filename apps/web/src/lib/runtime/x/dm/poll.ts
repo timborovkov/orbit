@@ -56,7 +56,7 @@ async function persistPage(
   }
 }
 
-async function releaseEvaluations(tx: Tx, c: Connection) {
+async function releaseEvaluations(tx: Tx, c: Connection, configurationId: string) {
   const rows = await tx.execute<{ id: string; eligible: boolean }>(sql`
     SELECT m.id, (t.opted_out_event_id IS NULL AND m.occurred_at >= ${c.dmRepliesSince?.toISOString() ?? null}::timestamptz) IS TRUE AS eligible
     FROM x_dm_messages m JOIN x_dm_threads t ON t.id=m.thread_id
@@ -64,7 +64,8 @@ async function releaseEvaluations(tx: Tx, c: Connection) {
     ORDER BY m.occurred_at,m.event_id::numeric`);
   for (const row of rows) {
     await tx.execute(
-      sql`UPDATE x_dm_messages SET status=${row.eligible ? 'Queued for evaluation' : 'History'} WHERE id=${row.id}`,
+      sql`UPDATE x_dm_messages SET status=${row.eligible ? 'Queued for evaluation' : 'History'},
+        evaluation_configuration_id=${row.eligible ? configurationId : null} WHERE id=${row.id}`,
     );
     if (row.eligible)
       await enqueueJob(tx, {
@@ -172,7 +173,7 @@ export async function processDmPoll(job: JobRecord, signal: AbortSignal, fetchIm
       .toString();
     if (!next) {
       await reconcileDmDelivery(tx, c.agentId, c.userId, c.connectionId);
-      await releaseEvaluations(tx, current);
+      await releaseEvaluations(tx, current, work.configurationId);
     }
     const gap = c.dmPolledAt && Date.now() - c.dmPolledAt.getTime() > 30 * 86400_000;
     await tx

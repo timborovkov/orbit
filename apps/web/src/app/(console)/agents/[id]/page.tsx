@@ -24,6 +24,7 @@ import {
 } from '@/lib/server/knowledge-queries';
 import { listMcpConnections } from '@/lib/server/mcp-queries';
 import { listAgentMemories } from '@/lib/server/memory-queries';
+import { getModelEditorOptions } from '@/lib/server/model-catalog';
 import { getWebResearchAccess, getWebResearchActivity } from '@/lib/server/research-queries';
 import { listSkillSummaries } from '@/lib/server/skills-queries';
 import { getAgentWorkspace } from '@/lib/server/workspace-queries';
@@ -105,6 +106,7 @@ export default async function AgentWorkspace({
     webResearch,
     webResearchAccess,
     recipientSettings,
+    modelOptions,
     dmInbox,
   ] = await Promise.all([
     listKnowledgeDocuments(id),
@@ -125,6 +127,7 @@ export default async function AgentWorkspace({
     ),
     getWebResearchAccess(id),
     getIntroductionRecipientSettings(id),
+    getModelEditorOptions(),
     getDmInbox(
       id,
       z.uuid().safeParse(search.dmThread).data,
@@ -196,6 +199,7 @@ export default async function AgentWorkspace({
             recipientSettings={recipientSettings}
             agent={agent}
             current={current}
+            modelOptions={modelOptions}
             versions={versions}
             history={history}
             latestPlaygroundRun={latestPlaygroundRun}

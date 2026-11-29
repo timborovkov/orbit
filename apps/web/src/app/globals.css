@@ -1342,8 +1342,89 @@ fieldset[aria-disabled='true'] textarea {
 .editor-fields-identity > :nth-child(n + 3) {
   grid-column: 1/-1;
 }
-.editor-fields-models {
-  max-width: 600px;
+.model-editor {
+  display: grid;
+  gap: 10px;
+  max-width: 720px;
+}
+.model-profile-row {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px 14px;
+}
+.model-profile-row > summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  font-size: 0.8125rem;
+}
+.model-profile-row > summary > strong {
+  margin-inline-end: 10px;
+}
+.model-profile-error {
+  display: block;
+  margin-top: 4px;
+  color: var(--danger);
+}
+.model-override-heading,
+.model-add-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.model-override-heading {
+  margin-top: 10px;
+}
+.model-override-heading h3 {
+  font-size: 0.875rem;
+}
+.model-add-controls {
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: flex-start;
+}
+.model-profile-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 12px 16px;
+  margin-top: 14px;
+  margin-bottom: 10px;
+}
+.model-profile-fields label,
+.model-setting,
+.model-add-controls label {
+  display: grid;
+  min-width: 0;
+  align-content: start;
+  gap: 4px;
+}
+.model-input {
+  width: 100%;
+  padding: 6px 10px;
+}
+.model-sampling {
+  grid-column: 1 / -1;
+}
+.model-sampling > summary {
+  cursor: pointer;
+  font-size: 0.8125rem;
+}
+.model-sampling .model-setting {
+  margin-top: 10px;
+}
+.model-call-settings {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 16px;
+  margin-top: 8px;
+  font-size: 0.8125rem;
+}
+.model-call-settings div {
+  display: contents;
+}
+.model-call-settings dt {
+  color: var(--muted);
 }
 .config-field-panel > .field-hint {
   margin-top: 20px;

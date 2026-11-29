@@ -58,6 +58,7 @@ import {
   verifiedMemoryCandidates,
 } from '@/lib/runtime/memory/store';
 import { type MemoryCandidate, memoryCaptureOrigin } from '@/lib/runtime/memory/types';
+import type { ModelCallRecord } from '@/lib/runtime/model-profiles';
 import { openRouterInference } from '@/lib/runtime/openrouter';
 import { resolveOpenRouterApiKey } from '@/lib/runtime/openrouter-key';
 import { enqueueOutbound } from '@/lib/runtime/outbound/dispatch';
@@ -171,6 +172,7 @@ async function updateIfOwned(
       dispatchedStages: current.result.dispatchedStages?.length
         ? [...new Set([...current.result.dispatchedStages, ...(incoming.dispatchedStages ?? [])])]
         : incoming.dispatchedStages,
+      modelCalls: current.result.modelCalls ?? incoming.modelCalls,
       providerDispatches: current.result.providerDispatches ?? incoming.providerDispatches,
       quotaReservations: mergeQuotaReservations(
         current.result.quotaReservations,
@@ -221,6 +223,7 @@ async function markStageDispatchedIfOwned(
   executionToken: string,
   stage: 'evaluator' | 'main',
   generation?: number,
+  record?: Omit<ModelCallRecord, 'generation'>,
 ) {
   return await db().transaction(async (tx) => {
     const current = (
@@ -256,6 +259,9 @@ async function markStageDispatchedIfOwned(
         result: {
           ...current.result,
           dispatchedStages,
+          modelCalls: record
+            ? [...(current.result.modelCalls ?? []), { ...record, generation: generation ?? 1 }]
+            : current.result.modelCalls,
           providerDispatches:
             generation === undefined
               ? providerDispatches
@@ -974,6 +980,12 @@ async function processSimulationRun(
           async (request) => {
             const stage = request.stage === 'main' ? 'main' : 'evaluator';
             const dispatch = { recorded: false };
+            const record: Omit<ModelCallRecord, 'generation'> | undefined = request.profile && {
+              channel: origin === 'playground' ? null : (adapter?.id ?? null),
+              configurationId: run.configurationId,
+              stage,
+              profile: request.profile,
+            };
             const response = await modelToolStage.run(stage, () =>
               telemetry.callModel(call, {
                 ...request,
@@ -1002,7 +1014,13 @@ async function processSimulationRun(
                 beforeProviderCall: async (stepNumber) => {
                   if (request.signal.aborted) throw new BudgetError('cancelled');
                   const marked = await retryableStore(() =>
-                    markStageDispatchedIfOwned(run.id, executionToken, stage, stepNumber + 1),
+                    markStageDispatchedIfOwned(
+                      run.id,
+                      executionToken,
+                      stage,
+                      stepNumber + 1,
+                      record,
+                    ),
                   );
                   if (!marked.length) throw new BudgetError('cancelled');
                   dispatch.recorded = true;
@@ -1025,7 +1043,7 @@ async function processSimulationRun(
                 async () => {
                   try {
                     const marked = await retryableStore(() =>
-                      markStageDispatchedIfOwned(run.id, executionToken, stage),
+                      markStageDispatchedIfOwned(run.id, executionToken, stage, undefined, record),
                     );
                     if (!marked.length) throw new BudgetError('cancelled');
                   } catch (error) {
@@ -1074,6 +1092,10 @@ async function processSimulationRun(
             adminChatPrompt,
             dmReplyPrompt: dmReplay ? dmReplyPrompt(config.config) : undefined,
             channelMode,
+            modelChannel:
+              adapter && origin !== 'playground'
+                ? { id: adapter.id, stages: adapter.run.stages }
+                : undefined,
             publicationInstruction: publication?.instruction,
             channelThread,
             followUpDraft: isFollowUpDraft,
@@ -1247,6 +1269,7 @@ async function processSimulationRun(
                     quote = hasSpendCap(budgets)
                       ? await call.quote?.(request.model, request.signal, {
                           requireTools: hasTools,
+                          profile: request.profile,
                         })
                       : undefined;
                     // Match openRouterInference stopWhen: structured output + room for tool steps.

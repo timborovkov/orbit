@@ -3,6 +3,7 @@ import type { ConsentScope } from '@/lib/policy/scopes';
 import type { JobRecord } from '@/lib/queue/types';
 import type { AgentConfig } from '@/lib/runtime/config';
 import type { CommitmentAnchor } from '@/lib/runtime/follow-ups/types';
+import type { ModelStage } from '@/lib/runtime/model-profiles';
 import type { SimulationResult } from '@/lib/runtime/simulation';
 import type { actionIntents, outboundActions, runs } from '@/lib/schema';
 
@@ -82,6 +83,8 @@ export interface ChannelAdapter {
   };
   run: {
     mode: ChannelRunMode;
+    stages: readonly ModelStage[];
+    modelLabel?: string;
     proposalTypes?: readonly string[];
     selectProposalTypes?: (
       sourceKind: unknown,
