@@ -66,7 +66,12 @@ export function reviewableChatConfig(base: StoredAgentConfig, rawChanges: unknow
   const config = { ...base };
   const profiles = modelProfiles(base);
   const defaults = { ...profiles.defaults };
-  const diff = changes.data.flatMap(({ field, value }) => {
+  const diff = changes.data.flatMap<{
+    label: string;
+    field: ChatConfigChanges[number]['field'];
+    before: string;
+    after: string;
+  }>(({ field, value }) => {
     const label = labels.get(field)!;
     if (field === 'mainModel' || field === 'evaluatorModel') {
       const stage = field === 'mainModel' ? 'main' : 'evaluator';
