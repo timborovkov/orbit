@@ -10,6 +10,7 @@ import { Inbox, Pencil } from 'lucide-react';
 import { reviewProposal, reviewProposalsBulk } from '@/actions/policy';
 import { ApprovalDraftField } from '@/app/approval-draft-field';
 import { type ApprovalPost, ApprovalSourcePost } from '@/app/approval-source-post';
+import { TregWritePreview } from '@/app/treg-write-preview';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -30,6 +31,7 @@ import { EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
 import { dmReviewHref } from '@/lib/runtime/x/dm/input';
 import { X_POST_ACTION, xOriginalPost } from '@/lib/runtime/x/publication-input';
 import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
+import type { TregWriteReview } from '@/lib/treg';
 import { cn } from '@/lib/utils';
 
 const actionLabels = {
@@ -50,6 +52,7 @@ const actionLabels = {
 
 export interface ApprovalItem {
   id: string;
+  tregWriteReview?: TregWriteReview | null;
   dmThreadId?: string | null;
   agentId: string;
   agentName: string;
@@ -151,6 +154,7 @@ function PendingDraftBlock({
   onSaveApprove: () => void;
   onStartEdit: () => void;
 }) {
+  if (item.tregWriteReview) return <TregWritePreview review={item.tregWriteReview} />;
   if (editing) {
     const isPost = item.actionType === X_POST_ACTION;
     return (

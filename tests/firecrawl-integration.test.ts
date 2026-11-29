@@ -5,7 +5,7 @@ import postgres from 'postgres';
 
 import { budgetDefaults } from '@/lib/budgets';
 import { closeDb } from '@/lib/db';
-import { loadPolicyContext } from '@/lib/policy/gateway';
+import { authorizeAction, loadPolicyContext } from '@/lib/policy/gateway';
 import { claimJobs, completeJob, recoverExpiredLeases, releaseClaim } from '@/lib/queue/jobs';
 import { WEB_CRAWL, WEB_CRAWL_JOB, WEB_READ, WEB_SEARCH, type WebTool } from '@/lib/research';
 import { executeSimulation } from '@/lib/runtime/execute';
@@ -657,4 +657,23 @@ test('replay restores source numbers when a web result is used in a different or
   });
   expect(replay.web?.sources[1]?.url).toBe('https://1.1.1.1/docs/guide');
   expect(requests).toHaveLength(1);
+});
+
+test('interactive channel proposals leave the real delivery key available', async () => {
+  const scope = await setup([]);
+  const key = 'email.send:' + randomUUID();
+  for (const origin of ['playground', 'admin_chat']) {
+    await sql`update simulation_runs set origin=${origin} where id=${scope.runId}`;
+    const proposed = await authorizeAction(scope.policy, {
+      type: 'email.send',
+      executionToken: scope.executionToken,
+      toolTargetRunId: scope.runId,
+      idempotencyKey: key,
+      payload: { draft: 'Preview' },
+    });
+    expect(proposed.decision).toBe('suppressed');
+    expect(
+      await sql`select id from action_intents where agent_id=${scope.agentId} and idempotency_key=${key}`,
+    ).toHaveLength(0);
+  }
 });

@@ -1,7 +1,7 @@
 import { and, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 
-import { parseBudgets } from '@/lib/budgets';
+import { BudgetError, isBudgetError, parseBudgets } from '@/lib/budgets';
 import { db, type Tx } from '@/lib/db';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
 import { authorizeAction, loadPolicyContext, reserveRequestQuota } from '@/lib/policy/gateway';
@@ -195,9 +195,9 @@ export async function processDmEvaluation(
           const [active] = await tx.execute<{
             count: number;
           }>(sql`SELECT count(*)::int AS count FROM simulation_runs
-        WHERE agent_id=${input.agentId} AND origin <> 'playground' AND status IN ('running','queued','awaiting_approval') AND expires_at>now()`);
+        WHERE agent_id=${input.agentId} AND (status='awaiting_approval' OR (status IN ('running','queued') AND expires_at>now()))`);
           if ((active?.count ?? 0) >= budgets.maxConcurrentRuns)
-            throw new Error('Agent is at its concurrent run limit.');
+            throw new BudgetError('concurrency');
           await tx.insert(runs).values({
             id: runId,
             agentId: input.agentId,
@@ -251,6 +251,8 @@ export async function processDmEvaluation(
       if (work?.message.status === 'Evaluated') await finishDmDecision(tx, work);
     });
   } catch (error) {
+    if (!started && isBudgetError(error) && error.kind === 'concurrency')
+      return { deferUntil: new Date(Date.now() + 30_000) };
     if (started)
       await db()
         .update(runs)

@@ -235,22 +235,29 @@ export async function processTregResult(job: JobRecord, signal: AbortSignal) {
       .update(tregUsage)
       .set({ status: 'completed', mediaKey, excerpt: excerpt.replaceAll(key, '[redacted]') })
       .where(eq(tregUsage.intentId, intentId));
-    if (usage.providerCallId && /^[A-Za-z0-9_-]{1,180}$/.test(usage.providerCallId)) {
-      // Polling has its own receipt. Settle the submission only from its original ledger entry.
-      await recordRequestUsage(tx, agentId, new Date().toISOString().slice(0, 10), BigInt(0), 1);
-      const receipt = await fetch('https://treg.to/calls/' + usage.providerCallId, {
+    const id = usage.providerCallId;
+    if (!id || !/^[A-Za-z0-9_-]{1,180}$/.test(id)) return;
+    // The poll receipt belongs to a different call. Keep the hold until the original ledger confirms the charge.
+    await recordRequestUsage(tx, agentId, new Date().toISOString().slice(0, 10), BigInt(0), 1);
+    let cost: unknown;
+    try {
+      const receipt = await fetch('https://treg.to/calls/' + id, {
         headers: { 'X-Treg-Token': key },
         redirect: 'error',
         signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
       });
-      if (receipt.ok || receipt.status === 404) {
-        const payload: unknown = JSON.parse(
-          await readTextBody(receipt.body, 256_000, 'Treg ledger'),
-        );
-        const cost = atPath(payload, 'ledger.charged_micro');
-        if (typeof cost === 'number' || typeof cost === 'string')
-          await settleTreg(intentId, String(cost), usage.providerCallId, tx);
-      } else await receipt.body?.cancel();
+      if (!receipt.ok && receipt.status !== 404) {
+        await receipt.body?.cancel();
+        return;
+      }
+      cost = atPath(
+        JSON.parse(await readTextBody(receipt.body, 256_000, 'Treg ledger')),
+        'ledger.charged_micro',
+      );
+    } catch {
+      return;
     }
+    if (typeof cost === 'number' || typeof cost === 'string')
+      await settleTreg(intentId, String(cost), id, tx);
   });
 }

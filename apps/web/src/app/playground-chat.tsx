@@ -19,6 +19,7 @@ import {
 import { KnowledgeToolResult } from '@/app/knowledge-citations';
 import { MemoryToolResult } from '@/app/memory-citations';
 import { PlaygroundComposer } from '@/app/playground-composer';
+import { TregCitations } from '@/app/treg-citations';
 import { WebToolResult } from '@/app/web-citations';
 import {
   Conversation,
@@ -456,6 +457,7 @@ function specializedToolResult(agentId: string, type: string, output: unknown) {
   if (type === 'tool-knowledge.search')
     return <KnowledgeToolResult agentId={agentId} output={output} />;
   if (type === 'tool-memory.search') return <MemoryToolResult agentId={agentId} output={output} />;
+  if (type === 'tool-treg.sources') return <TregCitations output={output} />;
   if (type === 'tool-web.sources') return <WebToolResult output={output} />;
   return null;
 }

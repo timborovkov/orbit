@@ -517,6 +517,7 @@ Keep the selected section in the URL and preserve drafts while switching panels.
   approved crawl targets. The Firecrawl key uses the shared credential form.
   Show the credential source next to the Firecrawl heading.
 - **Treg** leads with the active credential source and individual suggested lookups. Search the public catalog or team tools for additional grants. Show an operation’s provider, method, price and effect alongside its grant control. Keep spending limits and recent results together.
+- Playground and History show Treg citations with the operation name and an expandable source excerpt.
 - **Tool availability** starts with access everywhere. Admins can select a granted tool, narrow an exception by flow, channel or model stage, preview the effective access and remove the exception. Templates use the same vocabulary for workspace and template starting access.
 - **OpenRouter** identifies the active source as an agent override, environment default or missing key. Use a password input for the override and clear it after submission. Removing the override falls back to the environment default if configured. Display only the source label.
 

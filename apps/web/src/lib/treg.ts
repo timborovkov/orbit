@@ -40,3 +40,5 @@ export function isCatalogCapability(id: string) {
 export function isTregCapability(id: string) {
   return isTregOperation(id) || isCatalogCapability(id);
 }
+
+export type TregWriteReview = { operation: string; method: string; path: string; input: unknown };

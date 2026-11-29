@@ -282,6 +282,7 @@ export function evaluateCandidate(
   if (ctx.runOrigin === 'admin_chat' && !action.readOnly)
     return { decision: 'suppressed', reasons: ['Admin chat records proposals without dispatch.'] };
   if (
+    !action.readOnly &&
     (action.type.startsWith('treg.write.') || action.toolTargetRunId) &&
     (ctx.runOrigin === 'playground' || ctx.executionContext === 'replay')
   )
@@ -683,15 +684,20 @@ export async function authorizeAction(
           reasons: ['Skill is no longer attached to this agent.'],
           violation: undefined,
         };
+    // An interactive proposal must never occupy a real recipient's delivery slot.
+    const intentKey =
+      action.toolTargetRunId &&
+      (current.runOrigin === 'admin_chat' ||
+        current.runOrigin === 'playground' ||
+        current.executionContext === 'replay')
+        ? ['preview', current.runId, action.idempotencyKey].join(':')
+        : action.idempotencyKey;
     const existing = (
       await tx
         .select()
         .from(actionIntents)
         .where(
-          and(
-            eq(actionIntents.agentId, ctx.agentId),
-            eq(actionIntents.idempotencyKey, action.idempotencyKey),
-          ),
+          and(eq(actionIntents.agentId, ctx.agentId), eq(actionIntents.idempotencyKey, intentKey)),
         )
         .limit(1)
         .for('update')
@@ -776,7 +782,7 @@ export async function authorizeAction(
             action.toolStage ??
             modelToolStage.getStore() ??
             (action.preliminary ? 'evaluator' : 'main'),
-          idempotencyKey: action.idempotencyKey,
+          idempotencyKey: intentKey,
           decision: evaluated.decision,
           reasons: evaluated.reasons,
         })

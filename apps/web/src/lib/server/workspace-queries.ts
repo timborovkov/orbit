@@ -30,13 +30,21 @@ import {
   runs,
   sourceEvents,
   templates,
+  tregCatalog,
   tregCredentials,
   usageCounters,
   webCrawls,
 } from '@/lib/schema';
 import { startingToolLibrary } from '@/lib/server/starting-tools';
 import { assignedCatalog, recentTregActivity } from '@/lib/server/treg-catalog';
-import type { TregKeySource } from '@/lib/treg';
+import type { TregKeySource, TregWriteReview } from '@/lib/treg';
+
+const tregWriteReview = sql<TregWriteReview | null>`(
+  select jsonb_build_object('operation', ${tregCatalog.contract}->>'endpoint',
+    'method', ${tregCatalog.contract}->>'method', 'path', ${tregCatalog.contract}->>'path',
+    'input', ${actionIntents.payload}->'input') from ${tregCatalog}
+  where ${tregCatalog.id} = ${actionIntents.actionType} and ${tregCatalog.contract}->>'effect' = 'write'
+)`;
 
 const approvalPostSelection = {
   id: sourceEvents.providerEventId,
@@ -176,6 +184,7 @@ export async function getApprovalsInbox(filterAgentId?: string, filterRunId?: st
         assignedIntroduction: sql<boolean>`${introductionProposals.secondDisclosure}->>'sourceKind' = 'assignment'`,
         payload: actionIntents.payload,
         actionType: actionIntents.actionType,
+        tregWriteReview,
         draft: sql<string | null>`${actionIntents.payload}->>'draft'`,
         subject: sql<string | null>`${actionIntents.payload}->>'subject'`,
         reason: sql<string | null>`${actionIntents.payload}->>'reason'`,
@@ -325,6 +334,7 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
         id: actionIntents.id,
         dmThreadId: sql<string | null>`${actionIntents.payload}->>'threadId'`,
         actionType: actionIntents.actionType,
+        tregWriteReview,
         draft: sql<string | null>`${actionIntents.payload}->>'draft'`,
         subject: sql<string | null>`${actionIntents.payload}->>'subject'`,
         reason: sql<string | null>`${actionIntents.payload}->>'reason'`,
