@@ -51,6 +51,11 @@ test('the admin can enable Sarah’s inbox and inspect a draft on mobile', async
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 900 });
       await expect(emailRoutine).toBeVisible();
+      const audit = await new AxeBuilder({ page })
+        .include('[role=tabpanel]')
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'])
+        .analyze();
+      expect(audit.violations).toEqual([]);
       await capturePage(page, testInfo.outputPath(`routines-${width}.png`));
     }
     if (originalSize) await page.setViewportSize(originalSize);

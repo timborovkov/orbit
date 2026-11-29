@@ -298,8 +298,9 @@ while switching tasks to preserve drafts.
 
 Place Routines in Setup. Give each built-in routine its own save action. For
 inbound routines, show sending mode and minimum response delay in seconds.
-Keep the X publishing interval and instructions together. Show publishing
-metrics beside the agent’s run history with the age of each snapshot.
+Use a secondary action to open X discovery queries. Keep the X publishing
+interval and instructions together. Show publishing metrics beside the agent’s
+run history with the age of each snapshot.
 The demo-seeded Chromium check verified that the Email delay saves and
 survives a reload at desktop width and fits the 390px layout. A fixture post
 also verified the view count, engagement rate and reply rate in History.

@@ -2,6 +2,7 @@ import Link from 'next/link';
 
 import { saveRoutine } from '@/actions/routines';
 import { WorkspaceForm } from '@/app/workspace-form';
+import { Button } from '@/components/ui/button';
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -113,7 +114,9 @@ export function RoutinesWorkbench({
                       }
                     />
                   </Field>
-                  <Link href={`/agents/${agentId}?tab=configure`}>Edit discovery queries</Link>
+                  <Button asChild variant="outline">
+                    <Link href={`/agents/${agentId}?tab=configure`}>Edit discovery queries</Link>
+                  </Button>
                 </>
               )}
               {(inbound || publishing) && (
