@@ -2108,6 +2108,36 @@ fieldset[aria-disabled='true'] textarea {
 .workspace-main.admin-chat-main {
   max-width: 880px;
 }
+.admin-chat-composer {
+  display: grid;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+}
+.admin-chat-prompt [data-slot='input-group'] {
+  align-items: flex-end;
+  gap: 8px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.admin-chat-prompt textarea {
+  field-sizing: content;
+  min-height: 44px;
+  max-height: 8rem;
+  padding: 10px 4px;
+  line-height: 24px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.admin-chat-prompt .admin-chat-send {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  border-radius: 50%;
+}
 .playground-chat-shell {
   display: flex;
   flex-direction: column;

@@ -350,6 +350,10 @@ approval button and keep the saved version or dismissal visible after review.
 If the base version has changed, show the active version and invite a fresh
 proposal. Keep Configuration and Access available from the chat heading.
 
+Keep the transcript and composer in one panel, separated by a thin divider.
+Start the message field at one line and let it grow with the draft. Keep Send
+at the trailing edge of the field on desktop and phones.
+
 Use the AI Elements prompt input with Enter to send and Shift+Enter for a new
 line. Show the outgoing message immediately, then the queued state and the
 worker’s answer as it arrives. Show the configuration review only after the

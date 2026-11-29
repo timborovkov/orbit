@@ -19,7 +19,6 @@ import {
 import { Message, MessageContent } from '@/components/ai-elements/message';
 import {
   PromptInput,
-  PromptInputFooter,
   PromptInputSubmit,
   PromptInputTextarea,
 } from '@/components/ai-elements/prompt-input';
@@ -76,13 +75,13 @@ export function AdminConversation({
     void sendMessage({ text: question }, { body: { question, lastTurn, runId } });
   }
   return (
-    <>
+    <div className="playground-chat-shell">
       <ChatLog empty={!lastTurn && !showLive}>
         {children}
         {showLive && <LiveTurn name={name} messages={messages} />}
       </ChatLog>
       {writable && (
-        <div className="playground-composer">
+        <div className="admin-chat-composer">
           <AdminPrompt
             agentId={agentId}
             runId={runId}
@@ -96,7 +95,7 @@ export function AdminConversation({
           <PendingRunRefresh active={pending} />
         </div>
       )}
-    </>
+    </div>
   );
 }
 
@@ -131,25 +130,24 @@ function AdminPrompt({
           </Link>
         </div>
       )}
-      <PromptInput className="playground-prompt" onSubmit={submit} onAttachment={onAttachment}>
+      <PromptInput className="admin-chat-prompt" onSubmit={submit} onAttachment={onAttachment}>
         <PromptInputTextarea
           aria-label="Your message"
-          placeholder="Ask about a decision or suggest a change…"
+          placeholder="Write a message…"
+          rows={1}
           maxLength={4000}
           value={draft}
           disabled={disabled}
           onChange={(event) => onDraft(event.target.value)}
         />
-        <PromptInputFooter className="justify-end">
-          <PromptInputSubmit
-            aria-label="Send message"
-            disabled={disabled || !draft.trim()}
-            size="icon-sm"
-            className="playground-submit"
-          >
-            <ArrowUp aria-hidden="true" />
-          </PromptInputSubmit>
-        </PromptInputFooter>
+        <PromptInputSubmit
+          aria-label="Send message"
+          disabled={disabled || !draft.trim()}
+          size="icon-sm"
+          className="admin-chat-send"
+        >
+          <ArrowUp aria-hidden="true" />
+        </PromptInputSubmit>
       </PromptInput>
       {notice && (
         <p role="alert" className="form-error">
@@ -194,23 +192,21 @@ function LiveTurn({ messages, name }: { messages: AdminChatMessage[]; name: stri
 
 function ChatLog({ empty, children }: { empty: boolean; children: ReactNode }) {
   return (
-    <div className="playground-chat-shell">
-      <Conversation
-        className="playground-conversation"
-        aria-label="Private conversation"
-        data-empty={empty || undefined}
-      >
-        <ConversationContent scrollClassName="max-h-[inherit] overflow-y-auto">
-          {empty && (
-            <ConversationEmptyState
-              title="No messages yet"
-              description="Start here, or open a run in History to ask about a specific decision."
-            />
-          )}
-          {children}
-        </ConversationContent>
-        <ConversationScrollButton aria-label="Scroll to latest message" />
-      </Conversation>
-    </div>
+    <Conversation
+      className="playground-conversation"
+      aria-label="Private conversation"
+      data-empty={empty || undefined}
+    >
+      <ConversationContent scrollClassName="max-h-[inherit] overflow-y-auto">
+        {empty && (
+          <ConversationEmptyState
+            title="No messages yet"
+            description="Start here, or open a run in History to ask about a specific decision."
+          />
+        )}
+        {children}
+      </ConversationContent>
+      <ConversationScrollButton aria-label="Scroll to latest message" />
+    </Conversation>
   );
 }
