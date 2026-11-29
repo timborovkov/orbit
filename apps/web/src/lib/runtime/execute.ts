@@ -946,6 +946,27 @@ async function processSimulationRun(
             const response = await telemetry.callModel(call, {
               ...request,
               quote,
+              onAnswerPreview: adminChat
+                ? async (answer) => {
+                    // A lost preview must not fail or redispatch a paid generation.
+                    try {
+                      await db()
+                        .update(runs)
+                        .set({
+                          result: sql`jsonb_set(${runs.result}, '{answerPreview}', to_jsonb(${answer}::text))`,
+                        })
+                        .where(
+                          and(
+                            eq(runs.id, run.id),
+                            eq(runs.status, 'running'),
+                            eq(runs.executionToken, executionToken),
+                          ),
+                        );
+                    } catch {
+                      // The final result uses the normal durable checkpoint and settlement path.
+                    }
+                  }
+                : undefined,
               beforeProviderCall: async (stepNumber) => {
                 if (request.signal.aborted) throw new BudgetError('cancelled');
                 const marked = await retryableStore(() =>

@@ -172,6 +172,7 @@ export type ModelCall = ((request: {
   quote?: InferenceQuote;
   tools?: Record<string, Tool>;
   maxToolSteps?: number;
+  onAnswerPreview?: (answer: string) => Promise<void>;
   /** Fence each real provider dispatch against a lost or reclaimed worker lease. */
   beforeProviderCall?: (stepNumber: number) => Promise<void>;
   telemetry?: TelemetryOptions;
@@ -188,6 +189,7 @@ type SimulationStep = Omit<ModelResult, 'memoryCandidates' | 'relationshipNote'>
 };
 type ActionPolicy = 'allow' | 'deny' | 'needs-approval' | 'suppressed' | 'denied';
 export interface SimulationResult {
+  answerPreview?: string;
   configReview?: ChatConfigReview;
   traceId?: string;
   /**

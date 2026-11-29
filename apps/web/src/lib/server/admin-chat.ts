@@ -57,7 +57,10 @@ export async function getAdminChat(agentId: string, page: number) {
         return {
           ...row,
           status: expired ? ('interrupted' as const) : status,
-          answer: decision?.answer,
+          answer:
+            status === 'running' && !expired
+              ? (decision?.answer ?? result.answerPreview)
+              : decision?.answer,
           changes: proposal?.diff,
           review: result.configReview,
           error:
@@ -67,6 +70,27 @@ export async function getAdminChat(agentId: string, page: number) {
         };
       }),
   };
+}
+
+/** Only expose the answer to the administrator who owns this private turn. */
+export async function getAdminReplyProgress(agentId: string, actor: string, turnId: string) {
+  const [run] = await db()
+    .select({
+      status: runs.status,
+      result: runs.result,
+      reason: runs.deferReason,
+      expiresAt: runs.expiresAt,
+    })
+    .from(runs)
+    .where(and(adminChatThread(agentId, actor), eq(runs.id, turnId)));
+  if (!run) return null;
+  if (isExpiredSimulationRun(run))
+    return { status: 'interrupted' as const, text: 'The reply reached its deadline.' };
+  const answer = run.result.steps.find((step) => step.stage === 'main')?.decision.answer;
+  if (run.status === 'completed') return { status: run.status, text: answer ?? '' };
+  if (run.status === 'running')
+    return { status: run.status, text: answer ?? run.result.answerPreview ?? '' };
+  return { status: run.status, text: run.result.error ?? run.reason ?? '' };
 }
 
 export async function queueAdminQuestion(

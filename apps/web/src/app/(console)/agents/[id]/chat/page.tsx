@@ -3,15 +3,8 @@ import { notFound } from 'next/navigation';
 
 import { z } from 'zod';
 
-import { AdminChatComposer } from '@/app/admin-chat-composer';
+import { AdminConversation } from '@/app/admin-conversation';
 import { ChatConfigCard } from '@/app/chat-config-card';
-import { PendingRunRefresh } from '@/app/pending-run-refresh';
-import {
-  Conversation,
-  ConversationContent,
-  ConversationEmptyState,
-  ConversationScrollButton,
-} from '@/components/ai-elements/conversation';
 import { Message, MessageContent } from '@/components/ai-elements/message';
 import { canEnqueueSimulation } from '@/lib/lifecycle';
 import { getAdminChat } from '@/lib/server/admin-chat';
@@ -65,50 +58,32 @@ export default async function AdminChatPage({
           </Link>
         </div>
       </header>
-      <div className="playground-chat-shell">
-        <Conversation
-          className="playground-conversation"
-          aria-label="Private conversation"
-          data-empty={!chat.turns.length || undefined}
-        >
-          <ConversationContent scrollClassName="max-h-[inherit] overflow-y-auto">
-            {chat.turns.length === 0 && (
-              <ConversationEmptyState
-                title="No messages yet"
-                description="Start here, or open a run in History to ask about a specific decision."
-              />
-            )}
-            {chat.turns.map((turn) => (
-              <ChatTurn
-                key={turn.id}
-                agentId={id}
-                name={chat.name}
-                currentVersion={chat.currentVersion}
-                turn={turn}
-              />
-            ))}
-          </ConversationContent>
-          <ConversationScrollButton aria-label="Scroll to latest message" />
-        </Conversation>
-      </div>
-      <ConversationPages base={base} page={page} hasOlder={chat.hasOlder} />
-      {page === 1 && (
-        <>
-          {!enabled && (
-            <p className="run-notice">
-              This agent is {chat.lifecycle}. Resume it in Access to continue chatting.
-            </p>
-          )}
-          <AdminChatComposer
-            key={`${id}-${runId ?? ''}`}
+      <AdminConversation
+        key={`${id}-${page}-${runId ?? ''}`}
+        agentId={id}
+        name={chat.name}
+        runId={runId}
+        lastTurn={latest?.id ?? null}
+        pending={pending}
+        writable={page === 1}
+        enabled={enabled}
+      >
+        {chat.turns.map((turn) => (
+          <ChatTurn
+            key={turn.id}
             agentId={id}
-            runId={runId}
-            lastTurn={latest?.id ?? null}
-            disabled={pending || !enabled}
+            name={chat.name}
+            currentVersion={chat.currentVersion}
+            turn={turn}
           />
-          <PendingRunRefresh active={pending} />
-        </>
+        ))}
+      </AdminConversation>
+      {page === 1 && !enabled && (
+        <p className="run-notice">
+          This agent is {chat.lifecycle}. Resume it in Access to continue chatting.
+        </p>
       )}
+      <ConversationPages base={base} page={page} hasOlder={chat.hasOlder} />
     </main>
   );
 }
@@ -144,7 +119,7 @@ function ChatTurn({
                 (turn.status === 'queued'
                   ? 'Waiting for the worker…'
                   : turn.status === 'running'
-                    ? 'Preparing a reply…'
+                    ? turn.answer || 'Replying…'
                     : 'The reply was interrupted.'))}
           </p>
           {turn.changes && (

@@ -350,6 +350,12 @@ approval button and keep the saved version or dismissal visible after review.
 If the base version has changed, show the active version and invite a fresh
 proposal. Keep Configuration and Access available from the chat heading.
 
+Use the AI Elements prompt input with Enter to send and Shift+Enter for a new
+line. Show the outgoing message immediately, then the queued state and the
+worker’s answer as it arrives. Show the configuration review only after the
+worker saves the complete decision. Reloading restores the saved conversation
+and follows any turn still in progress.
+
 Seeded Chromium checks covered opening a run, editing and sending the question,
 and reloading both the queued turn and its fixture-model reply. The conversation
 fit widths from 320px to 1440px. At 320px the keyboard reached Send from the

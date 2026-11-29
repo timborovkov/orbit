@@ -1,5 +1,5 @@
 import { createOpenRouter } from '@openrouter/ai-sdk-provider';
-import { generateText, isStepCount, Output } from 'ai';
+import { generateText, isStepCount, Output, streamText } from 'ai';
 import { z } from 'zod';
 
 import {
@@ -101,7 +101,7 @@ export function openRouterInference(apiKey: string): ModelCall {
     const hasTools = Boolean(tools && Object.keys(tools).length);
     const toolSteps = maxToolSteps ?? 10;
     const schema = simulationDecisionSchema(request);
-    const response = await generateText({
+    const options = {
       model: provider(model, {
         usage: { include: true },
         provider: quote
@@ -128,7 +128,37 @@ export function openRouterInference(apiKey: string): ModelCall {
       maxRetries: 0,
       abortSignal: signal,
       telemetry: telemetry ?? { isEnabled: false },
-    });
+    } satisfies Parameters<typeof generateText>[0];
+    const response = request.onAnswerPreview
+      ? await streamAdminAnswer()
+      : await generateText(options);
+
+    async function streamAdminAnswer() {
+      let streamError: unknown;
+      const stream = streamText({
+        ...options,
+        onError: ({ error }) => {
+          streamError = error;
+        },
+      });
+      let previous = '';
+      let nextPreviewAt = 0;
+      for await (const partial of stream.partialOutputStream) {
+        if (!('answer' in partial) || typeof partial.answer !== 'string') continue;
+        const answer = partial.answer.slice(0, 8000);
+        if (answer === previous || Date.now() < nextPreviewAt) continue;
+        previous = answer;
+        nextPreviewAt = Date.now() + 300;
+        await request.onAnswerPreview?.(answer);
+      }
+      if (streamError) throw streamError;
+      return {
+        output: await stream.output,
+        usage: await stream.totalUsage,
+        steps: await stream.steps,
+      };
+    }
+
     const { relationshipNote, memoryCandidates, ...decision } =
       response.output as typeof response.output & {
         relationshipNote?: ReturnType<typeof relationshipDecisionSchema.parse>['relationshipNote'];

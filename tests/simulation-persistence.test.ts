@@ -9,7 +9,7 @@ import { budgetDefaults } from '@/lib/budgets';
 import { executeSimulation, processSimulationJob } from '@/lib/runtime/execute';
 import { encryptCredential } from '@/lib/runtime/secrets';
 import type { ModelCall } from '@/lib/runtime/simulation';
-import { reviewChatProposal } from '@/lib/server/admin-chat';
+import { getAdminReplyProgress, reviewChatProposal } from '@/lib/server/admin-chat';
 
 // Disposable PostgreSQL database only. Inference is deliberately mocked, never a live API call.
 const databaseUrl =
@@ -314,6 +314,13 @@ test('admin chat answers follow-ups with private history and agent-scoped decisi
     const captured: Parameters<ModelCall>[0][] = [];
     await processSimulationJob({ runId: turn.id }, () => async (request) => {
       captured.push(request);
+      await request.onAnswerPreview?.('Adjust');
+      expect(await getAdminReplyProgress(agentId, actor, turn.id)).toEqual({
+        status: 'running',
+        text: 'Adjust',
+      });
+      expect(await getAdminReplyProgress(agentId, 'other-admin', turn.id)).toBeNull();
+      expect(await getAdminReplyProgress(randomUUID(), actor, turn.id)).toBeNull();
       return {
         decision: {
           relevant: true,
