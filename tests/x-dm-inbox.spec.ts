@@ -72,7 +72,9 @@ test('X DM model calls are visible in History with a link to the thread', async 
   await expect(dmRun.getByText('Provider default', { exact: true }).first()).toBeVisible();
   await dmRun.getByRole('link', { name: 'View X DM thread' }).click();
   await expect(page).toHaveURL(/tab=x-dms/);
-  await expect(page.getByText('Private browser fixture question', { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('tabpanel').getByText('Private browser fixture question', { exact: true }),
+  ).toBeVisible();
 });
 
 test('authenticated account settings and mobile private thread review', async ({ page }) => {
@@ -124,7 +126,9 @@ test('authenticated account settings and mobile private thread review', async ({
   await page.getByRole('link', { name: 'Newer messages' }).focus();
   await page.keyboard.press('Enter');
   await page.getByRole('link', { name: 'Older messages' }).click();
-  await expect(page.getByText('Private browser fixture question', { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('tabpanel').getByText('Private browser fixture question', { exact: true }),
+  ).toBeVisible();
   await page.getByLabel('Edit reply').fill('Updated fixture reply');
   await page.getByRole('button', { name: 'Approve and queue' }).click();
   await expect(page.getByText(/Received · .* · queued/)).toBeVisible();
