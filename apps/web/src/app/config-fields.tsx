@@ -8,12 +8,14 @@ import { useSearchParams } from 'next/navigation';
 import { Cpu, Fingerprint, Radar, SlidersHorizontal } from 'lucide-react';
 
 import { XSearchFields } from '@/app/discovery-fields';
+import { type ModelEditorOptions, ModelProfilesEditor } from '@/app/model-profiles-editor';
 import { WorkspaceField } from '@/app/workspace-field';
-import { type AgentConfig, configFields, discoverySettings } from '@/lib/runtime/config';
+import { configFields, discoverySettings, type StoredAgentConfig } from '@/lib/runtime/config';
+import { modelProfiles } from '@/lib/runtime/model-profiles';
 import { configuredXQueries } from '@/lib/runtime/x/search-query';
 
-const shortFields = new Set(['name', 'role', 'mainModel', 'evaluatorModel']);
-const requiredFields = new Set(['name', 'mainModel', 'evaluatorModel']);
+const shortFields = new Set(['name', 'role']);
+const requiredFields = new Set(['name']);
 const definitions = new Map<string, (typeof configFields)[number]>(
   configFields.map((field) => [field[0], field]),
 );
@@ -49,9 +51,8 @@ const groups = [
     title: 'Models',
     icon: Cpu,
     summary: 'Screen and respond',
-    description:
-      'Choose the OpenRouter models for screening incoming work and preparing a response. Both fields can use the same model ID.',
-    fields: ['mainModel', 'evaluatorModel'],
+    description: 'Set agent defaults and override them for individual channels.',
+    fields: [] as string[],
   },
 ];
 const fieldGuidance: Partial<Record<(typeof configFields)[number][0], string>> = {
@@ -61,8 +62,6 @@ const fieldGuidance: Partial<Record<(typeof configFields)[number][0], string>> =
   personality: 'Describe how replies should sound. For example, be warm, direct and brief.',
   instructions: 'Describe the steps to follow and when to ask a person for help.',
   engagementCriteria: 'Describe which messages are worth acting on and which to skip.',
-  mainModel: 'Enter the OpenRouter model ID used to prepare responses, such as openai/gpt-4o-mini.',
-  evaluatorModel: 'Enter the OpenRouter model ID used to screen incoming items for relevance.',
 };
 
 export function ConfigFields({
@@ -71,8 +70,10 @@ export function ConfigFields({
   template = false,
   agentId,
   identityContent,
+  modelOptions,
 }: {
-  config: AgentConfig;
+  config: StoredAgentConfig;
+  modelOptions: ModelEditorOptions;
   prefix: string;
   template?: boolean;
   agentId?: string;
@@ -148,8 +149,7 @@ export function ConfigFields({
           >
             <group.icon size={16} aria-hidden="true" />
             <span>
-              {group.title}
-              <small>{group.summary}</small>
+              {group.title} <small>{group.summary}</small>
             </span>
           </button>
         ))}
@@ -182,6 +182,8 @@ export function ConfigFields({
                 initialMaxPosts={discovery.maxPosts}
                 initialFilters={discovery.filters}
               />
+            ) : group.id === 'models' ? (
+              <ModelProfilesEditor initial={modelProfiles(config)} options={modelOptions} />
             ) : (
               <div className={`editor-fields editor-fields-${group.id}`}>
                 {group.fields.map((key) => {
@@ -195,34 +197,18 @@ export function ConfigFields({
                       id={`${prefix}-${name}`}
                       name={name}
                       label={label}
-                      initialValue={config[name as keyof AgentConfig] as string}
+                      initialValue={config[name]}
                       required={requiredFields.has(name)}
-                      pattern={
-                        name === 'mainModel' || name === 'evaluatorModel'
-                          ? String.raw`\s*[\w.\/:@+\-]+\s*`
-                          : name === 'name'
-                            ? String.raw`.*\S.*`
-                            : undefined
-                      }
+                      pattern={name === 'name' ? String.raw`.*\S.*` : undefined}
                       patternHint={
                         name === 'name'
                           ? 'Enter a name with at least one visible character.'
-                          : name === 'mainModel' || name === 'evaluatorModel'
-                            ? 'Use a model ID such as openai/gpt-4o-mini, without spaces between characters.'
-                            : undefined
+                          : undefined
                       }
                       markdown={!short}
                       compactMarkdown={name === 'personality'}
                       description={fieldGuidance[name]}
-                      maxLength={
-                        name === 'name'
-                          ? 80
-                          : name === 'mainModel' || name === 'evaluatorModel'
-                            ? 160
-                            : name === 'mission'
-                              ? 2000
-                              : 12000
-                      }
+                      maxLength={name === 'name' ? 80 : name === 'mission' ? 2000 : 12000}
                     />
                   );
                 })}

@@ -11,6 +11,7 @@ import { HistoryWorkbench } from '@/app/history-workbench';
 import { KnowledgeWorkbench } from '@/app/knowledge-workbench';
 import { LoadingStatus } from '@/app/loading-status';
 import { MemoryWorkbench } from '@/app/memory-workbench';
+import type { ModelEditorOptions } from '@/app/model-profiles-editor';
 import { PlaygroundPanel } from '@/app/playground-panel';
 import { ProfilePictureEditor } from '@/app/profile-picture-editor';
 import { ProposalReview } from '@/app/proposal-review';
@@ -46,6 +47,7 @@ export function AgentWorkspaceTabs({
   id,
   agent,
   current,
+  modelOptions,
   versions,
   history,
   latestPlaygroundRun,
@@ -85,6 +87,7 @@ export function AgentWorkspaceTabs({
   id: string;
   agent: Workspace['agent'];
   current: Workspace['current'];
+  modelOptions: ModelEditorOptions;
   versions: Workspace['versions'];
   history: Workspace['history'];
   latestPlaygroundRun: Workspace['latestPlaygroundRun'];
@@ -135,7 +138,14 @@ export function AgentWorkspaceTabs({
           id: 'configure',
           group: 'Setup',
           label: 'Configuration',
-          content: <ConfigurationPanel id={id} current={current} agent={agent} />,
+          content: (
+            <ConfigurationPanel
+              id={id}
+              current={current}
+              agent={agent}
+              modelOptions={modelOptions}
+            />
+          ),
         },
         {
           id: 'playground',
@@ -337,15 +347,17 @@ function ConfigurationPanel({
   id,
   current,
   agent,
+  modelOptions,
 }: {
   id: string;
   current: Workspace['current'];
+  modelOptions: ModelEditorOptions;
   agent: Workspace['agent'];
 }) {
   return (
     <section id="configuration" className="configuration-workbench">
       <WorkspaceForm
-        key={current.id}
+        revision={current.id}
         action={saveConfiguration}
         label="Save configuration"
         saveHint={`Saving creates version ${current.version + 1} for ${agent.name}.`}
@@ -355,6 +367,7 @@ function ConfigurationPanel({
         <input type="hidden" name="version" value={current.version} />
         <ConfigFields
           config={current.config}
+          modelOptions={modelOptions}
           prefix="agent"
           agentId={id}
           identityContent={

@@ -6,6 +6,7 @@ export const xDmChannel: ChannelAdapter = {
   label: 'X DMs',
   run: {
     mode: 'evaluate',
+    stages: ['main'],
     selectProposalTypes: (_, grants) => grants.filter((id) => id === DM_ACTION),
   },
   actions: [

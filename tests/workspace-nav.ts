@@ -32,3 +32,11 @@ export async function openAccessSection(page: Page, name: string) {
   await select.click();
   await page.getByRole('option', { name, exact: true }).click();
 }
+
+/** Open a configuration panel using its visible section title. */
+export async function openConfigurationSection(page: Page, name: string) {
+  await page
+    .getByRole('navigation', { name: 'Configuration sections', exact: true })
+    .getByRole('button', { name: new RegExp(`^${name}\\b`) })
+    .click();
+}

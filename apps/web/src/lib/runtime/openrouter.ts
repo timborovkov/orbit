@@ -3,76 +3,111 @@ import { generateText, isStepCount, Output, streamText } from 'ai';
 import { z } from 'zod';
 
 import {
+  defaultOutputTokens,
+  type ResolvedModelProfile,
+  samplingFields,
+  samplingKeys,
+} from '@/lib/runtime/model-profiles';
+import {
   type InferenceQuote,
   type ModelCall,
   type relationshipDecisionSchema,
   simulationDecisionSchema,
 } from '@/lib/runtime/simulation';
 
-const maxOutputTokens = 3000;
 const microsPerDollar = 1_000_000;
 const rate = z
   .string()
   .regex(/^\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i)
   .transform(Number)
   .pipe(z.number().min(0).max(1));
+const priceFields = z.object({
+  prompt: rate,
+  completion: rate,
+  request: rate.optional(),
+  input_cache_read: rate.optional(),
+  input_cache_write: rate.optional(),
+  input_cache_write_1h: rate.optional(),
+  internal_reasoning: rate.optional(),
+});
 const endpoint = z.object({
   tag: z.string().regex(/^[\w/-]+$/),
   context_length: z.number().int().positive().max(10_000_000),
+  max_completion_tokens: z.number().int().positive().nullish(),
   supported_parameters: z.array(z.string()),
-  pricing: z.object({
-    prompt: rate,
-    completion: rate,
-    request: rate.optional(),
-    input_cache_read: rate.optional(),
-    input_cache_write: rate.optional(),
-  }),
+  pricing: priceFields.extend({ overrides: z.array(priceFields.partial()).optional() }),
 });
-const modelEndpoints = z.object({ data: z.object({ endpoints: z.array(z.unknown()) }) });
+const modelEndpoints = z.object({
+  data: z.object({ id: z.string().optional(), endpoints: z.array(z.unknown()) }),
+});
+
+function explicitParameters(profile: ResolvedModelProfile) {
+  const parameters: string[] = samplingKeys.flatMap((key) =>
+    profile[key] === undefined ? [] : [samplingFields[key].parameter],
+  );
+  if (profile.reasoning) parameters.push('reasoning');
+  return parameters;
+}
 
 async function quoteOpenRouter(
   model: string,
   signal: AbortSignal,
-  options?: { requireTools?: boolean },
+  options?: { requireTools?: boolean; profile?: ResolvedModelProfile },
+  fetchImpl = fetch,
 ): Promise<InferenceQuote | undefined> {
-  // Router aliases and suffixes can select a model with different pricing.
-  if (!/^[\w.-]+\/[\w.-]+$/.test(model)) return;
+  // A dynamic alias cannot be quoted against another model's endpoints.
+  if (!/^[\w.-]+\/[\w.-]+(?::[\w.-]+)?$/.test(model)) return;
+  const profile = options?.profile ?? { modelId: model, maxOutputTokens: defaultOutputTokens };
+  const required = ['structured_outputs', 'max_tokens', ...explicitParameters(profile)];
+  if (options?.requireTools) required.push('tools');
   try {
-    const response = await fetch(`https://openrouter.ai/api/v1/models/${model}/endpoints`, {
+    const response = await fetchImpl(`https://openrouter.ai/api/v1/models/${model}/endpoints`, {
       signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
       cache: 'no-store',
     });
     if (!response.ok) return;
     const { data } = modelEndpoints.parse(await response.json());
+    if (data.id !== model && (data.id !== undefined || model.includes(':'))) return;
     const quotes = data.endpoints.flatMap((entry) => {
       const result = endpoint.safeParse(entry);
       if (!result.success) return [];
-      const { tag, context_length, pricing, supported_parameters } = result.data;
+      const { tag, context_length, max_completion_tokens, pricing, supported_parameters } =
+        result.data;
       const supported = new Set(supported_parameters);
-      if (!supported.has('structured_outputs') || !supported.has('max_tokens')) {
+      if (
+        required.some((parameter) => !supported.has(parameter)) ||
+        profile.maxOutputTokens > Math.min(context_length, max_completion_tokens ?? context_length)
+      ) {
         return [];
       }
-      // Tool-bearing main stages pin `only` + require_parameters; skip endpoints without tools.
-      if (options?.requireTools && !supported.has('tools')) {
-        return [];
-      }
-      // The context window bounds billed input without trusting a local tokenizer.
+      // A quote must cover long-context and time-based prices as well as the base rates.
+      const rates = [pricing, ...(pricing.overrides ?? [])];
       const inputRate = Math.max(
-        pricing.prompt,
-        pricing.input_cache_read ?? 0,
-        pricing.input_cache_write ?? 0,
+        ...rates.flatMap((entry) => [
+          entry.prompt ?? 0,
+          entry.input_cache_read ?? 0,
+          entry.input_cache_write ?? 0,
+          entry.input_cache_write_1h ?? 0,
+        ]),
       );
-      const requestRate = pricing.request ?? 0;
+      const promptRate = Math.max(...rates.map((entry) => entry.prompt ?? 0));
+      const completionRate = Math.max(...rates.map((entry) => entry.completion ?? 0));
+      const reasoningRate = Math.max(...rates.map((entry) => entry.internal_reasoning ?? 0));
+      const requestRate = Math.max(...rates.map((entry) => entry.request ?? 0));
+      // Bound separately priced reasoning without assuming that it replaces completion charges.
+      const outputRate = completionRate + reasoningRate;
+      const upperBoundMicros = Math.ceil(
+        (context_length * inputRate + profile.maxOutputTokens * outputRate + requestRate) *
+          microsPerDollar,
+      );
+      if (!Number.isSafeInteger(upperBoundMicros)) return [];
       return [
         {
           endpoint: tag,
-          upperBoundMicros: Math.ceil(
-            (context_length * inputRate + maxOutputTokens * pricing.completion + requestRate) *
-              microsPerDollar,
-          ),
+          upperBoundMicros,
           maxPrice: {
-            prompt: pricing.prompt * microsPerDollar,
-            completion: pricing.completion * microsPerDollar,
+            prompt: promptRate * microsPerDollar,
+            completion: completionRate * microsPerDollar,
             request: requestRate,
           },
         },
@@ -84,11 +119,12 @@ async function quoteOpenRouter(
   }
 }
 
-export function openRouterInference(apiKey: string): ModelCall {
-  const provider = createOpenRouter({ apiKey });
+export function openRouterInference(apiKey: string, fetchImpl?: typeof fetch): ModelCall {
+  const provider = createOpenRouter({ apiKey, fetch: fetchImpl });
   const call: ModelCall = async (request) => {
     const {
       model,
+      profile = { modelId: model, maxOutputTokens: defaultOutputTokens },
       system,
       input,
       signal,
@@ -101,9 +137,24 @@ export function openRouterInference(apiKey: string): ModelCall {
     const hasTools = Boolean(tools && Object.keys(tools).length);
     const toolSteps = maxToolSteps ?? 10;
     const schema = simulationDecisionSchema(request);
+    const { reasoning } = profile;
+    // The SDK's reasoning type lacks `max` and toggle-only requests, but extraBody forwards them.
+    const reasoningParameter =
+      reasoning?.mode === 'effort'
+        ? { effort: reasoning.effort }
+        : reasoning?.mode === 'budget'
+          ? { max_tokens: reasoning.tokens }
+          : reasoning?.mode === 'toggle'
+            ? { enabled: reasoning.enabled }
+            : undefined;
+    const strict =
+      hasTools ||
+      profile.maxOutputTokens !== defaultOutputTokens ||
+      explicitParameters(profile).length > 0;
     const options = {
       model: provider(model, {
         usage: { include: true },
+        extraBody: reasoningParameter ? { reasoning: reasoningParameter } : undefined,
         provider: quote
           ? {
               only: [quote.endpoint],
@@ -111,7 +162,9 @@ export function openRouterInference(apiKey: string): ModelCall {
               require_parameters: true,
               max_price: quote.maxPrice,
             }
-          : undefined,
+          : strict
+            ? { require_parameters: true }
+            : undefined,
       }),
       instructions: system,
       prompt: input,
@@ -124,7 +177,12 @@ export function openRouterInference(apiKey: string): ModelCall {
         if (hasTools && stepNumber >= toolSteps) return { activeTools: [] };
       },
       output: Output.object({ schema }),
-      maxOutputTokens,
+      maxOutputTokens: profile.maxOutputTokens,
+      temperature: profile.temperature,
+      topP: profile.topP,
+      topK: profile.topK,
+      frequencyPenalty: profile.frequencyPenalty,
+      presencePenalty: profile.presencePenalty,
       maxRetries: 0,
       abortSignal: signal,
       telemetry: telemetry ?? { isEnabled: false },
@@ -175,7 +233,7 @@ export function openRouterInference(apiKey: string): ModelCall {
       providerCalls: Math.max(1, response.steps.length),
     };
   };
-  call.quote = quoteOpenRouter;
+  call.quote = (model, signal, options) => quoteOpenRouter(model, signal, options, fetchImpl);
   return call;
 }
 
