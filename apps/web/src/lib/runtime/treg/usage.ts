@@ -4,7 +4,7 @@ import { type Db, db, type Tx } from '@/lib/db';
 import { agents, tregUsage } from '@/lib/schema';
 
 // Caller holds the agent lock through admission and reservation.
-export async function tregAllowance(tx: Tx, agentId: string) {
+export async function tregAllowance(tx: Tx, agentId: string, exceptIntent?: string) {
   const [agent] = await tx
     .select({ day: agents.tregDailyCents, month: agents.tregMonthlyCents })
     .from(agents)
@@ -15,7 +15,7 @@ export async function tregAllowance(tx: Tx, agentId: string) {
   const [usage] = await tx.execute<{ day: string; month: string }>(sql`select
     coalesce(sum(coalesce(charged_micro,reserved_micro)) filter(where created_at >= date_trunc('day',now(),'UTC')),0) as day,
     coalesce(sum(coalesce(charged_micro,reserved_micro)),0) as month from treg_usage
-    where agent_id=${agentId} and created_at >= date_trunc('month',now(),'UTC')`);
+    where agent_id=${agentId} ${exceptIntent ? sql`and intent_id <> ${exceptIntent}` : sql``} and created_at >= date_trunc('month',now(),'UTC')`);
   return Math.max(
     0,
     Math.min(

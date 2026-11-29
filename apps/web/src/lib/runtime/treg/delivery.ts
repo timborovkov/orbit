@@ -9,6 +9,23 @@ import { saveTregResult } from '@/lib/runtime/treg/results';
 import { settleTreg, tregAllowance } from '@/lib/runtime/treg/usage';
 import { tregCatalog, tregUsage } from '@/lib/schema';
 
+export const reserveTregWrite: NonNullable<ChannelAction['reserveDispatch']> = async (tx, row) => {
+  const available = await tregAllowance(tx, row.agentId);
+  if (available === 0) return 'Treg spending limit reached.';
+  await tx.insert(tregUsage).values({
+    intentId: row.intentId,
+    agentId: row.agentId,
+    reservedMicro: available ?? 1_000_000,
+    status: 'unconfirmed',
+  });
+};
+export const releaseTregWrite: NonNullable<ChannelAction['releaseBeforeSend']> = async (
+  tx,
+  row,
+) => {
+  await tx.delete(tregUsage).where(eq(tregUsage.intentId, row.intentId));
+};
+
 export const prepareTregDelivery: ChannelAction['prepareDelivery'] = async (
   tx,
   outbound,
@@ -25,9 +42,14 @@ export const prepareTregDelivery: ChannelAction['prepareDelivery'] = async (
     return { error: 'Treg operation or input changed.' };
   const key = await agentTregKey(tx, intent.agentId);
   if (!key) return { error: 'The Treg credential is missing.' };
-  const available = await tregAllowance(tx, intent.agentId);
+  const [reservation] = await tx
+    .select({ held: tregUsage.reservedMicro })
+    .from(tregUsage)
+    .where(eq(tregUsage.intentId, intent.id));
+  if (!reservation) return { error: 'The Treg spending reservation is missing.' };
+  const available = await tregAllowance(tx, intent.agentId, intent.id);
   if (available === 0) return { error: 'Treg spending limit reached.' };
-  const ceiling = available;
+  const ceiling = available === null ? null : Math.min(reservation.held, available);
   const ctx = await loadPolicyContext(intent.agentId, 'system:outbound', intent.runId, tx);
   if (!ctx) return { error: 'Agent unavailable.' };
   const violation = checkRequestBudgets(
@@ -40,11 +62,6 @@ export const prepareTregDelivery: ChannelAction['prepareDelivery'] = async (
   return {
     recipients: intent.recipients,
     send: async (signal) => {
-      await tx.insert(tregUsage).values({
-        intentId: intent.id,
-        agentId: intent.agentId,
-        reservedMicro: ceiling ?? 1_000_000,
-      });
       await recordRequestUsage(
         tx,
         intent.agentId,

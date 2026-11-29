@@ -29,7 +29,11 @@ export function StartingTools({
   revision: number;
 }) {
   const hydrated = useHydrated();
-  const [draft, setDraft] = useState(initial);
+  const [draft, setDraft] = useState(() => ({
+    ...initial,
+    grant: initial.grant.filter((id) => Object.hasOwn(options, id)),
+    remove: initial.remove.filter((id) => Object.hasOwn(options, id)),
+  }));
   const removed = new Set(draft.remove),
     granted = new Set(draft.grant),
     inherited = new Set(workspace.grant);

@@ -9,6 +9,8 @@ import { authorizeAction, loadPolicyContext } from '@/lib/policy/gateway';
 import { claimJobs, completeJob, recoverExpiredLeases, releaseClaim } from '@/lib/queue/jobs';
 import { WEB_CRAWL, WEB_CRAWL_JOB, WEB_READ, WEB_SEARCH, type WebTool } from '@/lib/research';
 import { executeSimulation } from '@/lib/runtime/execute';
+import { processOutboundJob } from '@/lib/runtime/outbound/process';
+import { CHANNEL_OUTBOUND_JOB } from '@/lib/runtime/outbound/types';
 import { loadFirecrawlConfig } from '@/lib/runtime/research/connection';
 import { processWebCrawl } from '@/lib/runtime/research/crawls';
 import { webResearchTools } from '@/lib/runtime/research/tools';
@@ -534,6 +536,7 @@ test('a granted catalog job validates its contract, reserves cost, resumes once 
     async: descriptor,
   };
   let dispatched = 0;
+  let receipts = 0;
   const previous = globalThis.fetch;
   process.env.TREG_API_KEY = 'fixture-catalog';
   globalThis.fetch = Object.assign(
@@ -560,8 +563,10 @@ test('a granted catalog job validates its contract, reserves cost, resumes once 
         expect(url.searchParams.get('task')).toBe('task-1');
         return Response.json({ state: 'done', answer: 'Finished export' });
       }
-      if (url.pathname === '/calls/call-1')
+      if (url.pathname === '/calls/call-1') {
+        if (++receipts === 1) return new Response(null, { status: 503 });
         return Response.json({ ledger: { charged_micro: 3500 } });
+      }
       throw new Error('Unexpected request');
     },
     { preconnect: fetch.preconnect },
@@ -605,6 +610,12 @@ test('a granted catalog job validates its contract, reserves cost, resumes once 
       types: [TREG_RESULT_JOB],
       limit: 1,
     });
+    expect(await processTregResult(job, signal)).toHaveProperty('deferUntil');
+    expect(
+      (
+        await sql`select result_status,charged_micro from treg_usage where intent_id=${usage.intent_id}`
+      )[0],
+    ).toMatchObject({ result_status: 'completed', charged_micro: null });
     expect(await processTregResult(job, signal)).toBeUndefined();
     await completeJob(job.id, 'fixture-treg-worker');
     const saved = await tools.treg_result.execute!(
@@ -675,5 +686,79 @@ test('interactive channel proposals leave the real delivery key available', asyn
     expect(
       await sql`select id from action_intents where agent_id=${scope.agentId} and idempotency_key=${key}`,
     ).toHaveLength(0);
+  }
+});
+
+test('a Treg write commits its hold before the provider sees the request', async () => {
+  const scope = await setup([]);
+  const endpoint = 'fixture.export.' + scope.agentId;
+  const [control] = await sql`select paused from controls where id=1`;
+  const prior = globalThis.fetch;
+  const holds: string[] = [];
+  process.env.TREG_API_KEY = 'fixture-write-only';
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      if (url.pathname === '/catalog/endpoints/' + endpoint)
+        return Response.json({
+          endpoint: {
+            id: endpoint,
+            provider: 'fixture',
+            name: 'Export',
+            method: 'POST',
+            path: '/export',
+          },
+        });
+      if (url.pathname !== '/call/' + endpoint) throw Error('Unexpected request');
+      const [hold] =
+        await sql`select reserved_micro from treg_usage where agent_id=${scope.agentId}`;
+      holds.push(hold?.reserved_micro);
+      throw Error('Response lost');
+    },
+    { preconnect: prior.preconnect },
+  ) as typeof fetch;
+  try {
+    await sql`update controls set paused=false where id=1`;
+    await sql`update agents set treg_daily_cents=2, lifecycle='live' where id=${scope.agentId}`;
+    await sql`update simulation_runs set origin='email' where id=${scope.runId}`;
+    await grantTregOperation(actor, {
+      agentId: scope.agentId,
+      revision: 1,
+      source: 'catalog',
+      endpoint,
+      effect: 'write',
+      method: 'POST',
+      path: '/export',
+    });
+    const policy = (await loadPolicyContext(scope.agentId, actor, scope.runId))!;
+    const [id] = policy.enabledTools;
+    const tools = catalogTools({
+      ...scope,
+      policy,
+      gate: createToolStepGate(2),
+      calls: [],
+      signal,
+      result: { steps: [], actions: [], error: null },
+    });
+    expect(await tools.treg_call.execute!({ id, input: {} }, call('export'))).toMatchObject({
+      status: 'queued',
+    });
+    const [job] = await claimJobs({
+      workerId: 'fixture-write-worker',
+      types: [CHANNEL_OUTBOUND_JOB],
+      limit: 1,
+    });
+    await processOutboundJob(job, signal);
+    expect(holds).toEqual(['20000']);
+    expect(
+      (
+        await sql`select result_status,charged_micro from treg_usage where agent_id=${scope.agentId}`
+      )[0],
+    ).toMatchObject({ result_status: 'unconfirmed', charged_micro: null });
+    await completeJob(job.id, 'fixture-write-worker');
+  } finally {
+    globalThis.fetch = prior;
+    await sql`update controls set paused=${control.paused} where id=1`;
+    await sql`delete from treg_operations where contract->>'endpoint'=${endpoint}`;
   }
 });

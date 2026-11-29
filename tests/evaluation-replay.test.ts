@@ -553,6 +553,16 @@ test('email case saves structured drafting snapshot and uses email semantics', a
     RETURNING id
   `;
 
+  const fixture = {
+    tool: 'treg.people.search',
+    inputHash: 'snapshot',
+    output: { untrustedResult: 'saved evidence' },
+  };
+  const [draftRun] = await sql`INSERT INTO simulation_runs
+    (agent_id,configuration_id,origin,status,input,actor,expires_at,result,tool_flow,introduction_work)
+    VALUES (${id},${v1.id},'email','completed','email draft',${admin},now(),${sql.json({ steps: [], actions: [], toolFixtures: [fixture] })},'replies',true) RETURNING id`;
+  await sql`update email_messages set run_id=${draftRun.id} where id=${message.id}`;
+
   const saved = await saveEvaluationCase({
     actor: admin,
     agentId: id,
@@ -565,7 +575,13 @@ test('email case saves structured drafting snapshot and uses email semantics', a
   expect('caseId' in saved).toBe(true);
   if (!('caseId' in saved)) return;
 
-  const [caseRow] = await sql`SELECT input FROM evaluation_cases WHERE id=${saved.caseId}`;
+  const [caseRow] = await sql`SELECT * FROM evaluation_cases WHERE id=${saved.caseId}`;
+  expect(caseRow).toMatchObject({
+    source_run_id: draftRun.id,
+    tool_fixtures: [fixture],
+    tool_flow: 'replies',
+    introduction_work: true,
+  });
   const snapshot = JSON.parse(caseRow.input as string) as {
     currentMessage: { subject: string; body: string; sender: string };
   };

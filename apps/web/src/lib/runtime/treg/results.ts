@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { checkRequestBudgets } from '@/lib/budgets';
@@ -129,7 +129,7 @@ export async function processTregResult(job: JobRecord, signal: AbortSignal) {
         and(
           eq(tregUsage.agentId, agentId),
           eq(tregUsage.intentId, intentId),
-          eq(tregUsage.status, 'pending'),
+          inArray(tregUsage.status, ['pending', 'completed']),
         ),
       )
       .for('update', { of: tregUsage });
@@ -139,6 +139,50 @@ export async function processTregResult(job: JobRecord, signal: AbortSignal) {
       agentTregKey(tx, agentId),
       loadPolicyContext(agentId, 'system:treg-result', intent.runId, tx),
     ]);
+    const retry = () => ({ deferUntil: new Date(Date.now() + 60_000) });
+    const reconcileCharge = async () => {
+      const id = usage.providerCallId;
+      if (usage.chargedMicro !== null || !id || !/^[A-Za-z0-9_-]{1,180}$/.test(id)) return;
+      if (!key || hashContract(key) !== usage.credentialBinding || !ctx) return;
+      if (
+        checkRequestBudgets(
+          { budgets: ctx.budgets, activeRuns: 0, day: ctx.usage, month: ctx.usage.month },
+          BigInt(0),
+          1,
+          { checkSpend: false },
+        )
+      )
+        return retry();
+
+      // The poll receipt belongs to a different call. Keep the hold until the original ledger confirms the charge.
+      await recordRequestUsage(tx, agentId, new Date().toISOString().slice(0, 10), BigInt(0), 1);
+      let cost: unknown;
+      try {
+        const receipt = await fetch('https://treg.to/calls/' + id, {
+          headers: { 'X-Treg-Token': key },
+          redirect: 'error',
+          signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+        });
+        if (!receipt.ok && receipt.status !== 404) {
+          await receipt.body?.cancel();
+          return retry();
+        }
+        cost = atPath(
+          JSON.parse(await readTextBody(receipt.body, 256_000, 'Treg ledger')),
+          'ledger.charged_micro',
+        );
+      } catch {
+        return retry();
+      }
+      if (
+        !(typeof cost === 'number' || typeof cost === 'string') ||
+        !/^\d+$/.test(String(cost)) ||
+        !Number.isSafeInteger(Number(cost))
+      )
+        return retry();
+      await settleTreg(intentId, String(cost), id, tx);
+    };
+    if (usage.status === 'completed') return reconcileCharge();
     const stop = async (reason: string) => {
       await tx
         .update(tregUsage)
@@ -235,29 +279,6 @@ export async function processTregResult(job: JobRecord, signal: AbortSignal) {
       .update(tregUsage)
       .set({ status: 'completed', mediaKey, excerpt: excerpt.replaceAll(key, '[redacted]') })
       .where(eq(tregUsage.intentId, intentId));
-    const id = usage.providerCallId;
-    if (!id || !/^[A-Za-z0-9_-]{1,180}$/.test(id)) return;
-    // The poll receipt belongs to a different call. Keep the hold until the original ledger confirms the charge.
-    await recordRequestUsage(tx, agentId, new Date().toISOString().slice(0, 10), BigInt(0), 1);
-    let cost: unknown;
-    try {
-      const receipt = await fetch('https://treg.to/calls/' + id, {
-        headers: { 'X-Treg-Token': key },
-        redirect: 'error',
-        signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
-      });
-      if (!receipt.ok && receipt.status !== 404) {
-        await receipt.body?.cancel();
-        return;
-      }
-      cost = atPath(
-        JSON.parse(await readTextBody(receipt.body, 256_000, 'Treg ledger')),
-        'ledger.charged_micro',
-      );
-    } catch {
-      return;
-    }
-    if (typeof cost === 'number' || typeof cost === 'string')
-      await settleTreg(intentId, String(cost), id, tx);
+    return reconcileCharge();
   });
 }

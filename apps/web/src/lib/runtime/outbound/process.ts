@@ -39,7 +39,7 @@ async function lockOwnedJob(tx: Tx, job: JobRecord, outboundId: string) {
 async function reserveNonIdempotentDelivery(
   job: JobRecord,
   outbound: typeof outboundActions.$inferSelect,
-  refreshCredentials?: ChannelAction['refreshCredentials'],
+  handler?: ChannelAction,
 ) {
   return db().transaction(async (tx) => {
     await lockApprovalAgent(tx, outbound.agentId);
@@ -62,7 +62,16 @@ async function reserveNonIdempotentDelivery(
       return false;
     }
     if (row.status !== 'queued') return false;
-    await refreshCredentials?.(tx, row);
+    await handler?.refreshCredentials?.(tx, row);
+    const blocked = await handler?.reserveDispatch?.(tx, row);
+    if (blocked) {
+      await markOutboundStatus(tx, row.id, {
+        status: 'blocked',
+        reason: blocked,
+        completedAt: new Date(),
+      });
+      return false;
+    }
     await markOutboundStatus(tx, row.id, {
       status: 'sending',
       dispatchAttempt: job.attempts,
@@ -93,11 +102,7 @@ export async function processOutboundJob(
   // Commit before attempting a provider call whose outcome can be ambiguous.
   if (
     nonIdempotent &&
-    !(await reserveNonIdempotentDelivery(
-      job,
-      outbound,
-      override ? undefined : handler?.refreshCredentials,
-    ))
+    !(await reserveNonIdempotentDelivery(job, outbound, override ? undefined : handler))
   )
     return;
 
@@ -125,8 +130,9 @@ export async function processOutboundJob(
     }
     if ('terminal' in claimed && claimed.terminal) return null;
     if (nonIdempotent && row.dispatchAttempt !== job.attempts) return null;
-    const block = (reason: string) =>
-      markOutboundStatus(tx, row.id, {
+    const block = async (reason: string) => {
+      await handler?.releaseBeforeSend?.(tx, row);
+      await markOutboundStatus(tx, row.id, {
         status: 'blocked',
         reason:
           handler?.idempotencyWindowMs && job.attempts > 1
@@ -134,6 +140,7 @@ export async function processOutboundJob(
             : reason,
         completedAt: new Date(),
       });
+    };
     if (jobRow.status === 'cancelled') {
       await block('Outbound send cancelled before dispatch.');
       return null;
@@ -158,6 +165,7 @@ export async function processOutboundJob(
       return null;
     }
     const deferBeforeSend = async (reason: string, deferUntil: Date) => {
+      await handler?.releaseBeforeSend?.(tx, row);
       await markOutboundStatus(tx, row.id, {
         status: 'queued',
         reason,
@@ -231,6 +239,7 @@ export async function processOutboundJob(
       );
 
     if (signal.aborted && nonIdempotent) {
+      await handler?.releaseBeforeSend?.(tx, row);
       await markOutboundStatus(tx, row.id, {
         status: 'queued',
         dispatchedAt: null,

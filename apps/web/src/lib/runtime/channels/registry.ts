@@ -84,6 +84,10 @@ export function channelAction(
         provider: 'treg',
         alwaysRequiresApproval: false,
         requiresDispatchMarker: true,
+        reserveDispatch: async (...args) =>
+          (await import('@/lib/runtime/treg/delivery')).reserveTregWrite(...args),
+        releaseBeforeSend: async (...args) =>
+          (await import('@/lib/runtime/treg/delivery')).releaseTregWrite(...args),
         prepareDelivery: async (...args) =>
           (await import('@/lib/runtime/treg/delivery')).prepareTregDelivery(...args),
       },

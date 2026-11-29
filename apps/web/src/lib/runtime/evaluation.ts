@@ -189,6 +189,7 @@ export async function saveEvaluationCase(input: {
     let toolFixtures: NonNullable<SimulationResult['toolFixtures']> = [];
     let toolFlow: ToolFlow = input.sourceKind === 'playground' ? 'playground' : 'replies';
     let introductionWork = false;
+    let sourceRunId = input.sourceRunId;
     let sourceKind = input.sourceKind;
     let sourceChannel = channelAdapter(sourceKind)?.id;
     let persistedInput = caseInput;
@@ -228,7 +229,19 @@ export async function saveEvaluationCase(input: {
         input.sourceEmailMessageId,
       );
       if (!snapshot) return { error: 'Inbound email message not found for this agent.' };
-      persistedInput = snapshot;
+      persistedInput = snapshot.input;
+      if (snapshot.runId) {
+        const [source] = await tx
+          .select()
+          .from(runs)
+          .where(and(eq(runs.id, snapshot.runId), eq(runs.agentId, input.agentId)));
+        if (source) {
+          sourceRunId = source.id;
+          toolFixtures = source.result.toolFixtures ?? [];
+          toolFlow = source.toolFlow ?? defaultToolFlow(source.origin);
+          introductionWork = source.introductionWork;
+        }
+      }
     } else if (sourceKind === 'channel') {
       return { error: 'Select an originating run.' };
     }
@@ -244,7 +257,7 @@ export async function saveEvaluationCase(input: {
           toolFixtures: [...(input.fixtures ?? []), ...toolFixtures].slice(0, 20),
           toolFlow,
           introductionWork,
-          sourceRunId: input.sourceRunId ?? null,
+          sourceRunId: sourceRunId ?? null,
           sourceEmailMessageId: input.sourceEmailMessageId ?? null,
           input: persistedInput,
           recipients,
