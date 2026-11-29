@@ -18,7 +18,7 @@ test('a second publication adapter keeps its own mention actions', () => {
         id: 'fixture',
         label: 'Fixture',
         publication: { actionType: 'fixture.post', validateDraft: () => true, instruction: 'Post' },
-        run: { mode: 'evaluate', proposalTypes: ['fixture.reply'] },
+        run: { mode: 'evaluate', stages: ['evaluator', 'main'], proposalTypes: ['fixture.reply'] },
       },
       'mention',
       [],

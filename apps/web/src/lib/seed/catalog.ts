@@ -2,7 +2,7 @@ import { type AgentBudgets, budgetDefaults } from '@/lib/budgets';
 import { KNOWLEDGE_SEARCH_TOOL, type KnowledgeContentKind } from '@/lib/knowledge/types';
 import type { LifecycleState } from '@/lib/lifecycle';
 import { actionIdempotencyKey } from '@/lib/runtime/action-idempotency';
-import type { AgentConfig } from '@/lib/runtime/config';
+import type { AgentConfig, StoredAgentConfig } from '@/lib/runtime/config';
 import { PEOPLE_INTRODUCE, PEOPLE_SEARCH } from '@/lib/runtime/introductions/types';
 import type { SimulationResult } from '@/lib/runtime/simulation';
 import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
@@ -57,7 +57,7 @@ export interface DemoConfigSpec {
   id: string;
   agentId: string;
   version: number;
-  config: AgentConfig;
+  config: StoredAgentConfig;
   approvalSettings: ApprovalSettings;
   createdOffsetMs: number;
 }
@@ -110,6 +110,7 @@ function baseConfig(
   template: Omit<
     AgentConfig,
     | 'name'
+    | 'models'
     | 'mission'
     | 'xSearchQuery'
     | 'xSearchQueries'
@@ -118,13 +119,15 @@ function baseConfig(
     | 'xDiscoveryFilters'
   > & {
     mission: string;
+    mainModel: string;
+    evaluatorModel: string;
     xSearchQuery?: string;
     xSearchQueries?: string[];
     xDiscoveryPaused?: boolean;
     xDiscoveryMaxPostsPerPoll?: number;
     xDiscoveryFilters?: AgentConfig['xDiscoveryFilters'];
   },
-): AgentConfig {
+): StoredAgentConfig {
   const queries =
     template.xSearchQueries ??
     (template.xSearchQuery?.trim() ? [template.xSearchQuery.trim()] : []);

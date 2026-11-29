@@ -4,6 +4,8 @@ import { expect, type Page, test } from '@playwright/test';
 
 import { DEMO_AGENTS } from '@/lib/seed/ids';
 
+import { openConfigurationSection } from './workspace-nav';
+
 test.use({ video: 'on' });
 
 async function expectComposerAtBottom(page: Page) {
@@ -59,7 +61,7 @@ test('an administrator can review a proposal and approve its exact change on mob
 
   await page.getByRole('link', { name: 'Edit configuration' }).click();
   await expect(page.getByRole('textbox', { name: 'Name', exact: true })).toBeEditable();
-  await page.getByRole('button', { name: /^Behaviour\b/ }).click();
+  await openConfigurationSection(page, 'Behaviour');
   await expect(page.getByRole('textbox', { name: /^Engagement criteria/ })).toHaveValue(
     proposedText,
   );

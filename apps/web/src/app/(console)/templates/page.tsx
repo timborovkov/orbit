@@ -4,11 +4,15 @@ import { saveTemplate } from '@/actions/workspace';
 import { ConfigFields } from '@/app/config-fields';
 import { StartingTools } from '@/app/starting-tools';
 import { WorkspaceForm } from '@/app/workspace-form';
+import { getModelEditorOptions } from '@/lib/server/model-catalog';
 import { getTemplates } from '@/lib/server/workspace-queries';
 
 export const dynamic = 'force-dynamic';
 export default async function Templates() {
-  const { items, workspace, options } = await getTemplates();
+  const [{ items, workspace, options }, modelOptions] = await Promise.all([
+    getTemplates(),
+    getModelEditorOptions(),
+  ]);
   return (
     <main className="workspace-main" id="main" tabIndex={-1}>
       <div className="page-heading">
@@ -50,7 +54,7 @@ export default async function Templates() {
               <ChevronDown size={14} className="disclosure-chevron" aria-hidden="true" />
             </summary>
             <WorkspaceForm
-              key={template.revision}
+              revision={template.revision}
               action={saveTemplate}
               label="Save template defaults"
               saveHint="These defaults apply to agents created from this template in the future."
@@ -58,7 +62,12 @@ export default async function Templates() {
             >
               <input type="hidden" name="templateId" value={template.id} />
               <input type="hidden" name="revision" value={template.revision} />
-              <ConfigFields template config={template.config} prefix={template.id} />
+              <ConfigFields
+                template
+                config={template.config}
+                prefix={template.id}
+                modelOptions={modelOptions}
+              />
             </WorkspaceForm>
             <StartingTools
               options={options}

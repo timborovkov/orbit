@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { modelProfilesSchema } from '@/lib/runtime/model-profiles';
 import {
   clampDiscoveryMaxPosts,
   X_DISCOVERY_DEFAULT_MAX_POSTS,
@@ -12,13 +13,6 @@ import {
 import { xSearchQuerySchema } from '@/lib/runtime/x/search-query';
 
 const prose = z.string().trim().max(12000);
-const model = z
-  .string()
-  .trim()
-  .min(1)
-  .max(160)
-  .regex(/^[\w./:@+-]+$/);
-
 const searchQuery = z.string().trim().min(1).max(512);
 
 /**
@@ -89,11 +83,27 @@ export const configValues = z.object({
   xDiscoveryMaxPostsPerPoll: z.number().int().min(1).max(50).default(X_DISCOVERY_DEFAULT_MAX_POSTS),
   /** Deterministic discovery filters applied before relevance and LLM evaluation. */
   xDiscoveryFilters: discoveryFiltersSchema.default(() => normalizeDiscoveryFilters(undefined)),
-  mainModel: model,
-  evaluatorModel: model,
+  models: modelProfilesSchema,
 });
-export const configSchema = z.preprocess(normalizeDiscoveryConfig, configValues);
+export const configSchema = z.preprocess((raw) => {
+  const normalized = normalizeDiscoveryConfig(raw);
+  if (!normalized || typeof normalized !== 'object' || Array.isArray(normalized)) {
+    return normalized;
+  }
+  const next = normalized as Record<string, unknown>;
+  if (next.models === undefined) {
+    next.models = {
+      defaults: {
+        evaluator: { modelId: next.evaluatorModel },
+        main: { modelId: next.mainModel },
+      },
+    };
+  }
+  return next;
+}, configValues);
 export type AgentConfig = z.infer<typeof configSchema>;
+export type StoredAgentConfig = Omit<AgentConfig, 'models'> &
+  (Pick<AgentConfig, 'models'> | { mainModel: string; evaluatorModel: string });
 
 export function discoveryQueries(
   config: Partial<Pick<AgentConfig, 'xSearchQueries' | 'xSearchQuery'>>,
@@ -128,6 +138,4 @@ export const configFields = [
   ['instructions', 'Operating instructions'],
   ['engagementCriteria', 'Engagement criteria'],
   ['xSearchQuery', 'X search query'],
-  ['mainModel', 'Main model'],
-  ['evaluatorModel', 'Evaluator model'],
 ] as const;

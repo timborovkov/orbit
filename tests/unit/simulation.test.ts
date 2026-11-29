@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 
-import type { AgentConfig } from '@/lib/runtime/config';
+import type { StoredAgentConfig } from '@/lib/runtime/config';
 import {
   environmentOpenRouterKey,
   openRouterKeySource,
@@ -18,7 +18,7 @@ import {
   type SimulationResult,
 } from '@/lib/runtime/simulation';
 
-const config: AgentConfig = {
+const config: StoredAgentConfig = {
   name: 'John',
   role: 'Sales',
   mission: 'Find prospects',
@@ -998,6 +998,7 @@ test('OpenRouter pricing needs an exact model and a compatible priced endpoint',
   const { spyOn } = await import('bun:test');
   const { openRouterInference } = await import('@/lib/runtime/openrouter');
   const fetchMock = spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(Response.json({ data: { id: 'openrouter/free', endpoints: [] } }))
     .mockResolvedValueOnce(
       Response.json({
         data: {
@@ -1057,7 +1058,7 @@ test('OpenRouter pricing needs an exact model and a compatible priced endpoint',
     expect(await call.quote?.('test/tools', signal, { requireTools: true })).toMatchObject({
       endpoint: 'tools/ok',
     });
-    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
   } finally {
     fetchMock.mockRestore();
   }

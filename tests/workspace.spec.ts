@@ -4,7 +4,7 @@ import postgres from 'postgres';
 
 import { truncateWorkspaceFixtures } from './fixture-cleanup';
 import { capturePage } from './screenshot';
-import { openAccessSection, openWorkspaceTab } from './workspace-nav';
+import { openAccessSection, openConfigurationSection, openWorkspaceTab } from './workspace-nav';
 
 const sql = postgres('postgres://orbit:orbit_dev@localhost:5432/orbit_test');
 test.afterAll(async () => {
@@ -47,18 +47,18 @@ test('template copies, independent versions, encrypted keys and durable manual r
   await page.getByRole('tab', { name: 'Preview', exact: true }).click();
   await formatting.click();
   await expect(page.getByLabel('Mission', { exact: true })).toBeEditable();
-  await page.getByRole('button', { name: /^Discovery\b/ }).click();
+  await openConfigurationSection(page, 'Discovery');
   const limits = page.getByText('Polling limits', { exact: true });
   await limits.click();
   const cap = page.getByLabel('Posts per poll');
   const originalCap = await cap.inputValue();
   await cap.fill('51');
   await limits.click();
-  await page.getByRole('button', { name: /^Identity\b/ }).click();
+  await openConfigurationSection(page, 'Identity');
   await page.getByRole('button', { name: 'Save configuration' }).click();
   await expect(cap).toBeFocused();
   await cap.fill(originalCap);
-  await page.getByRole('button', { name: /^Identity\b/ }).click();
+  await openConfigurationSection(page, 'Identity');
   await expect(page.getByLabel('Role', { exact: true })).toHaveValue('Sales representative');
   await page
     .getByLabel('Personality', { exact: true })
@@ -184,12 +184,57 @@ test('template copies, independent versions, encrypted keys and durable manual r
     page.locator('#history .run-content').getByText(input, { exact: true }),
   ).toBeVisible();
   await openWorkspaceTab(page, 'Configuration');
-  await page.getByRole('button', { name: /^Models\b/ }).click();
-  await expect(page.getByLabel(/^Main model/)).toHaveValue('deepseek/deepseek-v4.1-flash-1017');
-  await expect(page.getByLabel(/^Evaluator model/)).toHaveValue(
+  await openConfigurationSection(page, 'Models');
+  const models = page.locator('[data-config-section="models"]');
+  const evaluator = models
+    .locator('details.model-profile-row')
+    .filter({ has: page.getByText('Incoming evaluator', { exact: true }) });
+  const main = models
+    .locator('details.model-profile-row')
+    .filter({ has: page.getByText('Main', { exact: true }) });
+  await expect(models.locator('details.model-profile-row')).toHaveCount(2);
+  await evaluator.locator(':scope > summary').press('Enter');
+  await main.locator(':scope > summary').press('Enter');
+  await expect(evaluator.getByLabel('Model ID', { exact: true })).toHaveValue(
     'deepseek/deepseek-v4.1-flash-1017',
   );
-  await page.getByRole('button', { name: /^Identity\b/ }).click();
+  await expect(main.getByLabel('Model ID', { exact: true })).toHaveValue(
+    'deepseek/deepseek-v4.1-flash-1017',
+  );
+
+  await page.setViewportSize({ width: 390, height: 900 });
+  const addOverride = models.getByRole('button', { name: 'Add override' });
+  await addOverride.press('Enter');
+  await expect(addOverride).toHaveAttribute('aria-expanded', 'true');
+  await models.getByRole('combobox', { name: 'Channel', exact: true }).selectOption('x_dm');
+  await expect(
+    models.getByRole('combobox', { name: 'Stage', exact: true }).locator('option'),
+  ).toHaveText(['Choose stage', 'Main']);
+  await models.getByRole('combobox', { name: 'Channel', exact: true }).selectOption('email');
+  await models.getByRole('combobox', { name: 'Stage', exact: true }).selectOption('main');
+  await models.getByRole('button', { name: 'Add', exact: true }).press('Enter');
+  const emailMain = models
+    .locator('details.model-profile-row')
+    .filter({ has: page.getByText('Email · Main', { exact: true }) });
+  await expect(emailMain.locator(':scope > summary')).toBeFocused();
+  await emailMain.getByLabel('Total output cap (tokens)').fill('8000');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(
+    (await new AxeBuilder({ page }).include('[data-config-section="models"]').analyze()).violations,
+  ).toEqual([]);
+  await openConfigurationSection(page, 'Identity');
+  await openConfigurationSection(page, 'Models');
+  await expect(emailMain.getByLabel('Total output cap (tokens)')).toHaveValue('8000');
+  await page.getByRole('button', { name: 'Save configuration', exact: true }).click();
+  await expect(page.getByText('Version 3', { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(emailMain.locator(':scope > summary')).toContainText('8,000 tokens');
+  await emailMain.locator(':scope > summary').click();
+  await emailMain.getByRole('button', { name: /^Remove override/ }).click();
+  await expect(models.locator('details.model-profile-row')).toHaveCount(2);
+  await page.getByRole('button', { name: 'Save configuration', exact: true }).click();
+  await expect(page.getByText('Version 4', { exact: true })).toBeVisible();
+  await openConfigurationSection(page, 'Identity');
   for (const mode of ['Light', 'Dark']) {
     await page.getByRole('radio', { name: mode, exact: true }).check();
     for (const width of [1440, 1024, 768, 390, 320]) {
@@ -207,10 +252,10 @@ test('template copies, independent versions, encrypted keys and durable manual r
       if ([1440, 390].includes(width)) {
         await capturePage(page, `test-results/agent-${mode}-${width}.png`);
         for (const section of ['Behaviour', 'Models']) {
-          await page.getByRole('button', { name: new RegExp('^' + section) }).click();
+          await openConfigurationSection(page, section);
           await capturePage(page, `test-results/agent-${section}-${mode}-${width}.png`);
         }
-        await page.getByRole('button', { name: /^Identity\b/ }).click();
+        await openConfigurationSection(page, 'Identity');
         for (const tab of ['Playground', 'History', 'Access']) {
           await openWorkspaceTab(page, new RegExp('^' + tab));
           if (tab === 'Access') {
@@ -251,7 +296,13 @@ test('template copies, independent versions, encrypted keys and durable manual r
   ).toBeVisible({ timeout: 15000 });
   const versions =
     await sql`SELECT a.name,c.version,c.config FROM agents a JOIN agent_configurations c ON c.agent_id=a.id ORDER BY a.name,c.version`;
-  expect(versions.map((v) => `${v.name}:${v.version}`)).toEqual(['John:1', 'John:2', 'Sarah:1']);
+  expect(versions.map((v) => `${v.name}:${v.version}`)).toEqual([
+    'John:1',
+    'John:2',
+    'John:3',
+    'John:4',
+    'Sarah:1',
+  ]);
   await expect
     .poll(async () => {
       const rows =

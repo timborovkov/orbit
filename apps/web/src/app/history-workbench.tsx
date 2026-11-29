@@ -214,6 +214,7 @@ export function HistoryWorkbench({
                       className="run-detail history-run-row"
                       open={run.id === focusRunId ? true : undefined}
                       data-origin={run.origin}
+                      data-channel={run.channel}
                     >
                       <summary>
                         <div className="history-run-summary">
@@ -273,6 +274,7 @@ export function HistoryWorkbench({
                         run={run}
                         interrupted={run.interrupted}
                         preferDraftAnswer={run.preferDraftAnswer}
+                        sourceLabel={run.channelName}
                       />
                       <ResearchActivity
                         agentId={agentId}

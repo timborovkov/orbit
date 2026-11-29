@@ -305,6 +305,12 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
       .select({
         run: runs,
         personId: personIdentities.personId,
+        dmThreadId: sql<string | null>`CASE WHEN ${runs.channel} = 'x_dm' THEN (
+          SELECT message.thread_id FROM x_dm_messages message
+          JOIN x_reply_credentials account
+            ON account.agent_id = message.agent_id AND account.user_id = message.account_id
+          WHERE message.id = ${runs.id} AND message.agent_id = ${runs.agentId}
+        ) END`,
         sourceTitle: runMemoryEvidence.title,
         sourceHref: runMemoryEvidence.href,
         sourceLinkLabel: runMemoryEvidence.linkLabel,
@@ -393,6 +399,7 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
   const describeRun = ({
     run,
     personId,
+    dmThreadId,
     sourceTitle,
     sourceHref,
     sourceLinkLabel,
@@ -406,10 +413,14 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
     return {
       ...run,
       personId,
-      sourceTitle: sourceTitle || run.input,
+      sourceTitle: sourceTitle || (run.channel === 'x_dm' ? 'Private reply evaluation' : run.input),
       authorHandle,
-      sourceHref: sourceHref?.endsWith(`#run-${run.id}`) ? null : sourceHref,
-      sourceLinkLabel,
+      sourceHref: dmThreadId
+        ? `/agents/${id}?tab=x-dms&dmThread=${dmThreadId}`
+        : sourceHref?.endsWith(`#run-${run.id}`)
+          ? null
+          : sourceHref,
+      sourceLinkLabel: dmThreadId ? 'View X DM thread' : sourceLinkLabel,
       externalSourceHref: channelItemHref(sourceProvider, sourceProviderId),
       channelName: channelForRun(run)?.label ?? run.channel ?? 'Playground',
       preferDraftAnswer: channelForRun(run)?.run.mode === 'draft',
@@ -464,6 +475,7 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
         ? describeRun({
             run: olderPlaygroundRun,
             personId: null,
+            dmThreadId: null,
             sourceTitle: null,
             sourceHref: null,
             sourceLinkLabel: null,

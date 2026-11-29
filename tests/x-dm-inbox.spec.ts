@@ -18,11 +18,28 @@ test.beforeAll(async () => {
   paused = controls!.paused;
   await sql`UPDATE controls SET paused=false WHERE id=1`;
   await sql`INSERT INTO agents(id,name,mission,lifecycle,enabled_tools) VALUES(${id},'DM browser fixture','fixture','live','["x_dm.reply"]')`;
-  await sql`INSERT INTO agent_configurations(agent_id,version,config,actor) SELECT ${id},1,config||'{"name":"DM browser fixture"}'::jsonb,${actor} FROM templates WHERE id='sales'`;
+  const [configuration] =
+    await sql`INSERT INTO agent_configurations(agent_id,version,config,actor) SELECT ${id},1,config||'{"name":"DM browser fixture"}'::jsonb,${actor} FROM templates WHERE id='sales' RETURNING id`;
   await sql`INSERT INTO x_reply_credentials(agent_id,user_id,username,connection_id,encrypted_token,ai_reply_approved_at,ai_reply_approved_by) VALUES(${id},'610001','fixture_inbox',${connection},'fixture',now(),${actor})`;
   await sql`INSERT INTO x_dm_threads(id,agent_id,account_id,conversation_id,peer_id,identity_id,peer_handle,last_message_at) VALUES(${thread},${id},'610001','610001-610002','610002',observe_person_identity('x','610002'),'fixture_peer',now())`;
   await sql`INSERT INTO action_intents(id,agent_id,action_type,recipients,payload,review_status,decision,idempotency_key) VALUES(${intent},${id},'x_dm.reply','["x:610002"]',${sql.json({ connectionId: connection, messageId: message, eventId: '101', accountId: '610001', conversationId: '610001-610002', threadId: thread })},'pending','needs-approval',${'x_dm.reply:' + message})`;
   await sql`INSERT INTO x_dm_messages(id,agent_id,account_id,connection_id,thread_id,event_id,sender_id,occurred_at,body,status,draft,intent_id) VALUES(${message},${id},'610001',${connection},${thread},'101','610002',now(),'Private browser fixture question','Draft','A synthetic answer.\n\nReply STOP to opt out.',${intent})`;
+  await sql`INSERT INTO simulation_runs(id,agent_id,configuration_id,origin,channel,input,actor,status,expires_at,result)
+    VALUES(${message},${id},${configuration!.id},'channel','x_dm','Private browser fixture question','system:x-dm','completed',now(),
+      ${sql.json({
+        steps: [],
+        actions: [],
+        error: null,
+        modelCalls: [
+          {
+            channel: 'x_dm',
+            stage: 'main',
+            generation: 1,
+            configurationId: configuration!.id,
+            profile: { modelId: 'fixture/private', maxOutputTokens: 4500, temperature: 0 },
+          },
+        ],
+      })})`;
 });
 test.afterAll(async () => {
   await sql`DELETE FROM jobs WHERE payload->>'agentId'=${id}`;
@@ -30,12 +47,34 @@ test.afterAll(async () => {
     'policy_decisions',
     'outbound_actions',
     'action_intents',
+    'simulation_runs',
     'agent_configurations',
   ])
     await sql`DELETE FROM ${sql(table)} WHERE agent_id=${id}`;
   await sql`DELETE FROM agents WHERE id=${id}`;
   await sql`UPDATE controls SET paused=${paused} WHERE id=1`;
   await sql.end();
+});
+
+test('X DM model calls are visible in History with a link to the thread', async ({ page }) => {
+  await page.goto('/login');
+  await page.getByLabel(/^Email/).fill(actor);
+  await page.getByLabel(/^Password/).fill('test-only-password-123456');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/agents/' + id + '?tab=history');
+  const dmRun = page.locator('#history [data-channel="x_dm"]');
+  await dmRun.locator(':scope > summary').click();
+  await dmRun.getByText('Main · Call 1', { exact: true }).click();
+  await expect(dmRun.getByText('fixture/private', { exact: true })).toBeVisible();
+  await expect(dmRun.getByText('4,500 tokens', { exact: true })).toBeVisible();
+  await expect(dmRun.getByText('Provider default', { exact: true }).first()).toBeVisible();
+  await dmRun.getByRole('link', { name: 'View X DM thread' }).click();
+  await expect(page).toHaveURL(/tab=x-dms/);
+  await expect(
+    page.getByRole('tabpanel').getByText('Private browser fixture question', { exact: true }),
+  ).toBeVisible();
 });
 
 test('authenticated account settings and mobile private thread review', async ({ page }) => {
@@ -87,7 +126,9 @@ test('authenticated account settings and mobile private thread review', async ({
   await page.getByRole('link', { name: 'Newer messages' }).focus();
   await page.keyboard.press('Enter');
   await page.getByRole('link', { name: 'Older messages' }).click();
-  await expect(page.getByText('Private browser fixture question', { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('tabpanel').getByText('Private browser fixture question', { exact: true }),
+  ).toBeVisible();
   await page.getByLabel('Edit reply').fill('Updated fixture reply');
   await page.getByRole('button', { name: 'Approve and queue' }).click();
   await expect(page.getByText(/Received · .* · queued/)).toBeVisible();

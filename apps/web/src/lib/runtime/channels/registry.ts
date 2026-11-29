@@ -8,6 +8,7 @@ import type {
 import { xChannel } from '@/lib/runtime/channels/x';
 import { xDmChannel } from '@/lib/runtime/channels/x-dm';
 import type { AgentConfig } from '@/lib/runtime/config';
+import type { ModelChannel } from '@/lib/runtime/model-profiles';
 import { CHANNEL_OUTBOUND_JOB } from '@/lib/runtime/outbound/types';
 import { DM_ACTION } from '@/lib/runtime/x/dm/input';
 import { isCatalogCapability } from '@/lib/treg';
@@ -56,6 +57,14 @@ registerChannel(xDmChannel);
 
 export function channelAdapter(id: string | null | undefined) {
   return id ? channels.get(id) : undefined;
+}
+
+export function channelModelOptions(): ModelChannel[] {
+  return [...channels.values()].map(({ id, label, run }) => ({
+    id,
+    label: run.modelLabel ?? label,
+    stages: run.stages,
+  }));
 }
 
 export function channelLabel(id: string) {

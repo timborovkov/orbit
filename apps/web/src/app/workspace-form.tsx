@@ -13,6 +13,7 @@ export function WorkspaceForm({
   saveHint,
   preserveValues = saveState,
   disabled = false,
+  revision,
 }: {
   action: (form: FormData) => Promise<{ error?: string; message?: string }>;
   children: React.ReactNode;
@@ -21,7 +22,13 @@ export function WorkspaceForm({
   saveHint?: string;
   preserveValues?: boolean;
   disabled?: boolean;
+  revision?: string | number;
 }) {
+  const [draft, setDraft] = useState<{
+    revision: string | number;
+    children: React.ReactNode;
+    saveHint: string | undefined;
+  }>();
   const formRef = useRef<HTMLFormElement>(null);
   const [saveStatus, setSaveStatus] = useState('');
   const [error, setError] = useState<string>();
@@ -29,7 +36,13 @@ export function WorkspaceForm({
   const { toast, dismiss } = useToast();
   const toastId = useRef<number>(null);
 
+  const busy = disabled || pending;
+  const visibleDraft =
+    draft && draft.revision !== revision ? draft : { revision, children, saveHint };
+  const pendingLabel = saveState ? 'Saving…' : 'Working…';
+
   function markDirty() {
+    if (revision !== undefined) setDraft((current) => current ?? { revision, children, saveHint });
     setSaveStatus('Unsaved changes');
     if (toastId.current !== null) {
       dismiss(toastId.current);
@@ -38,7 +51,7 @@ export function WorkspaceForm({
   }
 
   function submit(data: FormData) {
-    if (disabled || pending) return;
+    if (busy) return;
     startTransition(async () => {
       setError(undefined);
       try {
@@ -49,6 +62,7 @@ export function WorkspaceForm({
           return;
         }
         if (!preserveValues) formRef.current?.reset();
+        setDraft(undefined);
         setSaveStatus('All changes saved');
         toastId.current = toast(result.message ?? 'Saved');
       } catch {
@@ -81,7 +95,9 @@ export function WorkspaceForm({
       onChange={markDirty}
       className="workspace-form"
     >
-      <fieldset disabled={pending || disabled}>{children}</fieldset>
+      <fieldset key={visibleDraft.revision} disabled={busy}>
+        {visibleDraft.children}
+      </fieldset>
       {error && (
         <p role="alert" className="form-error">
           {error}
@@ -92,14 +108,11 @@ export function WorkspaceForm({
           <div className="save-status" aria-live="polite">
             {saveStatus === 'Unsaved changes' && <strong>{saveStatus}</strong>}
             {saveStatus === 'All changes saved' && <span>{saveStatus}</span>}
-            <span>{saveHint ?? 'Save to apply these settings to this agent.'}</span>
+            <span>{visibleDraft.saveHint ?? 'Save to apply these settings to this agent.'}</span>
           </div>
         )}
-        <SubmitButton
-          disabled={pending || disabled}
-          pendingLabel={saveState ? 'Saving…' : 'Working…'}
-        >
-          {pending ? (saveState ? 'Saving…' : 'Working…') : label}
+        <SubmitButton disabled={busy} pendingLabel={pendingLabel}>
+          {pending ? pendingLabel : label}
         </SubmitButton>
       </div>
     </form>
