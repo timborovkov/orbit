@@ -8,6 +8,13 @@ import {
   type relationshipDecisionSchema,
   simulationDecisionSchema,
 } from '@/lib/runtime/simulation';
+import {
+  isStructuredOutputWithToolsError,
+  modelSupportsStructuredOutputWithTools,
+  structuredDecisionInstructions,
+  structuredOutputWithToolsErrorMessage,
+  withStructuredOutputToolCompatibility,
+} from '@/lib/runtime/structured-output';
 
 const maxOutputTokens = 3000;
 const microsPerDollar = 1_000_000;
@@ -101,19 +108,26 @@ export function openRouterInference(apiKey: string): ModelCall {
     const hasTools = Boolean(tools && Object.keys(tools).length);
     const toolSteps = maxToolSteps ?? 10;
     const schema = simulationDecisionSchema(request);
+    const splitStructuredOutputFromTools =
+      hasTools && !modelSupportsStructuredOutputWithTools(model);
+    const languageModel = provider(model, {
+      usage: { include: true },
+      provider: quote
+        ? {
+            only: [quote.endpoint],
+            allow_fallbacks: false,
+            require_parameters: true,
+            max_price: quote.maxPrice,
+          }
+        : undefined,
+    });
     const options = {
-      model: provider(model, {
-        usage: { include: true },
-        provider: quote
-          ? {
-              only: [quote.endpoint],
-              allow_fallbacks: false,
-              require_parameters: true,
-              max_price: quote.maxPrice,
-            }
-          : undefined,
-      }),
-      instructions: system,
+      model: hasTools
+        ? withStructuredOutputToolCompatibility(languageModel, {
+            split: splitStructuredOutputFromTools,
+          })
+        : languageModel,
+      instructions: structuredDecisionInstructions(system, model, hasTools),
       prompt: input,
       tools: hasTools ? tools : undefined,
       // Structured output counts as a step; leave room for tool calls when attached.
@@ -129,9 +143,15 @@ export function openRouterInference(apiKey: string): ModelCall {
       abortSignal: signal,
       telemetry: telemetry ?? { isEnabled: false },
     } satisfies Parameters<typeof generateText>[0];
-    const response = request.onAnswerPreview
-      ? await streamAdminAnswer()
-      : await generateText(options);
+    let response;
+    try {
+      response = request.onAnswerPreview ? await streamAdminAnswer() : await generateText(options);
+    } catch (error) {
+      if (isStructuredOutputWithToolsError(error)) {
+        throw new Error(structuredOutputWithToolsErrorMessage, { cause: error });
+      }
+      throw error;
+    }
 
     async function streamAdminAnswer() {
       let streamError: Error | undefined;
