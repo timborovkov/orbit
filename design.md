@@ -354,7 +354,8 @@ Use the AI Elements prompt input with Enter to send and Shift+Enter for a new
 line. Show the outgoing message immediately, then the queued state and the
 worker’s answer as it arrives. Show the configuration review only after the
 worker saves the complete decision. Reloading restores the saved conversation
-and follows any turn still in progress.
+and follows any turn still in progress. A browser check paused a fixture model
+mid-answer and verified that the new proposal appeared only after completion.
 
 Seeded Chromium checks covered opening a run, editing and sending the question,
 and reloading both the queued turn and its fixture-model reply. The conversation

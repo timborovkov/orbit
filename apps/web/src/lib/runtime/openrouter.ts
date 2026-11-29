@@ -134,11 +134,11 @@ export function openRouterInference(apiKey: string): ModelCall {
       : await generateText(options);
 
     async function streamAdminAnswer() {
-      let streamError: unknown;
+      let streamError: Error | undefined;
       const stream = streamText({
         ...options,
         onError: ({ error }) => {
-          streamError = error;
+          streamError = error instanceof Error ? error : new Error('Model stream failed.');
         },
       });
       let previous = '';
