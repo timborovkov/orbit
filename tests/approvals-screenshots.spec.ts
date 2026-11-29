@@ -559,6 +559,10 @@ test('two X accounts expose isolated settings and a Shadow preview', async ({ pa
   process.env.OPENROUTER_API_KEY = 'fixture-inference';
   const john = `/agents/${DEMO_AGENTS.john}?tab=access&access=approvals`;
   const sarah = `/agents/${DEMO_AGENTS.sarah}?tab=access&access=approvals`;
+  const postingInterval = page.getByRole('spinbutton', {
+    name: 'Posting interval (hours)',
+    exact: true,
+  });
   try {
     await runDemoSeed();
     await sql`UPDATE x_reply_credentials SET revoked_at=NULL WHERE agent_id IN (${DEMO_AGENTS.john},${DEMO_AGENTS.sarah})`;
@@ -575,7 +579,7 @@ test('two X accounts expose isolated settings and a Shadow preview', async ({ pa
       'required',
       '',
     );
-    await page.getByLabel('Posting interval (hours)').fill('24');
+    await postingInterval.fill('24');
     await page
       .getByLabel('Approved public material')
       .fill('Public changelogs explain what shipped and when.');
@@ -683,7 +687,7 @@ test('two X accounts expose isolated settings and a Shadow preview', async ({ pa
     await preparePage(page, 'dark');
     await expect(page.getByText('@orbit_compass · User token connected')).toBeVisible();
     await expect(page.getByText('@orbit_lantern', { exact: false })).toHaveCount(0);
-    await expect(page.getByLabel('Posting interval (hours)')).toHaveValue('');
+    await expect(postingInterval).toHaveValue('');
     await expect(page.getByLabel('Check for mentions every 15 minutes')).not.toBeChecked();
     const mobileCard = page.getByRole('heading', { name: 'X account', exact: true });
     await mobileCard.scrollIntoViewIfNeeded();
@@ -695,7 +699,7 @@ test('two X accounts expose isolated settings and a Shadow preview', async ({ pa
     expect((await new AxeBuilder({ page }).include('.access-card').analyze()).violations).toEqual(
       [],
     );
-    await page.getByLabel('Posting interval (hours)').focus();
+    await postingInterval.focus();
     await page.keyboard.press('Tab');
     await expect(page.getByLabel('Approved public material')).toBeFocused();
     for (const width of [320, 768, 1024]) {
