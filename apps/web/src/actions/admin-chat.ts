@@ -7,7 +7,10 @@ import { z } from 'zod';
 import { checkOrigin, requireAdmin } from '@/lib/auth';
 import { queueAdminQuestion, reviewChatProposal } from '@/lib/server/admin-chat';
 
-export async function sendAdminQuestion(form: FormData) {
+export async function sendAdminQuestion(
+  _previous: { question: string; error: string },
+  form: FormData,
+) {
   await checkOrigin();
   const actor = await requireAdmin();
   const data = z
@@ -18,12 +21,26 @@ export async function sendAdminQuestion(form: FormData) {
       lastTurn: z.union([z.uuid(), z.literal('')]),
     })
     .safeParse(Object.fromEntries(form));
-  if (!data.success) return { error: 'Enter a question with 1–4,000 characters.' };
+  if (!data.success) {
+    const input = form.get('question');
+    return {
+      question: typeof input === 'string' ? input.slice(0, 4000) : '',
+      error: 'Enter a question with 1–4,000 characters.',
+    };
+  }
   const { agentId, question, lastTurn, runId } = data.data;
-  const result = await queueAdminQuestion(actor, agentId, question, lastTurn || null, runId);
-  revalidatePath(`/agents/${agentId}/chat`);
-  if ('error' in result) return { error: result.notice ?? result.error };
-  return { message: 'Question sent.' };
+  try {
+    const result = await queueAdminQuestion(actor, agentId, question, lastTurn || null, runId);
+    revalidatePath(`/agents/${agentId}/chat`);
+    if ('error' in result)
+      return { question, error: result.notice ?? result.error ?? 'Could not queue this question.' };
+    return { question: '', error: '' };
+  } catch {
+    return {
+      question,
+      error: 'Could not confirm delivery. Check the conversation before sending again.',
+    };
+  }
 }
 
 export async function reviewChatConfig(_previous: string, form: FormData) {

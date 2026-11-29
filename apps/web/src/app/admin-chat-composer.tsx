@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useTransition } from 'react';
+import { useActionState } from 'react';
 
 import Link from 'next/link';
 
@@ -20,28 +20,12 @@ export function AdminChatComposer({
   lastTurn: string | null;
   disabled: boolean;
 }) {
-  const [question, setQuestion] = useState(runId ? 'Why did you make this decision?' : '');
-  const [error, setError] = useState('');
-  const [sending, startTransition] = useTransition();
+  const [state, submit, sending] = useActionState(sendAdminQuestion, {
+    question: runId ? 'Why did you make this decision?' : '',
+    error: '',
+  });
   return (
-    <form
-      className="grid gap-3"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (disabled || sending || !question.trim()) return;
-        const data = new FormData(event.currentTarget);
-        setError('');
-        startTransition(async () => {
-          try {
-            const result = await sendAdminQuestion(data);
-            if (result.error) setError(result.error);
-            else setQuestion('');
-          } catch {
-            setError('Could not confirm delivery. Check the conversation before sending again.');
-          }
-        });
-      }}
-    >
+    <form className="grid gap-3" action={submit}>
       <input type="hidden" name="agentId" value={agentId} />
       <input type="hidden" name="lastTurn" value={lastTurn ?? ''} />
       {runId && (
@@ -60,25 +44,20 @@ export function AdminChatComposer({
         <Textarea
           id="admin-question"
           name="question"
-          value={question}
+          defaultValue={state.question}
           maxLength={4000}
           required
           disabled={sending}
           rows={3}
           placeholder="What made you choose your last action?"
-          onChange={(e) => setQuestion(e.target.value)}
         />
       </Field>
-      {error && (
+      {state.error && (
         <p role="alert" className="form-error">
-          {error}
+          {state.error}
         </p>
       )}
-      <Button
-        type="submit"
-        className="justify-self-end"
-        disabled={disabled || sending || !question.trim()}
-      >
+      <Button type="submit" className="justify-self-end" disabled={disabled || sending}>
         {sending ? 'Sending…' : 'Send message'}
       </Button>
     </form>

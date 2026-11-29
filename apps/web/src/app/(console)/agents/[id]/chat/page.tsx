@@ -1,5 +1,3 @@
-import { Fragment } from 'react';
-
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 
@@ -81,60 +79,19 @@ export default async function AdminChatPage({
               />
             )}
             {chat.turns.map((turn) => (
-              <Fragment key={turn.id}>
-                <Message from="user">
-                  <MessageContent>
-                    <strong>You</strong>
-                    <p className="whitespace-pre-wrap wrap-anywhere">{turn.question}</p>
-                  </MessageContent>
-                </Message>
-                <Message from="assistant">
-                  <MessageContent>
-                    <strong>
-                      {chat.name} · v{turn.version}
-                    </strong>
-                    <p className="whitespace-pre-wrap wrap-anywhere">
-                      {turn.status === 'completed'
-                        ? turn.answer
-                        : (turn.error ??
-                          (turn.status === 'queued'
-                            ? 'Waiting for the worker…'
-                            : turn.status === 'running'
-                              ? 'Preparing a reply…'
-                              : 'The reply was interrupted.'))}
-                    </p>
-                    {turn.changes && (
-                      <ChatConfigCard
-                        agentId={id}
-                        turnId={turn.id}
-                        version={turn.version}
-                        currentVersion={chat.currentVersion}
-                        changes={turn.changes}
-                        review={turn.review}
-                      />
-                    )}
-                  </MessageContent>
-                </Message>
-              </Fragment>
+              <ChatTurn
+                key={turn.id}
+                agentId={id}
+                name={chat.name}
+                currentVersion={chat.currentVersion}
+                turn={turn}
+              />
             ))}
           </ConversationContent>
           <ConversationScrollButton aria-label="Scroll to latest message" />
         </Conversation>
       </div>
-      {(chat.hasOlder || page > 1) && (
-        <nav aria-label="Conversation pages" className="flex gap-4">
-          {chat.hasOlder && (
-            <Link className="person-source-link" href={`${base}/chat?page=${page + 1}`}>
-              Older messages
-            </Link>
-          )}
-          {page > 1 && (
-            <Link className="person-source-link" href={`${base}/chat?page=${page - 1}`}>
-              Newer messages
-            </Link>
-          )}
-        </nav>
-      )}
+      <ConversationPages base={base} page={page} hasOlder={chat.hasOlder} />
       {page === 1 && (
         <>
           {!enabled && (
@@ -153,5 +110,81 @@ export default async function AdminChatPage({
         </>
       )}
     </main>
+  );
+}
+
+function ChatTurn({
+  agentId,
+  name,
+  currentVersion,
+  turn,
+}: {
+  agentId: string;
+  name: string;
+  currentVersion: number;
+  turn: NonNullable<Awaited<ReturnType<typeof getAdminChat>>>['turns'][number];
+}) {
+  return (
+    <>
+      <Message from="user">
+        <MessageContent>
+          <strong>You</strong>
+          <p className="whitespace-pre-wrap wrap-anywhere">{turn.question}</p>
+        </MessageContent>
+      </Message>
+      <Message from="assistant">
+        <MessageContent>
+          <strong>
+            {name} · v{turn.version}
+          </strong>
+          <p className="whitespace-pre-wrap wrap-anywhere">
+            {turn.status === 'completed'
+              ? turn.answer
+              : (turn.error ??
+                (turn.status === 'queued'
+                  ? 'Waiting for the worker…'
+                  : turn.status === 'running'
+                    ? 'Preparing a reply…'
+                    : 'The reply was interrupted.'))}
+          </p>
+          {turn.changes && (
+            <ChatConfigCard
+              agentId={agentId}
+              turnId={turn.id}
+              version={turn.version}
+              currentVersion={currentVersion}
+              changes={turn.changes}
+              review={turn.review}
+            />
+          )}
+        </MessageContent>
+      </Message>
+    </>
+  );
+}
+
+function ConversationPages({
+  base,
+  page,
+  hasOlder,
+}: {
+  base: string;
+  page: number;
+  hasOlder: boolean;
+}) {
+  if (!hasOlder && page === 1) return null;
+  return (
+    <nav aria-label="Conversation pages" className="flex gap-4">
+      {hasOlder && (
+        <Link className="person-source-link" href={`${base}/chat?page=${page + 1}`}>
+          Older messages
+        </Link>
+      )}
+      {page > 1 && (
+        <Link className="person-source-link" href={`${base}/chat?page=${page - 1}`}>
+          Newer messages
+        </Link>
+      )}
+    </nav>
   );
 }
