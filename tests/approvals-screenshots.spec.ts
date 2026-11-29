@@ -144,7 +144,7 @@ test('Discovery keeps preview results with the tested query and reveals invalid 
     else process.env.DATABASE_URL = originalDatabaseUrl;
   }
   await page.goto(`/agents/${DEMO_AGENTS.john}?tab=configure`);
-  await page.getByRole('button', { name: 'Discovery', exact: true }).click();
+  await page.getByRole('button', { name: /^Discovery\b/ }).click();
   const source = page.getByRole('region', { name: 'X search', exact: true });
   const editor = page.locator('.config-editor:visible');
   await expect(source.getByLabel('Posts per poll')).toBeHidden();
@@ -170,7 +170,7 @@ test('Discovery keeps preview results with the tested query and reveals invalid 
   const cap = source.getByLabel('Posts per poll');
   await cap.fill('51');
   await limits.click();
-  await page.getByRole('button', { name: 'Identity', exact: true }).click();
+  await page.getByRole('button', { name: /^Identity\b/ }).click();
   await page.getByRole('button', { name: 'Save configuration', exact: true }).click();
   await expect(cap).toBeFocused();
 });
@@ -602,11 +602,13 @@ test('two X accounts expose isolated settings and a Shadow preview', async ({ pa
       await sql`SELECT run_id FROM source_events WHERE agent_id=${DEMO_AGENTS.john} AND payload->>'kind'='publication'`;
     const draft = 'Share a changelog entry with the date, what shipped, and the audience it helps.';
     const inference: ModelCall = Object.assign<ModelCall, Pick<ModelCall, 'quote'>>(
-      async ({ stage }) => ({
+      async ({ stage, grounded, useMemory }) => ({
         decision: {
           relevant: true,
           priority: 1,
           reason: 'Share a public tip.',
+          ...(grounded && { answer: null, citations: [] }),
+          ...(useMemory && { memoryCitations: [] }),
           actions: [
             {
               type: X_POST_ACTION,
@@ -628,6 +630,8 @@ test('two X accounts expose isolated settings and a Shadow preview', async ({ pa
       },
     );
     await processSimulationJob({ runId: source!.run_id }, () => inference);
+    const [preview] = await sql`SELECT result FROM simulation_runs WHERE id=${source!.run_id}`;
+    expect(preview?.result.error).toBeNull();
     const inbox = `/approvals?agent=${DEMO_AGENTS.john}&run=${source!.run_id}`;
     await page.goto(inbox);
     await expect(page.getByText(draft, { exact: true })).toBeVisible();

@@ -47,18 +47,18 @@ test('template copies, independent versions, encrypted keys and durable manual r
   await page.getByRole('tab', { name: 'Preview', exact: true }).click();
   await formatting.click();
   await expect(page.getByLabel('Mission', { exact: true })).toBeEditable();
-  await page.getByRole('button', { name: 'Discovery', exact: true }).click();
+  await page.getByRole('button', { name: /^Discovery\b/ }).click();
   const limits = page.getByText('Polling limits', { exact: true });
   await limits.click();
   const cap = page.getByLabel('Posts per poll');
   const originalCap = await cap.inputValue();
   await cap.fill('51');
   await limits.click();
-  await page.getByRole('button', { name: 'Identity', exact: true }).click();
+  await page.getByRole('button', { name: /^Identity\b/ }).click();
   await page.getByRole('button', { name: 'Save configuration' }).click();
   await expect(cap).toBeFocused();
   await cap.fill(originalCap);
-  await page.getByRole('button', { name: 'Identity', exact: true }).click();
+  await page.getByRole('button', { name: /^Identity\b/ }).click();
   await expect(page.getByLabel('Role', { exact: true })).toHaveValue('Sales representative');
   await page
     .getByLabel('Personality', { exact: true })
@@ -93,6 +93,26 @@ test('template copies, independent versions, encrypted keys and durable manual r
   }
   await page.getByRole('radio', { name: 'Light', exact: true }).check();
   await openWorkspaceTab(page, 'Access');
+  await openAccessSection(page, 'Treg');
+  await page.getByRole('switch', { name: 'Search for people' }).click();
+  await page.getByRole('button', { name: 'Save Treg access' }).click();
+  await expect(page.getByText('Treg access saved.')).toBeVisible();
+  await capturePage(page, 'test-results/treg-grants-desktop.png');
+  await openAccessSection(page, 'Tool availability');
+  await page.getByLabel('Tool', { exact: true }).selectOption('treg.people.search');
+  await page.getByLabel('Flow', { exact: true }).selectOption('introductions');
+  await page.getByRole('button', { name: 'Add exception' }).click();
+  await page.getByRole('button', { name: 'Save exceptions' }).click();
+  await expect(page.getByText('Tool exceptions saved.')).toBeVisible();
+  await page.reload();
+  const removeException = page.getByRole('button', { name: /Remove treg.people.search/ });
+  await expect(removeException).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await capturePage(page, 'test-results/tool-exceptions-mobile.png');
+  await removeException.click();
+  await page.getByRole('button', { name: 'Save exceptions' }).click();
+  await expect(page.getByText('Tool exceptions saved.')).toBeVisible();
+  await page.setViewportSize({ width: 1440, height: 900 });
   await openAccessSection(page, 'OpenRouter');
   await expect(page.getByRole('heading', { name: 'No key available', exact: true })).toBeVisible();
   await expect(page.getByText('Not connected', { exact: true })).toBeVisible();
@@ -164,12 +184,12 @@ test('template copies, independent versions, encrypted keys and durable manual r
     page.locator('#history .run-content').getByText(input, { exact: true }),
   ).toBeVisible();
   await openWorkspaceTab(page, 'Configuration');
-  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  await page.getByRole('button', { name: /^Models\b/ }).click();
   await expect(page.getByLabel(/^Main model/)).toHaveValue('deepseek/deepseek-v4.1-flash-1017');
   await expect(page.getByLabel(/^Evaluator model/)).toHaveValue(
     'deepseek/deepseek-v4.1-flash-1017',
   );
-  await page.getByRole('button', { name: 'Identity', exact: true }).click();
+  await page.getByRole('button', { name: /^Identity\b/ }).click();
   for (const mode of ['Light', 'Dark']) {
     await page.getByRole('radio', { name: mode, exact: true }).check();
     for (const width of [1440, 1024, 768, 390, 320]) {
@@ -187,10 +207,10 @@ test('template copies, independent versions, encrypted keys and durable manual r
       if ([1440, 390].includes(width)) {
         await capturePage(page, `test-results/agent-${mode}-${width}.png`);
         for (const section of ['Behaviour', 'Models']) {
-          await page.getByRole('button', { name: section, exact: true }).click();
+          await page.getByRole('button', { name: new RegExp('^' + section) }).click();
           await capturePage(page, `test-results/agent-${section}-${mode}-${width}.png`);
         }
-        await page.getByRole('button', { name: 'Identity', exact: true }).click();
+        await page.getByRole('button', { name: /^Identity\b/ }).click();
         for (const tab of ['Playground', 'History', 'Access']) {
           await openWorkspaceTab(page, new RegExp('^' + tab));
           if (tab === 'Access') {

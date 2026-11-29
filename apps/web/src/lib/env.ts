@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { parseObservabilityEnv } from '@/lib/observability/env';
 import { parseFirecrawlEnv } from '@/lib/runtime/research/settings';
+import { environmentTregKey } from '@/lib/runtime/treg/settings';
 
 const loopbackHosts = new Set(['localhost', '127.0.0.1', '[::1]']);
 const isLoopback = (value: string) =>
@@ -63,6 +64,7 @@ const configuration = z.discriminatedUnion('AUTH_DISABLED', [passwordAuth, local
 
 export function parseEnv(input: Record<string, string | undefined>) {
   parseFirecrawlEnv(input);
+  environmentTregKey(input.TREG_API_KEY);
   const config = configuration.parse({ ...input, AUTH_DISABLED: input.AUTH_DISABLED ?? 'false' });
   const observability = parseObservabilityEnv(input);
   return config.AUTH_DISABLED === 'true'

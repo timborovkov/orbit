@@ -1,0 +1,17 @@
+import { tregOperations } from '@/lib/treg';
+
+export const startingTools: Record<string, string> = {
+  ...tregOperations,
+  'email.introduction': 'Email an agreed introduction',
+  'web.search': 'Web search',
+  'web.read': 'Read a web page',
+  'web.crawl': 'Crawl a website',
+  'knowledge.search': 'Search knowledge',
+  'people.search': 'Search Orbit people',
+  'people.introduce': 'Propose an introduction',
+  'commitments.schedule_follow_up': 'Schedule a follow-up',
+  'commitments.wait_for_reply': 'Wait for a reply',
+  'x.post': 'Publish an X post',
+  'x.reply': 'Reply on X',
+  'x_dm.reply': 'Reply in a private X DM',
+};

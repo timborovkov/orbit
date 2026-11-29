@@ -19,6 +19,7 @@ import {
 import { KnowledgeToolResult } from '@/app/knowledge-citations';
 import { MemoryToolResult } from '@/app/memory-citations';
 import { PlaygroundComposer } from '@/app/playground-composer';
+import { TregCitations } from '@/app/treg-citations';
 import { WebToolResult } from '@/app/web-citations';
 import {
   Conversation,
@@ -120,6 +121,7 @@ export function PlaygroundChat({
   );
   const [recipient, setRecipient] = useState('');
   const [otherRecipient, setOtherRecipient] = useState('');
+  const [toolFlow, setToolFlow] = useState('playground');
   const [recipientsOpen, setRecipientsOpen] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [runId, setRunId] = useState<string | null>(null);
@@ -195,7 +197,7 @@ export function PlaygroundChat({
     setRunId(null);
     setStoppedWatching(false);
     setDraft(text);
-    void sendMessage({ text }, { body: { input: text, configurationId, recipients } });
+    void sendMessage({ text }, { body: { input: text, configurationId, recipients, toolFlow } });
   }
 
   function retryBlocked() {
@@ -291,6 +293,13 @@ export function PlaygroundChat({
             </Button>
           </CollapsibleTrigger>
           <CollapsibleContent className="playground-recipients-content">
+            <label className="grid gap-1 text-sm">
+              Task flow
+              <select value={toolFlow} onChange={(e) => setToolFlow(e.target.value)}>
+                <option value="playground">Playground</option>
+                <option value="introductions">Introductions</option>
+              </select>
+            </label>
             <Field>
               <FieldLabel htmlFor="run-recipient">Recipient ID</FieldLabel>
               <Input
@@ -448,6 +457,7 @@ function specializedToolResult(agentId: string, type: string, output: unknown) {
   if (type === 'tool-knowledge.search')
     return <KnowledgeToolResult agentId={agentId} output={output} />;
   if (type === 'tool-memory.search') return <MemoryToolResult agentId={agentId} output={output} />;
+  if (type === 'tool-treg.sources') return <TregCitations output={output} />;
   if (type === 'tool-web.sources') return <WebToolResult output={output} />;
   return null;
 }

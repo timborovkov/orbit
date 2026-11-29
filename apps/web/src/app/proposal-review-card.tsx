@@ -7,6 +7,7 @@ import { useRouter } from 'next/navigation';
 
 import { reviewProposal } from '@/actions/policy';
 import { ApprovalDraftField } from '@/app/approval-draft-field';
+import { TregWritePreview } from '@/app/treg-write-preview';
 import { Button } from '@/components/ui/button';
 import { useToast } from '@/components/ui/toast';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -16,6 +17,7 @@ import { INTRODUCTION_REVIEW } from '@/lib/runtime/introductions/types';
 import { EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
 import { dmReviewHref } from '@/lib/runtime/x/dm/input';
 import { X_POST_ACTION, xOriginalPost } from '@/lib/runtime/x/publication-input';
+import type { TregWriteReview } from '@/lib/treg';
 
 function invalidOriginalDraft(actionType: string, draft: string) {
   return actionType === X_POST_ACTION && !xOriginalPost.safeParse(draft).success;
@@ -30,6 +32,7 @@ export function ProposalReviewCard({
   agentId: string;
   proposal: {
     id: string;
+    tregWriteReview?: TregWriteReview | null;
     dmThreadId?: string | null;
     actionType: string;
     draft: string | null;
@@ -39,6 +42,7 @@ export function ProposalReviewCard({
   globalPaused: boolean;
 }) {
   const readOnly =
+    Boolean(proposal.tregWriteReview) ||
     proposal.actionType === INTRODUCTION_REVIEW ||
     proposal.actionType === EMAIL_INTRODUCTION_ACTION;
   const draftId = useId();
@@ -109,7 +113,9 @@ export function ProposalReviewCard({
 
   return (
     <div className="proposal-review-card">
-      {readOnly ? (
+      {proposal.tregWriteReview ? (
+        <TregWritePreview review={proposal.tregWriteReview} />
+      ) : readOnly ? (
         <blockquote className="approvals-preview">{proposal.draft}</blockquote>
       ) : (
         <ApprovalDraftField

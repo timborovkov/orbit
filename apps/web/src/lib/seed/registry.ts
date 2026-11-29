@@ -18,6 +18,7 @@ import { memoryModule } from '@/lib/seed/modules/memory';
 import { peopleModule } from '@/lib/seed/modules/people';
 import { researchModule } from '@/lib/seed/modules/research';
 import { runsModule } from '@/lib/seed/modules/runs';
+import { tregModule } from '@/lib/seed/modules/treg';
 import { usageModule } from '@/lib/seed/modules/usage';
 import { xAccountsModule } from '@/lib/seed/modules/x-accounts';
 import type { SeedModule } from '@/lib/seed/types';
@@ -35,6 +36,7 @@ export const seedModules: SeedModule[] = [
   runsModule,
   adminChatModule,
   researchModule,
+  tregModule,
   consentsModule,
   approvalsModule,
   knowledgeModule,

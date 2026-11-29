@@ -81,7 +81,9 @@ export async function validateXReplyApproval(tx: Tx, intent: ActionIntent) {
   if (!xReplyDraft.safeParse(intent.payload.draft).success) {
     return 'Enter an X reply of 1 to 280 characters without additional mentions.';
   }
-  const target = intent.runId && (await loadXReplyTarget(tx, intent.agentId, intent.runId));
+  const target =
+    intent.runId &&
+    (await loadXReplyTarget(tx, intent.agentId, intent.toolTargetRunId ?? intent.runId));
   if (
     !target ||
     intent.recipients.length !== 1 ||
@@ -91,7 +93,10 @@ export async function validateXReplyApproval(tx: Tx, intent: ActionIntent) {
   ) {
     return 'X replies require a matching source post and author.';
   }
-  const stale = await discoveryApprovalBlockReason(tx, intent);
+  const stale = await discoveryApprovalBlockReason(tx, {
+    ...intent,
+    runId: intent.toolTargetRunId ?? intent.runId,
+  });
   if (stale) return stale;
 }
 
@@ -102,7 +107,9 @@ export const prepareXReplyDelivery: ChannelAction['prepareDelivery'] = async (
 ) => {
   const error = await validateXReplyApproval(tx, intent);
   if (error) return { error };
-  const target = intent.runId && (await loadXReplyTarget(tx, intent.agentId, intent.runId));
+  const target =
+    intent.runId &&
+    (await loadXReplyTarget(tx, intent.agentId, intent.toolTargetRunId ?? intent.runId));
   if (!target) return { error: 'X source post is unavailable.' };
   const [connection] = await tx
     .select()
