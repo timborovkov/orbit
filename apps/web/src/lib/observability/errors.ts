@@ -63,6 +63,53 @@ export function reportFailure(
   }
 }
 
+const responseDisconnectCodes = new Set(['EPIPE', 'ECONNRESET', 'ECONNABORTED']);
+
+const responseDisconnectMessages = new Set([
+  'The destination stream errored while writing data.',
+  'aborted',
+  'Client closed request',
+  'writable side was aborted',
+]);
+
+function isResponseDisconnectRecord(value: object) {
+  if ('name' in value && value.name === 'ResponseAborted') return true;
+  if ('message' in value && typeof value.message === 'string') {
+    if (responseDisconnectMessages.has(value.message)) return true;
+  }
+  if (!('code' in value) || typeof value.code !== 'string') return false;
+  if (!responseDisconnectCodes.has(value.code)) return false;
+  const syscall = 'syscall' in value ? value.syscall : undefined;
+  const message = 'message' in value && typeof value.message === 'string' ? value.message : '';
+  return syscall === 'write' || message.startsWith('write ');
+}
+
+/**
+ * True when the client closed the incoming HTTP connection while Next.js was writing its response.
+ * Only the web app's onRequestError path should use this: database and worker socket resets
+ * (read errors, or any error outside a response write) must still reach Sentry.
+ */
+export function isResponseDisconnectError(error: unknown): boolean {
+  const seen = new Set<unknown>();
+  const pending: unknown[] = [error];
+  while (pending.length > 0) {
+    const current = pending.pop();
+    if (current === undefined || current === null || seen.has(current)) continue;
+    seen.add(current);
+    if (typeof current === 'string') {
+      if (responseDisconnectMessages.has(current)) return true;
+      continue;
+    }
+    if (typeof current !== 'object') continue;
+    if (isResponseDisconnectRecord(current)) return true;
+    if ('cause' in current) pending.push(current.cause);
+    if (current instanceof AggregateError) {
+      for (const nested of current.errors) pending.push(nested);
+    }
+  }
+  return false;
+}
+
 export function sentryBeforeSend<T>(event: T): T {
   return redactSentryEvent(event as SentryLikeEvent) as T;
 }
