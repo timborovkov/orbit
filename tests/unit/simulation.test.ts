@@ -896,6 +896,13 @@ test('Gemini 2.5 with tools omits JSON response_format and still parses the deci
     expect(bodies).toHaveLength(1);
     expect(bodies[0]).toMatchObject({ tools: [{ type: 'function', function: { name: 'ping' } }] });
     expect(bodies[0]).not.toHaveProperty('response_format');
+    const system = (bodies[0] as { messages: { role: string; content: unknown }[] }).messages.find(
+      (message) => message.role === 'system',
+    );
+    const systemText = JSON.stringify(system?.content);
+    expect(systemText).toContain('Instructions');
+    expect(systemText).toContain('JSON Schema');
+    expect(systemText).toContain('relevant');
     expect(result.decision.relevant).toBe(true);
   } finally {
     transport.mockRestore();

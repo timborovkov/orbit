@@ -11,7 +11,6 @@ import {
 import {
   isStructuredOutputWithToolsError,
   modelSupportsStructuredOutputWithTools,
-  structuredDecisionInstructions,
   structuredOutputWithToolsErrorMessage,
   withStructuredOutputToolCompatibility,
 } from '@/lib/runtime/structured-output';
@@ -127,7 +126,7 @@ export function openRouterInference(apiKey: string): ModelCall {
             split: splitStructuredOutputFromTools,
           })
         : languageModel,
-      instructions: structuredDecisionInstructions(system, model, hasTools),
+      instructions: system,
       prompt: input,
       tools: hasTools ? tools : undefined,
       // Structured output counts as a step; leave room for tool calls when attached.

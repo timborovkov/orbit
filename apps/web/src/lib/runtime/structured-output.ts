@@ -5,14 +5,6 @@ type ResponseFormatParams = {
   responseFormat?: { type?: string } | null;
 };
 
-const JSON_DECISION_INSTRUCTION =
-  ' After any tool use, reply with a single JSON object for the decision. Do not wrap it in markdown.';
-
-/**
- * Gemini 2.x and earlier (Google AI Studio) reject JSON response_format when tools
- * are present. Gemini 3+ accepts both. Other providers keep native structured output
- * with tools.
- */
 export function modelSupportsStructuredOutputWithTools(model: string): boolean {
   const id = model.trim().toLowerCase();
   const versioned = id.match(/(?:^|\/)gemini-(\d+)(?:\.\d+)?(?:[-:]|$)/);
@@ -25,23 +17,39 @@ export function isStructuredOutputWithToolsError(error: unknown): boolean {
   return /response_format combined with tool/i.test(message);
 }
 
-export function structuredDecisionInstructions(
-  system: string,
-  model: string,
-  hasTools: boolean,
-): string {
-  if (hasTools && !modelSupportsStructuredOutputWithTools(model)) {
-    return `${system}${JSON_DECISION_INSTRUCTION}`;
-  }
-  return system;
+type PromptParams = {
+  prompt?: unknown;
+  responseFormat?: { type?: string; schema?: unknown } | null;
+};
+
+function jsonSchemaInstruction(schema: unknown): string {
+  const shape = schema ? ` It must match this JSON Schema:\n${JSON.stringify(schema)}` : '';
+  return `After any tool use, reply with a single JSON object for the decision. Do not wrap it in markdown.${shape}`;
 }
 
-export function withoutJsonResponseFormat<T extends { responseFormat?: unknown }>(
+// Stripping response_format also removes the schema from the request, so the
+// model must be given it in text or it never learns the required shape.
+export function withoutJsonResponseFormat<T extends PromptParams>(
   params: T,
 ): Omit<T, 'responseFormat'> {
-  const rest = { ...params };
-  delete rest.responseFormat;
-  return rest;
+  const { responseFormat, ...rest } = params;
+  if (responseFormat?.type !== 'json' || !Array.isArray(params.prompt)) return rest;
+  const instruction = jsonSchemaInstruction(responseFormat.schema);
+  const prompt = params.prompt as { role?: string; content?: unknown }[];
+  const systemIndex = prompt.findIndex((message) => message.role === 'system');
+  const system = prompt[systemIndex];
+  const systemText = typeof system?.content === 'string' ? system.content : undefined;
+  return {
+    ...rest,
+    prompt:
+      system && systemText !== undefined
+        ? prompt.map((message, index) =>
+            index === systemIndex
+              ? { ...system, content: `${systemText}\n\n${instruction}` }
+              : message,
+          )
+        : [{ role: 'system', content: instruction }, ...prompt],
+  };
 }
 
 function hasToolDefinitions(tools: unknown): boolean {

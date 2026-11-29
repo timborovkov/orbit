@@ -3,7 +3,6 @@ import { describe, expect, test } from 'bun:test';
 import {
   isStructuredOutputWithToolsError,
   modelSupportsStructuredOutputWithTools,
-  structuredDecisionInstructions,
   structuredOutputToolsMiddleware,
   withoutJsonResponseFormat,
 } from '@/lib/runtime/structured-output';
@@ -41,24 +40,31 @@ test('isStructuredOutputWithToolsError matches the Google AI Studio provider mes
   expect(isStructuredOutputWithToolsError('not an error')).toBe(false);
 });
 
-test('incompatible models get a JSON-from-text instruction when tools are attached', () => {
-  expect(structuredDecisionInstructions('Decide.', 'google/gemini-2.5-flash-lite', true)).toContain(
-    'single JSON object',
-  );
-  expect(structuredDecisionInstructions('Decide.', 'openai/gpt-4o', true)).toBe('Decide.');
-  expect(structuredDecisionInstructions('Decide.', 'google/gemini-2.5-flash-lite', false)).toBe(
-    'Decide.',
-  );
+test('withoutJsonResponseFormat drops the field and moves the schema into the system prompt', () => {
+  const schema = { type: 'object', required: ['action'] };
+  const stripped = withoutJsonResponseFormat({
+    tools: [{ name: 'search' }],
+    responseFormat: { type: 'json', schema },
+    prompt: [
+      { role: 'system', content: 'Decide.' },
+      { role: 'user', content: [{ type: 'text', text: 'hi' }] },
+    ],
+  });
+  expect(stripped).not.toHaveProperty('responseFormat');
+  expect(stripped.tools).toEqual([{ name: 'search' }]);
+  const [system, user] = stripped.prompt;
+  expect(system.content).toStartWith('Decide.');
+  expect(system.content).toContain(JSON.stringify(schema));
+  expect(user).toEqual({ role: 'user', content: [{ type: 'text', text: 'hi' }] });
 });
 
-test('withoutJsonResponseFormat drops only the JSON response_format field', () => {
-  expect(
-    withoutJsonResponseFormat({
-      tools: [{ name: 'search' }],
-      responseFormat: { type: 'json' },
-      prompt: 'x',
-    }),
-  ).toEqual({ tools: [{ name: 'search' }], prompt: 'x' });
+test('withoutJsonResponseFormat adds a system message when the prompt has none', () => {
+  const stripped = withoutJsonResponseFormat({
+    responseFormat: { type: 'json', schema: { type: 'object' } },
+    prompt: [{ role: 'user', content: 'hi' }],
+  });
+  expect(stripped.prompt[0]).toMatchObject({ role: 'system' });
+  expect(stripped.prompt).toHaveLength(2);
 });
 
 describe('structuredOutputToolsMiddleware', () => {
@@ -122,7 +128,10 @@ describe('structuredOutputToolsMiddleware', () => {
         },
       } as never,
     });
-    expect(retried).toEqual([{ prompt: [], tools: jsonAndTools.tools }]);
+    expect(retried).toHaveLength(1);
+    expect(retried[0]).not.toHaveProperty('responseFormat');
+    expect(retried[0]).toMatchObject({ tools: jsonAndTools.tools });
+    expect(JSON.stringify(retried[0])).toContain('JSON Schema');
     expect(result).toMatchObject({ content: [] });
   });
 });
