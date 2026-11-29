@@ -1,5 +1,5 @@
 import type { Tool } from 'ai';
-import { and, eq } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 
 import { db } from '@/lib/db';
 import { mcpToolId, mcpToolIsReadOnly, normalizeMcpAllowlist } from '@/lib/mcp-allowlist';
@@ -10,14 +10,9 @@ import { publicPageUrl } from '@/lib/runtime/research/urls';
 import type { SimulationResult } from '@/lib/runtime/simulation';
 import type { ToolStepGate } from '@/lib/runtime/tool-steps';
 import { agentTregKey, hashContract } from '@/lib/runtime/treg/catalog';
-import {
-  agentMcpConnections,
-  agentSkills,
-  mcpConnections,
-  skills,
-  tregCatalog,
-} from '@/lib/schema';
+import { agentMcpConnections, mcpConnections, tregCatalog } from '@/lib/schema';
 import { matchingException, type ToolStage } from '@/lib/tool-access';
+import { isCatalogCapability } from '@/lib/treg';
 
 export type ToolFixture = { tool: string; inputHash: string; output: unknown };
 
@@ -26,11 +21,6 @@ async function canReplay(policy: PolicyContext, id: string, stage: ToolStage) {
   if (
     !fresh ||
     ['paused', 'stopped'].includes(fresh.lifecycle) ||
-    (id.startsWith('skill:') &&
-      matchingException(fresh.toolExceptions ?? [], 'load_skill', {
-        ...fresh.toolContext,
-        stage,
-      })) ||
     matchingException(fresh.toolExceptions ?? [], id, { ...fresh.toolContext, stage })
   )
     return false;
@@ -42,16 +32,6 @@ async function canReplay(policy: PolicyContext, id: string, stage: ToolStage) {
     const key = await agentTregKey(db(), policy.agentId);
     return Boolean(key && hashContract(key) === entry.contract.credentialBinding);
   }
-  if (id.startsWith('skill:'))
-    return (
-      (
-        await db()
-          .select({ id: skills.id })
-          .from(agentSkills)
-          .innerJoin(skills, eq(skills.id, agentSkills.skillId))
-          .where(and(eq(agentSkills.agentId, policy.agentId), eq(skills.name, id.slice(6))))
-      ).length > 0
-    );
   if (id.startsWith('mcp:')) {
     const rows = await db()
       .select({
@@ -90,13 +70,11 @@ export function fixtureTool(
   return {
     ...original,
     execute: async (input: unknown, options) => {
-      const params = input as { name?: string; id?: string } | null;
-      const id =
-        alias === 'load_skill' && typeof params?.name === 'string'
-          ? 'skill:' + params.name
-          : (alias === 'treg_call' || alias === 'treg_result') && typeof params?.id === 'string'
-            ? params.id
-            : canonical;
+      const catalogCall = alias === 'treg_call' || alias === 'treg_result';
+      const params = input as { id?: unknown } | null;
+      if (catalogCall && (typeof params?.id !== 'string' || !isCatalogCapability(params.id)))
+        return { error: 'Unknown Treg operation.' };
+      const id = catalogCall && typeof params?.id === 'string' ? params.id : canonical;
       const inputHash = hashContract(input);
       if (fixtures) {
         if (!gate.tryConsume()) return { error: 'Maximum tool steps reached.' };

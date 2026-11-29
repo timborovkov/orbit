@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 
 import { useSearchParams } from 'next/navigation';
 
+import { useHydrated } from '@/app/use-hydrated';
 import {
   Select,
   SelectContent,
@@ -26,6 +27,7 @@ export function WorkspaceTabs({
   }[];
 }) {
   const prefix = useId();
+  const hydrated = useHydrated();
   const groups = ['Setup', 'Resources', 'Operations'].map((label) => ({
     label,
     tasks: items.filter((item) => item.group === label),
@@ -81,6 +83,7 @@ export function WorkspaceTabs({
             Agent workspace section
           </label>
           <Select
+            disabled={!hydrated}
             value={selected}
             onValueChange={(value) => {
               selectTab(value);
@@ -122,6 +125,7 @@ export function WorkspaceTabs({
                       key={item.id}
                       type="button"
                       role="tab"
+                      disabled={!hydrated}
                       id={`${prefix}-${item.id}-tab`}
                       aria-controls={`${prefix}-${item.id}`}
                       aria-selected={selected === item.id}

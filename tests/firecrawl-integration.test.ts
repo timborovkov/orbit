@@ -14,6 +14,7 @@ import { CHANNEL_OUTBOUND_JOB } from '@/lib/runtime/outbound/types';
 import { loadFirecrawlConfig } from '@/lib/runtime/research/connection';
 import { processWebCrawl } from '@/lib/runtime/research/crawls';
 import { webResearchTools } from '@/lib/runtime/research/tools';
+import { prepareRunTools } from '@/lib/runtime/resources';
 import type { SimulationResult } from '@/lib/runtime/simulation';
 import { availableStageTools } from '@/lib/runtime/tool-availability';
 import { modelToolStage } from '@/lib/runtime/tool-context';
@@ -760,5 +761,35 @@ test('a Treg write commits its hold before the provider sees the request', async
     globalThis.fetch = prior;
     await sql`update controls set paused=${control.paused} where id=1`;
     await sql`delete from treg_operations where contract->>'endpoint'=${endpoint}`;
+  }
+});
+
+test('replay loads an attached local skill and respects revocation without a fixture', async () => {
+  const scope = await setup([]);
+  const name = 'playbook-' + scope.agentId;
+  const [skill] = await sql`insert into skills (name,title,description,body,actor) values
+    (${name},'Playbook','Demo skill','Instructions for this comparison',${actor}) returning id`;
+  try {
+    await sql`insert into agent_skills (agent_id,skill_id) values (${scope.agentId},${skill.id})`;
+    await sql`update simulation_runs set origin='replay' where id=${scope.runId}`;
+    const policy = (await loadPolicyContext(scope.agentId, actor, scope.runId))!;
+    const resources = await prepareRunTools({ ...scope, policy, signal });
+    try {
+      const tools = availableStageTools(policy, [], 'main', resources.tools, {
+        result: { steps: [], actions: [], error: null },
+        gate: resources.toolSteps,
+        fixtures: [],
+      });
+      expect(await tools.load_skill.execute!({ name }, call('load'))).toHaveProperty(
+        'body',
+        'Instructions for this comparison',
+      );
+      await sql`delete from agent_skills where skill_id=${skill.id}`;
+      expect(await tools.load_skill.execute!({ name }, call('revoked'))).toHaveProperty('error');
+    } finally {
+      await resources.close();
+    }
+  } finally {
+    await sql`delete from skills where id=${skill.id}`;
   }
 });

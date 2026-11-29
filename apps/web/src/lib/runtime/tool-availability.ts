@@ -49,9 +49,9 @@ export function availableStageTools(
         );
         if (!visible) return [];
       }
-      // Catalog discovery reads Orbit's current grants locally, including during replay.
+      // Local catalog and skill reads keep their grant checks and never call an external provider.
       const exposed =
-        recording && name !== 'treg_find'
+        recording && name !== 'treg_find' && name !== 'load_skill'
           ? fixtureTool(
               tool,
               name,
