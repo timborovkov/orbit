@@ -381,8 +381,11 @@ function PlaygroundConversation({
   const empty = messages.length === 0 && !busy;
 
   return (
-    <Conversation className="playground-conversation" data-empty={empty || undefined}>
-      <ConversationContent>
+    <Conversation className="playground-conversation">
+      <ConversationContent
+        className={empty ? 'min-h-full justify-center' : 'min-h-full justify-end'}
+        scrollClassName="overflow-y-auto"
+      >
         {empty && (
           <ConversationEmptyState
             icon={<FlaskConical size={30} strokeWidth={1.25} aria-hidden="true" />}

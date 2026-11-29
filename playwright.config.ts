@@ -25,6 +25,7 @@ export const orbitTestWebServer = {
 export default defineConfig({
   testDir: './tests',
   testMatch: [
+    'admin-chat.spec.ts',
     'foundation.spec.ts',
     'skills-mcp.spec.ts',
     'workspace.spec.ts',

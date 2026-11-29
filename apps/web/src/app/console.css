@@ -121,7 +121,7 @@
 }
 .console-menu {
   min-width: 210px;
-  max-height: min(75dvh, var(--radix-dropdown-menu-content-available-height));
+  max-height: var(--radix-dropdown-menu-content-available-height);
   overflow-y: auto;
 }
 .console-menu .nav-group-label {
@@ -133,6 +133,30 @@ html:has(.console-bar) {
 .console-content .workspace-main {
   max-width: 1500px;
   padding: 32px clamp(24px, 3vw, 48px) 56px;
+}
+.console-shell:has(.admin-chat-main, .workspace-tab-panel:not([hidden]) > .playground-panel) {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  min-height: 0;
+
+  .console-content,
+  .agent-shell,
+  .workspace-main,
+  .workspace-tab-panel:not([hidden]),
+  .playground-panel,
+  .playground-chat {
+    display: flex;
+    flex: 1 0 auto;
+    flex-direction: column;
+  }
+  .agent-shell {
+    min-height: 0;
+  }
+  .workspace-main {
+    width: 100%;
+    padding-bottom: max(16px, env(safe-area-inset-bottom));
+  }
 }
 .console-content .page-heading {
   align-items: center;

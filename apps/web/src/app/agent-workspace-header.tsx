@@ -48,6 +48,9 @@ export function AgentWorkspaceHeader({
         <div className="agent-version">
           <TermHint hint={`Configuration v${version}`}>Version {version}</TermHint>
           <span className="muted">{keyLabel}</span>
+          <Link className="person-source-link" href={`/agents/${id}/chat`}>
+            Admin chat
+          </Link>
         </div>
       </div>
     </>

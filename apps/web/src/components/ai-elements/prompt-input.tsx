@@ -61,7 +61,7 @@ export function PromptInputTextarea({
 
   return (
     <InputGroupTextarea
-      className={cn('field-sizing-content max-h-48 min-h-16', className)}
+      className={cn('field-sizing-content max-h-[35dvh] min-h-16', className)}
       name="message"
       onCompositionStart={() => {
         composing.current = true;

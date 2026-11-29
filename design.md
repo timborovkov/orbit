@@ -338,14 +338,53 @@ Accept JPEG, PNG and WebP up to 5 MB and normalize to a metadata-free
 512px square WebP. Surface pending, failure and storage setup inline.
 Serve private pictures from authenticated Orbit routes.
 
+### Admin chat
+
+Open **Admin chat** from the agent heading, or **Ask about this run** from an
+expanded History entry. Keep the selected run visible beside the composer so
+the administrator can rewrite the question or remove the reference. Label
+each reply with the agent name and configuration version. For proposed edits,
+show each field’s full saved and proposed values below the reply. Place them
+side by side on desktop and stack them on phones. Name the version on the
+approval button and keep the saved version or dismissal visible after review.
+If the base version has changed, show the active version and invite a fresh
+proposal. Keep Configuration and Access available from the chat heading.
+
+Fill the remaining viewport beneath the chat heading, including in an empty
+conversation. Keep short threads close to the composer and scroll longer threads
+inside the panel. Keep the composer at the bottom edge with a thin divider.
+Reserve space for page navigation and agent status when present. Start the message
+field at one line and let it grow with the draft. Keep Send at the trailing edge
+on desktop and phones.
+
+Use the AI Elements prompt input with Enter to send and Shift+Enter for a new
+line. Show the outgoing message immediately, then the queued state and the
+worker’s answer as it arrives. Show the configuration review only after the
+worker saves the complete decision. Reloading restores the saved conversation
+and follows any turn still in progress. A browser check paused a fixture model
+mid-answer and verified that the new proposal appeared only after completion.
+
+Seeded Chromium checks covered opening a run, editing and sending the question,
+and reloading both the queued turn and its fixture-model reply. The conversation
+filled the available height at 320px, 390px and 1440px wide, including after
+a viewport resize or a multiline edit. At 320px the keyboard reached Send from the
+message field and the dark conversation passed its automated accessibility scan.
+Chromium checked the proposal at 1440px and 390px, approved it by keyboard,
+and verified the saved version after reload. The phone review passed the
+accessibility and overflow checks. At 320px a stale proposal could be dismissed
+and the dismissal survived reload.
+
 ### Playground and history
 
 Use a single conversation column. Align the configuration version and
 optional recipient disclosure by label and control height on wider
-screens, and stack them on phones. Keep the empty state compact so the
-text composer is easy to reach. Explain that model usage can incur charges
+screens, and stack them on phones. Both chat views use the space left beneath
+their controls, including on portrait monitors. Keep the empty prompt centered
+and the composer reachable. Let multiline drafts grow with viewport height
+while leaving room to read the conversation. Explain that model usage can incur charges
 and that the simulation does not post or send anything. Use the same
-recipient IDs as the consent records.
+recipient IDs as the consent records. At 1080 × 1920, Chromium verified that
+the Playground filled the viewport and that a multiline draft left Send visible.
 
 The History tab is a compact, scannable run list: one line per run with source,
 author/handle when known, a short plain-text title (HTML entities decoded and

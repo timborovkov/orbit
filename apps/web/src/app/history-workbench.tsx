@@ -263,6 +263,12 @@ export function HistoryWorkbench({
                           )}
                         </div>
                       )}
+                      <Link
+                        className="person-source-link"
+                        href={`/agents/${agentId}/chat?run=${run.id}`}
+                      >
+                        Ask about this run
+                      </Link>
                       <RunContent
                         run={run}
                         interrupted={run.interrupted}

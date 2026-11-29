@@ -6,6 +6,11 @@ import type { RankedKnowledgeHit } from '@/lib/knowledge/types';
 import { proposalTypes } from '@/lib/policy/scopes';
 import type { loadChannelThread } from '@/lib/runtime/channels/thread';
 import type { ChannelRunMode } from '@/lib/runtime/channels/types';
+import {
+  type ChatConfigChanges,
+  chatConfigChanges,
+  type ChatConfigReview,
+} from '@/lib/runtime/chat-config-proposal';
 import type { AgentConfig } from '@/lib/runtime/config';
 import {
   isPaidStepUnpersistedError,
@@ -92,12 +97,20 @@ export const captureAndRelationshipDecisionSchema = captureDecisionSchema.extend
   relationshipDecisionSchema.pick({ relationshipNote: true }).shape,
 );
 export function simulationDecisionSchema(input: {
+  adminChat?: boolean;
   captureMemory?: boolean;
   summarizeRelationship?: boolean;
   grounded?: boolean;
   useMemory?: boolean;
   actionTypes?: readonly string[];
 }) {
+  if (input.adminChat) {
+    return groundedDecisionSchema.extend({
+      answer: z.string().trim().min(1).max(8000),
+      actions: actionsFor(proposalTypes).max(0),
+      configChanges: chatConfigChanges.default([]),
+    });
+  }
   const schema = input.captureMemory
     ? input.summarizeRelationship
       ? captureAndRelationshipDecisionSchema
@@ -129,7 +142,7 @@ export type WebGroundedSource = {
 };
 
 interface ModelResult {
-  decision: Decision & Partial<GroundedFields>;
+  decision: Decision & Partial<GroundedFields> & { configChanges?: ChatConfigChanges };
   memoryCandidates?: unknown[];
   relationshipNote?: RelationshipNote | null;
   inputTokens: number;
@@ -150,6 +163,7 @@ export type ModelCall = ((request: {
   input: string;
   signal: AbortSignal;
   stage?: 'evaluator' | 'main';
+  adminChat?: boolean;
   grounded?: boolean;
   actionTypes?: readonly string[];
   captureMemory?: boolean;
@@ -158,6 +172,7 @@ export type ModelCall = ((request: {
   quote?: InferenceQuote;
   tools?: Record<string, Tool>;
   maxToolSteps?: number;
+  onAnswerPreview?: (answer: string) => Promise<void>;
   /** Fence each real provider dispatch against a lost or reclaimed worker lease. */
   beforeProviderCall?: (stepNumber: number) => Promise<void>;
   telemetry?: TelemetryOptions;
@@ -174,6 +189,8 @@ type SimulationStep = Omit<ModelResult, 'memoryCandidates' | 'relationshipNote'>
 };
 type ActionPolicy = 'allow' | 'deny' | 'needs-approval' | 'suppressed' | 'denied';
 export interface SimulationResult {
+  answerPreview?: string;
+  configReview?: ChatConfigReview;
   traceId?: string;
   /**
    * Stages whose model allowance was claimed before dispatch. Survives a failed
@@ -228,6 +245,7 @@ export interface SimulationResult {
 }
 
 export interface SimulateOptions {
+  adminChatPrompt?: Pick<Parameters<ModelCall>[0], 'system' | 'input'>;
   channelMode?: ChannelRunMode;
   publicationInstruction?: string;
   followUpDraft?: boolean;
@@ -388,6 +406,7 @@ export async function simulate(
     }));
 
   const applyPolicy = async (stage: 'evaluator' | 'main', decision: Decision) => {
+    if (options.adminChatPrompt) return false;
     if (drafting) return (stage === 'evaluator' && options.followUpDraft) || decision.relevant;
     const candidates = decision.relevant ? decision.actions : [];
     result.actions = options.onActions
@@ -427,6 +446,7 @@ export async function simulate(
           (result.memory?.length ?? 0) > 0 ||
           Boolean(options.retrievalTools)));
     for (const stage of ['evaluator', 'main'] as const) {
+      if (options.adminChatPrompt && stage === 'evaluator') continue;
       const existing = result.steps.find((step) => step.stage === stage);
       if (existing) {
         // Model call already paid and checkpointed. Skip fully-finished stages; redo policy
@@ -526,6 +546,17 @@ export async function simulate(
             }
           : evaluator;
       const makeRequest = (canRetrieve: boolean): Parameters<ModelCall>[0] => {
+        if (options.adminChatPrompt) {
+          return {
+            stage,
+            model,
+            signal,
+            grounded: true,
+            actionTypes: [],
+            adminChat: true,
+            ...options.adminChatPrompt,
+          };
+        }
         const tools =
           stage === 'main'
             ? { ...options.tools, ...(canRetrieve ? retrievalTools : {}) }
@@ -678,7 +709,9 @@ export async function simulate(
       // tied to actual memory/web evidence so Knowledge-only answers are not rejected for
       // missing memoryCitations.
       const schema = simulationDecisionSchema({
+        adminChat: Boolean(options.adminChatPrompt),
         grounded:
+          Boolean(options.adminChatPrompt) ||
           grounded ||
           (stage === 'main' &&
             Boolean(
@@ -690,7 +723,7 @@ export async function simulate(
         useMemory:
           useMemory ||
           (stage === 'main' && Boolean(result.memory?.length || result.web?.sources.length)),
-        actionTypes: options.actionTypes,
+        actionTypes: options.adminChatPrompt ? [] : options.actionTypes,
       });
       const decision = schema.parse(response.decision);
       const { memoryCandidates, relationshipNote: candidate, ...modelResult } = response;

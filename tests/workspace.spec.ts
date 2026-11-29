@@ -140,6 +140,16 @@ test('template copies, independent versions, encrypted keys and durable manual r
   ).toBeVisible({ timeout: 15000 });
   await expect(page.getByText('Simulation queued. Watching for results…')).toBeHidden();
   await expect(versionPicker).toContainText('Version 1 · John');
+  const transcript = page.locator('#simulation').getByRole('log');
+  await page.setViewportSize({ width: 1080, height: 1600 });
+  const originalHeight = await transcript.evaluate((element) => element.clientHeight);
+  await page.setViewportSize({ width: 1080, height: 1920 });
+  await expect
+    .poll(() => transcript.evaluate((element) => element.clientHeight))
+    .toBe(originalHeight + 320);
+  await expect(page.getByLabel(/^Post or question/)).toBeInViewport({ ratio: 1 });
+  await capturePage(page, 'test-results/agent-Playground-portrait.png');
+  await page.setViewportSize({ width: 1440, height: 900 });
   await openWorkspaceTab(page, /^History/);
   const runSummary = page.locator('#history .run-detail > summary').filter({ hasText: input });
   await expect(runSummary.getByText('failed', { exact: true })).toBeVisible({ timeout: 30000 });

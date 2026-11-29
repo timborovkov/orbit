@@ -2,7 +2,7 @@ import 'server-only';
 
 import { and, desc, eq, isNotNull } from 'drizzle-orm';
 
-import { db } from '@/lib/db';
+import { db, type Tx } from '@/lib/db';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
 import { scheduleChannelWork } from '@/lib/runtime/channels/registry';
 import type { AgentConfig } from '@/lib/runtime/config';
@@ -24,52 +24,72 @@ export async function persistConfiguration(
   version: number,
   config: AgentConfig,
 ) {
-  return await db().transaction(async (tx) => {
-    const agent = (await tx.select().from(agents).where(eq(agents.id, agentId)).for('update')).at(
-      0,
-    );
-    if (!agent) return false;
-    const current = (
-      await tx
-        .select()
-        .from(configurations)
-        .where(eq(configurations.agentId, agentId))
-        .orderBy(desc(configurations.version))
-        .limit(1)
-    ).at(0);
-    if (current?.version !== version) return false;
-    await tx.insert(configurations).values({
-      agentId,
-      version: version + 1,
-      config,
-      approvalSettings: current.approvalSettings,
-      actor,
-    });
-    // A new query can match posts above the old window's descending boundary.
-    // Resume at the last completed cursor and let source-event deduplication
-    // handle already-consumed matches from the interrupted window.
-    await tx
-      .update(discoveryCursors)
-      .set({ untilId: null, highWaterId: null })
-      .where(
-        and(
-          eq(discoveryCursors.agentId, agentId),
-          eq(discoveryCursors.provider, 'x'),
-          isNotNull(discoveryCursors.untilId),
-        ),
-      );
-    await tx
-      .update(agents)
-      .set({ name: config.name, mission: config.mission })
-      .where(eq(agents.id, agentId));
-    await tx
-      .insert(audit)
-      .values({ actor, action: `Saved configuration v${version + 1} for ${config.name}` });
-    if (canAcceptBackgroundWork(agent.lifecycle)) {
-      await scheduleChannelWork(tx, agentId, config);
-    }
+  return db().transaction(async (tx) => {
+    const current = await lockConfiguration(tx, agentId);
+    if (!current || current.version !== version) return false;
+    await saveNextConfiguration(tx, actor, current, config);
     return true;
   });
+}
+
+export async function lockConfiguration(tx: Tx, agentId: string) {
+  const [agent] = await tx
+    .select({ id: agents.id, lifecycle: agents.lifecycle })
+    .from(agents)
+    .where(eq(agents.id, agentId))
+    .for('update');
+  if (!agent) return null;
+  const [current] = await tx
+    .select({
+      id: configurations.id,
+      version: configurations.version,
+      approvalSettings: configurations.approvalSettings,
+    })
+    .from(configurations)
+    .where(eq(configurations.agentId, agentId))
+    .orderBy(desc(configurations.version))
+    .limit(1);
+  return current ? { ...current, agent } : null;
+}
+
+export async function saveNextConfiguration(
+  tx: Tx,
+  actor: string,
+  current: NonNullable<Awaited<ReturnType<typeof lockConfiguration>>>,
+  config: AgentConfig,
+) {
+  const { version, agent } = current;
+  const agentId = agent.id;
+  await tx.insert(configurations).values({
+    agentId,
+    version: version + 1,
+    config,
+    approvalSettings: current.approvalSettings,
+    actor,
+  });
+  // A new query can match posts above the old window's descending boundary.
+  // Resume at the last completed cursor and let source-event deduplication
+  // handle already-consumed matches from the interrupted window.
+  await tx
+    .update(discoveryCursors)
+    .set({ untilId: null, highWaterId: null })
+    .where(
+      and(
+        eq(discoveryCursors.agentId, agentId),
+        eq(discoveryCursors.provider, 'x'),
+        isNotNull(discoveryCursors.untilId),
+      ),
+    );
+  await tx
+    .update(agents)
+    .set({ name: config.name, mission: config.mission })
+    .where(eq(agents.id, agentId));
+  await tx
+    .insert(audit)
+    .values({ actor, action: `Saved configuration v${version + 1} for ${config.name}` });
+  if (canAcceptBackgroundWork(agent.lifecycle)) {
+    await scheduleChannelWork(tx, agentId, config);
+  }
 }
 
 export async function persistTemplate(
