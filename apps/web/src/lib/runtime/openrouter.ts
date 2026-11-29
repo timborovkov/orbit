@@ -14,6 +14,12 @@ import {
   type relationshipDecisionSchema,
   simulationDecisionSchema,
 } from '@/lib/runtime/simulation';
+import {
+  isStructuredOutputWithToolsError,
+  modelSupportsStructuredOutputWithTools,
+  structuredOutputWithToolsErrorMessage,
+  withStructuredOutputToolCompatibility,
+} from '@/lib/runtime/structured-output';
 
 const microsPerDollar = 1_000_000;
 const rate = z
@@ -137,6 +143,8 @@ export function openRouterInference(apiKey: string, fetchImpl?: typeof fetch): M
     const hasTools = Boolean(tools && Object.keys(tools).length);
     const toolSteps = maxToolSteps ?? 10;
     const schema = simulationDecisionSchema(request);
+    const splitStructuredOutputFromTools =
+      hasTools && !modelSupportsStructuredOutputWithTools(model);
     const { reasoning } = profile;
     // The SDK's reasoning type lacks `max` and toggle-only requests, but extraBody forwards them.
     const reasoningParameter =
@@ -151,21 +159,26 @@ export function openRouterInference(apiKey: string, fetchImpl?: typeof fetch): M
       hasTools ||
       profile.maxOutputTokens !== defaultOutputTokens ||
       explicitParameters(profile).length > 0;
+    const languageModel = provider(model, {
+      usage: { include: true },
+      extraBody: reasoningParameter ? { reasoning: reasoningParameter } : undefined,
+      provider: quote
+        ? {
+            only: [quote.endpoint],
+            allow_fallbacks: false,
+            require_parameters: true,
+            max_price: quote.maxPrice,
+          }
+        : strict
+          ? { require_parameters: true }
+          : undefined,
+    });
     const options = {
-      model: provider(model, {
-        usage: { include: true },
-        extraBody: reasoningParameter ? { reasoning: reasoningParameter } : undefined,
-        provider: quote
-          ? {
-              only: [quote.endpoint],
-              allow_fallbacks: false,
-              require_parameters: true,
-              max_price: quote.maxPrice,
-            }
-          : strict
-            ? { require_parameters: true }
-            : undefined,
-      }),
+      model: hasTools
+        ? withStructuredOutputToolCompatibility(languageModel, {
+            split: splitStructuredOutputFromTools,
+          })
+        : languageModel,
       instructions: system,
       prompt: input,
       tools: hasTools ? tools : undefined,
@@ -187,9 +200,15 @@ export function openRouterInference(apiKey: string, fetchImpl?: typeof fetch): M
       abortSignal: signal,
       telemetry: telemetry ?? { isEnabled: false },
     } satisfies Parameters<typeof generateText>[0];
-    const response = request.onAnswerPreview
-      ? await streamAdminAnswer()
-      : await generateText(options);
+    let response;
+    try {
+      response = request.onAnswerPreview ? await streamAdminAnswer() : await generateText(options);
+    } catch (error) {
+      if (isStructuredOutputWithToolsError(error)) {
+        throw new Error(structuredOutputWithToolsErrorMessage, { cause: error });
+      }
+      throw error;
+    }
 
     async function streamAdminAnswer() {
       let streamError: Error | undefined;

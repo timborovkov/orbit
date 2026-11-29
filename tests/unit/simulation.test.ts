@@ -839,6 +839,189 @@ test('OpenRouter adapter sends credentials only as authorization and parses stru
   }
 });
 
+const pingTool = {
+  description: 'Ping',
+  inputSchema: {
+    [Symbol.for('vercel.ai.schema')]: true,
+    jsonSchema: {
+      type: 'object',
+      properties: { q: { type: 'string' } },
+    },
+    validate: undefined,
+  },
+} as never;
+
+function openRouterCompletion(content = JSON.stringify(decision), model = 'test/main') {
+  return new Response(
+    JSON.stringify({
+      id: 'test-response',
+      object: 'chat.completion',
+      created: 1,
+      model,
+      choices: [
+        {
+          index: 0,
+          message: { role: 'assistant', content },
+          finish_reason: 'stop',
+        },
+      ],
+      usage: { prompt_tokens: 20, completion_tokens: 10, total_tokens: 30, cost: 0.0001 },
+    }),
+    { headers: { 'content-type': 'application/json' } },
+  );
+}
+
+test('Gemini 2.5 with tools omits JSON response_format and still parses the decision', async () => {
+  const { spyOn } = await import('bun:test');
+  const { openRouterInference } = await import('@/lib/runtime/openrouter');
+  const bodies: unknown[] = [];
+  const transport = spyOn(globalThis, 'fetch').mockImplementation(
+    Object.assign(
+      async (_url: URL | RequestInfo, init?: RequestInit) => {
+        bodies.push(JSON.parse(String(init?.body)));
+        return openRouterCompletion(JSON.stringify(decision), 'google/gemini-2.5-flash-lite');
+      },
+      { preconnect: fetch.preconnect },
+    ),
+  );
+  try {
+    const result = await openRouterInference('test-secret-key')({
+      model: 'google/gemini-2.5-flash-lite',
+      system: 'Instructions',
+      input: 'Quoted input',
+      signal: AbortSignal.timeout(1000),
+      tools: { ping: pingTool },
+      maxToolSteps: 1,
+    });
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).toMatchObject({ tools: [{ type: 'function', function: { name: 'ping' } }] });
+    expect(bodies[0]).not.toHaveProperty('response_format');
+    const system = (bodies[0] as { messages: { role: string; content: unknown }[] }).messages.find(
+      (message) => message.role === 'system',
+    );
+    const systemText = JSON.stringify(system?.content);
+    expect(systemText).toContain('Instructions');
+    expect(systemText).toContain('JSON Schema');
+    expect(systemText).toContain('relevant');
+    expect(result.decision.relevant).toBe(true);
+  } finally {
+    transport.mockRestore();
+  }
+});
+
+test('capable models keep JSON response_format together with tools', async () => {
+  const { spyOn } = await import('bun:test');
+  const { openRouterInference } = await import('@/lib/runtime/openrouter');
+  let body = '';
+  const transport = spyOn(globalThis, 'fetch').mockImplementation(
+    Object.assign(
+      async (_url: URL | RequestInfo, init?: RequestInit) => {
+        body = String(init?.body);
+        return openRouterCompletion();
+      },
+      { preconnect: fetch.preconnect },
+    ),
+  );
+  try {
+    await openRouterInference('test-secret-key')({
+      model: 'openai/gpt-4o',
+      system: 'Instructions',
+      input: 'Quoted input',
+      signal: AbortSignal.timeout(1000),
+      tools: { ping: pingTool },
+      maxToolSteps: 1,
+    });
+    const routed = JSON.parse(body);
+    expect(routed.tools).toEqual(
+      expect.arrayContaining([expect.objectContaining({ type: 'function' })]),
+    );
+    expect(routed.response_format).toMatchObject({ type: 'json_schema' });
+  } finally {
+    transport.mockRestore();
+  }
+});
+
+test('retries without JSON response_format when the provider rejects the combination', async () => {
+  const { spyOn } = await import('bun:test');
+  const { openRouterInference } = await import('@/lib/runtime/openrouter');
+  const bodies: unknown[] = [];
+  const transport = spyOn(globalThis, 'fetch').mockImplementation(
+    Object.assign(
+      async (_url: URL | RequestInfo, init?: RequestInit) => {
+        const payload = JSON.parse(String(init?.body));
+        bodies.push(payload);
+        if (payload.response_format) {
+          return Response.json(
+            {
+              error: {
+                message:
+                  'google/gemini-2.5-flash-lite does not support a JSON response_format combined with tool calling. Remove response_format or tools, or use a Gemini 3 model.',
+                metadata: { provider_name: 'Google AI Studio' },
+              },
+            },
+            { status: 400 },
+          );
+        }
+        return openRouterCompletion();
+      },
+      { preconnect: fetch.preconnect },
+    ),
+  );
+  try {
+    const result = await openRouterInference('test-secret-key')({
+      model: 'openai/gpt-4o',
+      system: 'Instructions',
+      input: 'Quoted input',
+      signal: AbortSignal.timeout(1000),
+      tools: { ping: pingTool },
+      maxToolSteps: 1,
+    });
+    expect(bodies).toHaveLength(2);
+    expect(bodies[0]).toHaveProperty('response_format');
+    expect(bodies[1]).not.toHaveProperty('response_format');
+    expect(bodies[1]).toMatchObject({ tools: [{ type: 'function', function: { name: 'ping' } }] });
+    expect(result.decision.actions).toHaveLength(2);
+  } finally {
+    transport.mockRestore();
+  }
+});
+
+test('replaces a leftover JSON+tools provider error with a safe message', async () => {
+  const { spyOn } = await import('bun:test');
+  const { openRouterInference } = await import('@/lib/runtime/openrouter');
+  const { structuredOutputWithToolsErrorMessage } = await import('@/lib/runtime/structured-output');
+  const transport = spyOn(globalThis, 'fetch').mockImplementation(
+    Object.assign(
+      async () =>
+        Response.json(
+          {
+            error: {
+              message:
+                'google/gemini-2.5-flash-lite does not support a JSON response_format combined with tool calling. Remove response_format or tools, or use a Gemini 3 model.',
+              metadata: { provider_name: 'Google AI Studio' },
+            },
+          },
+          { status: 400 },
+        ),
+      { preconnect: fetch.preconnect },
+    ),
+  );
+  try {
+    await expect(
+      openRouterInference('test-secret-key')({
+        model: 'openai/gpt-4o',
+        system: 'Instructions',
+        input: 'Quoted input',
+        signal: AbortSignal.timeout(1000),
+        tools: { ping: pingTool },
+        maxToolSteps: 1,
+      }),
+    ).rejects.toThrow(structuredOutputWithToolsErrorMessage);
+  } finally {
+    transport.mockRestore();
+  }
+});
+
 test('memory response fields are required in the provider schemas and accept empty lists', () => {
   const capture = captureDecisionSchema.toJSONSchema();
   const grounded = memoryGroundedDecisionSchema.toJSONSchema();
