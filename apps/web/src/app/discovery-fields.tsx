@@ -8,6 +8,7 @@ import { previewXDiscoveryQuery } from '@/actions/discovery';
 import { DiscoveryFilterFields } from '@/app/discovery-filter-fields';
 import { DiscoveryPreviewList } from '@/app/discovery-preview-list';
 import { DiscoveryQueryEditor } from '@/app/discovery-query-editor';
+import { ExternalLink } from '@/components/external-link';
 import { Button } from '@/components/ui/button';
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
@@ -118,6 +119,61 @@ export function XSearchFields({
             </Button>
           )}
         </div>
+        <details className="min-w-0 text-sm">
+          <summary className="cursor-pointer font-medium">How to build an X search query</summary>
+          <div className="mt-3 space-y-3 text-pretty [overflow-wrap:anywhere]">
+            <ol className="list-decimal space-y-2 ps-5">
+              <li>
+                Start with a keyword like <code>coffee</code>. A space requires both terms, as in{' '}
+                <code>coffee beans</code>. Use straight quotes for an exact phrase like{' '}
+                <code>&quot;cold brew&quot;</code>.
+              </li>
+              <li>
+                Group alternatives with uppercase <code>OR</code>. For English posts about either
+                drink, excluding reposts, use{' '}
+                <code>(coffee OR &quot;cold brew&quot;) lang:en -is:retweet</code>.
+              </li>
+            </ol>
+            <dl className="space-y-2">
+              <div>
+                <dt className="font-medium">Post geotag</dt>
+                <dd>
+                  <code>coffee place_country:FI</code> finds coffee posts tagged in Finland. Posts
+                  without a geotag are excluded. For a radius around Helsinki, use{' '}
+                  <code>coffee point_radius:[24.94 60.17 10km]</code> (longitude, latitude, radius).
+                </dd>
+              </div>
+              <div>
+                <dt className="font-medium">Place mentioned in the post</dt>
+                <dd>
+                  <code>coffee (Finland OR Suomi)</code> matches either name alongside coffee.
+                  Authors can post from anywhere.
+                </dd>
+              </div>
+              <div>
+                <dt className="font-medium">Profile location text</dt>
+                <dd>
+                  Add this rule under Shared filters to match a location the author typed into their
+                  profile. Orbit checks it after fetching posts.
+                </dd>
+              </div>
+              <div>
+                <dt className="font-medium">Account based in</dt>
+                <dd>
+                  X displays an inferred country or region under “About this account”. This field is
+                  unavailable in Orbit’s X API search. If you have checked an account’s country, use{' '}
+                  <code>from:username</code> with its handle to search its posts.
+                </dd>
+              </div>
+            </dl>
+            <ExternalLink
+              className="underline underline-offset-2"
+              href="https://docs.x.com/x-api/posts/search/integrate/operators"
+            >
+              X search operator reference
+            </ExternalLink>
+          </div>
+        </details>
         {queries.map((row, index) => (
           <DiscoveryQueryEditor
             key={row.id}

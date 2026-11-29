@@ -55,7 +55,7 @@ export function DiscoveryQueryEditor({
           id={`${id}-text`}
           value={row.query}
           maxLength={512}
-          placeholder='e.g. "product launch" OR founder'
+          placeholder='e.g. (coffee OR "cold brew") place_country:FI'
           onChange={(event) => update({ query: event.target.value })}
         />
         <div className="discovery-query-options">
