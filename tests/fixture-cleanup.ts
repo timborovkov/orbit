@@ -8,6 +8,8 @@ const optionalTables = [
   'x_oauth_attempts',
   'person_email_confirmations',
   'agent_introduction_recipients',
+  'routine_responses',
+  'publication_metrics',
 ];
 
 /** Truncate dependent tables together when a fixture runs against either feature schema. */
