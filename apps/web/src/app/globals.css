@@ -2105,6 +2105,9 @@ fieldset[aria-disabled='true'] textarea {
   border-radius: 8px;
   background: var(--bg);
 }
+.workspace-main.admin-chat-main {
+  max-width: 880px;
+}
 .playground-chat-shell {
   display: flex;
   flex-direction: column;

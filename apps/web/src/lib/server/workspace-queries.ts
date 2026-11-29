@@ -296,7 +296,7 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
         and(eq(sourceEvents.runId, runs.id), eq(sourceEvents.agentId, runs.agentId)),
       )
       .leftJoin(personIdentities, eq(personIdentities.id, runMemoryEvidence.personIdentityId))
-      .where(and(eq(runs.agentId, id), ne(runs.origin, 'replay')))
+      .where(and(eq(runs.agentId, id), ne(runs.origin, 'replay'), ne(runs.origin, 'admin_chat')))
       .orderBy(
         ...(focusRunId ? [desc(sql`${runs.id} = ${focusRunId}::uuid`)] : []),
         desc(sql`coalesce(${runs.id} = (${recentCrawl}), false)`),

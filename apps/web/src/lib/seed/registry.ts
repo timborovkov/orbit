@@ -1,3 +1,4 @@
+import { adminChatModule } from '@/lib/seed/modules/admin-chat';
 import { agentsModule } from '@/lib/seed/modules/agents';
 import { approvalsModule } from '@/lib/seed/modules/approvals';
 import { auditModule } from '@/lib/seed/modules/audit';
@@ -32,6 +33,7 @@ export const seedModules: SeedModule[] = [
   credentialsModule,
   usageModule,
   runsModule,
+  adminChatModule,
   researchModule,
   consentsModule,
   approvalsModule,

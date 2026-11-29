@@ -13,7 +13,7 @@ export type ActiveRunSnapshot = {
 };
 
 export function laneForOrigin(origin: string): RunLane {
-  return origin === 'playground' ? 'interactive' : 'background';
+  return origin === 'playground' || origin === 'admin_chat' ? 'interactive' : 'background';
 }
 
 /**
@@ -54,6 +54,7 @@ export function countCompetingActiveRuns(
 
 const originLabels: Record<string, string> = {
   playground: 'Playground test',
+  admin_chat: 'Admin chat',
   discovery: 'X discovery',
   email: 'Email',
   channel: 'Channel work',

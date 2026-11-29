@@ -68,38 +68,31 @@ function normalizeDiscoveryConfig(raw: unknown): unknown {
   return next;
 }
 
-export const configSchema = z.preprocess(
-  normalizeDiscoveryConfig,
-  z.object({
-    name: z.string().trim().min(1).max(80),
-    role: prose,
-    personality: prose,
-    mission: z.string().trim().max(2000),
-    instructions: prose,
-    engagementCriteria: prose,
-    /**
-     * Admin-authored X recent-search queries (up to 10).
-     * Empty list disables discovery polling. Legacy single `xSearchQuery` is mapped in.
-     */
-    xSearchQuerySettings: z.array(xSearchQuerySchema).max(10).optional(),
-    xSearchQueries: z.array(searchQuery).max(10).default([]),
-    /** Derived first query for compatibility with templates and older snapshots. */
-    xSearchQuery: z.string().trim().max(512).default(''),
-    /** When true, keep queries but skip live polling until resumed. */
-    xDiscoveryPaused: z.boolean().default(false),
-    /** Soft cap on posts persisted/evaluated per poll across all queries. */
-    xDiscoveryMaxPostsPerPoll: z
-      .number()
-      .int()
-      .min(1)
-      .max(50)
-      .default(X_DISCOVERY_DEFAULT_MAX_POSTS),
-    /** Deterministic discovery filters applied before relevance and LLM evaluation. */
-    xDiscoveryFilters: discoveryFiltersSchema.default(() => normalizeDiscoveryFilters(undefined)),
-    mainModel: model,
-    evaluatorModel: model,
-  }),
-);
+export const configValues = z.object({
+  name: z.string().trim().min(1).max(80),
+  role: prose,
+  personality: prose,
+  mission: z.string().trim().max(2000),
+  instructions: prose,
+  engagementCriteria: prose,
+  /**
+   * Admin-authored X recent-search queries (up to 10).
+   * Empty list disables discovery polling. Legacy single `xSearchQuery` is mapped in.
+   */
+  xSearchQuerySettings: z.array(xSearchQuerySchema).max(10).optional(),
+  xSearchQueries: z.array(searchQuery).max(10).default([]),
+  /** Derived first query for compatibility with templates and older snapshots. */
+  xSearchQuery: z.string().trim().max(512).default(''),
+  /** When true, keep queries but skip live polling until resumed. */
+  xDiscoveryPaused: z.boolean().default(false),
+  /** Soft cap on posts persisted/evaluated per poll across all queries. */
+  xDiscoveryMaxPostsPerPoll: z.number().int().min(1).max(50).default(X_DISCOVERY_DEFAULT_MAX_POSTS),
+  /** Deterministic discovery filters applied before relevance and LLM evaluation. */
+  xDiscoveryFilters: discoveryFiltersSchema.default(() => normalizeDiscoveryFilters(undefined)),
+  mainModel: model,
+  evaluatorModel: model,
+});
+export const configSchema = z.preprocess(normalizeDiscoveryConfig, configValues);
 export type AgentConfig = z.infer<typeof configSchema>;
 
 export function discoveryQueries(

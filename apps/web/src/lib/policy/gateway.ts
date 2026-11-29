@@ -211,6 +211,9 @@ export function evaluateCandidate(
   violation?: BudgetViolation;
 } {
   const reasons: string[] = [];
+  if (ctx.runOrigin === 'admin_chat') {
+    return { decision: 'deny', reasons: ['Tools and actions are disabled in admin chat.'] };
+  }
 
   if (ctx.lifecycle === 'stopped') {
     reasons.push('Agent is stopped; external writes are blocked.');

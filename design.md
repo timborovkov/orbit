@@ -338,6 +338,27 @@ Accept JPEG, PNG and WebP up to 5 MB and normalize to a metadata-free
 512px square WebP. Surface pending, failure and storage setup inline.
 Serve private pictures from authenticated Orbit routes.
 
+### Admin chat
+
+Open **Admin chat** from the agent heading, or **Ask about this run** from an
+expanded History entry. Keep the selected run visible beside the composer so
+the administrator can rewrite the question or remove the reference. Label
+each reply with the agent name and configuration version. For proposed edits,
+show each field’s full saved and proposed values below the reply. Place them
+side by side on desktop and stack them on phones. Name the version on the
+approval button and keep the saved version or dismissal visible after review.
+If the base version has changed, show the active version and invite a fresh
+proposal. Keep Configuration and Access available from the chat heading.
+
+Seeded Chromium checks covered opening a run, editing and sending the question,
+and reloading both the queued turn and its fixture-model reply. The conversation
+fit widths from 320px to 1440px. At 320px the keyboard reached Send from the
+message field and the dark conversation passed its automated accessibility scan.
+Chromium checked the proposal at 1440px and 390px, approved it by keyboard,
+and verified the saved version after reload. The phone review passed the
+accessibility and overflow checks. At 320px a stale proposal could be dismissed
+and the dismissal survived reload.
+
 ### Playground and history
 
 Use a single conversation column. Align the configuration version and

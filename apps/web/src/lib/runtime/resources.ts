@@ -54,14 +54,14 @@ export async function prepareRunTools(options: {
   executionToken?: string;
   signal?: AbortSignal;
   maxToolSteps?: number;
-  publicContextOnly?: boolean;
+  disableTools?: boolean;
   onCall?: (record: ToolCallRecord) => void | Promise<void>;
 }) {
   const toolCalls: ToolCallRecord[] = [];
   const toolSteps = createToolStepGate(
     options.maxToolSteps ?? options.policy.budgets.maxToolStepsPerRun,
   );
-  if (options.publicContextOnly) {
+  if (options.disableTools) {
     return {
       skillCatalog: '',
       skillVersions: [],

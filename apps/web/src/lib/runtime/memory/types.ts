@@ -29,7 +29,9 @@ export type RecalledMemory = MemoryRef & {
 };
 
 export function memoryCaptureOrigin(origin: typeof runs.$inferSelect.origin | null | undefined) {
-  return Boolean(origin && origin !== 'playground' && origin !== 'replay');
+  return Boolean(
+    origin && origin !== 'playground' && origin !== 'replay' && origin !== 'admin_chat',
+  );
 }
 
 const restrictedMemory =

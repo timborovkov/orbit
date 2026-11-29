@@ -22,6 +22,7 @@ import { activeJobClaim, completeJob, deadLetterJob, enqueueJob } from '@/lib/qu
 import type { JobClaimIdentity } from '@/lib/queue/types';
 import { isWebTool } from '@/lib/research';
 import { actionIdempotencyKey } from '@/lib/runtime/action-idempotency';
+import { prepareAdminChatPrompt } from '@/lib/runtime/admin-chat';
 import {
   lockApprovalAgent,
   recordApprovalReviews,
@@ -695,6 +696,7 @@ async function processSimulationRun(
     ? AbortSignal.any([deadlineSignal, externalSignal])
     : deadlineSignal;
 
+  const adminChat = origin === 'admin_chat';
   const telemetry = createRunTelemetry({
     runId: run.id,
     agentId: run.agentId,
@@ -703,7 +705,7 @@ async function processSimulationRun(
     jobId: claim?.jobId,
     lifecycle: agent.lifecycle,
     trigger: origin,
-    allowContentCapture: !adapter || profile?.allowContentCapture === true,
+    allowContentCapture: !adminChat && (!adapter || profile?.allowContentCapture === true),
   });
   const failureCorrelation = (extra: { stage?: 'evaluator' | 'main' } = {}) => ({
     runId: run.id,
@@ -853,13 +855,14 @@ async function processSimulationRun(
         ? await retryableStore(() => loadChannelThread(run.agentId, run.id))
         : undefined;
     const recallQuery = source?.text.join('\n') ?? replay?.recallQuery ?? run.input;
+    const disableTools = adminChat || Boolean(publication);
     const resources = await prepareRunTools({
       agentId: run.agentId,
       policy: basePolicy,
       executionToken,
       signal,
       maxToolSteps: budgets.maxToolStepsPerRun,
-      publicContextOnly: Boolean(publication),
+      disableTools,
     });
     try {
       const [draftCommitment, replyCommitments] =
@@ -886,7 +889,7 @@ async function processSimulationRun(
             )
           : [[], []];
       const isFollowUpDraft = draftCommitment.length > 0;
-      if (!isFollowUpDraft && !publication) {
+      if (!isFollowUpDraft && !disableTools) {
         Object.assign(
           resources.tools,
           await retryableStore(() =>
@@ -908,11 +911,11 @@ async function processSimulationRun(
         replay: origin === 'replay',
         workspaceReview: origin === 'playground' || origin === 'replay',
       };
-      const knowledgeEnabled = !publication && agent.enabledTools.includes(KNOWLEDGE_SEARCH_TOOL);
+      const knowledgeEnabled = !disableTools && agent.enabledTools.includes(KNOWLEDGE_SEARCH_TOOL);
       const webTools =
-        origin === 'replay' || publication ? [] : agent.enabledTools.filter(isWebTool);
+        origin === 'replay' || disableTools ? [] : agent.enabledTools.filter(isWebTool);
       const [deepMemory, deepHistory] =
-        budgets.maxToolStepsPerRun > 0 && origin !== 'replay' && !publication
+        budgets.maxToolStepsPerRun > 0 && origin !== 'replay' && !disableTools
           ? await retryableStore(() =>
               Promise.all([
                 hasSearchableMemory(recallScope),
@@ -928,6 +931,9 @@ async function processSimulationRun(
         reservedMicros?: bigint;
       };
       let quote: Awaited<ReturnType<NonNullable<typeof call.quote>>> | undefined;
+      const adminChatPrompt = adminChat
+        ? await retryableStore(() => prepareAdminChatPrompt(run, agent.name, basePolicy, config))
+        : undefined;
       const result = await telemetry.inRunContext(() =>
         simulate(
           config.config,
@@ -1011,6 +1017,7 @@ async function processSimulationRun(
             if (!updated.length) throw new BudgetError('cancelled');
           },
           {
+            adminChatPrompt,
             channelMode,
             publicationInstruction: publication?.instruction,
             channelThread,
@@ -1026,7 +1033,7 @@ async function processSimulationRun(
                   verify: (candidates) => verifiedMemoryCandidates(candidates, source),
                 }
               : undefined,
-            recallMemory: publication
+            recallMemory: disableTools
               ? undefined
               : async (requestSignal) => {
                   try {
@@ -1482,7 +1489,7 @@ async function processSimulationRun(
                 result: traceResult,
                 deferReason: isTrustedBudgetMessage(result.error) ? result.error : null,
               })
-            : channelMode === 'draft'
+            : adminChat || channelMode === 'draft'
               ? completeSimulation(run, executionToken, traceResult, pendingMemories)
               : finishSimulationWithApprovals(
                   run,

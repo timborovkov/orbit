@@ -228,7 +228,7 @@ export const runs = pgTable(
       .notNull()
       .references(() => configurations.id),
     origin: text('origin')
-      .$type<'playground' | 'email' | 'discovery' | 'replay' | 'channel'>()
+      .$type<'playground' | 'email' | 'discovery' | 'replay' | 'channel' | 'admin_chat'>()
       .notNull()
       .default('playground'),
     channel: text('channel'),
