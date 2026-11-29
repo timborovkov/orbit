@@ -21,7 +21,7 @@ import { type ExecutionContext, executionContextForOrigin } from '@/lib/policy/e
 import { authorizeOutboundDispatch } from '@/lib/policy/outbound';
 import type { ConsentScope } from '@/lib/policy/scopes';
 import { isWebTool, WEB_CRAWL } from '@/lib/research';
-import { channelAction, channelAdapter, channelForRun } from '@/lib/runtime/channels/registry';
+import { channelAction, channelForRun } from '@/lib/runtime/channels/registry';
 import { retryableStore } from '@/lib/runtime/errors';
 import { isCommitmentTool } from '@/lib/runtime/follow-ups/types';
 import { PEOPLE_INTRODUCE, peopleGrant } from '@/lib/runtime/introductions/types';
@@ -33,11 +33,13 @@ import {
 } from '@/lib/runtime/memory/types';
 import { crawlAllowed, publicPageUrl } from '@/lib/runtime/research/urls';
 import { countCompetingActiveRuns } from '@/lib/runtime/run-lanes';
+import { modelToolStage } from '@/lib/runtime/tool-context';
 import {
   actionIntents,
   agentIntroductionRecipients,
   agentMcpConnections,
   agents,
+  agentSkills,
   configurations,
   controls,
   mcpConnections,
@@ -45,8 +47,18 @@ import {
   policyDecisions,
   runMemoryEvidence,
   runs,
+  skills,
   usageCounters,
 } from '@/lib/schema';
+import {
+  defaultToolFlow,
+  describeException,
+  matchingException,
+  type ToolContext,
+  type ToolException,
+  type ToolStage,
+} from '@/lib/tool-access';
+import { isTregCapability, isTregOperation } from '@/lib/treg';
 
 export type PolicyDecision = 'allow' | 'deny' | 'needs-approval' | 'suppressed';
 
@@ -59,6 +71,11 @@ export interface CandidateAction {
   /** When true, this is a read-only tool invocation rather than an external write. */
   readOnly?: boolean;
   webCrawlUrl?: string;
+  tregCredentialReady?: boolean;
+  savedTregResult?: boolean;
+  tregBudgetBlocked?: boolean;
+  toolTargetRunId?: string;
+  toolStage?: ToolStage;
   recipients?: string[];
   preliminary?: boolean;
   executionToken?: string;
@@ -79,6 +96,8 @@ export interface PolicyContext {
   enabledTools: string[];
   introductionAssignmentId?: string;
   webCrawlScopes?: string[];
+  toolExceptions?: ToolException[];
+  toolContext?: ToolContext;
   approvalTools: string[];
   approvalSpendCents: number | null;
   approvalExpiresAfterHours: number | null;
@@ -126,6 +145,8 @@ export async function loadPolicyContext(
         await store
           .select({
             settings: configurations.approvalSettings,
+            introductionWork: runs.introductionWork,
+            flow: runs.toolFlow,
             origin: runs.origin,
             channel: runs.channel,
           })
@@ -173,6 +194,13 @@ export async function loadPolicyContext(
     enabledTools: Array.isArray(agent.enabledTools) ? agent.enabledTools : [],
     introductionAssignmentId: row.assignmentId ?? undefined,
     webCrawlScopes: agent.webCrawlScopes,
+    toolExceptions: agent.toolExceptions,
+    toolContext: {
+      replay: runRow?.origin === 'replay',
+      introductionWork: runRow?.introductionWork,
+      flow: runRow?.flow ?? defaultToolFlow(runRow?.origin),
+      channel: runRow && (channelForRun(runRow)?.id ?? runRow.origin),
+    },
     approvalTools: mergeApprovalTools(approval.approvalTools, global?.approvalTools),
     approvalSpendCents: approval.approvalSpendCents,
     approvalExpiresAfterHours: approval.approvalExpiresAfterHours,
@@ -199,6 +227,10 @@ export async function loadPolicyContext(
   };
 }
 
+function isMeteredResearchTool(type: string) {
+  return isWebTool(type) || (isTregCapability(type) && !type.startsWith('treg.write.'));
+}
+
 export function evaluateCandidate(
   ctx: PolicyContext,
   action: CandidateAction,
@@ -211,9 +243,31 @@ export function evaluateCandidate(
   violation?: BudgetViolation;
 } {
   const reasons: string[] = [];
-  if (ctx.runOrigin === 'admin_chat') {
-    return { decision: 'deny', reasons: ['Tools and actions are disabled in admin chat.'] };
-  }
+  const toolContext = {
+    ...ctx.toolContext,
+    stage:
+      action.toolStage ?? modelToolStage.getStore() ?? (action.preliminary ? 'evaluator' : 'main'),
+  };
+  if (!ctx.runId) toolContext.channel = channelAction(action.type)?.channel ?? toolContext.channel;
+  if (
+    action.type === 'introduce' ||
+    action.type === 'email.introduction' ||
+    action.type === 'people.introduction.review'
+  )
+    toolContext.introductionWork = true;
+  const excluded =
+    matchingException(ctx.toolExceptions ?? [], action.type, toolContext) ??
+    (action.type === 'load_skill' &&
+      matchingException(
+        ctx.toolExceptions ?? [],
+        'skill:' + (typeof action.payload?.name === 'string' ? action.payload.name : ''),
+        toolContext,
+      ));
+  if (excluded)
+    return {
+      decision: 'deny',
+      reasons: ['Disabled in ' + describeException(excluded) + ' by an administrator.'],
+    };
 
   if (ctx.lifecycle === 'stopped') {
     reasons.push('Agent is stopped; external writes are blocked.');
@@ -225,6 +279,25 @@ export function evaluateCandidate(
     return { decision: 'deny', reasons };
   }
 
+  if (ctx.runOrigin === 'admin_chat' && !action.readOnly)
+    return { decision: 'suppressed', reasons: ['Admin chat records proposals without dispatch.'] };
+  if (
+    (action.type.startsWith('treg.write.') || action.toolTargetRunId) &&
+    (ctx.runOrigin === 'playground' || ctx.executionContext === 'replay')
+  )
+    return {
+      decision: 'suppressed',
+      reasons: ['This run records external write proposals without dispatch.'],
+    };
+  if (action.savedTregResult && action.readOnly && isTregCapability(action.type)) {
+    const allowed = Boolean(
+      ctx.runId && action.executionToken && ctx.enabledTools.includes(action.type),
+    );
+    return {
+      decision: allowed ? 'allow' : 'deny',
+      reasons: [allowed ? 'Read saved Treg result.' : 'This Treg grant is unavailable.'],
+    };
+  }
   if (peopleGrant.safeParse(action.type).success) {
     if (!ctx.runId || !ctx.runOrigin || !action.executionToken) {
       return { decision: 'deny', reasons: ['People tools require an owned run.'] };
@@ -247,16 +320,12 @@ export function evaluateCandidate(
     if (ctx.executionContext === 'replay') {
       return { decision: 'deny', reasons: ['Replay uses the saved case and its memory snapshot.'] };
     }
-    if (action.type === PEOPLE_INTRODUCE && channelAdapter(ctx.runChannel)?.run.mode === 'draft') {
-      return { decision: 'deny', reasons: ['Draft runs can read People profiles only.'] };
-    }
     return { decision: 'allow', reasons: ['People tool permitted for this agent.'] };
   }
 
   if (isCommitmentTool(action.type)) {
     if (
       !ctx.runId ||
-      !ctx.runChannel ||
       !action.executionToken ||
       ctx.runOrigin === 'playground' ||
       ctx.executionContext === 'replay'
@@ -308,16 +377,23 @@ export function evaluateCandidate(
     return { decision: 'deny', reasons };
   }
 
-  const web = isWebTool(action.type);
+  const research = isMeteredResearchTool(action.type);
   if (
-    web &&
+    research &&
     (!action.readOnly ||
       !ctx.runId ||
       !ctx.runOrigin ||
       !action.executionToken ||
       ctx.executionContext === 'replay')
   ) {
-    return { decision: 'deny', reasons: ['Web research requires an active authorised run.'] };
+    return {
+      decision: 'deny',
+      reasons: [
+        isTregOperation(action.type)
+          ? 'Treg requires an active authorised run.'
+          : 'Web research requires an active authorised run.',
+      ],
+    };
   }
   if (action.type === WEB_CRAWL && ctx.enabledTools.includes(WEB_CRAWL)) {
     const seed = publicPageUrl(action.webCrawlUrl ?? '');
@@ -333,6 +409,8 @@ export function evaluateCandidate(
   const registered = channelAction(action.type);
   if (
     registered &&
+    !action.toolTargetRunId &&
+    registered.channel !== 'treg' &&
     ctx.executionContext !== 'replay' &&
     (registered.action.standalone ? ctx.runId !== null : registered.channel !== ctx.runChannel)
   ) {
@@ -349,18 +427,24 @@ export function evaluateCandidate(
   const nativeEnablementTools = ctx.enabledTools.filter((tool) => {
     const channelGrant = channelAction(tool)?.action;
     return (
-      !isWebTool(tool) &&
+      !isMeteredResearchTool(tool) &&
       tool !== KNOWLEDGE_SEARCH_TOOL &&
       !isCommitmentTool(tool) &&
       !peopleGrant.safeParse(tool).success &&
       (!channelGrant || channelGrant.usesProviderGrant)
     );
   });
+  if (
+    action.toolTargetRunId &&
+    !registered?.action.usesProviderGrant &&
+    !ctx.enabledTools.includes(action.type)
+  )
+    return { decision: 'deny', reasons: ['The action is no longer granted to this agent.'] };
   const toolDenied = isMcp
     ? !mcpGranted
     : action.type === 'load_skill'
       ? false
-      : web || action.type === KNOWLEDGE_SEARCH_TOOL
+      : research || action.type === KNOWLEDGE_SEARCH_TOOL
         ? !ctx.enabledTools.includes(action.type)
         : (!registered || registered.action.usesProviderGrant) &&
           nativeEnablementTools.length > 0 &&
@@ -368,6 +452,19 @@ export function evaluateCandidate(
   if (toolDenied) {
     reasons.push(`Tool ${action.type} is not enabled for this agent.`);
     return { decision: 'deny', reasons };
+  }
+
+  if (
+    isTregCapability(action.type) &&
+    (action.readOnly || action.tregCredentialReady !== undefined)
+  ) {
+    if (action.tregBudgetBlocked)
+      return { decision: 'deny', reasons: ['Treg spending limit reached.'] };
+    if (!action.tregCredentialReady)
+      return {
+        decision: 'deny',
+        reasons: ['Configure a usable Treg key in Access or the deployment environment.'],
+      };
   }
 
   const snapshot: BudgetSnapshot = {
@@ -380,7 +477,7 @@ export function evaluateCandidate(
     month: ctx.usage.month,
     // Tools inside an already admitted run do not open another concurrency slot.
     activeRuns:
-      ctx.runId && (web || action.type === KNOWLEDGE_SEARCH_TOOL || inRunTool)
+      ctx.runId && (research || action.type === KNOWLEDGE_SEARCH_TOOL || inRunTool)
         ? 0
         : ctx.usage.activeRuns,
   };
@@ -449,7 +546,7 @@ export function evaluateCandidate(
   // the stage reservation already covers them (and may exactly fill the spend cap).
   const requestLimit = inRunTool
     ? checkRequestBudgets(snapshot, BigInt(0), 0, { checkSpend: false })
-    : checkRequestBudgets(snapshot, BigInt(0), 1, { checkSpend: !web });
+    : checkRequestBudgets(snapshot, BigInt(0), 1, { checkSpend: !research });
   if (requestLimit) {
     reasons.push(budgetViolationMessage(requestLimit));
     return { decision: 'deny', reasons, violation: requestLimit };
@@ -480,6 +577,19 @@ export async function authorizeAction(
     ).at(0);
     const current = agent && (await loadPolicyContext(ctx.agentId, ctx.actor, ctx.runId, tx));
     if (!current) throw new BudgetError('cancelled');
+    if (
+      action.toolTargetRunId &&
+      action.toolTargetRunId !== ctx.runId &&
+      !(
+        await tx
+          .select({ id: runs.id })
+          .from(runs)
+          .where(and(eq(runs.id, action.toolTargetRunId), eq(runs.agentId, ctx.agentId)))
+          .limit(1)
+      )[0]
+    )
+      throw new Error('Invalid tool target.');
+
     if (action.executionToken && ctx.runId) {
       const query = tx
         .select({ id: runs.id })
@@ -550,7 +660,29 @@ export async function authorizeAction(
       grant.toolNames.includes(mcp.name) &&
       mcpToolIsReadOnly(normalizeMcpAllowlist(grant.allowlist), mcp.name),
     );
-    const evaluated = evaluateCandidate(current, action, consentFailure, mcpGranted);
+    const skillAttached =
+      action.type !== 'load_skill' ||
+      !ctx.runId ||
+      (
+        await tx
+          .select({ id: skills.id })
+          .from(agentSkills)
+          .innerJoin(skills, eq(skills.id, agentSkills.skillId))
+          .where(
+            and(
+              eq(agentSkills.agentId, ctx.agentId),
+              eq(skills.name, typeof action.payload?.name === 'string' ? action.payload.name : ''),
+            ),
+          )
+          .limit(1)
+      ).length > 0;
+    const evaluated = skillAttached
+      ? evaluateCandidate(current, action, consentFailure, mcpGranted)
+      : {
+          decision: 'deny' as const,
+          reasons: ['Skill is no longer attached to this agent.'],
+          violation: undefined,
+        };
     const existing = (
       await tx
         .select()
@@ -608,9 +740,13 @@ export async function authorizeAction(
       };
     }
 
-    // Firecrawl requests use the existing request counters. Crawl page usage is reserved
+    // Research provider requests use the existing request counters. Crawl page usage is reserved
     // separately by the crawl admission transaction and OpenRouter spend is independent.
-    if (isWebTool(action.type) && evaluated.decision === 'allow') {
+    if (
+      !action.savedTregResult &&
+      isMeteredResearchTool(action.type) &&
+      evaluated.decision === 'allow'
+    ) {
       await recordRequestUsage(
         tx,
         ctx.agentId,
@@ -635,6 +771,11 @@ export async function authorizeAction(
           recipients,
           reviewStatus: evaluated.decision === 'needs-approval' ? 'pending' : null,
           reviewExpiresAt,
+          toolTargetRunId: action.toolTargetRunId,
+          toolStage:
+            action.toolStage ??
+            modelToolStage.getStore() ??
+            (action.preliminary ? 'evaluator' : 'main'),
           idempotencyKey: action.idempotencyKey,
           decision: evaluated.decision,
           reasons: evaluated.reasons,
@@ -704,7 +845,7 @@ export async function recordBlockedDispatch(
   };
 }
 
-async function recordRequestUsage(
+export async function recordRequestUsage(
   store: Tx,
   agentId: string,
   today: string,

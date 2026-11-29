@@ -12,12 +12,20 @@ import { executeSimulation } from '@/lib/runtime/execute';
 import { loadFirecrawlConfig } from '@/lib/runtime/research/connection';
 import { processWebCrawl } from '@/lib/runtime/research/crawls';
 import { webResearchTools } from '@/lib/runtime/research/tools';
+import { availableStageTools } from '@/lib/runtime/tool-availability';
+import { modelToolStage } from '@/lib/runtime/tool-context';
 import { createToolStepGate } from '@/lib/runtime/tool-steps';
+import { catalogTools } from '@/lib/runtime/treg/catalog-tools';
+import { processTregResult, TREG_RESULT_JOB } from '@/lib/runtime/treg/results';
+import { tregTools } from '@/lib/runtime/treg/tools';
 import {
   cancelWebCrawl,
-  persistFirecrawlCredential,
+  persistResearchCredential,
+  persistTregGrants,
   persistWebResearchAccess,
 } from '@/lib/server/research-mutations';
+import { persistToolExceptions } from '@/lib/server/tool-access-mutations';
+import { grantTregOperation } from '@/lib/server/treg-catalog';
 
 const ids: string[] = [];
 const actor = 'firecrawl-integration@example.test';
@@ -26,6 +34,7 @@ const environment = {
   DATABASE_URL: process.env.DATABASE_URL,
   FIRECRAWL_API_ORIGIN: process.env.FIRECRAWL_API_ORIGIN,
   FIRECRAWL_API_KEY: process.env.FIRECRAWL_API_KEY,
+  TREG_API_KEY: process.env.TREG_API_KEY,
   ORBIT_ENCRYPTION_KEY: process.env.ORBIT_ENCRYPTION_KEY,
 };
 process.env.DATABASE_URL =
@@ -184,14 +193,14 @@ test('prefers an encrypted agent key and falls back to the environment after rem
       await sql`select encrypted_key as "encryptedKey" from agent_firecrawl_credentials where agent_id = ${scope.agentId}`,
     ).toHaveLength(0);
     expect(
-      await persistFirecrawlCredential(actor, scope.agentId, 'test-agent-override'),
+      await persistResearchCredential('Firecrawl', actor, scope.agentId, 'test-agent-override'),
     ).toMatchObject({ message: 'Agent key saved.' });
     const [stored] =
       await sql`select encrypted_key as "encryptedKey" from agent_firecrawl_credentials where agent_id = ${scope.agentId}`;
     expect(stored.encryptedKey).toMatch(/^v1:/);
     expect(stored.encryptedKey).not.toContain('test-agent-override');
     expect((await loadFirecrawlConfig(scope.agentId)).key).toBe('test-agent-override');
-    await persistFirecrawlCredential(actor, scope.agentId, null);
+    await persistResearchCredential('Firecrawl', actor, scope.agentId, null);
     expect((await loadFirecrawlConfig(scope.agentId)).key).toBe('test-env-default');
   } finally {
     process.env.FIRECRAWL_API_KEY = '';
@@ -306,8 +315,9 @@ test('records unavailable when the endpoint has no crawl operation', async () =>
   });
 });
 
-test('the normal simulation entry point exposes only granted web tools and persists their evidence', async () => {
+test('the normal simulation entry point exposes only granted research tools and persists web evidence', async () => {
   const scope = await setup([WEB_SEARCH, WEB_READ]);
+  await persistTregGrants(actor, scope.agentId, ['treg.people.search']);
   await sql`update simulation_runs set status = 'completed', finished_at = now() where id = ${scope.runId}`;
   await sql`update agents set budgets = ${sql.json({
     ...budgetDefaults,
@@ -329,7 +339,11 @@ test('the normal simulation entry point exposes only granted web tools and persi
       },
       () => async (request) => {
         if (request.stage === 'main') {
-          expect(Object.keys(request.tools ?? {}).sort()).toEqual(['web_read', 'web_search']);
+          expect(Object.keys(request.tools ?? {}).sort()).toEqual([
+            'treg_people_search',
+            'web_read',
+            'web_search',
+          ]);
           await request.tools!.web_search.execute!(
             { query: 'public documentation' },
             call('main-search'),
@@ -401,4 +415,211 @@ test('caps distinct crawl citations across repeated and reordered provider polls
     'https://1.1.1.1/docs/first',
     'https://1.1.1.1/docs/second',
   ]);
+});
+
+test('Treg grants are agent-scoped and rechecked on dispatch, separately from key selection', async () => {
+  const scope = await setup([WEB_READ]);
+  const other = await setup([]);
+  const operation = 'treg.companies.enrich';
+  const keys: string[] = [];
+  const fetchRequest = ((url: string, init: RequestInit) => {
+    expect(url).toBe('https://treg.to/call/' + operation);
+    keys.push(new Headers(init.headers).get('x-treg-token')!);
+    return Promise.resolve(Response.json({ output: { name: 'Fixture company' } }));
+  }) as typeof fetch;
+  function forAgent(agent: typeof scope) {
+    return tregTools({
+      ...agent,
+      operations: [operation],
+      gate: createToolStepGate(10),
+      calls: [],
+      signal,
+      fetchRequest,
+    });
+  }
+  const tools = forAgent(scope);
+  expect(Object.keys(tools)).toEqual(['treg_companies_enrich']);
+  const lookup = (available: typeof tools, id: string) =>
+    available.treg_companies_enrich.execute!({ domain: 'example.com' }, call(id));
+  process.env.TREG_API_KEY = 'fixture-treg-default';
+  expect(await lookup(tools, 'initial')).toHaveProperty('error');
+  await persistTregGrants(actor, scope.agentId, [operation]);
+  expect(await lookup(forAgent(other), 'other')).toHaveProperty('error');
+  expect(await lookup(tools, 'default')).toHaveProperty('untrustedResult');
+  expect(await lookup(tools, 'default')).toHaveProperty('error');
+  await persistResearchCredential('Treg', actor, scope.agentId, 'fixture-treg-agent');
+  const [override] =
+    await sql`select encrypted_key from agent_treg_credentials where agent_id = ${scope.agentId}`;
+  expect(override.encrypted_key).toMatch(/^v1:/);
+  expect(await lookup(tools, 'override')).toHaveProperty('untrustedResult');
+  await persistResearchCredential('Treg', actor, scope.agentId, null);
+  expect(await lookup(tools, 'fallback')).toHaveProperty('untrustedResult');
+  await persistTregGrants(actor, scope.agentId, []);
+  expect(await lookup(tools, 'removed')).toHaveProperty('error');
+  const current = await loadPolicyContext(scope.agentId, actor, scope.runId);
+  expect(current?.enabledTools).toEqual([WEB_READ]);
+  expect(current?.usage.requests).toBe(3);
+  expect(keys).toEqual(['fixture-treg-default', 'fixture-treg-agent', 'fixture-treg-default']);
+});
+
+test('an introduction exclusion applies to both model stages and to a tool obtained before the admin edit', async () => {
+  const scope = await setup([WEB_READ]);
+  const people = 'treg.people.search';
+  process.env.TREG_API_KEY = 'test-introduction-key';
+  await persistTregGrants(actor, scope.agentId, [people]);
+  const requests: string[] = [];
+  const fetchRequest = Object.assign(
+    (url: string) => {
+      requests.push(url);
+      return Promise.resolve(
+        Response.json({ output: [] }, { headers: { 'X-Treg-Cost-Micro': '12' } }),
+      );
+    },
+    { preconnect: fetch.preconnect },
+  ) as typeof fetch;
+  const exposed = tregTools({
+    ...scope,
+    operations: [people],
+    gate: createToolStepGate(10),
+    calls: [],
+    signal,
+    fetchRequest,
+  });
+  const [revision] = await sql`select tool_access_revision from agents where id=${scope.agentId}`;
+  const rules = [{ tool: people, flow: 'introductions' as const }];
+  expect(
+    await persistToolExceptions(actor, scope.agentId, revision.tool_access_revision, rules),
+  ).toHaveProperty('message');
+  expect(
+    await persistToolExceptions(actor, scope.agentId, revision.tool_access_revision, []),
+  ).toHaveProperty('error');
+  for (const flow of ['introductions', 'replies'] as const) {
+    await sql`update simulation_runs set tool_flow=${flow} where id=${scope.runId}`;
+    const fresh = (await loadPolicyContext(scope.agentId, actor, scope.runId))!;
+    for (const stage of ['evaluator', 'main'] as const) {
+      const visible = availableStageTools(fresh, [], stage, exposed);
+      expect(Boolean(visible.treg_people_search)).toBe(flow === 'replies');
+      const value = await modelToolStage.run(stage, () =>
+        exposed.treg_people_search.execute!({ q: 'fixture' }, call(flow + stage)),
+      );
+      expect(value).toHaveProperty(flow === 'introductions' ? 'error' : 'untrustedResult');
+    }
+  }
+  expect(requests).toHaveLength(2);
+  const rows =
+    await sql`select result_status,charged_micro from treg_usage where agent_id=${scope.agentId}`;
+  expect(rows).toHaveLength(2);
+  expect(rows.every((r) => r.result_status === 'completed' && Number(r.charged_micro) === 12)).toBe(
+    true,
+  );
+});
+
+test('a granted catalog job validates its contract, reserves cost, resumes once and returns its saved result', async () => {
+  const scope = await setup([]);
+  const endpoint = 'fixture.generate.' + scope.agentId;
+  const descriptor = {
+    id_from: 'task',
+    poll: { endpoint: 'fixture.status', param: { name: 'task' } },
+    status: { path: 'state', success: ['done'], failure: ['failed'] },
+    result: { path: 'answer' },
+  };
+  const spec = {
+    id: endpoint,
+    provider: 'fixture',
+    name: 'Fixture data export',
+    method: 'POST',
+    path: '/export',
+    input: { body: { count: { type: 'integer', required: true, min: 1, max: 4 } } },
+    async: descriptor,
+  };
+  let dispatched = 0;
+  const previous = globalThis.fetch;
+  process.env.TREG_API_KEY = 'fixture-catalog';
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      if (url.pathname === '/catalog/endpoints/' + endpoint)
+        return Response.json({ endpoint: spec });
+      expect(new Headers(init?.headers).get('x-treg-token')).toBe('fixture-catalog');
+      if (url.pathname === '/call/' + endpoint) {
+        dispatched++;
+        expect(new Headers(init?.headers).get('x-treg-route-max-cost')).toBe('0.01');
+        return Response.json(
+          { task: 'task-1' },
+          {
+            headers: {
+              'X-Treg-Async': 'yes',
+              'X-Treg-Cost-Micro': '4000',
+              'X-Treg-Call-Id': 'call-1',
+            },
+          },
+        );
+      }
+      if (url.pathname === '/call/fixture.status') {
+        expect(url.searchParams.get('task')).toBe('task-1');
+        return Response.json({ state: 'done', answer: 'Finished export' });
+      }
+      if (url.pathname === '/calls/call-1')
+        return Response.json({ ledger: { charged_micro: 3500 } });
+      throw new Error('Unexpected request');
+    },
+    { preconnect: fetch.preconnect },
+  ) as typeof fetch;
+  try {
+    const grant = await grantTregOperation(actor, {
+      agentId: scope.agentId,
+      revision: 1,
+      source: 'catalog',
+      endpoint,
+      effect: 'lookup',
+      method: 'POST',
+      path: '/export',
+    });
+    expect(grant).toHaveProperty('message');
+    await sql`update agents set treg_daily_cents=1 where id=${scope.agentId}`;
+    const policy = (await loadPolicyContext(scope.agentId, actor, scope.runId))!;
+    const [id] = policy.enabledTools;
+    const tools = catalogTools({
+      ...scope,
+      policy,
+      gate: createToolStepGate(10),
+      calls: [],
+      signal,
+      result: { actions: [], steps: [], error: null },
+    });
+    const invoke = (count: number, key: string) =>
+      tools.treg_call.execute!({ id, input: { body: { count } } }, call(key));
+    expect(await invoke(5, 'invalid')).toHaveProperty('error');
+    expect(await invoke(2, 'export')).toMatchObject({ pending: true, id });
+    const [usage] = await sql`select * from treg_usage where agent_id=${scope.agentId}`;
+    expect(usage).toMatchObject({
+      result_status: 'pending',
+      reserved_micro: '4000',
+      charged_micro: null,
+      provider_call_id: 'call-1',
+    });
+    await sql`update jobs set available_at=now() where type=${TREG_RESULT_JOB} and payload->>'agentId'=${scope.agentId}`;
+    const [job] = await claimJobs({
+      workerId: 'fixture-treg-worker',
+      types: [TREG_RESULT_JOB],
+      limit: 1,
+    });
+    expect(await processTregResult(job, signal)).toBeUndefined();
+    await completeJob(job.id, 'fixture-treg-worker');
+    const saved = await tools.treg_result.execute!(
+      { id, intentId: usage.intent_id },
+      call('saved'),
+    );
+    expect(saved).toMatchObject({ status: 'completed', untrustedResult: '"Finished export"' });
+    expect(
+      (await sql`select charged_micro from treg_usage where agent_id=${scope.agentId}`)[0]
+        .charged_micro,
+    ).toBe('3500');
+    await sql`update agents set treg_daily_cents=0 where id=${scope.agentId}`;
+    expect(await invoke(2, 'capped')).toMatchObject({ status: 'deny' });
+    expect(dispatched).toBe(1);
+  } finally {
+    globalThis.fetch = previous;
+    await sql`delete from treg_operations where contract->>'endpoint'=${endpoint}`;
+  }
 });

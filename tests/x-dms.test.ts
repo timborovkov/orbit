@@ -14,6 +14,7 @@ import { processDmEvaluation } from '@/lib/runtime/x/dm/evaluate';
 import { DM_ACTION, DM_EVALUATE, DM_POLL, replyText } from '@/lib/runtime/x/dm/input';
 import { processDmPoll } from '@/lib/runtime/x/dm/poll';
 import { reviewProposedAction } from '@/lib/server/policy-mutations';
+import { persistTregGrants } from '@/lib/server/research-mutations';
 import { saveDmSettings } from '@/lib/server/x-dm';
 import { disconnectXReplyAccount } from '@/lib/server/x-reply-connection';
 
@@ -36,6 +37,7 @@ afterAll(async () => {
       'outbound_actions',
       'action_intents',
       'usage_counters',
+      'simulation_runs',
       'agent_configurations',
     ])
       await sql`DELETE FROM ${sql(table)} WHERE agent_id=${id}`;
@@ -82,10 +84,11 @@ async function poll(
     return Response.json({ data, meta: { next_token: next } });
   }) as typeof fetch);
 }
-const fixture = (check?: (input: string) => void, reply = true): ModelCall =>
+type CheckDm = (input: string, tools: Parameters<ModelCall>[0]['tools']) => void;
+const fixture = (check?: CheckDm, reply = true): ModelCall =>
   Object.assign(
-    async ({ input }: { input: string }) => {
-      check?.(input);
+    async ({ input, tools }: Parameters<ModelCall>[0]) => {
+      check?.(input, tools);
       return {
         decision: {
           relevant: reply,
@@ -106,7 +109,7 @@ const fixture = (check?: (input: string) => void, reply = true): ModelCall =>
       }),
     },
   );
-async function evaluate(check?: (input: string) => void, reply = true) {
+async function evaluate(check?: CheckDm, reply = true) {
   const [job] = await claimJobs({ workerId: worker, types: [DM_EVALUATE], limit: 1 });
   expect(job).toBeDefined();
   await processDmEvaluation(job!, signal, fixture(check, reply));
@@ -164,7 +167,9 @@ test('private history, duplicate pages, two accounts, opt-out and scoped Shadow 
   const history = msg(a.account, 101, 'earlier answer', true, -86400000);
   await poll(a, [history, msg(a.account, 100, 'imported question', false, -86400100)]);
   await poll(a, [history, msg(a.account, 102, 'question')]);
-  await evaluate((input) => {
+  await persistTregGrants(actor, a.id, ['treg.people.search']);
+  await evaluate((input, tools) => {
+    expect(tools?.treg_people_search).toBeDefined();
     expect(input).toContain('earlier answer');
     expect(input).toContain('imported question');
     expect(input).not.toContain('private to B');

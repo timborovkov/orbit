@@ -7,6 +7,28 @@ import { Field, FieldError, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { SubmitButton } from '@/components/ui/submit-button';
 
+function ReplayFixtures() {
+  return (
+    <details>
+      <summary>Optional replay fixtures</summary>
+      <label className="grid gap-2">
+        Tool responses
+        <textarea
+          name="fixtures"
+          rows={3}
+          maxLength={64000}
+          placeholder={
+            '[{"tool":"treg.people.search","input":{"q":"fixture"},"output":{"untrustedResult":"[]"}}]'
+          }
+        />
+      </label>
+      <p className="muted">
+        Each response matches a tool and its exact input. Saved responses are used for both
+        versions.
+      </p>
+    </details>
+  );
+}
 export function SaveRunCaseForm({
   agentId,
   runId,
@@ -47,6 +69,7 @@ export function SaveRunCaseForm({
         />
         {state.error && <FieldError>{state.error}</FieldError>}
       </Field>
+      <ReplayFixtures />
       {state.message && <p role="status">{state.message}</p>}
       <SubmitButton disabled={pending} pendingLabel="Saving…" size="sm" variant="outline">
         {pending ? 'Saving…' : 'Save as case'}
@@ -98,6 +121,7 @@ export function SaveEmailCaseForm({
         />
         {state.error && <FieldError>{state.error}</FieldError>}
       </Field>
+      <ReplayFixtures />
       {state.message && <p role="status">{state.message}</p>}
       <SubmitButton disabled={pending} pendingLabel="Saving…" size="sm" variant="outline">
         {pending ? 'Saving…' : 'Save as case'}

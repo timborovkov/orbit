@@ -57,6 +57,9 @@ export function AgentWorkspaceTabs({
   recipientSettings,
   hasAgentCredential,
   keySource,
+  tregGrants,
+  tregActivity,
+  tregKeySource,
   canSimulate,
   lifecycle,
   globalPaused,
@@ -93,6 +96,9 @@ export function AgentWorkspaceTabs({
   recipientSettings: Awaited<ReturnType<typeof getIntroductionRecipientSettings>>;
   hasAgentCredential: boolean;
   keySource: OpenRouterKeySource;
+  tregActivity: Workspace['tregActivity'];
+  tregGrants: Workspace['tregGrants'];
+  tregKeySource: Workspace['tregKeySource'];
   canSimulate: boolean;
   lifecycle: LifecycleState;
   globalPaused: boolean;
@@ -178,6 +184,13 @@ export function AgentWorkspaceTabs({
                 recipientSettings={recipientSettings}
                 hasAgentCredential={hasAgentCredential}
                 keySource={keySource}
+                tregKeySource={tregKeySource}
+                tregGrants={tregGrants}
+                mailboxEnabled={Boolean(inbox.mailbox?.enabled)}
+                tregActivity={tregActivity}
+                tregCaps={{ day: agent.tregDailyCents, month: agent.tregMonthlyCents }}
+                toolExceptions={agent.toolExceptions}
+                toolAccessRevision={agent.toolAccessRevision}
                 skills={librarySkills}
                 skillIds={skillIds}
                 mcpConnections={libraryMcp.map(

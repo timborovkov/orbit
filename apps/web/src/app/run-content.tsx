@@ -103,6 +103,12 @@ export function RunContent({
           <KnowledgeCitations agentId={run.agentId} sources={grounded.sources} />
           <MemoryCitations agentId={run.agentId} references={grounded.memories} />
           <WebCitations sources={grounded.webSources} />
+          {grounded.tregSources.map((source) => (
+            <details key={source.id}>
+              <summary>Treg · {source.operation}</summary>
+              <p className="break-words">{source.excerpt}</p>
+            </details>
+          ))}
         </section>
       )}
       {draft && (

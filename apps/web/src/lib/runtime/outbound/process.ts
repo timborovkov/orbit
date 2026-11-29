@@ -199,6 +199,8 @@ export async function processOutboundJob(
       ctx,
       {
         type: row.actionType,
+        toolStage: intent.toolStage ?? undefined,
+        toolTargetRunId: intent.toolTargetRunId ?? undefined,
         idempotencyKey: row.idempotencyKey,
         payload: intent.payload,
         recipients: delivery.recipients,

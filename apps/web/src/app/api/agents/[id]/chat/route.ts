@@ -18,6 +18,7 @@ export const maxDuration = 180;
 export const dynamic = 'force-dynamic';
 
 const bodySchema = z.strictObject({
+  toolFlow: z.enum(['introductions', 'playground']).optional(),
   input: z.string().trim().min(1).max(16000),
   configurationId: z.uuid(),
   recipients: z.array(recipientId).max(2),

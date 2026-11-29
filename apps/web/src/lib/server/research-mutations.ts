@@ -9,19 +9,26 @@ import type { WebResearchSeeds } from '@/lib/runtime/research/seeds';
 import { firecrawlCredentialSubject } from '@/lib/runtime/research/settings';
 import { crawlAllowed, publicPageUrl } from '@/lib/runtime/research/urls';
 import { encryptSecret } from '@/lib/runtime/secrets';
+import { tregCredentialSubject } from '@/lib/runtime/treg/settings';
 import {
   agents,
   audit,
   firecrawlCredentials,
   knowledgeDocuments,
+  tregCredentials,
   webCitations,
   webCrawls,
 } from '@/lib/schema';
 import { uploadKnowledgeDocument } from '@/lib/server/knowledge-mutations';
+import { isTregOperation, type TregOperation } from '@/lib/treg';
 
 async function lockAgent(tx: Tx, agentId: string) {
   const [agent] = await tx
-    .select({ id: agents.id, enabledTools: agents.enabledTools })
+    .select({
+      id: agents.id,
+      enabledTools: agents.enabledTools,
+      revision: agents.toolAccessRevision,
+    })
     .from(agents)
     .where(eq(agents.id, agentId))
     .for('update');
@@ -63,15 +70,49 @@ export async function persistWebResearchAccess(
   });
 }
 
-export async function persistFirecrawlCredential(
+export async function persistTregGrants(
+  actor: string,
+  agentId: string,
+  grants: TregOperation[],
+  expectedRevision?: number,
+) {
+  return db().transaction(async (tx) => {
+    const agent = await lockAgent(tx, agentId);
+    if (!agent) return { error: 'Agent not found.' };
+    if (expectedRevision !== undefined && agent.revision !== expectedRevision)
+      return { error: 'Access changed. Refresh before saving.' };
+    await tx
+      .update(agents)
+      .set({
+        toolAccessRevision: agent.revision + 1,
+        enabledTools: [
+          ...agent.enabledTools.filter((tool) => !isTregOperation(tool)),
+          ...new Set(grants),
+        ],
+      })
+      .where(eq(agents.id, agentId));
+    await tx.insert(audit).values({
+      actor,
+      action:
+        'Updated Treg grants for agent ' + agentId + ' (' + (grants.join(', ') || 'none') + ')',
+    });
+    return { message: 'Treg access saved.' };
+  });
+}
+
+export async function persistResearchCredential(
+  provider: 'Treg' | 'Firecrawl',
   actor: string,
   agentId: string,
   key: string | null,
 ) {
+  const table = provider === 'Treg' ? tregCredentials : firecrawlCredentials;
+  const subject =
+    provider === 'Treg' ? tregCredentialSubject(agentId) : firecrawlCredentialSubject(agentId);
   let encrypted: string | null = null;
   if (key) {
     try {
-      encrypted = encryptSecret(firecrawlCredentialSubject(agentId), key);
+      encrypted = encryptSecret(subject, key);
     } catch {
       return { error: 'Configure ORBIT_ENCRYPTION_KEY before saving an agent key.' };
     }
@@ -80,18 +121,19 @@ export async function persistFirecrawlCredential(
     if (!(await lockAgent(tx, agentId))) return { error: 'Agent not found.' };
     if (encrypted) {
       await tx
-        .insert(firecrawlCredentials)
+        .insert(table)
         .values({ agentId, encryptedKey: encrypted })
         .onConflictDoUpdate({
-          target: firecrawlCredentials.agentId,
+          target: table.agentId,
           set: { encryptedKey: encrypted },
         });
     } else {
-      await tx.delete(firecrawlCredentials).where(eq(firecrawlCredentials.agentId, agentId));
+      await tx.delete(table).where(eq(table.agentId, agentId));
     }
     await tx.insert(audit).values({
       actor,
-      action: (encrypted ? 'Saved' : 'Removed') + ' Firecrawl credential for agent ' + agentId,
+      action:
+        (encrypted ? 'Saved' : 'Removed') + ' ' + provider + ' credential for agent ' + agentId,
     });
     return { message: encrypted ? 'Agent key saved.' : 'Agent key removed.' };
   });
