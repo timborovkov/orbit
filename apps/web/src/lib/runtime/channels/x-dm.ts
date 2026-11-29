@@ -4,7 +4,11 @@ import { DM_ACTION, DM_EVALUATE, DM_POLL } from '@/lib/runtime/x/dm/input';
 export const xDmChannel: ChannelAdapter = {
   id: 'x_dm',
   label: 'X DMs',
-  run: { mode: 'evaluate', stages: ['main'], proposalTypes: [] },
+  run: {
+    mode: 'evaluate',
+    stages: ['main'],
+    selectProposalTypes: (_, grants) => grants.filter((id) => id === DM_ACTION),
+  },
   actions: [
     {
       type: DM_ACTION,

@@ -1,12 +1,17 @@
 import type { Tx } from '@/lib/db';
 import { emailChannel } from '@/lib/runtime/channels/email';
-import type { ChannelAdapter, ChannelJobHandler } from '@/lib/runtime/channels/types';
+import type {
+  ChannelAction,
+  ChannelAdapter,
+  ChannelJobHandler,
+} from '@/lib/runtime/channels/types';
 import { xChannel } from '@/lib/runtime/channels/x';
 import { xDmChannel } from '@/lib/runtime/channels/x-dm';
 import type { AgentConfig } from '@/lib/runtime/config';
 import type { ModelChannel } from '@/lib/runtime/model-profiles';
 import { CHANNEL_OUTBOUND_JOB } from '@/lib/runtime/outbound/types';
 import { DM_ACTION } from '@/lib/runtime/x/dm/input';
+import { isCatalogCapability } from '@/lib/treg';
 
 const channels = new Map<string, ChannelAdapter>();
 const reservedChannelIds = new Set(['channel', 'commitments', 'discovery', 'playground', 'replay']);
@@ -77,7 +82,25 @@ export function channelForRun(run: { origin: string; channel?: string | null }) 
   return [...channels.values()].find((adapter) => adapter.legacyOrigin === run.origin);
 }
 
-export function channelAction(type: string) {
+export function channelAction(
+  type: string,
+): { channel: string; action: ChannelAction } | undefined {
+  if (isCatalogCapability(type) && type.startsWith('treg.write.'))
+    return {
+      channel: 'treg',
+      action: {
+        type,
+        provider: 'treg',
+        alwaysRequiresApproval: false,
+        requiresDispatchMarker: true,
+        reserveDispatch: async (...args) =>
+          (await import('@/lib/runtime/treg/delivery')).reserveTregWrite(...args),
+        releaseBeforeSend: async (...args) =>
+          (await import('@/lib/runtime/treg/delivery')).releaseTregWrite(...args),
+        prepareDelivery: async (...args) =>
+          (await import('@/lib/runtime/treg/delivery')).prepareTregDelivery(...args),
+      },
+    };
   return [...channels.values()]
     .flatMap((adapter) =>
       (adapter.actions ?? []).map((action) => ({ channel: adapter.id, action })),

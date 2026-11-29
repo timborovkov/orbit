@@ -274,6 +274,13 @@ export async function processEmailReceiveJob(
 
     const admitted = await admitRun(tx, agent, {
       actor: EMAIL_ACTOR,
+      toolFlow: 'replies',
+      introductionWork: Boolean(
+        (
+          await tx.execute(sql`select 1 from email_messages m join simulation_runs r on r.id=m.run_id and r.agent_id=m.agent_id
+        where m.thread_id=${message.threadId} and m.agent_id=${agent.id} and (r.introduction_work or r.tool_flow='introductions') limit 1`)
+        )[0],
+      ),
       configurationId: message.configurationId,
       input: await buildEmailDraftInput(tx, message),
       origin: 'email',

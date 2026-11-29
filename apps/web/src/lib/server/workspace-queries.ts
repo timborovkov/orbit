@@ -11,6 +11,7 @@ import { openRouterKeySource } from '@/lib/runtime/openrouter-key';
 import { EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
 import { latestPersistedRun } from '@/lib/runtime/playground-ui';
 import { isExpiredSimulationRun } from '@/lib/runtime/simulation-watch';
+import { environmentTregKey } from '@/lib/runtime/treg/settings';
 import { readXThreadContext } from '@/lib/runtime/x/thread-context';
 import {
   actionIntents,
@@ -29,9 +30,21 @@ import {
   runs,
   sourceEvents,
   templates,
+  tregCatalog,
+  tregCredentials,
   usageCounters,
   webCrawls,
 } from '@/lib/schema';
+import { startingToolLibrary } from '@/lib/server/starting-tools';
+import { assignedCatalog, recentTregActivity } from '@/lib/server/treg-catalog';
+import type { TregKeySource, TregWriteReview } from '@/lib/treg';
+
+const tregWriteReview = sql<TregWriteReview | null>`(
+  select jsonb_build_object('operation', ${tregCatalog.contract}->>'endpoint',
+    'method', ${tregCatalog.contract}->>'method', 'path', ${tregCatalog.contract}->>'path',
+    'input', ${actionIntents.payload}->'input') from ${tregCatalog}
+  where ${tregCatalog.id} = ${actionIntents.actionType} and ${tregCatalog.contract}->>'effect' = 'write'
+)`;
 
 const approvalPostSelection = {
   id: sourceEvents.providerEventId,
@@ -171,6 +184,7 @@ export async function getApprovalsInbox(filterAgentId?: string, filterRunId?: st
         assignedIntroduction: sql<boolean>`${introductionProposals.secondDisclosure}->>'sourceKind' = 'assignment'`,
         payload: actionIntents.payload,
         actionType: actionIntents.actionType,
+        tregWriteReview,
         draft: sql<string | null>`${actionIntents.payload}->>'draft'`,
         subject: sql<string | null>`${actionIntents.payload}->>'subject'`,
         reason: sql<string | null>`${actionIntents.payload}->>'reason'`,
@@ -226,8 +240,15 @@ export async function getApprovalsInbox(filterAgentId?: string, filterRunId?: st
 
 export async function getTemplates() {
   const email = await requireAdmin();
-  const items = await db().select().from(templates).orderBy(asc(templates.title));
-  return { email, items };
+  const [items, [workspace], library] = await Promise.all([
+    db().select().from(templates).orderBy(asc(templates.title)),
+    db()
+      .select({ defaults: controls.toolDefaults, revision: controls.toolDefaultsRevision })
+      .from(controls)
+      .where(eq(controls.id, 1)),
+    startingToolLibrary(db()),
+  ]);
+  return { email, items, workspace, options: library.options };
 }
 export async function getAgentPictureKey(id: string) {
   await requireAdmin();
@@ -256,6 +277,7 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
   const [
     versions,
     keys,
+    tregKeys,
     history,
     reviews,
     consents,
@@ -276,9 +298,19 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
       .from(credentials)
       .where(eq(credentials.agentId, id)),
     db()
+      .select({ id: tregCredentials.agentId })
+      .from(tregCredentials)
+      .where(eq(tregCredentials.agentId, id)),
+    db()
       .select({
         run: runs,
         personId: personIdentities.personId,
+        dmThreadId: sql<string | null>`CASE WHEN ${runs.channel} = 'x_dm' THEN (
+          SELECT message.thread_id FROM x_dm_messages message
+          JOIN x_reply_credentials account
+            ON account.agent_id = message.agent_id AND account.user_id = message.account_id
+          WHERE message.id = ${runs.id} AND message.agent_id = ${runs.agentId}
+        ) END`,
         sourceTitle: runMemoryEvidence.title,
         sourceHref: runMemoryEvidence.href,
         sourceLinkLabel: runMemoryEvidence.linkLabel,
@@ -308,6 +340,7 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
         id: actionIntents.id,
         dmThreadId: sql<string | null>`${actionIntents.payload}->>'threadId'`,
         actionType: actionIntents.actionType,
+        tregWriteReview,
         draft: sql<string | null>`${actionIntents.payload}->>'draft'`,
         subject: sql<string | null>`${actionIntents.payload}->>'subject'`,
         reason: sql<string | null>`${actionIntents.payload}->>'reason'`,
@@ -366,6 +399,7 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
   const describeRun = ({
     run,
     personId,
+    dmThreadId,
     sourceTitle,
     sourceHref,
     sourceLinkLabel,
@@ -379,10 +413,14 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
     return {
       ...run,
       personId,
-      sourceTitle: sourceTitle || run.input,
+      sourceTitle: sourceTitle || (run.channel === 'x_dm' ? 'Private reply evaluation' : run.input),
       authorHandle,
-      sourceHref: sourceHref?.endsWith(`#run-${run.id}`) ? null : sourceHref,
-      sourceLinkLabel,
+      sourceHref: dmThreadId
+        ? `/agents/${id}?tab=x-dms&dmThread=${dmThreadId}`
+        : sourceHref?.endsWith(`#run-${run.id}`)
+          ? null
+          : sourceHref,
+      sourceLinkLabel: dmThreadId ? 'View X DM thread' : sourceLinkLabel,
       externalSourceHref: channelItemHref(sourceProvider, sourceProviderId),
       channelName: channelForRun(run)?.label ?? run.channel ?? 'Playground',
       preferDraftAnswer: channelForRun(run)?.run.mode === 'draft',
@@ -418,11 +456,17 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
     counters.find((row) => row.period === 'day' && row.periodStart === today) ?? emptyUsage;
   const month =
     counters.find((row) => row.period === 'month' && row.periodStart === monthStart) ?? emptyUsage;
+  const tregKeySource: TregKeySource = tregKeys.length
+    ? 'agent'
+    : environmentTregKey(process.env.TREG_API_KEY)
+      ? 'environment'
+      : 'missing';
   const hasAgentCredential = keys.length > 0;
   return {
     agent: { ...agent, budgets: parseBudgets(agent.budgets) },
     versions,
     hasAgentCredential,
+    tregKeySource,
     keySource: openRouterKeySource(hasAgentCredential),
     history: viewedHistory,
     latestPlaygroundRun:
@@ -431,6 +475,7 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
         ? describeRun({
             run: olderPlaygroundRun,
             personId: null,
+            dmThreadId: null,
             sourceTitle: null,
             sourceHref: null,
             sourceLinkLabel: null,
@@ -448,6 +493,8 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
     consents,
     current,
     skillIds: skillRows.map((row) => row.skillId),
+    tregActivity: await recentTregActivity(agent.id),
+    tregGrants: await assignedCatalog(agent.enabledTools),
     mcpSelections: mcpRows,
     usage: {
       day: {

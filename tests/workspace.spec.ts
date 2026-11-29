@@ -93,6 +93,26 @@ test('template copies, independent versions, encrypted keys and durable manual r
   }
   await page.getByRole('radio', { name: 'Light', exact: true }).check();
   await openWorkspaceTab(page, 'Access');
+  await openAccessSection(page, 'Treg');
+  await page.getByRole('switch', { name: 'Search for people' }).click();
+  await page.getByRole('button', { name: 'Save Treg access' }).click();
+  await expect(page.getByText('Treg access saved.')).toBeVisible();
+  await capturePage(page, 'test-results/treg-grants-desktop.png');
+  await openAccessSection(page, 'Tool availability');
+  await page.getByLabel('Tool', { exact: true }).selectOption('treg.people.search');
+  await page.getByLabel('Flow', { exact: true }).selectOption('introductions');
+  await page.getByRole('button', { name: 'Add exception' }).click();
+  await page.getByRole('button', { name: 'Save exceptions' }).click();
+  await expect(page.getByText('Tool exceptions saved.')).toBeVisible();
+  await page.reload();
+  const removeException = page.getByRole('button', { name: /Remove treg.people.search/ });
+  await expect(removeException).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await capturePage(page, 'test-results/tool-exceptions-mobile.png');
+  await removeException.click();
+  await page.getByRole('button', { name: 'Save exceptions' }).click();
+  await expect(page.getByText('Tool exceptions saved.')).toBeVisible();
+  await page.setViewportSize({ width: 1440, height: 900 });
   await openAccessSection(page, 'OpenRouter');
   await expect(page.getByRole('heading', { name: 'No key available', exact: true })).toBeVisible();
   await expect(page.getByText('Not connected', { exact: true })).toBeVisible();

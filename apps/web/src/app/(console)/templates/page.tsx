@@ -2,13 +2,17 @@ import { ChevronDown, Layers } from 'lucide-react';
 
 import { saveTemplate } from '@/actions/workspace';
 import { ConfigFields } from '@/app/config-fields';
+import { StartingTools } from '@/app/starting-tools';
 import { WorkspaceForm } from '@/app/workspace-form';
 import { getModelEditorOptions } from '@/lib/server/model-catalog';
 import { getTemplates } from '@/lib/server/workspace-queries';
 
 export const dynamic = 'force-dynamic';
 export default async function Templates() {
-  const [{ items }, modelOptions] = await Promise.all([getTemplates(), getModelEditorOptions()]);
+  const [{ items, workspace, options }, modelOptions] = await Promise.all([
+    getTemplates(),
+    getModelEditorOptions(),
+  ]);
   return (
     <main className="workspace-main" id="main" tabIndex={-1}>
       <div className="page-heading">
@@ -20,6 +24,24 @@ export default async function Templates() {
         </div>
       </div>
       <div className="template-list">
+        {workspace && (
+          <details className="template-row">
+            <summary>
+              <Layers size={18} />
+              <div>
+                <h2>Workspace starting tools</h2>
+                <p className="muted">Inherited by every template</p>
+              </div>
+              <ChevronDown size={14} />
+            </summary>
+            <StartingTools
+              options={options}
+              key={workspace.revision}
+              revision={workspace.revision}
+              initial={workspace.defaults}
+            />
+          </details>
+        )}
         {items.map((template) => (
           <details key={template.id} className="template-row">
             <summary>
@@ -47,6 +69,14 @@ export default async function Templates() {
                 modelOptions={modelOptions}
               />
             </WorkspaceForm>
+            <StartingTools
+              options={options}
+              key={template.revision + ':tools'}
+              initial={template.toolDefaults}
+              workspace={workspace?.defaults}
+              template={template.id}
+              revision={template.revision}
+            />
           </details>
         ))}
       </div>

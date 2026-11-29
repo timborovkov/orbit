@@ -24,16 +24,22 @@ test.beforeAll(async () => {
   await sql`INSERT INTO x_dm_threads(id,agent_id,account_id,conversation_id,peer_id,identity_id,peer_handle,last_message_at) VALUES(${thread},${id},'610001','610001-610002','610002',observe_person_identity('x','610002'),'fixture_peer',now())`;
   await sql`INSERT INTO action_intents(id,agent_id,action_type,recipients,payload,review_status,decision,idempotency_key) VALUES(${intent},${id},'x_dm.reply','["x:610002"]',${sql.json({ connectionId: connection, messageId: message, eventId: '101', accountId: '610001', conversationId: '610001-610002', threadId: thread })},'pending','needs-approval',${'x_dm.reply:' + message})`;
   await sql`INSERT INTO x_dm_messages(id,agent_id,account_id,connection_id,thread_id,event_id,sender_id,occurred_at,body,status,draft,intent_id) VALUES(${message},${id},'610001',${connection},${thread},'101','610002',now(),'Private browser fixture question','Draft','A synthetic answer.\n\nReply STOP to opt out.',${intent})`;
-  await sql`UPDATE x_dm_messages SET evaluation_configuration_id=${configuration!.id},
-    model_call=${sql.json({
-      channel: 'x_dm',
-      stage: 'main',
-      generation: 1,
-      configurationId: configuration!.id,
-      profile: { modelId: 'fixture/private', maxOutputTokens: 4500, temperature: 0 },
-      startedAt: new Date().toISOString(),
-      outcome: 'completed',
-    })}::jsonb WHERE id=${message}`;
+  await sql`INSERT INTO simulation_runs(id,agent_id,configuration_id,origin,channel,input,actor,status,expires_at,result)
+    VALUES(${message},${id},${configuration!.id},'channel','x_dm','Private browser fixture question','system:x-dm','completed',now(),
+      ${sql.json({
+        steps: [],
+        actions: [],
+        error: null,
+        modelCalls: [
+          {
+            channel: 'x_dm',
+            stage: 'main',
+            generation: 1,
+            configurationId: configuration!.id,
+            profile: { modelId: 'fixture/private', maxOutputTokens: 4500, temperature: 0 },
+          },
+        ],
+      })})`;
 });
 test.afterAll(async () => {
   await sql`DELETE FROM jobs WHERE payload->>'agentId'=${id}`;
@@ -41,6 +47,7 @@ test.afterAll(async () => {
     'policy_decisions',
     'outbound_actions',
     'action_intents',
+    'simulation_runs',
     'agent_configurations',
   ])
     await sql`DELETE FROM ${sql(table)} WHERE agent_id=${id}`;
@@ -57,13 +64,12 @@ test('X DM model calls are visible in History with a link to the thread', async 
   await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/agents/' + id + '?tab=history');
-  const dmRun = page.locator('#history [data-origin="x_dm"]');
+  const dmRun = page.locator('#history [data-channel="x_dm"]');
   await dmRun.locator(':scope > summary').click();
   await dmRun.getByText('Main · Call 1', { exact: true }).click();
   await expect(dmRun.getByText('fixture/private', { exact: true })).toBeVisible();
   await expect(dmRun.getByText('4,500 tokens', { exact: true })).toBeVisible();
   await expect(dmRun.getByText('Provider default', { exact: true }).first()).toBeVisible();
-  await expect(dmRun.getByRole('button', { name: 'Save case', exact: true })).toHaveCount(0);
   await dmRun.getByRole('link', { name: 'View X DM thread' }).click();
   await expect(page).toHaveURL(/tab=x-dms/);
   await expect(page.getByText('Private browser fixture question', { exact: true })).toBeVisible();

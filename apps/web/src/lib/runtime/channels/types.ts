@@ -57,6 +57,8 @@ export interface ChannelAction {
   validateApproval?: (tx: Tx, intent: ActionIntent) => Promise<string | undefined>;
   /** Commit rotated credentials before entering the provider write transaction. */
   refreshCredentials?: (tx: Tx, outbound: OutboundRow) => Promise<void>;
+  reserveDispatch?: (tx: Tx, outbound: OutboundRow) => Promise<string | undefined>;
+  releaseBeforeSend?: (tx: Tx, outbound: OutboundRow) => Promise<void>;
   prepareDelivery: (
     tx: Tx,
     outbound: OutboundRow,
@@ -92,7 +94,11 @@ export interface ChannelAdapter {
     allowContentCapture?: boolean;
     knowledgeQuery?: (input: string) => string;
     recallQuery?: (input: string) => string;
-    evaluationInput?: (tx: Tx, agentId: string, sourceId: string) => Promise<string | null>;
+    evaluationInput?: (
+      tx: Tx,
+      agentId: string,
+      sourceId: string,
+    ) => Promise<{ input: string; runId: string | null } | null>;
     complete?: (input: CompletedChannelRun) => Promise<unknown>;
     recover?: (input: CompletedChannelRun) => Promise<unknown>;
   };

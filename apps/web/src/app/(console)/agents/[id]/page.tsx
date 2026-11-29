@@ -28,7 +28,7 @@ import { getModelEditorOptions } from '@/lib/server/model-catalog';
 import { getWebResearchAccess, getWebResearchActivity } from '@/lib/server/research-queries';
 import { listSkillSummaries } from '@/lib/server/skills-queries';
 import { getAgentWorkspace } from '@/lib/server/workspace-queries';
-import { getDmInbox, getDmModelHistory } from '@/lib/server/x-dm';
+import { getDmInbox } from '@/lib/server/x-dm';
 import { getXReplyConnection } from '@/lib/server/x-reply-connection';
 
 interface WorkspaceSearch {
@@ -107,7 +107,6 @@ export default async function AgentWorkspace({
     webResearchAccess,
     recipientSettings,
     modelOptions,
-    dmModelHistory,
     dmInbox,
   ] = await Promise.all([
     listKnowledgeDocuments(id),
@@ -129,7 +128,6 @@ export default async function AgentWorkspace({
     getWebResearchAccess(id),
     getIntroductionRecipientSettings(id),
     getModelEditorOptions(),
-    getDmModelHistory(id),
     getDmInbox(
       id,
       z.uuid().safeParse(search.dmThread).data,
@@ -212,6 +210,9 @@ export default async function AgentWorkspace({
             consents={consents}
             hasAgentCredential={hasAgentCredential}
             keySource={keySource}
+            tregKeySource={workspace.tregKeySource}
+            tregActivity={workspace.tregActivity}
+            tregGrants={workspace.tregGrants}
             canSimulate={canSimulate}
             lifecycle={lifecycle}
             globalPaused={globalPaused}
@@ -219,7 +220,6 @@ export default async function AgentWorkspace({
             sharedLibraries={sharedLibraries}
             librarySkills={librarySkills}
             libraryMcp={libraryMcp}
-            dmModelHistory={dmModelHistory}
             dmInbox={
               <DmInbox
                 agentId={id}

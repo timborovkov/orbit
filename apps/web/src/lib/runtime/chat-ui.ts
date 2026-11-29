@@ -36,6 +36,7 @@ export interface PlaygroundStreamProgress {
   emittedKnowledge: boolean;
   emittedMemory: boolean;
   emittedWeb: boolean;
+  emittedTreg: boolean;
   textStarted: boolean;
   textFinished: boolean;
 }
@@ -47,6 +48,7 @@ export function createPlaygroundStreamProgress(): PlaygroundStreamProgress {
     emittedKnowledge: false,
     emittedMemory: false,
     emittedWeb: false,
+    emittedTreg: false,
     textStarted: false,
     textFinished: false,
   };
@@ -138,6 +140,19 @@ export function playgroundChunksFromResult(
         toolCallId: MEMORY_SEARCH,
         output: grounded.memories,
       },
+    );
+  }
+  if (grounded?.tregSources.length && !progress.emittedTreg) {
+    progress.emittedTreg = true;
+    chunks.push(
+      {
+        type: 'tool-input-available',
+        toolCallId: 'treg.sources',
+        toolName: 'treg.sources',
+        title: 'Treg evidence',
+        input: {},
+      },
+      { type: 'tool-output-available', toolCallId: 'treg.sources', output: grounded.tregSources },
     );
   }
   if (grounded?.webSources.length && !progress.emittedWeb) {

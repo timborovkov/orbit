@@ -67,8 +67,6 @@ import {
   searchRunHistory,
   storeRelationshipNote,
 } from '@/lib/runtime/people/history';
-import { parseWebResearchSeeds } from '@/lib/runtime/research/seeds';
-import { webResearchTools } from '@/lib/runtime/research/tools';
 import { prepareRunTools } from '@/lib/runtime/resources';
 import { concurrencyBusyMessage, laneForOrigin, laneHasCapacity } from '@/lib/runtime/run-lanes';
 import {
@@ -78,9 +76,12 @@ import {
   type SimulationResult,
 } from '@/lib/runtime/simulation';
 import { createRunTelemetry, reportFailure } from '@/lib/runtime/telemetry';
+import { availableStageTools } from '@/lib/runtime/tool-availability';
+import { modelToolStage } from '@/lib/runtime/tool-context';
+import { agentLookupTools } from '@/lib/runtime/tools/agent-lookups';
 import { nativeTools } from '@/lib/runtime/tools/native';
-import { retrievalTools } from '@/lib/runtime/tools/retrieval';
 import { discoveryRunBlockReason } from '@/lib/runtime/x/discovery-filters/staleness';
+import { dmReplyPrompt } from '@/lib/runtime/x/dm/input';
 import { loadXReplyTarget, resolveXReplyKey } from '@/lib/runtime/x/reply';
 import { X_REPLY_ACTION, xReplyDraft } from '@/lib/runtime/x/reply-input';
 import { readXThreadContext } from '@/lib/runtime/x/thread-context';
@@ -97,6 +98,13 @@ import {
   sourceEvents,
   usageCounters,
 } from '@/lib/schema';
+import {
+  defaultToolFlow,
+  matchingException,
+  type ToolFlow,
+  type ToolStage,
+} from '@/lib/tool-access';
+import { isCatalogCapability, isTregOperation } from '@/lib/treg';
 
 export const SIMULATION_JOB_TYPE = 'simulation.run';
 
@@ -327,12 +335,14 @@ export async function enqueueSimulation({
   agentId,
   configurationId,
   input,
+  toolFlow,
   recipients = [],
 }: {
   actor: string;
   agentId: string;
   configurationId: string;
   input: string;
+  toolFlow?: ToolFlow;
   recipients?: string[];
 }) {
   const result = await db().transaction(async (tx) => {
@@ -349,7 +359,14 @@ export async function enqueueSimulation({
       };
     }
 
-    return admitRun(tx, agent, { actor, configurationId, input, recipients, origin: 'playground' });
+    return admitRun(tx, agent, {
+      actor,
+      configurationId,
+      input,
+      recipients,
+      toolFlow,
+      origin: 'playground',
+    });
   });
 
   if ('error' in result) {
@@ -373,6 +390,8 @@ export async function admitRun(
     configurationId,
     input,
     origin,
+    toolFlow = defaultToolFlow(origin),
+    introductionWork = false,
     recipients = [],
     channel,
   }: {
@@ -380,6 +399,8 @@ export async function admitRun(
     configurationId: string;
     input: string;
     origin: typeof runs.$inferSelect.origin;
+    introductionWork?: boolean;
+    toolFlow?: ToolFlow;
     recipients?: string[];
     channel?: string;
   },
@@ -472,6 +493,8 @@ export async function admitRun(
         input,
         origin,
         channel: adapter?.id,
+        toolFlow,
+        introductionWork,
         recipients,
         actor,
         status: 'queued',
@@ -501,6 +524,7 @@ export async function executeSimulation(
     agentId: string;
     configurationId: string;
     input: string;
+    toolFlow?: ToolFlow;
   },
   inference: (key: string) => ModelCall = openRouterInference,
 ) {
@@ -522,7 +546,11 @@ export interface SimulationJobClaim {
   jobType?: string;
 }
 
-type ReplayOptions = { channel?: string | null; recallQuery: string };
+type ReplayOptions = {
+  fixtures?: SimulationResult['toolFixtures'];
+  channel?: string | null;
+  recallQuery: string;
+};
 
 async function processSimulationRun(
   runId: string,
@@ -839,6 +867,7 @@ async function processSimulationRun(
         : '';
     // Replay still evaluates x.reply against the case's author binding; only live
     // discovery loads the source-event target used for dispatch keys and delivery.
+    const dmReplay = origin === 'replay' && adapter?.id === 'x_dm';
     const xChannel = adapter?.id === X_PROVIDER;
     const xReplyEnabled =
       !publication && xChannel && basePolicy.enabledTools.includes(X_REPLY_ACTION);
@@ -860,15 +889,18 @@ async function processSimulationRun(
       : source?.sourceKind === 'event'
         ? await retryableStore(() => loadChannelThread(run.agentId, run.id))
         : undefined;
+    const allowsEvidence = (stage: ToolStage, tool: string) =>
+      !matchingException(basePolicy.toolExceptions ?? [], tool, {
+        ...basePolicy.toolContext,
+        stage,
+      });
     const recallQuery = source?.text.join('\n') ?? replay?.recallQuery ?? run.input;
-    const disableTools = adminChat || Boolean(publication);
     const resources = await prepareRunTools({
       agentId: run.agentId,
       policy: basePolicy,
       executionToken,
       signal,
       maxToolSteps: budgets.maxToolStepsPerRun,
-      disableTools,
     });
     try {
       const [draftCommitment, replyCommitments] =
@@ -895,33 +927,30 @@ async function processSimulationRun(
             )
           : [[], []];
       const isFollowUpDraft = draftCommitment.length > 0;
-      if (!isFollowUpDraft && !disableTools) {
-        Object.assign(
-          resources.tools,
-          await retryableStore(() =>
-            commitmentTools({
-              policy: basePolicy,
-              executionToken,
-              gate: resources.toolSteps,
-              calls: resources.toolCalls,
-              signal,
-            }),
-          ),
-        );
-      }
+      Object.assign(
+        resources.tools,
+        commitmentTools({
+          policy: basePolicy,
+          executionToken,
+          gate: resources.toolSteps,
+          calls: resources.toolCalls,
+          signal,
+        }),
+      );
       const recallScope = {
         agentId: run.agentId,
         runId: run.id,
         actor: run.actor,
         executionToken,
         replay: origin === 'replay',
-        workspaceReview: origin === 'playground' || origin === 'replay',
+        workspaceReview: adminChat || origin === 'playground' || origin === 'replay',
       };
-      const knowledgeEnabled = !disableTools && agent.enabledTools.includes(KNOWLEDGE_SEARCH_TOOL);
-      const webTools =
-        origin === 'replay' || disableTools ? [] : agent.enabledTools.filter(isWebTool);
+      const knowledgeEnabled = agent.enabledTools.includes(KNOWLEDGE_SEARCH_TOOL);
+      const researchGrants = agent.enabledTools;
+      const webTools = researchGrants.filter(isWebTool);
+      const tregOperations = researchGrants.filter(isTregOperation);
       const [deepMemory, deepHistory] =
-        budgets.maxToolStepsPerRun > 0 && origin !== 'replay' && !disableTools
+        budgets.maxToolStepsPerRun > 0 && origin !== 'replay'
           ? await retryableStore(() =>
               Promise.all([
                 hasSearchableMemory(recallScope),
@@ -930,9 +959,11 @@ async function processSimulationRun(
                   : false,
               ]),
             )
-          : [false, false];
-      const deepKnowledge =
-        budgets.maxToolStepsPerRun > 0 && knowledgeEnabled && origin !== 'replay';
+          : [
+              replay?.fixtures?.some((f) => f.tool === 'memory.search') ?? false,
+              replay?.fixtures?.some((f) => f.tool === 'history.search') ?? false,
+            ];
+      const deepKnowledge = budgets.maxToolStepsPerRun > 0 && knowledgeEnabled;
       let settle!: ((billedMicros: number, actualProviderCalls?: number) => Promise<void>) & {
         reservedMicros?: bigint;
       };
@@ -955,39 +986,47 @@ async function processSimulationRun(
               stage,
               profile: request.profile,
             };
-            const response = await telemetry.callModel(call, {
-              ...request,
-              quote,
-              onAnswerPreview: adminChat
-                ? async (answer) => {
-                    // A lost preview must not fail or redispatch a paid generation.
-                    try {
-                      await db()
-                        .update(runs)
-                        .set({
-                          result: sql`jsonb_set(${runs.result}, '{answerPreview}', to_jsonb(${answer}::text))`,
-                        })
-                        .where(
-                          and(
-                            eq(runs.id, run.id),
-                            eq(runs.status, 'running'),
-                            eq(runs.executionToken, executionToken),
-                          ),
-                        );
-                    } catch {
-                      // The final result uses the normal durable checkpoint and settlement path.
+            const response = await modelToolStage.run(stage, () =>
+              telemetry.callModel(call, {
+                ...request,
+                quote,
+                onAnswerPreview: adminChat
+                  ? async (answer) => {
+                      // A lost preview must not fail or redispatch a paid generation.
+                      try {
+                        await db()
+                          .update(runs)
+                          .set({
+                            result: sql`jsonb_set(${runs.result}, '{answerPreview}', to_jsonb(${answer}::text))`,
+                          })
+                          .where(
+                            and(
+                              eq(runs.id, run.id),
+                              eq(runs.status, 'running'),
+                              eq(runs.executionToken, executionToken),
+                            ),
+                          );
+                      } catch {
+                        // The final result uses the normal durable checkpoint and settlement path.
+                      }
                     }
-                  }
-                : undefined,
-              beforeProviderCall: async (stepNumber) => {
-                if (request.signal.aborted) throw new BudgetError('cancelled');
-                const marked = await retryableStore(() =>
-                  markStageDispatchedIfOwned(run.id, executionToken, stage, stepNumber + 1, record),
-                );
-                if (!marked.length) throw new BudgetError('cancelled');
-                dispatch.recorded = true;
-              },
-            });
+                  : undefined,
+                beforeProviderCall: async (stepNumber) => {
+                  if (request.signal.aborted) throw new BudgetError('cancelled');
+                  const marked = await retryableStore(() =>
+                    markStageDispatchedIfOwned(
+                      run.id,
+                      executionToken,
+                      stage,
+                      stepNumber + 1,
+                      record,
+                    ),
+                  );
+                  if (!marked.length) throw new BudgetError('cancelled');
+                  dispatch.recorded = true;
+                },
+              }),
+            );
             // Persist the dispatch burn before assertOwned / settlement. A Retryable blip after
             // a paid return must not requeue with only a pending reservation (double-spend).
             // Injected inference implementations can omit the per-request hook.
@@ -1051,6 +1090,7 @@ async function processSimulationRun(
           },
           {
             adminChatPrompt,
+            dmReplyPrompt: dmReplay ? dmReplyPrompt(config.config) : undefined,
             channelMode,
             modelChannel:
               adapter && origin !== 'playground'
@@ -1070,24 +1110,36 @@ async function processSimulationRun(
                   verify: (candidates) => verifiedMemoryCandidates(candidates, source),
                 }
               : undefined,
-            recallMemory: disableTools
-              ? undefined
-              : async (requestSignal) => {
-                  try {
-                    return await retryableStore(() =>
-                      recallRunMemories({
-                        ...recallScope,
-                        query: recallQuery,
-                        signal: requestSignal,
-                      }),
-                    );
-                  } catch (error) {
-                    if (isBudgetError(error) || requestSignal.aborted || origin === 'replay')
-                      throw error;
-                    reportFailure('worker.runtime', failureCorrelation(), error);
-                    return [];
-                  }
-                },
+            allowsEvidence,
+            recallMemory:
+              adminChat ||
+              dmReplay ||
+              publication ||
+              !(
+                allowsEvidence('main', 'memory.search') ||
+                allowsEvidence('evaluator', 'memory.search')
+              )
+                ? undefined
+                : async (requestSignal) => {
+                    try {
+                      return await modelToolStage.run(
+                        allowsEvidence('main', 'memory.search') ? 'main' : 'evaluator',
+                        () =>
+                          retryableStore(() =>
+                            recallRunMemories({
+                              ...recallScope,
+                              query: recallQuery,
+                              signal: requestSignal,
+                            }),
+                          ),
+                      );
+                    } catch (error) {
+                      if (isBudgetError(error) || requestSignal.aborted || origin === 'replay')
+                        throw error;
+                      reportFailure('worker.runtime', failureCorrelation(), error);
+                      return [];
+                    }
+                  },
             summarizeRelationship: Boolean(source),
             loadRelationshipContext: source
               ? () => retryableStore(() => loadRelationshipContext(run.agentId, run.id))
@@ -1097,93 +1149,101 @@ async function processSimulationRun(
             initial: checkpointed,
             skillCatalog: resources.skillCatalog,
             tools: resources.tools,
+            filterTools: (stage, tools, result) =>
+              availableStageTools(basePolicy, resources.mcpConnections, stage, tools, {
+                result,
+                gate: resources.toolSteps,
+                fixtures: origin === 'replay' ? (replay?.fixtures ?? []) : undefined,
+              }),
+            skillsForStage: resources.skillsForStage,
             retrievalTools:
-              deepMemory || deepHistory || deepKnowledge || webTools.length
+              deepMemory ||
+              deepHistory ||
+              deepKnowledge ||
+              webTools.length ||
+              tregOperations.length ||
+              agent.enabledTools.some(isCatalogCapability)
                 ? (result, requestSignal) => ({
-                    ...retrievalTools({
+                    ...agentLookupTools({
                       run: recallScope,
                       policy: basePolicy,
                       result,
                       signal: requestSignal,
+                      resources,
                       memory: deepMemory,
                       history: deepHistory,
                       knowledge: deepKnowledge,
-                      gate: resources.toolSteps,
-                      calls: resources.toolCalls,
-                    }),
-                    ...webResearchTools({
                       web: webTools,
-                      policy: basePolicy,
-                      result,
-                      gate: resources.toolSteps,
-                      calls: resources.toolCalls,
-                      signal: requestSignal,
-                      executionToken,
-                      seeds: parseWebResearchSeeds(agent.webResearchSeeds),
+                      treg: tregOperations,
+                      seeds: agent.webResearchSeeds,
                     }),
                   })
                 : undefined,
             skillVersions: resources.skillVersions,
             mcpConnections: resources.mcpConnections,
             toolCalls: resources.toolCalls,
-            retrieveKnowledge: knowledgeEnabled
-              ? async (requestSignal) => {
-                  const query = (
-                    profile?.knowledgeQuery?.(run.input) ??
-                    source?.text.join('\n') ??
-                    run.input
-                  ).slice(0, 2000);
-                  if (!query) return { status: 'deny', reason: 'No text to search.', hits: [] };
-                  const args = { query, limit: 4 };
-                  const slot = consumeKnowledgeToolStep(
-                    resources.toolSteps,
-                    resources.toolCalls,
-                    args,
-                  );
-                  if (!slot.ok) {
-                    return { status: 'deny', reason: slot.reason, hits: [] };
+            retrieveKnowledge:
+              !adminChat &&
+              !dmReplay &&
+              knowledgeEnabled &&
+              allowsEvidence('main', KNOWLEDGE_SEARCH_TOOL)
+                ? async (requestSignal) => {
+                    const query = (
+                      profile?.knowledgeQuery?.(run.input) ??
+                      source?.text.join('\n') ??
+                      run.input
+                    ).slice(0, 2000);
+                    if (!query) return { status: 'deny', reason: 'No text to search.', hits: [] };
+                    const args = { query, limit: 4 };
+                    const slot = consumeKnowledgeToolStep(
+                      resources.toolSteps,
+                      resources.toolCalls,
+                      args,
+                    );
+                    if (!slot.ok) {
+                      return { status: 'deny', reason: slot.reason, hits: [] };
+                    }
+                    try {
+                      const { policy, result: searchResult } = await nativeTools[
+                        KNOWLEDGE_SEARCH_TOOL
+                      ]({
+                        actor: run.actor,
+                        agentId: run.agentId,
+                        runId: run.id,
+                        query,
+                        limit: 4,
+                        idempotencyKey: idempotencyKey([run.id, KNOWLEDGE_SEARCH_TOOL]),
+                        execution: { runId: run.id, token: executionToken, signal: requestSignal },
+                      });
+                      const status = policy.decision === 'allow' ? 'allow' : 'deny';
+                      recordKnowledgeToolCall(resources.toolCalls, args, {
+                        policy: status,
+                        result: searchResult ? { hitCount: searchResult.hits.length } : null,
+                        error: status === 'allow' ? undefined : policy.reasons.join(' '),
+                      });
+                      return {
+                        status,
+                        reason: policy.reasons.join(' '),
+                        hits: searchResult?.hits ?? [],
+                      };
+                    } catch (error) {
+                      if (isBudgetError(error) || requestSignal.aborted) throw error;
+                      reportFailure('worker.runtime', failureCorrelation(), error);
+                      const reason =
+                        'Knowledge retrieval failed. Check the agent’s library and OpenRouter connection.';
+                      recordKnowledgeToolCall(resources.toolCalls, args, {
+                        policy: 'deny',
+                        result: null,
+                        error: reason,
+                      });
+                      return {
+                        status: 'failed',
+                        reason,
+                        hits: [],
+                      };
+                    }
                   }
-                  try {
-                    const { policy, result: searchResult } = await nativeTools[
-                      KNOWLEDGE_SEARCH_TOOL
-                    ]({
-                      actor: run.actor,
-                      agentId: run.agentId,
-                      runId: run.id,
-                      query,
-                      limit: 4,
-                      idempotencyKey: idempotencyKey([run.id, KNOWLEDGE_SEARCH_TOOL]),
-                      execution: { runId: run.id, token: executionToken, signal: requestSignal },
-                    });
-                    const status = policy.decision === 'allow' ? 'allow' : 'deny';
-                    recordKnowledgeToolCall(resources.toolCalls, args, {
-                      policy: status,
-                      result: searchResult ? { hitCount: searchResult.hits.length } : null,
-                      error: status === 'allow' ? undefined : policy.reasons.join(' '),
-                    });
-                    return {
-                      status,
-                      reason: policy.reasons.join(' '),
-                      hits: searchResult?.hits ?? [],
-                    };
-                  } catch (error) {
-                    if (isBudgetError(error) || requestSignal.aborted) throw error;
-                    reportFailure('worker.runtime', failureCorrelation(), error);
-                    const reason =
-                      'Knowledge retrieval failed. Check the agent’s library and OpenRouter connection.';
-                    recordKnowledgeToolCall(resources.toolCalls, args, {
-                      policy: 'deny',
-                      result: null,
-                      error: reason,
-                    });
-                    return {
-                      status: 'failed',
-                      reason,
-                      hits: [],
-                    };
-                  }
-                }
-              : undefined,
+                : undefined,
             prepare: async (request, partial) => {
               try {
                 await telemetry.withSpan(

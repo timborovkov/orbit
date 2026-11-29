@@ -301,8 +301,9 @@ test('optional retrieval falls back to one provider call while keeping recalled 
         Object.assign(
           async (request: Parameters<ModelCall>[0]) => {
             stages.push(request.stage!);
-            expect(Object.keys(request.tools ?? {})).toEqual([]);
-            expect(request.system).not.toContain('Use the retrieval tools available');
+            const canSearch = cap === 'requests' && request.stage === 'evaluator';
+            expect(Object.keys(request.tools ?? {})).toEqual(canSearch ? ['search_memory'] : []);
+            expect(request.system.includes('Use the retrieval tools available')).toBe(canSearch);
             expect(JSON.parse(request.input).untrustedMemories).toMatchObject([{ fact: message }]);
             return {
               decision: {
@@ -336,7 +337,7 @@ test('optional retrieval falls back to one provider call while keeping recalled 
         ),
     );
     expect(stages).toEqual(['evaluator', 'main']);
-    expect(toolPricing).toEqual(cap === 'spend' ? [false, true, false] : []);
+    expect(toolPricing).toEqual(cap === 'spend' ? [true, false, true, false] : []);
     if (!result.runId) throw new Error('Expected an admitted run.');
     const [run] = await sql`SELECT status,result FROM simulation_runs WHERE id=${result.runId}`;
     expect(run).toMatchObject({
@@ -404,13 +405,16 @@ test('admin chat answers follow-ups with private history and agent-scoped decisi
     const [request] = captured;
     expect(request.stage).toBe('main');
     expect(request.adminChat).toBe(true);
-    expect(request.tools).toBeUndefined();
+    if (calls === 0) expect(request.tools).toHaveProperty('web_search');
+    else expect(request.tools).not.toHaveProperty('web_search');
     expect(request.actionTypes).toEqual([]);
     expect(request.input).not.toContain('other private conversation');
     expect(request.input).not.toContain('private-test-key');
     const context = JSON.parse(request.input).context;
     expect(context.runs.map((run: { id: string }) => run.id)).toEqual([source.id]);
     expect(context.conversation).toHaveLength(calls);
+    if (calls === 0)
+      await sql`UPDATE agents SET tool_exceptions='[{"tool":"web.search","flow":"admin_chat"}]' WHERE id=${agentId}`;
     calls += 1;
     if (calls === 2) expect(context.conversation[0].answer).toBe('Adjust Engagement criteria.');
     const [saved] = await sql`SELECT result,status FROM simulation_runs WHERE id=${turn.id}`;

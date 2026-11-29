@@ -143,7 +143,11 @@ export async function finalizeFollowUpExecution(
     const draft = await prepareDraft(tx, row);
     const [origin] = row.originatingRunId
       ? await tx
-          .select({ configurationId: runs.configurationId })
+          .select({
+            configurationId: runs.configurationId,
+            toolFlow: runs.toolFlow,
+            introductionWork: runs.introductionWork,
+          })
           .from(runs)
           .where(and(eq(runs.agentId, row.agentId), eq(runs.id, row.originatingRunId)))
       : [];
@@ -162,6 +166,8 @@ export async function finalizeFollowUpExecution(
     const { admitRun } = await import('@/lib/runtime/execute');
     const admitted = await admitRun(tx, agent, {
       actor: 'system:follow-up',
+      toolFlow: 'follow_up',
+      introductionWork: origin.introductionWork || origin.toolFlow === 'introductions',
       channel: draft.adapter.id,
       origin: draft.adapter.legacyOrigin ?? 'channel',
       configurationId: origin.configurationId,

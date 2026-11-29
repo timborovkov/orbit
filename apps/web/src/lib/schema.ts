@@ -42,6 +42,14 @@ import type {
   RecalledMemory,
 } from '@/lib/runtime/memory/types';
 import type { SimulationResult } from '@/lib/runtime/simulation';
+import {
+  emptyToolDefaults,
+  type ToolDefaults,
+  type ToolException,
+  type ToolFlow,
+  type ToolStage,
+} from '@/lib/tool-access';
+import type { TregContract } from '@/lib/treg';
 
 const KNOWLEDGE_EMBEDDING_DIMENSIONS = 1536;
 
@@ -94,11 +102,17 @@ export const agents = pgTable('agents', {
     .$type<{ queries: string[]; sources: string[] }>()
     .notNull()
     .default({ queries: [], sources: [] }),
+  toolExceptions: jsonb('tool_exceptions').$type<ToolException[]>().notNull().default([]),
+  tregDailyCents: integer('treg_daily_cents'),
+  tregMonthlyCents: integer('treg_monthly_cents'),
+  toolAccessRevision: integer('tool_access_revision').notNull().default(1),
   enabledTools: jsonb('enabled_tools').$type<string[]>().notNull().default([]),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 });
 
 export const controls = pgTable('controls', {
+  toolDefaults: jsonb('tool_defaults').$type<ToolDefaults>().notNull().default(emptyToolDefaults),
+  toolDefaultsRevision: integer('tool_defaults_revision').notNull().default(1),
   id: integer('id').primaryKey(),
   paused: boolean('paused').notNull().default(true),
   /** Optional workspace-wide approval tool names; merged with per-agent lists. */
@@ -113,6 +127,7 @@ export const audit = pgTable('audit', {
 });
 
 export const templates = pgTable('templates', {
+  toolDefaults: jsonb('tool_defaults').$type<ToolDefaults>().notNull().default(emptyToolDefaults),
   id: text('id').primaryKey(),
   title: text('title').notNull(),
   config: jsonb('config').$type<StoredAgentConfig>().notNull(),
@@ -196,6 +211,13 @@ export const firecrawlCredentials = pgTable('agent_firecrawl_credentials', {
   encryptedKey: text('encrypted_key').notNull(),
 });
 
+export const tregCredentials = pgTable('agent_treg_credentials', {
+  agentId: uuid('agent_id')
+    .primaryKey()
+    .references(() => agents.id, { onDelete: 'cascade' }),
+  encryptedKey: text('encrypted_key').notNull(),
+});
+
 export const jobs = pgTable('jobs', {
   id: uuid('id').defaultRandom().primaryKey(),
   type: text('type').notNull(),
@@ -227,6 +249,8 @@ export const runs = pgTable(
     configurationId: uuid('configuration_id')
       .notNull()
       .references(() => configurations.id),
+    introductionWork: boolean('introduction_work').notNull().default(false),
+    toolFlow: text('tool_flow').$type<ToolFlow>(),
     origin: text('origin')
       .$type<'playground' | 'email' | 'discovery' | 'replay' | 'channel' | 'admin_chat'>()
       .notNull()
@@ -432,6 +456,12 @@ export const evaluationCases = pgTable('evaluation_cases', {
   title: text('title').notNull(),
   sourceKind: text('source_kind').$type<EvaluationCaseSource>().notNull(),
   sourceChannel: text('source_channel'),
+  toolFlow: text('tool_flow').$type<ToolFlow>(),
+  introductionWork: boolean('introduction_work').notNull().default(false),
+  toolFixtures: jsonb('tool_fixtures')
+    .$type<NonNullable<SimulationResult['toolFixtures']>>()
+    .notNull()
+    .default([]),
   sourceRunId: uuid('source_run_id').references(() => runs.id, { onDelete: 'set null' }),
   sourceEmailMessageId: uuid('source_email_message_id').references(() => emailMessages.id, {
     onDelete: 'set null',
@@ -468,6 +498,8 @@ export const evaluationComparisons = pgTable('evaluation_comparisons', {
 });
 
 export const actionIntents = pgTable('action_intents', {
+  toolTargetRunId: uuid('tool_target_run_id').references(() => runs.id),
+  toolStage: text('tool_stage').$type<ToolStage>(),
   id: uuid('id').defaultRandom().primaryKey(),
   agentId: uuid('agent_id')
     .notNull()
@@ -1018,4 +1050,27 @@ export const agentActivityEvents = pgTable('agent_activity_events', {
   detail: text('detail'),
   followUpId: uuid('follow_up_id').references(() => followUps.id, { onDelete: 'set null' }),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const tregCatalog = pgTable('treg_operations', {
+  id: text('id').primaryKey(),
+  contract: jsonb('contract').$type<TregContract>().notNull(),
+});
+export const tregUsage = pgTable('treg_usage', {
+  status: text('result_status').notNull().default('submitted'),
+  excerpt: text('excerpt'),
+  mediaKey: text('media_key'),
+  pollTask: text('poll_task'),
+  credentialBinding: text('credential_binding'),
+  pollCount: integer('poll_count').notNull().default(0),
+  intentId: uuid('intent_id')
+    .primaryKey()
+    .references(() => actionIntents.id, { onDelete: 'cascade' }),
+  agentId: uuid('agent_id')
+    .notNull()
+    .references(() => agents.id, { onDelete: 'cascade' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  reservedMicro: bigint('reserved_micro', { mode: 'number' }).notNull(),
+  chargedMicro: bigint('charged_micro', { mode: 'number' }),
+  providerCallId: text('provider_call_id'),
 });

@@ -5,11 +5,30 @@ import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 
 import { checkOrigin, requireAdmin } from '@/lib/auth';
+import { redactValue } from '@/lib/observability/redact';
+import { hashContract } from '@/lib/runtime/treg/catalog';
 import {
   createEvaluationCaseFromSource,
   enqueueEvaluationComparison,
 } from '@/lib/server/evaluation-mutations';
 
+const fixtureSchema = z
+  .array(z.object({ tool: z.string().trim().min(1).max(300), input: z.json(), output: z.json() }))
+  .max(20);
+function parseFixtures(form: FormData) {
+  const value = form.get('fixtures');
+  if (!value) return [];
+  if (typeof value !== 'string' || value.length > 64_000) return null;
+  try {
+    return fixtureSchema.parse(JSON.parse(value)).map(({ tool, input, output }) => ({
+      tool,
+      inputHash: hashContract(input),
+      output: redactValue(output, { captureContent: true }),
+    }));
+  } catch {
+    return null;
+  }
+}
 const titleSchema = z.string().trim().min(1).max(200);
 export async function saveCaseFromRun(form: FormData) {
   await checkOrigin();
@@ -27,7 +46,10 @@ export async function saveCaseFromRun(form: FormData) {
     });
   if (!parsed.success) return { error: 'Invalid case details.' };
 
+  const fixtures = parseFixtures(form);
+  if (!fixtures) return { error: 'Enter a JSON array of up to 20 tool fixtures (64 KB total).' };
   const result = await createEvaluationCaseFromSource(actor, {
+    fixtures,
     agentId: parsed.data.agentId,
     title: parsed.data.title,
     sourceKind: 'channel',
@@ -60,7 +82,10 @@ export async function saveCaseFromEmailMessage(form: FormData) {
     });
   if (!parsed.success) return { error: 'Invalid case details.' };
 
+  const fixtures = parseFixtures(form);
+  if (!fixtures) return { error: 'Enter a JSON array of up to 20 tool fixtures (64 KB total).' };
   const result = await createEvaluationCaseFromSource(actor, {
+    fixtures,
     agentId: parsed.data.agentId,
     title: parsed.data.title,
     sourceKind: 'email',

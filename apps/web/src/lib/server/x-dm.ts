@@ -4,7 +4,6 @@ import { and, eq, sql } from 'drizzle-orm';
 import { requireAdmin } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { lockApprovalAgent } from '@/lib/runtime/approval-work';
-import type { DmModelCall } from '@/lib/runtime/x/dm/evaluate';
 import { DM_ACTION, DM_POLL, type dmMode } from '@/lib/runtime/x/dm/input';
 import { scheduleXWork } from '@/lib/runtime/x/work';
 import { agents, audit, xReplyCredentials } from '@/lib/schema';
@@ -136,42 +135,4 @@ export async function getDmInbox(
     moreThreads: threads.length > 30,
     moreMessages: messages.length > 50,
   };
-}
-
-export async function getDmModelHistory(agentId: string) {
-  await requireAdmin();
-  const rows = await db().execute<{
-    id: string;
-    thread_id: string;
-    author_handle: string | null;
-    model_call: DmModelCall;
-    thread_available: boolean;
-  }>(sql`
-    SELECT m.id, m.thread_id, t.peer_handle AS author_handle, m.model_call,
-      EXISTS (SELECT 1 FROM x_reply_credentials c
-        WHERE c.agent_id=m.agent_id AND c.user_id=m.account_id) AS thread_available
-    FROM x_dm_messages m
-    JOIN x_dm_threads t ON t.id=m.thread_id
-    WHERE m.agent_id=${agentId} AND m.model_call IS NOT NULL
-    ORDER BY m.model_call->>'startedAt' DESC, m.id DESC
-    LIMIT 50`);
-  return rows.map((row) => ({
-    id: row.id,
-    origin: 'x_dm' as const,
-    channelName: 'X DMs',
-    sourceTitle: 'Private reply evaluation',
-    configurationId: row.model_call.configurationId,
-    createdAt: new Date(row.model_call.startedAt),
-    displayStatus:
-      row.model_call.outcome === 'unconfirmed'
-        ? ('interrupted' as const)
-        : row.model_call.outcome === 'pending'
-          ? ('running' as const)
-          : ('completed' as const),
-    authorHandle: row.author_handle,
-    threadHref: row.thread_available
-      ? `/agents/${agentId}?tab=x-dms&dmThread=${row.thread_id}`
-      : null,
-    modelCall: row.model_call,
-  }));
 }

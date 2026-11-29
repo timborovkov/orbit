@@ -45,6 +45,7 @@ import { persistLifecycle } from '@/lib/server/lifecycle-mutations';
 import { saveAgentMemory } from '@/lib/server/memory-mutations';
 import { selectAgentMemoryEvidence } from '@/lib/server/memory-queries';
 import { persistCommitmentGrant } from '@/lib/server/policy-mutations';
+import { persistTregGrants } from '@/lib/server/research-mutations';
 import { persistConfiguration } from '@/lib/server/workspace-mutations';
 
 const databaseUrl =
@@ -1223,7 +1224,8 @@ test('a matching reply waits for budget to return and continues without refetchi
 
 test('a deadline and an expired worker claim produce one Sarah follow-up approval', async () => {
   const { sarah, parent, commitment } = await sarahCommitment();
-  await sql`UPDATE agents SET budgets=${sql.json({ ...budgetDefaults, maxConcurrentRuns: 2 })}
+  const maxToolStepsPerRun = 2;
+  await sql`UPDATE agents SET budgets=${sql.json({ ...budgetDefaults, maxConcurrentRuns: 2, maxToolStepsPerRun })}
     WHERE id=${sarah.id}`;
   await sql`UPDATE agent_configurations SET config=config || ${sql.json({
     models: {
@@ -1264,7 +1266,7 @@ test('a deadline and an expired worker claim produce one Sarah follow-up approva
     if (isFollowUp && modelRequest.stage === 'main') {
       expect(modelRequest.model).toBe('fixture/main');
       expect(modelRequest.profile?.maxOutputTokens).toBe(8000);
-      expect(modelRequest.tools?.wait_for_reply).toBeUndefined();
+      expect(modelRequest.tools?.wait_for_reply).toBeDefined();
       expect(modelRequest.system).toContain('one concise plain-text follow-up');
     }
     return {
@@ -1297,9 +1299,10 @@ test('a deadline and an expired worker claim produce one Sarah follow-up approva
 
   const [followUpRun] =
     await sql`SELECT result FROM simulation_runs WHERE id=${pending!.draft_run_id}`;
+  const reservedRequests = maxToolStepsPerRun + 1;
   expect(followUpRun?.result.quotaReservations).toMatchObject([
-    { stage: 'evaluator', reservedMicros: '3000' },
-    { stage: 'main', reservedMicros: '16000', reservedRequests: 2 },
+    { stage: 'evaluator', reservedMicros: String(3000 * reservedRequests), reservedRequests },
+    { stage: 'main', reservedMicros: String(8000 * reservedRequests), reservedRequests },
   ]);
   expect(followUpRun?.result.modelCalls).toMatchObject([
     { channel: 'email', stage: 'evaluator', profile: { modelId: 'fixture/email-eval' } },
@@ -1376,6 +1379,7 @@ test('cancel, pause and stop close pending conversation commitments', async () =
 
 test('an unanswered Sarah conversation produces one draft awaiting administrator review', async () => {
   const { sarah, commitment } = await sarahCommitment();
+  await persistTregGrants(admin, sarah.id, ['treg.people.search']);
   for (const tool of [PEOPLE_SEARCH, PEOPLE_INTRODUCE] as const) {
     expect(await persistPeopleGrant(admin, sarah.id, tool, true)).toHaveProperty('message');
   }
@@ -1388,10 +1392,11 @@ test('an unanswered Sarah conversation produces one draft awaiting administrator
   await processFollowUpJob(timer, signal);
   await completeJob(timer.id, workerId);
   const generate: ModelCall = (request) => {
+    expect(request.tools?.treg_people_search).toBeDefined();
     if (request.stage === 'main') {
       expect(request.tools?.search_people).toBeDefined();
-      expect(request.tools?.propose_introduction).toBeUndefined();
-      expect(request.tools?.wait_for_reply).toBeUndefined();
+      expect(request.tools?.propose_introduction).toBeDefined();
+      expect(request.tools?.wait_for_reply).toBeDefined();
       expect(request.tools?.schedule_follow_up).toBeUndefined();
     }
     return model(request);

@@ -4,7 +4,7 @@ import { z } from 'zod';
 
 import { db, type Tx } from '@/lib/db';
 import { authorizeAction, type PolicyContext } from '@/lib/policy/gateway';
-import { channelAdapter } from '@/lib/runtime/channels/registry';
+import { startIntroductionWork } from '@/lib/runtime/introductions/flow';
 import { observedProfiles } from '@/lib/runtime/introductions/profiles';
 import { loadIntroductionRecipient } from '@/lib/runtime/introductions/recipient';
 import {
@@ -43,7 +43,7 @@ export async function introductionTools(options: {
 }) {
   const { policy, executionToken, signal, toolSteps, onCall } = options;
   const runId = policy.runId;
-  if (!runId || policy.executionContext === 'replay') return {};
+  if (!runId) return {};
 
   const key = (type: string, toolCallId: string) => `${runId}:${type}:${toolCallId}`;
   const denied = async (type: string, error: string) => {
@@ -52,9 +52,7 @@ export async function introductionTools(options: {
   };
 
   const assignmentId = policy.introductionAssignmentId;
-  const proposalEnabled =
-    channelAdapter(policy.runChannel)?.run.mode !== 'draft' &&
-    (Boolean(assignmentId) || policy.enabledTools.includes(PEOPLE_INTRODUCE));
+  const proposalEnabled = Boolean(assignmentId) || policy.enabledTools.includes(PEOPLE_INTRODUCE);
   const recipient =
     proposalEnabled && assignmentId ? await loadIntroductionRecipient(db(), policy.agentId) : null;
   const recipientName =
@@ -72,6 +70,9 @@ export async function introductionTools(options: {
     signal?.throwIfAborted();
     const data = parsed.data;
     const result = await db().transaction(async (tx) => {
+      const blocked = await startIntroductionWork(tx, policy, executionToken);
+      if (blocked) return { error: blocked };
+      policy.toolContext = { ...policy.toolContext, introductionWork: true };
       const decision = await authorizeAction(
         policy,
         {
@@ -203,6 +204,22 @@ export async function introductionTools(options: {
       }),
     }),
     ...(proposalEnabled && {
+      ...((policy.toolExceptions ?? []).some((rule) => rule.flow === 'introductions') && {
+        begin_introduction: tool({
+          description:
+            'Start introduction work before researching a match. Orbit applies introduction exceptions for the rest of the run.',
+          inputSchema: z.object({}),
+          async execute() {
+            if (!toolSteps.tryConsume()) return { error: 'Maximum tool steps reached.' };
+            const error = await db().transaction((tx) =>
+              startIntroductionWork(tx, policy, executionToken),
+            );
+            if (error) return { error };
+            policy.toolContext = { ...policy.toolContext, introductionWork: true };
+            return { flow: 'introductions' };
+          },
+        }),
+      }),
       propose_introduction: assignmentId
         ? tool({
             description: `Propose an introduction to ${recipientName} when it fits the mission. Omit personId to use the current X post’s author, or give a People ID from this agent’s own interactions. Give both people short match blurbs without contact details or private excerpts, and explain the rationale for administrator review. Orbit collects both people’s consent before an administrator can approve delivery.`,

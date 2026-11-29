@@ -38,7 +38,6 @@ import type { listAgentMemories } from '@/lib/server/memory-queries';
 import type { getWebResearchAccess, getWebResearchActivity } from '@/lib/server/research-queries';
 import type { listSkillSummaries } from '@/lib/server/skills-queries';
 import type { getAgentWorkspace } from '@/lib/server/workspace-queries';
-import type { getDmModelHistory } from '@/lib/server/x-dm';
 import type { getXReplyConnection } from '@/lib/server/x-reply-connection';
 import { storageConfigured } from '@/lib/storage/objects';
 
@@ -60,6 +59,9 @@ export function AgentWorkspaceTabs({
   recipientSettings,
   hasAgentCredential,
   keySource,
+  tregGrants,
+  tregActivity,
+  tregKeySource,
   canSimulate,
   lifecycle,
   globalPaused,
@@ -74,7 +76,6 @@ export function AgentWorkspaceTabs({
   memory,
   memoryPage,
   dmInbox,
-  dmModelHistory,
   emailPage,
   today,
   focusRunId,
@@ -98,6 +99,9 @@ export function AgentWorkspaceTabs({
   recipientSettings: Awaited<ReturnType<typeof getIntroductionRecipientSettings>>;
   hasAgentCredential: boolean;
   keySource: OpenRouterKeySource;
+  tregActivity: Workspace['tregActivity'];
+  tregGrants: Workspace['tregGrants'];
+  tregKeySource: Workspace['tregKeySource'];
   canSimulate: boolean;
   lifecycle: LifecycleState;
   globalPaused: boolean;
@@ -112,7 +116,6 @@ export function AgentWorkspaceTabs({
   memory: Awaited<ReturnType<typeof listAgentMemories>>;
   memoryPage: number;
   dmInbox: React.ReactNode;
-  dmModelHistory: Awaited<ReturnType<typeof getDmModelHistory>>;
   emailPage: number;
   today: string;
   focusRunId?: string;
@@ -191,6 +194,13 @@ export function AgentWorkspaceTabs({
                 recipientSettings={recipientSettings}
                 hasAgentCredential={hasAgentCredential}
                 keySource={keySource}
+                tregKeySource={tregKeySource}
+                tregGrants={tregGrants}
+                mailboxEnabled={Boolean(inbox.mailbox?.enabled)}
+                tregActivity={tregActivity}
+                tregCaps={{ day: agent.tregDailyCents, month: agent.tregMonthlyCents }}
+                toolExceptions={agent.toolExceptions}
+                toolAccessRevision={agent.toolAccessRevision}
                 skills={librarySkills}
                 skillIds={skillIds}
                 mcpConnections={libraryMcp.map(
@@ -300,12 +310,12 @@ export function AgentWorkspaceTabs({
           id: 'history',
           group: 'Operations',
           label: 'History',
-          count: history.length + dmModelHistory.length + activityEvents.length,
+          count: history.length + activityEvents.length,
           content: (
             <HistoryWorkbench
               key={focusRunId ?? 'history'}
               agentId={id}
-              history={[...history, ...dmModelHistory]}
+              history={history}
               versions={versions}
               activityEvents={activityEvents}
               webResearch={webResearch}

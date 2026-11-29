@@ -36,7 +36,7 @@ test('Playground recovers a queued simulation and shows its persisted result', a
   `;
   const route = `/api/agents/${configuration.agentId}/chat`;
   const input = 'How do I reset my password?';
-  const body = { input, configurationId: configuration.id, recipients: [] };
+  const body = { input, configurationId: configuration.id, recipients: [], toolFlow: 'playground' };
   const invalid = await page.request.post(route, {
     headers: { origin: 'http://localhost:3000' },
     data: { ...body, messages: [] },

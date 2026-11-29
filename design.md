@@ -509,8 +509,8 @@ send-outcome rendering, and the mobile layout in both themes at 1440px and 390px
 ### Access
 
 Group Lifecycle and Budgets under Operation. Permissions holds Approval rules,
-Commitments and Consent. Tools and connections holds Skills, MCP, Web research
-and OpenRouter. Use the same groups in the compact Select at 900px and below.
+Commitments and Consent. Tools and connections holds Skills, MCP, Web research,
+Treg and OpenRouter. Use the same groups in the compact Select at 900px and below.
 Keep the selected section in the URL and preserve drafts while switching panels.
 
 - **Lifecycle** shows the current mode and a button for each alternative. Explain that the choice applies immediately.
@@ -526,7 +526,12 @@ Keep the selected section in the URL and preserve drafts while switching panels.
 - **Web research** shows independent grant checkboxes and a multiline list of
   approved crawl targets. The Firecrawl key uses the shared credential form.
   Show the credential source next to the Firecrawl heading.
+- **Treg** leads with the active credential source and individual suggested lookups. Search the public catalog or team tools for additional grants. Show an operation’s provider, method, price and effect alongside its grant control. Keep spending limits and recent results together.
+- Playground and History show Treg citations with the operation name and an expandable source excerpt.
+- **Tool availability** starts with access everywhere. Admins can select a granted tool, narrow an exception by flow, channel or model stage, preview the effective access and remove the exception. Templates use the same vocabulary for workspace and template starting access.
 - **OpenRouter** identifies the active source as an agent override, environment default or missing key. Use a password input for the override and clear it after submission. Removing the override falls back to the environment default if configured. Display only the source label.
+
+Chromium verified catalog search, grant persistence, credential override and fallback, and introduction exception edits on the 1440px desktop and 390px compact Access layouts.
 
 ## People
 
