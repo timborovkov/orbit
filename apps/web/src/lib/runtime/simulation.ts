@@ -492,7 +492,9 @@ export async function simulate(
         (savedMemories.length > 0 ||
           (result.memory?.length ?? 0) > 0 ||
           Boolean(options.retrievalTools)));
-    for (const stage of options.modelChannel?.stages ?? modelStages) {
+    const stages = options.modelChannel?.stages ?? modelStages;
+    const hasResponsePlanning = stages.includes('main');
+    for (const stage of stages) {
       if ((options.adminChatPrompt || options.dmReplyPrompt) && stage === 'evaluator') continue;
       const existing = result.steps.find((step) => step.stage === stage);
       if (existing) {
@@ -614,7 +616,7 @@ export async function simulate(
         stage === 'evaluator' &&
         Boolean(availableLookups.treg_web_search) &&
         !drafting &&
-        (!options.modelChannel || options.modelChannel.stages.includes('main'));
+        hasResponsePlanning;
       const requirePublicSearch =
         stage === 'main' && evaluator?.relevant === true && evaluator.needsPublicSearch === true;
       if (requirePublicSearch && (!retrievalTools.treg_web_search || options.maxToolSteps === 0)) {
