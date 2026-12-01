@@ -871,6 +871,17 @@ async function processSimulationRun(
       sourceEvent.externalId.startsWith('publication:')
         ? adapter?.publication
         : undefined;
+    const followConfig = configuredRoutine(config.config, 'x.following');
+    const following =
+      followConfig.enabled && adapter?.id === 'x' && !publication
+        ? {
+            strategy: followConfig.following?.strategy ?? '',
+            cleanup: followConfig.following?.cleanup ?? '',
+            daily: sourceEvent?.payload.kind === 'following',
+            cache: new Map(),
+            observed: new Map(),
+          }
+        : undefined;
     const publishingRoutine =
       publication &&
       adapter?.routines?.find(
@@ -885,7 +896,10 @@ async function processSimulationRun(
     const dmReplay = origin === 'replay' && adapter?.id === 'x_dm';
     const xChannel = adapter?.id === X_PROVIDER;
     const xReplyEnabled =
-      !publication && xChannel && basePolicy.enabledTools.includes(X_REPLY_ACTION);
+      !publication &&
+      sourceEvent?.payload.kind !== 'following' &&
+      xChannel &&
+      basePolicy.enabledTools.includes(X_REPLY_ACTION);
     const xDiscovery = origin !== 'replay' && xChannel;
     const xReplyLive = xDiscovery && xReplyEnabled;
     const source =
@@ -1205,7 +1219,9 @@ ${publicMaterial}`,
             skillsForStage: resources.skillsForStage,
             retrievalTools:
               deepMemory ||
-              agent.enabledTools.includes('social.feed') ||
+              agent.enabledTools.some((t) =>
+                ['social.feed', 'x.follow', 'x.unfollow'].includes(t),
+              ) ||
               deepHistory ||
               deepKnowledge ||
               webTools.length ||
@@ -1213,6 +1229,7 @@ ${publicMaterial}`,
               agent.enabledTools.some(isCatalogCapability)
                 ? (result, requestSignal) => ({
                     ...agentLookupTools({
+                      following,
                       run: recallScope,
                       policy: basePolicy,
                       result,

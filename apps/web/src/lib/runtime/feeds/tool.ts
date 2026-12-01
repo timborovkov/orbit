@@ -3,7 +3,7 @@ import { z } from 'zod';
 
 import { authorizeAction, type PolicyContext } from '@/lib/policy/gateway';
 import { type FeedReplyTarget, reviewFeedPost } from '@/lib/runtime/feeds/review';
-import type { FeedProvider } from '@/lib/runtime/feeds/types';
+import type { FeedProvider, ObservedPost } from '@/lib/runtime/feeds/types';
 import { readXFeed } from '@/lib/runtime/feeds/x';
 import type { ToolCallRecord } from '@/lib/runtime/skills';
 import type { ToolStepGate } from '@/lib/runtime/tool-steps';
@@ -13,6 +13,8 @@ const providerSchema = z.enum(['x']);
 const providers: Record<z.infer<typeof providerSchema>, FeedProvider> = { x: readXFeed };
 
 export function feedTools(options: {
+  onPost?: (post: ObservedPost) => void;
+  pageCache?: Map<string, Awaited<ReturnType<FeedProvider>>>;
   policy: PolicyContext;
   executionToken: string;
   signal: AbortSignal;
@@ -74,7 +76,14 @@ export function feedTools(options: {
           return { error: 'Feed access denied.' };
         }
         try {
-          const page = await providers[provider](policy.agentId, cursor, signal);
+          const key = cursor ?? '';
+          if (options.pageCache && !options.pageCache.has(key) && options.pageCache.size >= 2)
+            return { error: 'Following review feed limit reached.' };
+          const page =
+            options.pageCache?.get(key) ??
+            (await providers[provider](policy.agentId, cursor, signal));
+          options.pageCache?.set(key, page);
+          for (const post of page.posts) options.onPost?.(post);
           if (canReview && provider === 'x')
             for (const post of page.posts) {
               if (

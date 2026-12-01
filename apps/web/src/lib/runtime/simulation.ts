@@ -615,6 +615,8 @@ export async function simulate(
           !hasConfiguredTools &&
           !hasWebTools &&
           !hasTregTools &&
+          !retrievalTools.x_follow &&
+          !retrievalTools.x_unfollow &&
           !retrievalTools.social_feed
             ? Math.min(options.maxToolSteps ?? 1, 1)
             : options.maxToolSteps;

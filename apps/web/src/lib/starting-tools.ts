@@ -12,6 +12,8 @@ export const startingTools: Record<string, string> = {
   'people.introduce': 'Propose an introduction',
   'commitments.schedule_follow_up': 'Schedule a follow-up',
   'commitments.wait_for_reply': 'Wait for a reply',
+  'x.follow': 'Propose following an X account',
+  'x.unfollow': 'Propose unfollowing an X account',
   'x.post': 'Publish an X post',
   'x.reply': 'Reply on X',
   'x_dm.reply': 'Reply in a private X DM',
