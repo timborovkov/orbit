@@ -46,6 +46,11 @@ export default async function ApprovalsPage({
       </div>
 
       <ApprovalsFilter agents={team} filterAgentId={filterAgentId ?? null} />
+      {resolved.length > 0 && (
+        <a className="person-source-link decision-history-link" href="#approval-history-title">
+          View decision history ({resolved.length})
+        </a>
+      )}
       {filterRunId && (
         <p className="muted">
           Showing proposals for one run.{' '}

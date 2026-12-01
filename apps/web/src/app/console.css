@@ -1403,3 +1403,42 @@ html:has(.console-bar) {
     gap: 4px 8px;
   }
 }
+.history-workbench {
+  grid-template-columns: minmax(0, 1fr);
+}
+.history-shortcuts,
+.decision-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.history-shortcuts a {
+  font-size: 0.8125rem;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  color: var(--workspace-accent);
+}
+.history-filters,
+.decision-filters {
+  align-items: center;
+}
+.history-filters input,
+.decision-filters input {
+  width: min(100%, 19rem);
+}
+.decision-filters {
+  padding: 12px 16px;
+  border-block: 1px solid var(--border);
+}
+.decision-filters select {
+  padding: 6px 10px;
+  min-height: 40px;
+  border: 1px solid var(--control-border);
+  border-radius: 6px;
+  background: var(--surface);
+}
+.decision-history-link {
+  display: inline-block;
+  margin-block-end: 14px;
+}

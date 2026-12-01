@@ -411,7 +411,7 @@ The History tab is a compact, scannable run list: one line per run with source,
 author/handle when known, a short plain-text title (HTML entities decoded and
 tags stripped), status badge, relative time and configuration version. Expand a
 row for full details. Filters stay client-side; paginate when the filtered set
-is long. Keep the configuration-versions sidebar compact.
+is long. Search by title, author or run ID alongside status, source and version. Keep the result count and reset action beside the filters.
 
 Show queued, running, awaiting approval, completed, failed and interrupted
 states from persisted records. Stop watching explains that inference can
@@ -419,11 +419,7 @@ continue and links to the matching History entry. An awaiting-approval run
 links to its review. Refresh while runs, knowledge jobs or scheduled
 follow-ups are in flight so saved results appear without a manual reload.
 
-History leads with the per-agent activity timeline (follow-up outcomes and
-related internal events), then run details, exact configuration snapshots,
-linked job status and the provider's recorded cost. Label missing cost
-explicitly. Use a flexible primary column and a 280px version column,
-stacked at 900px and narrower. Preserve source citations with saved runs.
+Lead History with the run list. Link to configuration versions and the follow-up activity timeline from the run heading. Place outbound and publishing activity below the runs. Expanded runs show exact configuration snapshots, linked job status and the provider's recorded cost. Label missing cost explicitly. Preserve source citations with saved runs.
 Record model settings for each dispatched call, including tool rounds.
 Show X DM calls in the same list with a link to the private thread.
 
@@ -652,7 +648,7 @@ Playwright verified library creation, keyboard focus return, and grants at
 downloads at both widths and covered the private document flow.
 
 The workspace Approvals inbox shows pending proposals newest first and groups
-resolved entries under History. Show agent, action, recipients, originating
+resolved entries under History. Link directly to decision history from the inbox header. Its search and outcome filter operate independently of pending selections. Show agent, action, recipients, originating
 run link when available, draft and age. Use one initial timestamp for relative
 ages on the server and browser and show the full UTC timestamp on demand.
 Support filtering by agent or run, and cap bulk selection at 50. Approve and
@@ -786,6 +782,8 @@ fixture email and model responses. It kept the agent in Shadow.
 Seeded Chromium verified the settings finder and Back, jumping from email to its reply routine, focusing the reminder subject, opening template tool defaults, and choosing a saved case for comparison. The follow-up, email, template and evaluation views fit at 390px and 1440px.
 
 Chromium checked library filtering, reload, edit focus return, deletion cancellation and agent access links at 390px and 1440px. People profile links reach contact methods directly, and an empty directory page retains the search when paging back. The directory also fit at 320px.
+
+Chromium checked run search, clearing combined filters and decision history at 390px and 1440px. The agent queue opened an expanded originating run, and an awaiting-approval run linked back to its filtered queue.
 
 Seeded Chromium checks covered all twelve agent tasks at 320, 390, 1024 and 1440px, the four Configuration and eleven Access sections on desktop, and saving and reloading a routine. The agent, skill, MCP connection and knowledge library creation dialogs opened and closed with Escape in desktop Dark and phone Light.
 

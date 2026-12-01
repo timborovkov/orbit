@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 
 import Link from 'next/link';
 
@@ -13,6 +13,7 @@ import { SaveRunCaseForm } from '@/app/save-evaluation-case-form';
 import { ExternalLink } from '@/components/external-link';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import {
   Select,
   SelectContent,
@@ -95,6 +96,7 @@ export function HistoryWorkbench({
 }) {
   const versionFor = (configurationId: string) =>
     versions.find((version) => version.id === configurationId)?.version ?? '—';
+  const searchRef = useRef<HTMLInputElement>(null);
   const [filters, setFilters] = useState<HistoryFilters>(defaultHistoryFilters);
   // Parent remounts this workbench when focusRunId changes (see key=); land on that page.
   const [page, setPage] = useState(() => {
@@ -119,16 +121,27 @@ export function HistoryWorkbench({
   return (
     <div className="history-workbench">
       <div className="history-primary">
-        {activityEvents.length > 0 && <ActivityTimeline events={activityEvents} />}
-        {publishingActivity}
         <section id="history">
           <div className="editor-section-heading">
             <h2>Runs</h2>
-            <p className="muted">Playground and channel runs for this agent.</p>
+            <nav className="history-shortcuts" aria-label="Related history">
+              {activityEvents.length > 0 && (
+                <a href="#activity-timeline-heading">Follow-ups &amp; outbound activity</a>
+              )}
+              <Link href={`/agents/${agentId}/versions`}>Browse and compare versions</Link>
+            </nav>
           </div>
 
           {history.length > 0 && (
             <div className="history-filters" role="group" aria-label="Filter runs">
+              <Input
+                type="search"
+                ref={searchRef}
+                aria-label="Search runs"
+                placeholder="Search title, author or run ID"
+                value={filters.query ?? ''}
+                onChange={(event) => updateFilters({ ...filters, query: event.target.value })}
+              />
               <Select
                 value={filters.status}
                 onValueChange={(value) => {
@@ -187,13 +200,37 @@ export function HistoryWorkbench({
                   ))}
                 </SelectContent>
               </Select>
+              <span className="field-hint" role="status">
+                {filtered.length} of {history.length} runs
+              </span>
+              {(filters.query ||
+                filters.status !== 'all' ||
+                filters.source !== 'all' ||
+                filters.configurationId !== 'all') && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    updateFilters(defaultHistoryFilters);
+                    searchRef.current?.focus();
+                  }}
+                >
+                  Clear filters
+                </Button>
+              )}
             </div>
           )}
 
           {!history.length && (
             <div className="history-empty">
               <History size={24} aria-hidden="true" />
-              <p>No runs yet. Start in the Playground or connect a channel.</p>
+              <p>
+                No runs yet.{' '}
+                <Link className="person-source-link" href={`/agents/${agentId}?tab=playground`}>
+                  Open Playground
+                </Link>{' '}
+                to start a run.
+              </p>
             </div>
           )}
           {history.length > 0 && !filtered.length && (
@@ -274,6 +311,14 @@ export function HistoryWorkbench({
                       >
                         Ask about this run
                       </Link>
+                      {run.displayStatus === 'awaiting_approval' && (
+                        <Link
+                          className="person-source-link"
+                          href={`/approvals?agent=${agentId}&run=${run.id}`}
+                        >
+                          Review pending approvals
+                        </Link>
+                      )}
                       <RunContent
                         run={run}
                         interrupted={run.interrupted}
@@ -330,11 +375,9 @@ export function HistoryWorkbench({
             </nav>
           ) : null}
         </section>
+        {activityEvents.length > 0 && <ActivityTimeline events={activityEvents} />}
+        {publishingActivity}
       </div>
-      <section className="version-history">
-        <h2>Versions</h2>
-        <Link href={`/agents/${agentId}/versions`}>Browse and compare versions</Link>
-      </section>
     </div>
   );
 }
