@@ -95,12 +95,14 @@ export async function processXEngagement(job: JobRecord, signal: AbortSignal, fe
       const posts = (result.data ?? [])
         .map((row) => quote.parse(row))
         .sort((a, b) => compareSnowflake(a.id, b.id));
-      for (const post of posts) {
+      // Admission reads the previous response, so each quote must see the preceding write.
+      await posts.reduce(async (previous, post) => {
+        await previous;
         if (
           post.author_id === work.connection.userId ||
           !post.referenced_tweets.some((ref) => ref.type === 'quoted' && ref.id === request.postId)
         )
-          continue;
+          return;
         await enqueueChannelEvent(
           tx,
           {
@@ -132,23 +134,25 @@ export async function processXEngagement(job: JobRecord, signal: AbortSignal, fe
           },
           work.configurationId,
         );
-      }
+      }, Promise.resolve());
     } else {
-      for (const row of result.data ?? []) {
-        const user = actor.parse(row);
-        if (user.id === work.connection.userId) continue;
-        await persistChannelEvent(tx, {
-          agentId: work.agent.id,
-          provider: 'x',
-          accountId: work.connection.userId,
-          providerEventId: 'repost:' + request.postId + ':' + user.id,
-          authorId: user.id,
-          authorUsername: user.username,
-          threadId: request.postId,
-          text: 'Reposted this publication.',
-          payload: { kind: 'own-post-repost', postId: request.postId },
-        });
-      }
+      await Promise.all(
+        (result.data ?? []).map(async (row) => {
+          const user = actor.parse(row);
+          if (user.id === work.connection.userId) return;
+          await persistChannelEvent(tx, {
+            agentId: work.agent.id,
+            provider: 'x',
+            accountId: work.connection.userId,
+            providerEventId: 'repost:' + request.postId + ':' + user.id,
+            authorId: user.id,
+            authorUsername: user.username,
+            threadId: request.postId,
+            text: 'Reposted this publication.',
+            payload: { kind: 'own-post-repost', postId: request.postId },
+          });
+        }),
+      );
     }
     if (result.meta.next_token && result.meta.next_token !== request.page) {
       await tx
