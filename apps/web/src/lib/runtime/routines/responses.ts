@@ -4,8 +4,9 @@ import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 
 import type { Tx } from '@/lib/db';
+import { activeConfiguration } from '@/lib/runtime/active-configuration';
 import { channelRoutines } from '@/lib/runtime/channels/registry';
-import { configuredRoutine, defaultResponseDelaySeconds } from '@/lib/runtime/routines/settings';
+import { activeRoutineSetting, defaultResponseDelaySeconds } from '@/lib/runtime/routines/settings';
 import {
   actionIntents,
   configurations,
@@ -13,6 +14,7 @@ import {
   outboundActions,
   routineResponses,
   runs,
+  xReplyCredentials,
 } from '@/lib/schema';
 
 export const inboundJobPriority = 10;
@@ -21,12 +23,22 @@ const disabledResponse = 'This response routine is disabled.';
 
 export async function latestRoutineSetting(tx: Tx, agentId: string, routineId: string) {
   const [latest] = await tx
-    .select({ config: configurations.config })
+    .select({
+      config: configurations.config,
+      version: configurations.version,
+      minimum: xReplyCredentials.routineMinVersion,
+    })
     .from(configurations)
-    .where(eq(configurations.agentId, agentId))
+    .leftJoin(xReplyCredentials, eq(xReplyCredentials.agentId, configurations.agentId))
+    .where(activeConfiguration(agentId))
     .orderBy(desc(configurations.version))
     .limit(1);
-  return configuredRoutine(latest?.config, routineId);
+  return activeRoutineSetting(
+    latest?.config,
+    routineId,
+    latest?.version ?? 0,
+    latest?.minimum ?? 1,
+  );
 }
 
 type Source = {

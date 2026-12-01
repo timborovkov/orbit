@@ -217,3 +217,45 @@ for (const width of [1440, 390] as const) {
     await screenshotToArtifacts(page, `evaluation-reopen-${width}.png`);
   });
 }
+
+test('a reviewed tag keeps its version when moved before queuing an eval', async ({ page }) => {
+  const { agent, v1, v2, run } = await seedComparisonFixture();
+  await saveEvaluationCase({
+    actor: 'admin@example.com',
+    agentId: agent.id,
+    title: 'Compare refs',
+    sourceKind: 'playground',
+    sourceRunId: run.id,
+    caseInput: run.input,
+    recipients: [],
+  });
+  const path = `/agents/${agent.id}/versions`;
+  await page.goto(path + '?right=' + v1.id);
+  await page.getByRole('textbox', { name: 'New tag' }).fill('baseline');
+  await page.getByRole('button', { name: 'Create tag' }).click();
+  await page.getByLabel('From', { exact: true }).selectOption({ label: 'baseline (v1)' });
+  await page.getByLabel('To', { exact: true }).selectOption(v2.id);
+  await page.getByRole('button', { name: 'Compare', exact: true }).click();
+  const evalLink = page.getByRole('link', { name: 'Run eval on these versions' });
+  await expect(evalLink).toHaveAttribute('href', /baseline/);
+  await screenshotToArtifacts(page, 'agent-version-comparison.png');
+  const reviewed = await evalLink.getAttribute('href');
+  await page.getByText('Move baseline', { exact: true }).click();
+  await page.getByRole('button', { name: 'Move baseline from v1 to v2' }).click();
+  await expect(page.getByRole('button', { name: 'Remove baseline from v2' })).toBeVisible();
+  const unavailable = new URL(reviewed!, page.url());
+  unavailable.searchParams.set('left', '11111111-1111-4111-a111-111111111111');
+  await page.goto(unavailable.href);
+  await expect(page.getByRole('button', { name: 'Start comparison' })).toBeDisabled();
+  await expect(page.getByText(/A selected version is unavailable/)).toBeVisible();
+  await page.goto(reviewed!);
+  await expect(page.getByRole('combobox', { name: 'Configuration A' })).toContainText(
+    'baseline (v1)',
+  );
+  await page.getByRole('button', { name: 'Start comparison' }).click();
+  await expect(page).toHaveURL(/\/evaluations\/[\da-f-]+$/);
+  await expect(page.getByText('baseline', { exact: true })).toBeVisible();
+  const [result] =
+    await sql`select left_configuration_id, right_configuration_id from evaluation_comparisons where agent_id=${agent.id}`;
+  expect(result).toMatchObject({ left_configuration_id: v1.id, right_configuration_id: v2.id });
+});

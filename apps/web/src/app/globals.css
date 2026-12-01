@@ -5293,3 +5293,39 @@ details[open] > summary > .disclosure-chevron {
   text-decoration: underline dotted;
   text-underline-offset: 3px;
 }
+
+.version-workspace > section {
+  margin-block: 1.5rem;
+  padding-block: 1rem;
+  border-top: 1px solid var(--border);
+}
+.version-workspace form,
+.version-workspace .version-history-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-block: 0.75rem;
+}
+.version-workspace input,
+.version-workspace select {
+  max-width: 100%;
+  border: 1px solid var(--control-border);
+  border-radius: 0.375rem;
+  padding: 0.4rem 0.6rem;
+  background: var(--surface);
+}
+.version-workspace pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.version-workspace dd {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: 1rem;
+  margin: 0.25rem 0 1rem;
+}
+.version-workspace dd > * {
+  padding: 0.5rem;
+  background: var(--subtle);
+}

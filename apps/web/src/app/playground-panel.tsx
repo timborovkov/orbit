@@ -37,7 +37,7 @@ export function PlaygroundPanel({
         agentName={agentName}
         canSimulate={canSimulate}
         lifecycle={lifecycle}
-        versions={versions.map(({ id, version, config }) => ({ id, version, name: config.name }))}
+        versions={versions}
         currentConfigurationId={currentConfigurationId}
         latestRun={
           latestRun && (

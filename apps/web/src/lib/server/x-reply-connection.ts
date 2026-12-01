@@ -1,3 +1,4 @@
+import { activeConfiguration } from '@/lib/runtime/active-configuration';
 import 'server-only';
 
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -12,7 +13,7 @@ import { env } from '@/lib/env';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
 import { lockApprovalAgent } from '@/lib/runtime/approval-work';
 import {
-  configuredRoutine,
+  activeRoutineSetting,
   X_PUBLISH_ROUTINE,
   X_REPLY_ROUTINE,
 } from '@/lib/runtime/routines/settings';
@@ -65,6 +66,7 @@ export async function getXReplyConnection(
   await requireAdmin();
   const [connection] = await db()
     .select({
+      routineMinVersion: xReplyCredentials.routineMinVersion,
       dmEnabledAt: xReplyCredentials.dmEnabledAt,
       dmReplyMode: xReplyCredentials.dmReplyMode,
       dmPollResult: xReplyCredentials.dmPollResult,
@@ -95,14 +97,24 @@ export async function getXReplyConnection(
       : 'User token connected';
   const [latest] = connection
     ? await db()
-        .select({ config: configurations.config })
+        .select({ config: configurations.config, version: configurations.version })
         .from(configurations)
-        .where(eq(configurations.agentId, agentId))
+        .where(activeConfiguration(agentId))
         .orderBy(desc(configurations.version))
         .limit(1)
     : [];
-  const publishing = configuredRoutine(latest?.config, X_PUBLISH_ROUTINE);
-  const replies = configuredRoutine(latest?.config, X_REPLY_ROUTINE);
+  const publishing = activeRoutineSetting(
+    latest?.config,
+    X_PUBLISH_ROUTINE,
+    latest?.version ?? 0,
+    connection?.routineMinVersion ?? 1,
+  );
+  const replies = activeRoutineSetting(
+    latest?.config,
+    X_REPLY_ROUTINE,
+    latest?.version ?? 0,
+    connection?.routineMinVersion ?? 1,
+  );
   return {
     connection: connection
       ? {
@@ -180,6 +192,12 @@ async function saveConnection(
     .onConflictDoUpdate({ target: xReplyCredentials.agentId, set: values });
   if (!sameAccount) {
     const current = await lockConfiguration(tx, agentId);
+    // A pin can outlive the account that authorized its publishing routines.
+    if (current)
+      await tx
+        .update(xReplyCredentials)
+        .set({ routineMinVersion: current.version + 1 })
+        .where(eq(xReplyCredentials.agentId, agentId));
     const settings = current?.config.routines;
     const publishing = settings?.[X_PUBLISH_ROUTINE];
     const replies = settings?.[X_REPLY_ROUTINE];

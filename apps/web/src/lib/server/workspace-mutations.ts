@@ -69,7 +69,11 @@ export async function persistConfiguration(
 
 export async function lockConfiguration(tx: Tx, agentId: string) {
   const [agent] = await tx
-    .select({ id: agents.id, lifecycle: agents.lifecycle })
+    .select({
+      id: agents.id,
+      lifecycle: agents.lifecycle,
+      pinnedConfigurationId: agents.pinnedConfigurationId,
+    })
     .from(agents)
     .where(eq(agents.id, agentId))
     .for('update');
@@ -104,6 +108,10 @@ export async function saveNextConfiguration(
     approvalSettings: current.approvalSettings,
     actor,
   });
+  await tx
+    .insert(audit)
+    .values({ actor, action: `Saved configuration v${version + 1} for ${config.name}` });
+  if (agent.pinnedConfigurationId) return;
   // A new query can match posts above the old window's descending boundary.
   // Resume at the last completed cursor and let source-event deduplication
   // handle already-consumed matches from the interrupted window.
@@ -123,9 +131,7 @@ export async function saveNextConfiguration(
     .update(agents)
     .set({ name: config.name, mission: config.mission })
     .where(eq(agents.id, agentId));
-  await tx
-    .insert(audit)
-    .values({ actor, action: `Saved configuration v${version + 1} for ${config.name}` });
+
   if (canAcceptBackgroundWork(agent.lifecycle)) {
     await scheduleChannelWork(tx, agentId, configSchema.parse(config));
   }

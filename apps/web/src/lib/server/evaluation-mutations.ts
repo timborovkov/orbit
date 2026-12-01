@@ -25,7 +25,9 @@ export async function enqueueEvaluationComparison(
     agentId: string;
     caseId: string;
     leftConfigurationId: string;
+    leftTag?: string;
     rightConfigurationId: string;
+    rightTag?: string;
   },
 ) {
   return startEvaluationComparison({ actor, ...input });

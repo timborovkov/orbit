@@ -1,6 +1,5 @@
 import 'server-only';
-
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 
 import { requireAdmin } from '@/lib/auth';
 import { db } from '@/lib/db';
@@ -13,6 +12,7 @@ import {
   runs,
   sourceEvents,
 } from '@/lib/schema';
+import { versionSummaries } from '@/lib/server/version-refs';
 
 const caseSourceSelection = {
   sourceProvider: sourceEvents.provider,
@@ -62,6 +62,8 @@ export async function listEvaluationWorkspace(agentId?: string) {
         finishedAt: evaluationComparisons.finishedAt,
         error: evaluationComparisons.error,
         leftConfigurationId: evaluationComparisons.leftConfigurationId,
+        leftTag: evaluationComparisons.leftTag,
+        rightTag: evaluationComparisons.rightTag,
         rightConfigurationId: evaluationComparisons.rightConfigurationId,
         leftRunId: evaluationComparisons.leftRunId,
         rightRunId: evaluationComparisons.rightRunId,
@@ -75,15 +77,7 @@ export async function listEvaluationWorkspace(agentId?: string) {
       .where(comparisonFilter)
       .orderBy(desc(evaluationComparisons.createdAt))
       .limit(100),
-    database
-      .select({
-        id: configurations.id,
-        agentId: configurations.agentId,
-        version: configurations.version,
-        config: configurations.config,
-      })
-      .from(configurations)
-      .orderBy(desc(configurations.version)),
+    versionSummaries(agentId),
   ]);
 
   return {
@@ -97,12 +91,7 @@ export async function listEvaluationWorkspace(agentId?: string) {
       };
     }),
     comparisons,
-    versions: versionRows.map((row) => ({
-      id: row.id,
-      agentId: row.agentId,
-      version: row.version,
-      name: row.config.name || '',
-    })),
+    versions: versionRows,
   };
 }
 
@@ -121,6 +110,8 @@ export async function getEvaluationComparison(comparisonId: string) {
         finishedAt: evaluationComparisons.finishedAt,
         error: evaluationComparisons.error,
         leftConfigurationId: evaluationComparisons.leftConfigurationId,
+        leftTag: evaluationComparisons.leftTag,
+        rightTag: evaluationComparisons.rightTag,
         rightConfigurationId: evaluationComparisons.rightConfigurationId,
         leftRunId: evaluationComparisons.leftRunId,
         rightRunId: evaluationComparisons.rightRunId,
@@ -148,7 +139,15 @@ export async function getEvaluationComparison(comparisonId: string) {
       config: configurations.config,
     })
     .from(configurations)
-    .where(eq(configurations.agentId, comparison.agentId));
+    .where(
+      and(
+        eq(configurations.agentId, comparison.agentId),
+        inArray(configurations.id, [
+          comparison.leftConfigurationId,
+          comparison.rightConfigurationId,
+        ]),
+      ),
+    );
 
   const versionFor = (id: string) => versionRows.find((row) => row.id === id);
 
@@ -174,13 +173,13 @@ export async function getEvaluationComparison(comparisonId: string) {
     left: {
       configurationId: comparison.leftConfigurationId,
       version: leftVersion?.version ?? null,
-      configName: leftVersion?.config.name ?? '',
+      configName: comparison.leftTag ?? leftVersion?.config.name ?? '',
       run: leftRun,
     },
     right: {
       configurationId: comparison.rightConfigurationId,
       version: rightVersion?.version ?? null,
-      configName: rightVersion?.config.name ?? '',
+      configName: comparison.rightTag ?? rightVersion?.config.name ?? '',
       run: rightRun,
     },
   };

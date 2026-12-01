@@ -72,7 +72,7 @@ Never open a pull request unless the developer explicitly asks.
 
 Run `git remote get-url origin` before the first forge command and use that host's CLI. When the remote is GitHub, that CLI is `gh`.
 
-Branch names are `<owner>/<type>/<description>`. The owner is the responsible contributor, whichever tool writes the code. Titles are `<type>: <clear outcome>` in plain language, for example `fix: new threads no longer spike CPU`.
+Branch names are `<owner>/<type>/<description>`. Use the GitHub username of the human developer who owns the work as `<owner>`. When a developer directs a coding agent, that developer remains responsible for the changes and their review. Titles are `<type>: <clear outcome>` in plain language, for example `fix: new threads no longer spike CPU`.
 
 The body states the problem in a sentence or two, then how it was fixed. When an agent did the work, end with the model and harness. Use the pull request template for verification. Before marking ready, review the current diff against its target branch, resolve actionable findings, rerun affected checks, and review new commits again. Record the reviewed commit and result. Do not treat an incomplete review as a pass.
 
