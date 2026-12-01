@@ -119,11 +119,15 @@ function IntroductionSource({ introduction }: { introduction: Introduction }) {
     <>
       <section className="space-y-2" aria-labelledby="introduction-rationale">
         <h2 id="introduction-rationale">Why this match</h2>
-        <Link
-          href={`/agents/${introduction.agentId}?run=${introduction.runId}#run-${introduction.runId}`}
-        >
-          Proposed by {introduction.agentName} · View run
-        </Link>
+        <p className="muted">
+          Proposed by {introduction.agentName} ·{' '}
+          <Link
+            className="person-source-link"
+            href={`/agents/${introduction.agentId}?run=${introduction.runId}#run-${introduction.runId}`}
+          >
+            View run
+          </Link>
+        </p>
         <p className="wrap-break-word">{introduction.rationale}</p>
       </section>
       {introduction.sourcePost && (
@@ -131,7 +135,9 @@ function IntroductionSource({ introduction }: { introduction: Introduction }) {
           <h2 id="introduction-source-post">Original X post</h2>
           <blockquote className="approvals-preview">{introduction.sourcePost.text}</blockquote>
           {introduction.sourcePost.href && (
-            <ExternalLink href={introduction.sourcePost.href}>View original X post</ExternalLink>
+            <ExternalLink className="person-source-link" href={introduction.sourcePost.href}>
+              View original X post
+            </ExternalLink>
           )}
         </section>
       )}
@@ -144,7 +150,7 @@ function IntroductionSource({ introduction }: { introduction: Introduction }) {
             below.
           </p>
           <Link
-            className="underline"
+            className="person-source-link"
             href={`${personHref(introduction.parties[0].personId)}/link-email?introduction=${introduction.id}`}
           >
             Link eligible email
@@ -175,7 +181,9 @@ export default async function IntroductionPage({ params }: { params: Promise<{ i
   if (!introduction) notFound();
   return (
     <>
-      <Link href="/people/introductions">Back to Introductions</Link>
+      <nav className="agent-breadcrumb" aria-label="Breadcrumb">
+        <Link href="/people/introductions">Back to Introductions</Link>
+      </nav>
       <div className="people-heading">
         <h1>{introduction.parties.map(({ name }) => name).join(' and ')}</h1>
         <Badge
@@ -189,7 +197,6 @@ export default async function IntroductionPage({ params }: { params: Promise<{ i
         </Badge>
       </div>
       {introduction.blockedReason && <p>{introduction.blockedReason}</p>}
-      <Dismissal introduction={introduction} />
       <IntroductionSource introduction={introduction} />
       <section className="space-y-4" aria-labelledby="introduction-scope">
         <h2 id="introduction-scope">Disclosure and consent</h2>
@@ -242,9 +249,12 @@ export default async function IntroductionPage({ params }: { params: Promise<{ i
           {introduction.reviewStatus === 'approved' && (
             <p className="muted">Administrator approved the draft.</p>
           )}
-          <Link href={`/approvals?agent=${introduction.agentId}`}>View in Approvals</Link>
+          <Link className="person-source-link" href={`/approvals?agent=${introduction.agentId}`}>
+            View in Approvals
+          </Link>
         </section>
       )}
+      <Dismissal introduction={introduction} />
     </>
   );
 }

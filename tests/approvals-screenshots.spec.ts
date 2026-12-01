@@ -779,6 +779,7 @@ test('X publishing shows account formats and saves a flexible editorial policy',
     ON CONFLICT(agent_id) DO UPDATE SET revoked_at=NULL,oauth_scopes=excluded.oauth_scopes`;
   await page.goto('/agents/' + agent.id + '?tab=routines');
   const form = page.getByRole('region', { name: 'X publishing', exact: true });
+  await form.locator('summary').click();
   await expect(form.getByLabel('Thread', { exact: true })).toBeVisible();
   await expect(form.getByLabel('Image with alt text')).toHaveCount(0);
   await expect(form.getByLabel('Native long-form post', { exact: true })).toHaveCount(0);
@@ -799,6 +800,7 @@ test('X publishing shows account formats and saves a flexible editorial policy',
     })
     .toBe('Open source infrastructure');
   await page.reload();
+  await form.locator('summary').click();
   await expect(form.getByLabel('Thread', { exact: true })).toBeChecked();
   await expect(form.getByLabel('Topics', { exact: true })).toHaveValue(
     'Open source infrastructure',

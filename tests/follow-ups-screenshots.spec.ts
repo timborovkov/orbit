@@ -77,6 +77,8 @@ async function createAgent(page: Page, name: string) {
   await page.getByLabel(/^Mission/).fill('Follow-up screenshot mission.');
   await page.getByRole('button', { name: 'Create shadow agent' }).click();
   await expect(page).toHaveURL(/\/agents\//);
+  await page.getByRole('link', { name: 'Skip onboarding' }).click();
+  await expect(page).not.toHaveURL(/onboarding=/);
   await expect(page.getByRole('heading', { name, exact: true })).toBeVisible({ timeout: 15000 });
   const tabs = page.getByRole('tablist', { name: 'Agent workspace' });
   const section = page.getByRole('combobox', { name: 'Agent workspace section', exact: true });

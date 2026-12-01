@@ -270,9 +270,9 @@ summary:focus-visible,
   cursor: not-allowed;
 }
 .button-primary {
-  background: var(--button);
-  color: var(--button-ink);
-  border-color: var(--button);
+  background: var(--workspace-selection);
+  color: var(--workspace-accent);
+  border-color: color-mix(in srgb, var(--workspace-accent) 35%, var(--border));
 }
 @media (hover: hover) and (pointer: fine) {
   .button-primary:hover:not(:disabled) {
@@ -334,7 +334,7 @@ summary:focus-visible,
 [data-slot='button'][data-size='icon-sm'].button-primary,
 [data-slot='button'][data-size='icon-xs'].button-primary,
 .playground-submit.button-primary {
-  color: var(--button-ink);
+  color: var(--workspace-accent);
 }
 .workspace-main {
   max-width: 1280px;
@@ -1597,15 +1597,10 @@ fieldset[aria-disabled='true'] textarea {
   flex-shrink: 0;
 }
 .knowledge-badge-ready {
-  border-color: color-mix(in srgb, #0f7b45 35%, var(--border));
-  color: #0f7b45;
-  background: color-mix(in srgb, #0f7b45 8%, var(--surface));
-}
-:root[data-theme='dark'] .knowledge-badge-ready,
-:root:not([data-theme='light']) .knowledge-badge-ready {
-  color: #6ddea5;
-  border-color: color-mix(in srgb, #6ddea5 35%, var(--border));
-  background: color-mix(in srgb, #6ddea5 10%, var(--surface));
+  --ready-ink: light-dark(#106c3f, #6ddea5);
+  color: var(--ready-ink);
+  border-color: color-mix(in srgb, var(--ready-ink) 35%, var(--border));
+  background: color-mix(in srgb, var(--ready-ink) 8%, var(--surface));
 }
 .knowledge-badge-progress {
   gap: 4px;
@@ -2272,14 +2267,14 @@ fieldset[aria-disabled='true'] textarea {
   height: 2.25rem !important;
   min-width: 2.25rem !important;
   min-height: 2.25rem !important;
-  color: var(--button-ink) !important;
-  background: var(--ink) !important;
-  border-color: var(--ink) !important;
+  color: var(--workspace-accent) !important;
+  background: var(--workspace-selection) !important;
+  border-color: var(--strong-border) !important;
 }
 .playground-submit svg {
   width: 1rem;
   height: 1rem;
-  color: var(--button-ink) !important;
+  color: var(--workspace-accent) !important;
   stroke: currentColor;
 }
 .playground-clear {

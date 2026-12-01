@@ -181,6 +181,7 @@ function PersonIdentities({ person }: { person: PersonView }) {
                   {identity.emailConfirmed && (
                     <WorkspaceForm
                       action={removeInternalEmailConfirmation}
+                      variant="destructive"
                       label="Revoke email confirmation"
                     >
                       <input type="hidden" name="personId" value={person.id} />
@@ -218,7 +219,11 @@ function PersonContacts({ person }: { person: PersonView }) {
                   <p className="muted">Account ID {contact.providerAccountId}</p>
                 )}
               </div>
-              <WorkspaceForm action={deletePersonContact} label="Remove contact">
+              <WorkspaceForm
+                action={deletePersonContact}
+                variant="destructive"
+                label="Remove contact"
+              >
                 <input type="hidden" name="personId" value={person.id} />
                 <input type="hidden" name="contactId" value={contact.id} />
               </WorkspaceForm>
@@ -461,6 +466,22 @@ export default async function PersonPage({
         <Link href="/people">People</Link>
       </nav>
       <h1>{person.name}</h1>
+      <nav className="profile-sections" aria-label="Person sections">
+        <a href="#person-timeline">Timeline</a>
+        {person.selectedAgent ? (
+          <>
+            {person.memories.length > 0 && <a href="#person-private-memory">Private memory</a>}
+            <a href="#person-private-notes">Private notes</a>
+            <Link href={personHref(person.id) + '#person-contacts'}>Contact methods</Link>
+          </>
+        ) : (
+          <>
+            <a href="#person-identities">Identities</a>
+            <a href="#person-contacts">Contact methods</a>
+            {person.changes.length > 0 && <a href="#person-link-history">Link history</a>}
+          </>
+        )}
+      </nav>
       <div className="people-detail">
         <PersonTimeline person={person} page={page} />
         {!person.selectedAgent && (

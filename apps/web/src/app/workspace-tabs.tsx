@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef } from 'react';
 
 import { useSearchParams } from 'next/navigation';
 
@@ -32,7 +32,6 @@ export function WorkspaceTabs({
     label,
     tasks: items.filter((item) => item.group === label),
   }));
-  const [compact, setCompact] = useState(false);
   const openedHistoryRun = useRef<HTMLDetailsElement | null>(null);
   const search = useSearchParams();
   const historyRunId = search.get('run');
@@ -40,6 +39,8 @@ export function WorkspaceTabs({
   const selected = historyRunId
     ? 'history'
     : (items.find((item) => item.id === requestedTab)?.id ?? items[0]?.id);
+
+  const selectedItem = items.find((item) => item.id === selected);
 
   function selectTab(id: string) {
     if (id === selected) return;
@@ -54,6 +55,16 @@ export function WorkspaceTabs({
   }
 
   useEffect(() => {
+    if (selected !== 'routines') return;
+    const field = document.getElementById(window.location.hash.slice(1));
+    const routine = field?.closest<HTMLDetailsElement>('.routine-card details');
+    if (!routine || !field) return;
+    routine.open = true;
+    field.scrollIntoView({ block: 'center' });
+    field.focus({ preventScroll: true });
+  }, [selected]);
+
+  useEffect(() => {
     if (!historyRunId) return;
     const run = document.getElementById(`run-${historyRunId}`);
     if (!(run instanceof HTMLDetailsElement) || openedHistoryRun.current === run) return;
@@ -63,108 +74,97 @@ export function WorkspaceTabs({
     run.querySelector('summary')?.focus({ preventScroll: true });
   }, [historyRunId, items]);
 
-  useEffect(() => {
-    const media = window.matchMedia('(max-width: 600px)');
-    const sync = () => {
-      setCompact(media.matches);
-    };
-    sync();
-    media.addEventListener('change', sync);
-    return () => {
-      media.removeEventListener('change', sync);
-    };
-  }, []);
-
   return (
     <>
-      {compact ? (
-        <div className="agent-tabs-compact">
-          <label className="sr-only" htmlFor={`${prefix}-compact`}>
-            Agent workspace section
-          </label>
-          <Select
-            disabled={!hydrated}
-            value={selected}
-            onValueChange={(value) => {
-              selectTab(value);
-            }}
+      <div className="agent-tabs-compact">
+        <label className="sr-only" htmlFor={`${prefix}-compact`}>
+          Agent workspace section
+        </label>
+        <Select
+          disabled={!hydrated}
+          value={selected}
+          onValueChange={(value) => {
+            selectTab(value);
+          }}
+        >
+          <SelectTrigger
+            id={`${prefix}-compact`}
+            className="agent-tabs-compact-trigger w-full"
+            aria-label="Agent workspace section"
           >
-            <SelectTrigger
-              id={`${prefix}-compact`}
-              className="agent-tabs-compact-trigger w-full"
-              aria-label="Agent workspace section"
-            >
-              <SelectValue placeholder="Section" />
-            </SelectTrigger>
-            <SelectContent>
-              {groups.map((group) => (
-                <SelectGroup key={group.label}>
-                  <SelectLabel className="task-group-label">{group.label}</SelectLabel>
-                  {group.tasks.map((item) => (
-                    <SelectItem key={item.id} value={item.id}>
-                      {item.label}
-                      {item.count !== undefined ? ` ${item.count}` : ''}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-      ) : (
-        <div className="agent-tabs-shell">
-          <div className="agent-tabs" role="tablist" aria-label="Agent workspace">
+            <SelectValue>
+              {selectedItem?.label}
+              {selectedItem?.count ? ` ${selectedItem.count}` : ''}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectContent>
             {groups.map((group) => (
-              <div className="task-group" key={group.label} role="presentation">
-                <span className="task-group-label" aria-hidden="true">
-                  {group.label}
-                </span>
-                <div className="task-choices" role="presentation">
-                  {group.tasks.map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      role="tab"
-                      disabled={!hydrated}
-                      id={`${prefix}-${item.id}-tab`}
-                      aria-controls={`${prefix}-${item.id}`}
-                      aria-selected={selected === item.id}
-                      tabIndex={selected === item.id ? 0 : -1}
-                      onClick={() => {
-                        selectTab(item.id);
-                      }}
-                      onKeyDown={(event) => {
-                        const index = items.indexOf(item);
-                        let next: number;
-                        if (event.key === 'ArrowRight') next = (index + 1) % items.length;
-                        else if (event.key === 'ArrowLeft')
-                          next = (index - 1 + items.length) % items.length;
-                        else if (event.key === 'Home') next = 0;
-                        else if (event.key === 'End') next = items.length - 1;
-                        else return;
-                        event.preventDefault();
-                        const target = items[next];
-                        selectTab(target.id);
-                        document.getElementById(`${prefix}-${target.id}-tab`)?.focus();
-                      }}
-                    >
-                      {item.label}
-                      {item.count !== undefined && <span className="tab-count">{item.count}</span>}
-                    </button>
-                  ))}
-                </div>
-              </div>
+              <SelectGroup key={group.label}>
+                <SelectLabel className="task-group-label">{group.label}</SelectLabel>
+                {group.tasks.map((item) => (
+                  <SelectItem key={item.id} value={item.id}>
+                    {item.label}
+                    {item.count ? ` ${item.count}` : ''}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
             ))}
-          </div>
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="agent-tabs-shell">
+        <div className="agent-tabs" role="tablist" aria-label="Agent workspace">
+          {groups.map((group) => (
+            <div className="task-group" key={group.label} role="presentation">
+              <span className="task-group-label" aria-hidden="true">
+                {group.label}
+              </span>
+              <div className="task-choices" role="presentation">
+                {group.tasks.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="tab"
+                    disabled={!hydrated}
+                    id={`${prefix}-${item.id}-tab`}
+                    aria-controls={`${prefix}-${item.id}`}
+                    aria-selected={selected === item.id}
+                    tabIndex={selected === item.id ? 0 : -1}
+                    onClick={() => {
+                      selectTab(item.id);
+                    }}
+                    onKeyDown={(event) => {
+                      const index = items.indexOf(item);
+                      let next: number;
+                      if (event.key === 'ArrowRight') next = (index + 1) % items.length;
+                      else if (event.key === 'ArrowLeft')
+                        next = (index - 1 + items.length) % items.length;
+                      else if (event.key === 'Home') next = 0;
+                      else if (event.key === 'End') next = items.length - 1;
+                      else return;
+                      event.preventDefault();
+                      const target = items[next];
+                      selectTab(target.id);
+                      document.getElementById(`${prefix}-${target.id}-tab`)?.focus();
+                    }}
+                  >
+                    {item.label}
+                    {Boolean(item.count) && <span className="tab-count">{item.count}</span>}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
         </div>
-      )}
+      </div>
+
       {items.map((item) => (
         <div
           key={item.id}
           className="workspace-tab-panel"
           id={`${prefix}-${item.id}`}
           role="tabpanel"
-          aria-labelledby={compact ? `${prefix}-compact` : `${prefix}-${item.id}-tab`}
+          aria-labelledby={`${prefix}-${item.id}-tab`}
           hidden={selected !== item.id}
         >
           {item.content}

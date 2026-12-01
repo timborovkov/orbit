@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 
 import { ChevronDown, ListFilter, Plus, Trash2 } from 'lucide-react';
 
+import { SerializedConfigField } from '@/app/serialized-config-field';
 import { Button } from '@/components/ui/button';
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
@@ -144,7 +145,7 @@ export function DiscoveryFilterFields({
         role="group"
         aria-label="Discovery filters"
       >
-        <input type="hidden" name="xDiscoveryFilters" value={payload} />
+        <SerializedConfigField name="xDiscoveryFilters" value={payload} />
 
         <div className="discovery-filter-basics">
           <Field>

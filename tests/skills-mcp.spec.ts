@@ -98,6 +98,8 @@ test('saved Skills and authenticated MCP grants reach the worker and run history
     await page.getByLabel(/^Name/).fill('Resource fixture agent');
     await page.getByRole('button', { name: 'Create shadow agent' }).click();
     await expect(page).toHaveURL(/\/agents\//);
+    await page.getByRole('link', { name: 'Skip onboarding' }).click();
+    await expect(page).not.toHaveURL(/onboarding=/);
     await openWorkspaceTab(page, 'Access');
     await openAccessSection(page, 'Skills');
     await page.getByRole('checkbox', { name: 'Release check' }).check();
@@ -251,6 +253,13 @@ test('skills and MCP library UI across empty, create, data and themes', async ({
   await preview.click();
   await page.getByRole('button', { name: 'Create skill', exact: true }).click();
   await expect(page.getByText('Research brief').first()).toBeVisible();
+  const searchSkills = page.getByRole('searchbox', { name: 'Search skills' });
+  await searchSkills.pressSequentially('research');
+  await expect(searchSkills).toHaveValue('research');
+  await page.reload();
+  await expect(searchSkills).toHaveValue('research');
+  await page.getByRole('button', { name: 'Clear filters' }).click();
+  await expect(searchSkills).toBeFocused();
   await page.getByRole('button', { name: /Edit Research brief/ }).click();
   await expect(body).toHaveValue(markdown);
   await page.keyboard.press('Escape');
@@ -280,6 +289,8 @@ test('skills and MCP library UI across empty, create, data and themes', async ({
   await page.getByRole('button', { name: 'Create shadow agent' }).click();
   await expect(page.getByRole('dialog')).not.toBeVisible();
   await expect(page).toHaveURL(/\/agents\//);
+  await page.getByRole('link', { name: 'Skip onboarding' }).click();
+  await expect(page).not.toHaveURL(/onboarding=/);
   const agentUrl = page.url();
 
   for (const mode of ['light', 'dark'] as const) {

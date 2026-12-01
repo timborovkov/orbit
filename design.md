@@ -72,8 +72,8 @@ spacing:
   editor: '32px'
 components:
   button-primary:
-    backgroundColor: '{colors.button}'
-    textColor: '{colors.button-ink}'
+    backgroundColor: '{colors.workspace-selection}'
+    textColor: '{colors.workspace-accent}'
     rounded: '{rounded.control}'
     height: '36px'
     padding: '0 13px'
@@ -125,7 +125,7 @@ behavior or design decisions change.
 
 Use the semantic tokens in the frontmatter for both light and dark appearances.
 Use violet for the primary action in a page heading and on the sign-in form.
-In forms, primary saves reverse the neutral foreground/background pair.
+Repeated workspace actions use an outline at rest. Editing a form gives its save button a violet tint in both themes. Use that tint for the principal action in a review, and a danger outline for removal or rejection.
 Violet also identifies the current destination, selected tasks and editor caret. Blue marks
 keyboard focus. Red marks errors and destructive actions. The reversible global
 pause uses a neutral outlined button. Use text alongside status colours.
@@ -152,8 +152,7 @@ menu presents the same groups. Keep appearance and sign-out in the top bar.
 Group daily work under Workspace (Overview, Agents, Approvals, People and
 Evaluations) and reusable resources under Library (Templates, Knowledge,
 Skills and MCP connections). Highlight the current section on detail pages.
-Show the pending count beside Approvals. The agent breadcrumb returns to the
-directory. Show the signed-in identity in the rail or compact menu.
+Show the pending count beside Approvals. Find settings in the agent header searches all workspace tabs and the nested Configuration and Access sections by task or field. Selecting a result updates the URL so Back returns to the prior task. Before typing, show a short set of common settings. The agent breadcrumb returns to the directory. Show the signed-in identity in the rail or compact menu.
 
 Give main content 24–48px horizontal gutters on larger screens and 16px on
 phones. Start content 32px below the bar on desktop and 24px on phones.
@@ -173,8 +172,7 @@ channel's permalink builder for X and future channels such as Reddit.
 
 Lead with Create agent and a fleet summary backed by the workspace counts.
 Use the orbital horizon image behind the summary, with a dark overlay behind
-text. The overview lists the five newest agents and links to the complete
-directory. Keep missions readable in full, including line breaks and long words.
+text. Each count opens the directory with its matching lifecycle filter. The overview previews two lines of each mission for the five newest agents. The directory shows the full mission.
 
 Place the pending approval count and the link to its inbox together.
 Keep the global pause state beside its control and the recent audit activity
@@ -198,7 +196,7 @@ sign-in.
 Open the directory from the rail, compact menu or overview. Search matches
 agent names and missions. Combine search with a lifecycle filter and retain
 both in the URL. Show the result count, provide a clear-filters action for
-an empty match and keep agent creation available when the workspace is empty.
+any active filter and return focus to search after clearing it. Keep agent creation available when the workspace is empty.
 
 ### Sign-in and appearance
 
@@ -239,7 +237,7 @@ errors and reveal the containing section before focusing an invalid field.
 Use a shared form dialog with a compact header, scrollable body and a visible
 action footer. Match the width to the task. Use a narrow dialog for agent
 creation, a medium dialog for connections and a wide dialog for skills.
-Separate save bars with a top border and subtle fill. Shared workspace forms
+Separate save bars with a top border and subtle fill. List routines in one column. Each summary shows the saved sending mode, cadence or off state and opens its own editor. Email replies starts expanded and its heading remains a direct link from the inbox. Shared workspace forms
 keep entries when a request fails. Settings retain their values after save.
 Show units, time zones and the scope of a change alongside the relevant control.
 
@@ -252,7 +250,7 @@ selection and participate in native undo. Keep the source value in the form
 when changing modes. Email and approval drafts use the shared plain text
 textarea.
 
-Use the shared Select for choice lists and compact section navigation.
+Use the shared Select for choice lists and compact section navigation. Choose compact or desktop navigation in CSS so the correct controls and current section are visible before hydration. Browser checks at 320px, 768px and 1440px verified both navigation levels with application JavaScript blocked.
 Menus align to the trigger and match its width. Flip or scroll the menu
 when space is tight, allow long option labels to wrap and place the menu
 above its dialog. Escape closes the menu first and restores focus to its
@@ -274,19 +272,12 @@ draft. While submitting, keep text fields read-only and disable dismissal
 and duplicate submissions. On validation failure, retain entries and focus
 the first invalid field. On success, close after the server action completes.
 
-After creation, open the Setup guide. Let the administrator save an OpenRouter
-key and create an inbound mailbox from the guide. Show inherited keys and
-already-enabled inboxes from saved settings. Offer Discovery as an alternative
-source. Link to the latest channel run and keep Playground available for manual
-tests. Show the operating mode separately so a first background run can happen
-in Shadow. Returning to an agent from the directory opens Configuration.
+After creation, show one onboarding step at a time: connect a model, optionally enable an email inbox, then choose the first run. Read readiness from the saved key source and mailbox. Keep Skip onboarding available throughout. Skip opens Configuration, and finishing with a connected model opens Playground. Replace the onboarding URL on exit so ordinary workspace visits go directly to the agent. Browser checks covered skipping and reloading, moving back a step, deferring email, creating an inbox, and opening Playground with the workspace key. The progress indicator and navigation fit at 320px.
 
 ## Agent workspace
 
 Show agent identity, lifecycle, current configuration version and OpenRouter
-status above the task tabs. Group Configuration, Playground and Access under
-Setup. Group Knowledge and Memory under Resources. Operations holds Email,
-Follow-ups, History and Approvals. Save evaluation cases from History or Email
+status above the task tabs. Link the provider status to its Access settings. Group Configuration, Playground, Access and Routines under Setup. Group Knowledge and Memory under Resources. Operations holds X DMs, Email, Follow-ups, History and Approvals. Save evaluation cases from History or Email
 and open comparisons from global Evaluations.
 
 Use wrapping tabs with Left, Right, Home and End support above 600px and a
@@ -337,7 +328,7 @@ At 600px and below it becomes a compact grid above the fields, and identity fiel
 The configuration buttons use their visible titles and subtitles as accessible names.
 
 Show the agent and next version beside Save configuration. Keep this bar
-in reach while editing, with an in-flow footer on short viewports. Template save bars
+in reach while editing, with an in-flow footer on short viewports. Show the edited sections in that footer and let each link focus its section heading. Discarding an agent or template draft requires confirmation and restores the loaded values across sections. Cancelling returns focus to Discard changes. Template save bars
 explain that their scope is future agents. Each configuration save creates an
 immutable version. Keep unsaved values on conflicts. After saving, Playground defaults to the newest version.
 A deliberately selected historical version can be reused for replay.
@@ -411,7 +402,7 @@ The History tab is a compact, scannable run list: one line per run with source,
 author/handle when known, a short plain-text title (HTML entities decoded and
 tags stripped), status badge, relative time and configuration version. Expand a
 row for full details. Filters stay client-side; paginate when the filtered set
-is long. Keep the configuration-versions sidebar compact.
+is long. Search by title, author or run ID alongside status, source and version. Keep the result count and reset action beside the filters.
 
 Show queued, running, awaiting approval, completed, failed and interrupted
 states from persisted records. Stop watching explains that inference can
@@ -419,11 +410,7 @@ continue and links to the matching History entry. An awaiting-approval run
 links to its review. Refresh while runs, knowledge jobs or scheduled
 follow-ups are in flight so saved results appear without a manual reload.
 
-History leads with the per-agent activity timeline (follow-up outcomes and
-related internal events), then run details, exact configuration snapshots,
-linked job status and the provider's recorded cost. Label missing cost
-explicitly. Use a flexible primary column and a 280px version column,
-stacked at 900px and narrower. Preserve source citations with saved runs.
+Lead History with the run list. Link to configuration versions and the follow-up activity timeline from the run heading. Place outbound and publishing activity below the runs. Expanded runs show exact configuration snapshots, linked job status and the provider's recorded cost. Label missing cost explicitly. Preserve source citations with saved runs.
 Record model settings for each dispatched call, including tool rounds.
 Show X DM calls in the same list with a link to the private thread.
 
@@ -441,7 +428,7 @@ pages in new tabs.
 
 ### Follow-ups
 
-Administrators create internal reminders from the Follow-ups tab. Agent-created
+Lead the Follow-ups tab with the queue. Put the reminder form beside it on wide screens and link directly to its subject field on phones. Agent-created
 commitments appear in the same list with the reply deadline or due time.
 Use the History disclosure pattern for notes, source and attempts. Keep
 cancellation available while the timer or draft is pending. Use “Waiting
@@ -563,7 +550,7 @@ identities and contacts from the all-agents view.
 
 Use a disclosure in the directory to add an internal contact. In Identities,
 let an administrator confirm an address and show a confirmed state with a
-revocation action. Internal contacts use the same People detail page.
+revocation action. The assigned recipient in Access links directly to these identities. Internal contacts use the same People detail page.
 
 Show active private memory facts with source links below the timeline when an
 agent is selected. Place each fact on the current person of its source identity.
@@ -633,7 +620,7 @@ use the shared section editor and save bar. Saved defaults apply to future
 agent creation.
 
 Skills and MCP have list-first pages with one New action in the heading, a
-bordered table for saved entries and a concise empty state. Create and edit
+bordered table for saved entries and a concise empty state. Select a record name to edit it. Keep deletion in the row menu on desktop and phone. Skills, MCP and Knowledge combine text search with agent usage filters and retain both in the URL. Create and edit
 open the shared form dialog. Give the skill body the largest editing surface
 and keep the title, slug and usage guidance above it. The slug follows the
 title until edited. The MCP connection form uses a
@@ -653,7 +640,7 @@ Playwright verified library creation, keyboard focus return, and grants at
 downloads at both widths and covered the private document flow.
 
 The workspace Approvals inbox shows pending proposals newest first and groups
-resolved entries under History. Show agent, action, recipients, originating
+resolved entries under History. Link directly to decision history from the inbox header. Its search and outcome filter operate independently of pending selections. Show agent, action, recipients, originating
 run link when available, draft and age. Use one initial timestamp for relative
 ages on the server and browser and show the full UTC timestamp on demand.
 Support filtering by agent or run, and cap bulk selection at 50. Approve and
@@ -720,7 +707,7 @@ Approval links open the page containing the selected private reply and anchor to
 
 ### Evaluations
 
-Global Evaluations navigation lists saved cases and comparisons. Cases come
+Global Evaluations navigation lists saved cases and comparisons. A case title opens the comparison form with that case and its agent selected. Keep lengthy inputs inside a disclosure. Cases come
 from completed History runs or inbound email via an inline “Save as case” form.
 Use the source channel label in the case list and comparison heading. Starting a
 comparison requires one case and two distinct configuration versions for the same
@@ -777,12 +764,15 @@ two-default view. It checks accessibility and overflow with the row open.
 The X DM browser regression checks the saved Main call settings in History
 and follows the link back to the private thread.
 
-The setup walkthrough follows a support agent from creation to its first
-email draft. It covers creating an inbox at phone width, reviewing a background
-run in History, saving an optional X search and inspecting the operating mode. Show the incoming subject and body
-above the draft. Keep the full email input in a disclosure for inspection.
-The local walkthrough used a signed test webhook, the queue and worker, and
-fixture email and model responses. It kept the agent in Shadow.
+Seeded Chromium verified the settings finder and Back, jumping from email to its reply routine, focusing the reminder subject, opening template tool defaults, and choosing a saved case for comparison. The follow-up, email, template and evaluation views fit at 390px and 1440px.
+
+Chromium checked library filtering, reload, edit focus return, deletion cancellation and agent access links at 390px and 1440px. People profile links reach contact methods directly, and an empty directory page retains the search when paging back. The directory also fit at 320px.
+
+Chromium checked run search, clearing combined filters and decision history at 390px and 1440px. The agent queue opened an expanded originating run, and an awaiting-approval run linked back to its filtered queue.
+
+Chromium verified editing across Identity and Behaviour, heading focus from the save bar, cancelling and confirming discard, and restored values in both agent and template editors at 320px and 1440px. Discovery checks covered restoring polling and a button-added filter rule.
+
+Seeded Chromium checks covered the agent tasks at 320, 390, 1024 and 1440px, the four Configuration and eleven Access sections on desktop, and saving and reloading a routine. The agent, skill, MCP connection and knowledge library creation dialogs opened and closed with Escape in desktop Dark and phone Light.
 
 Review the console as an operational tool. Use the task-appropriate
 Impeccable, Emil Design Engineering, Better Interface or focused design
@@ -811,8 +801,10 @@ Version history opens on the active, latest, and tagged revisions. Keep tag name
 
 Browser verification covered creating and removing a tag at 390px, then comparing tagged versions, moving a tag before queuing an eval, and switching the running version at desktop width.
 
-The X publishing routine groups editorial preferences with their local timezone and posting windows. Explicit daily limits, minimum spacing and quiet hours apply at dispatch. The format controls depend on the connected account, and Publishing activity links each confirmed segment of a partial thread.
+The console review exercised fleet filters, all agent tabs, the Configuration, Access and Knowledge sections, routine disclosures, and the four creation dialogs. Seeded pages fit at 320px in light appearance and 1440px in dark appearance. The knowledge readiness badge also passed a contrast check in system appearance with each device preference.
 
-The Following operations tab shows the connected X account, list limits and relationship history. Strategy, cleanup guidance and pinned handles are edited in Routines.
+The Following operations tab shows the connected X account, list limits and relationship history. Following settings opens the X following routine and focuses its strategy field. Keep handle lists and account limits paired on larger screens and stack the fields on phones. Chromium verified keyboard focus and horizontal fit at 320, 390, 1024 and 1440px.
 
 With the X following routine enabled, a daily paginated scan tracks the connected account’s followers. The first complete scan establishes a baseline. Later scans surface up to 12 newly observed followers at a time for the agent to evaluate against its strategy. Follow-back proposals verify the incoming relationship by X account ID and use the usual approval and capacity checks.
+
+The X publishing routine groups editorial preferences with their local timezone and posting windows. Explicit daily limits, minimum spacing and quiet hours apply at dispatch. The format controls depend on the connected account, and Publishing activity links each confirmed segment of a partial thread.

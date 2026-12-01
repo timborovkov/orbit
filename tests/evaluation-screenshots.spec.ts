@@ -169,9 +169,10 @@ for (const width of [1440, 390] as const) {
         has: page.locator('.library-primary', { hasText: 'CRM lead post' }),
       });
       await expect(mobileCase).toBeVisible();
-      await expect(mobileCase.locator('.library-secondary')).toContainText(
-        'Need a CRM that keeps follow-ups personal.',
-      );
+      await mobileCase.getByText('View input', { exact: true }).click();
+      await expect(
+        mobileCase.getByText('Need a CRM that keeps follow-ups personal.', { exact: false }),
+      ).toBeVisible();
     } else {
       await expect(
         page.locator('.library-table .library-primary', { hasText: 'CRM lead post' }),

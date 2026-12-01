@@ -49,10 +49,13 @@ export function ProposalReview({
       <div className="editor-section-heading">
         <h2 id="proposal-review-title">Proposal review</h2>
         <p className="muted">
-          Pending first. Rules live in{' '}
-          <Link href={`/agents/${agentId}?tab=access&access=approvals`}>Access → Approvals</Link>;
-          all agents in <Link href="/approvals">Approvals</Link>.
+          {reviews.filter((proposal) => proposal.status === 'pending').length} pending review
         </p>
+        <nav className="history-shortcuts" aria-label="Related approvals">
+          <Link href={`/agents/${agentId}?tab=access&access=approvals`}>Approval rules</Link>
+          <Link href={`/approvals?agent=${agentId}`}>Bulk review for this agent</Link>
+          <Link href="/approvals">All agents</Link>
+        </nav>
       </div>
       {reviews.length === 0 ? (
         <Empty className="border border-border py-10 md:py-12">

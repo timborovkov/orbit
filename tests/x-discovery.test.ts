@@ -2271,7 +2271,7 @@ test('thread delivery checkpoints an ambiguous segment, resumes once, and debits
   const agentId = await createAgent('Thread checkpoint', '', 'live');
   const connectionId = randomUUID();
   const account = '880011';
-  const draft = 'Thread:\nFirst segment\n---\nSecond segment';
+  const draft = 'Thread:\nFirst segment https://example.org/resource\n---\nSecond segment';
   const token = encryptSecret(xReplySecretSubject(agentId), 'fixture-thread-token');
   const policy = {
     timezone: 'UTC',
@@ -2306,7 +2306,8 @@ test('thread delivery checkpoints an ambiguous segment, resumes once, and debits
         if (new URL(String(url)).pathname.endsWith('/tweets') && opts?.method === 'POST') {
           const body = JSON.parse(String(opts.body));
           writes.push(body.text);
-          if (body.text === 'First segment') throw new Error('Connection lost after acceptance');
+          if (body.text === 'First segment https://example.org/resource')
+            throw new Error('Connection lost after acceptance');
           expect(body.reply).toEqual({ in_reply_to_tweet_id: '880012' });
           return Response.json({ data: { id: '880013' } });
         }
@@ -2316,7 +2317,10 @@ test('thread delivery checkpoints an ambiguous segment, resumes once, and debits
           data: [
             {
               id: '880012',
-              text: 'First segment',
+              text: 'First segment https://t.co/abc',
+              entities: {
+                urls: [{ url: 'https://t.co/abc', expanded_url: 'https://example.org/resource' }],
+              },
               author_id: account,
               created_at: new Date().toISOString(),
             },
@@ -2337,7 +2341,7 @@ test('thread delivery checkpoints an ambiguous segment, resumes once, and debits
         await releaseClaim(claimed.id, workerId, undefined, new Date(), claimed);
       } else await completeJob(claimed.id, workerId, undefined, claimed);
     }
-    expect(writes).toEqual(['First segment', 'Second segment']);
+    expect(writes).toEqual(['First segment https://example.org/resource', 'Second segment']);
     expect(
       (
         await sql`SELECT status,provider_message_id,thread_post_ids FROM outbound_actions WHERE id=${out!.id}`

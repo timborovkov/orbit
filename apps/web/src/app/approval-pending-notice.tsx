@@ -1,5 +1,3 @@
-'use client';
-
 import Link from 'next/link';
 
 import { Clock3 } from 'lucide-react';
@@ -23,10 +21,6 @@ export function ApprovalPendingNotice({
         {label}{' '}
         <Link href={`/approvals?agent=${agentId}`} prefetch={false}>
           Review in Approvals
-        </Link>
-        {' · '}
-        <Link href={`?tab=approvals`} scroll={false} prefetch={false}>
-          Open agent queue
         </Link>
       </p>
     </div>

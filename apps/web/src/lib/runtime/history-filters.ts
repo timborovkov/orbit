@@ -1,5 +1,7 @@
 /** Pure helpers for Agent History filtering and day grouping. */
 
+import { plainTextSnippet } from '@/lib/text/plain-snippet';
+
 export type HistoryFilterStatus =
   | 'all'
   | 'completed'
@@ -22,6 +24,7 @@ export type HistoryRunLike = {
 };
 
 export type HistoryFilters = {
+  query?: string;
   status: HistoryFilterStatus;
   source: string; // 'all' or origin/channel key
   configurationId: string; // 'all' or uuid
@@ -43,7 +46,17 @@ export function matchesHistoryFilters(run: HistoryRunLike, filters: HistoryFilte
   if (filters.configurationId !== 'all' && run.configurationId !== filters.configurationId) {
     return false;
   }
-  return true;
+  const query = filters.query?.trim().toLowerCase();
+  if (!query) return true;
+  const text = [
+    run.id,
+    plainTextSnippet(run.sourceTitle, Infinity),
+    run.authorHandle,
+    run.channelName,
+  ]
+    .join(' ')
+    .toLowerCase();
+  return query.split(/\s+/).every((word) => text.includes(word));
 }
 
 export function filterHistoryRuns<T extends HistoryRunLike>(

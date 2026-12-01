@@ -17,6 +17,11 @@ const timeline = z.object({
         id: xPostId,
         author_id: xPostId,
         text: z.string(),
+        entities: z
+          .object({
+            urls: z.array(z.object({ url: z.string(), expanded_url: z.string() })).optional(),
+          })
+          .optional(),
         created_at: z.iso.datetime({ offset: true }),
         referenced_tweets: z.array(z.object({ type: z.string(), id: xPostId })).optional(),
       }),
@@ -45,7 +50,7 @@ export async function reconcileThreadSegment(tx: Tx, row: OutboundRow, signal: A
   const since = row.dispatchedAt.getTime() - 1000;
   url.searchParams.set('start_time', new Date(since).toISOString());
   url.searchParams.set('max_results', '100');
-  url.searchParams.set('tweet.fields', 'author_id,created_at,referenced_tweets');
+  url.searchParams.set('tweet.fields', 'author_id,created_at,referenced_tweets,entities');
   const response = await fetch(url, {
     headers: { Authorization: 'Bearer ' + credential.token },
     redirect: 'error',
@@ -59,7 +64,11 @@ export async function reconcileThreadSegment(tx: Tx, row: OutboundRow, signal: A
   const matches = page?.data?.filter(
     (post) =>
       post.author_id === credential.connection.userId &&
-      post.text === plan.segments[row.threadPostIds.length] &&
+      (post.text === plan.segments[row.threadPostIds.length] ||
+        post.text.replace(
+          /https:\/\/t\.co\/[A-Za-z0-9]+/g,
+          (url) => post.entities?.urls?.find((entity) => entity.url === url)?.expanded_url ?? url,
+        ) === plan.segments[row.threadPostIds.length]) &&
       post.referenced_tweets?.find((ref) => ref.type === 'replied_to')?.id === parent &&
       !confirmed.has(post.id) &&
       Date.parse(post.created_at) >= since &&

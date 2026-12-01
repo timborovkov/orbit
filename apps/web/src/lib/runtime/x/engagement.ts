@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { db } from '@/lib/db';
 import type { JobRecord } from '@/lib/queue/types';
 import { enqueueChannelEvent, persistChannelEvent } from '@/lib/runtime/channels/ingest';
+import { compareSnowflake } from '@/lib/runtime/x/fixture';
 import { loadConfirmedXParents } from '@/lib/runtime/x/mention-context';
 import { getXUserToken } from '@/lib/runtime/x/oauth';
 import { availableXReplyWork } from '@/lib/runtime/x/own-replies';
@@ -90,65 +91,65 @@ export async function processXEngagement(job: JobRecord, signal: AbortSignal, fe
       request.postId,
     ]);
     if (!original) return;
-    await Promise.all(
-      (result.data ?? []).map(async (row) => {
-        if (quotes) {
-          const post = quote.parse(row);
-          if (
-            post.author_id === work.connection.userId ||
-            !post.referenced_tweets.some(
-              (ref) => ref.type === 'quoted' && ref.id === request.postId,
-            )
-          )
-            return;
-          await enqueueChannelEvent(
-            tx,
-            {
-              agentId: work.agent.id,
-              channel: 'x',
-              accountId: work.connection.userId,
-              externalId: post.id,
-              authorId: post.author_id,
-              recipients: ['x:' + post.author_id],
-              threadId: post.conversation_id,
-              text: post.text,
-              occurredAt: new Date(post.created_at),
-              payload: {
-                connectionId: work.connection.connectionId,
-                kind: 'own-post-quote',
-                mediaContext: postMedia(post, result.includes?.media),
-                discoveryThread: {
-                  notes: [],
-                  posts: [
-                    {
-                      id: request.postId,
-                      role: 'Quoted original',
-                      author: work.connection.userId,
-                      text: original.text.slice(0, 1000),
-                    },
-                  ],
-                },
+    if (quotes) {
+      const posts = (result.data ?? [])
+        .map((row) => quote.parse(row))
+        .sort((a, b) => compareSnowflake(a.id, b.id));
+      for (const post of posts) {
+        if (
+          post.author_id === work.connection.userId ||
+          !post.referenced_tweets.some((ref) => ref.type === 'quoted' && ref.id === request.postId)
+        )
+          continue;
+        await enqueueChannelEvent(
+          tx,
+          {
+            agentId: work.agent.id,
+            channel: 'x',
+            accountId: work.connection.userId,
+            externalId: post.id,
+            authorId: post.author_id,
+            recipients: ['x:' + post.author_id],
+            threadId: post.conversation_id,
+            text: post.text,
+            occurredAt: new Date(post.created_at),
+            payload: {
+              connectionId: work.connection.connectionId,
+              kind: 'own-post-quote',
+              mediaContext: postMedia(post, result.includes?.media),
+              discoveryThread: {
+                notes: [],
+                posts: [
+                  {
+                    id: request.postId,
+                    role: 'Quoted original',
+                    author: work.connection.userId,
+                    text: original.text.slice(0, 1000),
+                  },
+                ],
               },
             },
-            work.configurationId,
-          );
-        } else {
-          const user = actor.parse(row);
-          if (user.id === work.connection.userId) return;
-          await persistChannelEvent(tx, {
-            agentId: work.agent.id,
-            provider: 'x',
-            accountId: work.connection.userId,
-            providerEventId: 'repost:' + request.postId + ':' + user.id,
-            authorId: user.id,
-            authorUsername: user.username,
-            threadId: request.postId,
-            text: 'Reposted this publication.',
-            payload: { kind: 'own-post-repost', postId: request.postId },
-          });
-        }
-      }),
-    );
+          },
+          work.configurationId,
+        );
+      }
+    } else {
+      for (const row of result.data ?? []) {
+        const user = actor.parse(row);
+        if (user.id === work.connection.userId) continue;
+        await persistChannelEvent(tx, {
+          agentId: work.agent.id,
+          provider: 'x',
+          accountId: work.connection.userId,
+          providerEventId: 'repost:' + request.postId + ':' + user.id,
+          authorId: user.id,
+          authorUsername: user.username,
+          threadId: request.postId,
+          text: 'Reposted this publication.',
+          payload: { kind: 'own-post-repost', postId: request.postId },
+        });
+      }
+    }
     if (result.meta.next_token && result.meta.next_token !== request.page) {
       await tx
         .update(jobs)

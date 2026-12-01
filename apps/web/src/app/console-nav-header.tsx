@@ -5,6 +5,7 @@ import { useEffect, useState, useTransition } from 'react';
 import { usePathname } from 'next/navigation';
 
 import { fetchPendingApprovalCount } from '@/actions/workspace';
+import { useHydrated } from '@/app/use-hydrated';
 import { WorkspaceHeader } from '@/app/workspace-header';
 import {
   currentConsoleNavFromPath,
@@ -22,6 +23,7 @@ export function ConsoleNavHeader({
   authDisabled: boolean;
 }) {
   const pathname = usePathname();
+  const hydrated = useHydrated();
   const [liveCount, setLiveCount] = useState<number | null>(null);
   const [liveForServerCount, setLiveForServerCount] = useState<number | null>(null);
   const [, startTransition] = useTransition();
@@ -68,7 +70,7 @@ export function ConsoleNavHeader({
   return (
     <WorkspaceHeader
       email={email}
-      current={currentConsoleNavFromPath(pathname)}
+      current={hydrated ? currentConsoleNavFromPath(pathname) : undefined}
       pendingApprovalCount={count}
       authDisabled={authDisabled}
     />

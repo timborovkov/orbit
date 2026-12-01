@@ -53,10 +53,7 @@ async function OverviewContent({
   return (
     <>
       <div className="page-heading">
-        <div>
-          <h1>Overview</h1>
-          <p className="muted">Monitor your agents and review work that needs your attention.</p>
-        </div>
+        <h1>Overview</h1>
         <CreateAgent templates={presets} />
       </div>
       <OverviewMetrics

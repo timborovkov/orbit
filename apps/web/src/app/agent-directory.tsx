@@ -1,6 +1,6 @@
 'use client';
 
-import { useSyncExternalStore } from 'react';
+import { useRef, useSyncExternalStore } from 'react';
 
 import { useSearchParams } from 'next/navigation';
 
@@ -32,6 +32,7 @@ function readFilters() {
 }
 
 export function AgentDirectory({ agents }: { agents: AgentSummary[] }) {
+  const searchInput = useRef<HTMLInputElement>(null);
   const routeParams = useSearchParams();
   // A controlled search field must see each keystroke synchronously, even while
   // the router is still transitioning to the previous query string.
@@ -64,6 +65,7 @@ export function AgentDirectory({ agents }: { agents: AgentSummary[] }) {
         <label className="directory-search">
           <Search size={16} aria-hidden="true" />
           <Input
+            ref={searchInput}
             type="search"
             placeholder="Search agents or missions…"
             aria-label="Search agents or missions"
@@ -85,22 +87,28 @@ export function AgentDirectory({ agents }: { agents: AgentSummary[] }) {
           </SelectContent>
         </Select>
       </div>
-      <div className="directory-result" role="status">
-        {filtered.length} {filtered.length === 1 ? 'agent' : 'agents'}
+      <div className="directory-result">
+        <span role="status">
+          {filtered.length} {filtered.length === 1 ? 'agent' : 'agents'}
+        </span>
+        {(query || mode !== 'all') && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              updateFilters('', 'all');
+              searchInput.current?.focus();
+            }}
+          >
+            Clear filters
+          </Button>
+        )}
       </div>
       {filtered.length || !agents.length ? (
         <AgentRoster agents={filtered} />
       ) : (
         <div className="roster-empty">
           <h3>No matching agents</h3>
-          <Button
-            variant="outline"
-            onClick={() => {
-              updateFilters('', 'all');
-            }}
-          >
-            Clear filters
-          </Button>
         </div>
       )}
     </section>
