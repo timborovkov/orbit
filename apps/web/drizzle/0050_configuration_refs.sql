@@ -16,3 +16,9 @@ UPDATE agent_configurations c SET approval_settings = jsonb_build_object(
 ) FROM agents a WHERE c.agent_id = a.id AND c.approval_settings IS NULL;
 
 ALTER TABLE x_reply_credentials ADD COLUMN routine_min_version integer NOT NULL DEFAULT 1;
+-- Pre-upgrade snapshots did not record the connected X account. Only the
+-- latest revision is known to reflect the account active during this upgrade.
+UPDATE x_reply_credentials x
+SET routine_min_version = c.latest
+FROM (SELECT agent_id, max(version) AS latest FROM agent_configurations GROUP BY agent_id) c
+WHERE c.agent_id = x.agent_id;

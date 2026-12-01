@@ -21,6 +21,11 @@ import {
 } from '@/components/ui/select';
 import { SubmitButton } from '@/components/ui/submit-button';
 import type { VersionSummary as VersionRow } from '@/lib/configuration-ref';
+function initialVersion(versions: VersionRow[], ref: string | undefined, index: number) {
+  if (ref === undefined) return versions.at(index)?.id ?? versions.at(0)?.id ?? '';
+  return typeof ref === 'string' && versions.some((v) => v.id === ref.split(':')[0]) ? ref : '';
+}
+
 function firstAgentId(agents: { id: string }[], preferred?: string) {
   if (preferred && agents.some((agent) => agent.id === preferred)) return preferred;
   return agents[0]?.id ?? '';
@@ -30,6 +35,8 @@ function comparisonBlocker(
   agentCount: number,
   caseCount: number,
   versionCount: number,
+  left: string,
+  right: string,
 ): string | null {
   if (agentCount === 0) return 'Create an agent before starting a comparison.';
   if (caseCount === 0) {
@@ -38,6 +45,8 @@ function comparisonBlocker(
   if (versionCount < 2) {
     return 'This agent needs at least two configuration versions. Save a configuration change to create another.';
   }
+  if (!left || !right)
+    return 'A selected version is unavailable. Choose a replacement before starting the comparison.';
   return null;
 }
 
@@ -69,14 +78,8 @@ export function EvaluationsWorkbench({
     () => cases.find((row) => row.agentId === firstAgentId(agents, agentId))?.id ?? '',
   );
   const initialVersions = versionsFor(versions, firstAgentId(agents, agentId));
-  const reviewed = (ref?: string) =>
-    ref && initialVersions.some((v) => v.id === ref.split(':')[0]) ? ref : undefined;
-  const [leftId, setLeftId] = useState(
-    () => reviewed(initialLeft) ?? initialVersions.at(1)?.id ?? initialVersions.at(0)?.id ?? '',
-  );
-  const [rightId, setRightId] = useState(
-    () => reviewed(initialRight) ?? initialVersions.at(0)?.id ?? '',
-  );
+  const [leftId, setLeftId] = useState(() => initialVersion(initialVersions, initialLeft, 1));
+  const [rightId, setRightId] = useState(() => initialVersion(initialVersions, initialRight, 0));
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
@@ -84,7 +87,13 @@ export function EvaluationsWorkbench({
   const selectedCase = agentCases.find((row) => row.id === caseId) ?? agentCases.at(0);
   const currentVersions = versionsFor(versions, selectedAgent);
 
-  const blocker = comparisonBlocker(agents.length, agentCases.length, currentVersions.length);
+  const blocker = comparisonBlocker(
+    agents.length,
+    agentCases.length,
+    currentVersions.length,
+    leftId,
+    rightId,
+  );
 
   return (
     <div className="evaluations-workbench">

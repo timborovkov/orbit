@@ -238,10 +238,16 @@ test('a reviewed tag keeps its version when moved before queuing an eval', async
   await page.getByRole('button', { name: 'Compare', exact: true }).click();
   const evalLink = page.getByRole('link', { name: 'Run eval on these versions' });
   await expect(evalLink).toHaveAttribute('href', /baseline/);
+  await screenshotToArtifacts(page, 'agent-version-comparison.png');
   const reviewed = await evalLink.getAttribute('href');
   await page.getByText('Move baseline', { exact: true }).click();
   await page.getByRole('button', { name: 'Move baseline from v1 to v2' }).click();
   await expect(page.getByRole('button', { name: 'Remove baseline from v2' })).toBeVisible();
+  const unavailable = new URL(reviewed!, page.url());
+  unavailable.searchParams.set('left', '11111111-1111-4111-a111-111111111111');
+  await page.goto(unavailable.href);
+  await expect(page.getByRole('button', { name: 'Start comparison' })).toBeDisabled();
+  await expect(page.getByText(/A selected version is unavailable/)).toBeVisible();
   await page.goto(reviewed!);
   await expect(page.getByRole('combobox', { name: 'Configuration A' })).toContainText(
     'baseline (v1)',

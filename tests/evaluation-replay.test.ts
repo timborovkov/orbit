@@ -1143,3 +1143,27 @@ test('tag moves preserve reviewed eval IDs and pinned runtime configuration acro
   expect(await change('follow', v3.id, v1.id)).toBeNull();
   expect(await active()).toBe(v3.id);
 });
+
+test('pin and follow latest reschedule publication only when the interval changes', async () => {
+  const { id, v1, v2 } = await seedAgent();
+  await sql`insert into x_reply_credentials(agent_id,user_id,username,encrypted_token) values(${id},${id},'fixture','unused')`;
+  for (const [version, hours] of [
+    [v1, 168],
+    [v2, 6],
+  ] as const) {
+    await sql`update agent_configurations set config=config || ${sql.json({ routines: { 'x.publication': { enabled: true, intervalHours: hours } } })}::jsonb where id=${version.id}`;
+  }
+  const due = async () =>
+    (
+      await sql`select id, extract(epoch from available_at-now())/3600 as hours from jobs where payload->>'agentId'=${id} and type='x.publication.opportunity' and status='pending'`
+    )[0];
+  expect(await changeRef(admin, id, 'pin', v2.id, null, '')).toBeNull();
+  const original = await due();
+  expect(Number(original.hours)).toBeCloseTo(6, 1);
+  expect(await changeRef(admin, id, 'follow', v2.id, v2.id, '')).toBeNull();
+  expect((await due()).id).toBe(original.id);
+  expect(await changeRef(admin, id, 'pin', v1.id, null, '')).toBeNull();
+  expect(Number((await due()).hours)).toBeCloseTo(168, 1);
+  expect(await changeRef(admin, id, 'follow', v2.id, v1.id, '')).toBeNull();
+  expect(Number((await due()).hours)).toBeCloseTo(6, 1);
+});
