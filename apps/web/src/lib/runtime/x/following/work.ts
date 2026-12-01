@@ -9,7 +9,7 @@ import { enqueueChannelEvent } from '@/lib/runtime/channels/ingest';
 import { discoverFollowers } from '@/lib/runtime/x/following/followers';
 import { relationshipPage, XFollowingError } from '@/lib/runtime/x/following/provider';
 import { reconcileFollowing } from '@/lib/runtime/x/following/reconcile';
-import { currentFollowing, occupiedSlots } from '@/lib/runtime/x/following/store';
+import { currentFollowing, relationshipCount } from '@/lib/runtime/x/following/store';
 import { getXUserToken } from '@/lib/runtime/x/oauth';
 import { agents, jobs } from '@/lib/schema';
 
@@ -136,7 +136,7 @@ export async function processFollowing(job: JobRecord, signal: AbortSignal) {
     await tx.execute(
       sql`delete from x_following where agent_id=${agentId} and account_id=${account} and generation is distinct from ${sync.generation}::uuid and state='following'`,
     );
-    const count = await occupiedSlots(tx, agentId, account);
+    const count = await relationshipCount(tx, agentId, account);
     const review =
       count > cfg.settings.target &&
       (!sync.reviewed_at || Date.now() - new Date(sync.reviewed_at).getTime() >= 7 * day);

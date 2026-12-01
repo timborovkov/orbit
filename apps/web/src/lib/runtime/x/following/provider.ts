@@ -103,6 +103,7 @@ export async function relationshipStatus(token: string, id: string, signal: Abor
   if (data.id !== id) throw new Error('X returned a different account.');
   return {
     username: data.username,
+    followsAgent: data.connection_status.includes('followed_by'),
     state: data.connection_status.includes('following')
       ? 'following'
       : data.connection_status.includes('follow_request_sent')

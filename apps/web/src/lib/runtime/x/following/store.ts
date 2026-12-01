@@ -17,6 +17,12 @@ export async function currentFollowing(tx: Tx, agentId: string) {
   if (!row || !routine.enabled) return null;
   return { id: row.id, settings: routine.following ?? followingSettings.parse({}) };
 }
+export async function relationshipCount(tx: Tx, agent: string, account: string) {
+  const [row] = await tx.execute<{ count: number }>(
+    sql`select count(*)::int as count from x_following where agent_id=${agent} and account_id=${account}`,
+  );
+  return row.count;
+}
 export async function occupiedSlots(
   tx: Tx,
   agent: string,

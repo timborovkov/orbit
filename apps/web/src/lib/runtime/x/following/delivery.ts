@@ -11,7 +11,11 @@ import {
   xId,
 } from '@/lib/runtime/x/following/provider';
 import { handle } from '@/lib/runtime/x/following/settings';
-import { currentFollowing, occupiedSlots } from '@/lib/runtime/x/following/store';
+import {
+  currentFollowing,
+  occupiedSlots,
+  relationshipCount,
+} from '@/lib/runtime/x/following/store';
 import { getXUserToken, refreshXOutboundCredential } from '@/lib/runtime/x/oauth';
 
 const binding = z.object({
@@ -49,7 +53,7 @@ async function validate(tx: Tx, intent: ActionIntent) {
     return 'Only unpinned agent-managed accounts can be removed.';
   if (
     intent.actionType === 'x.unfollow' &&
-    (await occupiedSlots(tx, intent.agentId, accountId)) <= current.settings.target
+    (await relationshipCount(tx, intent.agentId, accountId)) <= current.settings.target
   )
     return 'The following list is already within its target.';
   return undefined;
@@ -96,6 +100,18 @@ export function followingAction(type: 'x.follow' | 'x.unfollow'): ChannelAction 
                 ok: false,
                 retryable: false,
                 error: 'Already followed or pending on X. Refresh the following list.',
+              };
+            }
+            if (
+              type === 'x.follow' &&
+              intent.payload.evidence === 'Verified new follower' &&
+              !live.followsAgent
+            ) {
+              await release();
+              return {
+                ok: false,
+                retryable: false,
+                error: 'This account no longer follows the agent.',
               };
             }
             if (type === 'x.unfollow' && pins.includes(live.username)) {

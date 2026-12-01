@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 
 import { type Tool, tool } from 'ai';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, isNull, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { db } from '@/lib/db';
@@ -128,6 +128,7 @@ export function followingTools(
             return { error: 'Reconnect X with following access.' };
           const { userId: accountId, connectionId } = credential.connection;
           if (
+            (source.accountId && source.accountId !== accountId) ||
             (source.payload.connectionId && source.payload.connectionId !== connectionId) ||
             (source.payload.accountId && source.payload.accountId !== accountId)
           )
@@ -177,6 +178,7 @@ export function followingTools(
                     eq(sourceEvents.agentId, agentId),
                     eq(sourceEvents.provider, 'x'),
                     eq(sourceEvents.providerEventId, evidenceId),
+                    or(isNull(sourceEvents.accountId), eq(sourceEvents.accountId, accountId)),
                   ),
                 )
                 .limit(1);

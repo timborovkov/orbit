@@ -49,8 +49,12 @@ export async function discoverFollowers(
   await tx.execute(
     sql`delete from x_followers where agent_id=${agentId} and account_id=${account} and generation<>${sync.generation}::uuid`,
   );
+  // An existing outgoing relationship consumes the follow-back opportunity for this arrival.
+  await tx.execute(sql`update x_followers f set pending_since=null from x_following g
+    where f.agent_id=${agentId} and f.account_id=${account} and f.pending_since is not null
+    and (g.agent_id,g.account_id,g.target_id)=(f.agent_id,f.account_id,f.target_id)`);
   const candidates = await tx.execute<{ target_id: string; username: string }>(
-    sql`select target_id,username from x_followers f where agent_id=${agentId} and account_id=${account} and pending_since is not null and not exists(select 1 from x_following g where (g.agent_id,g.account_id,g.target_id)=(f.agent_id,f.account_id,f.target_id)) order by pending_since,target_id limit 12`,
+    sql`select target_id,username from x_followers f where agent_id=${agentId} and account_id=${account} and pending_since is not null order by pending_since,target_id limit 12`,
   );
   if (candidates.length) {
     const ids = candidates.map((c) => c.target_id);

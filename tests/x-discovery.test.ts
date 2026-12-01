@@ -2214,6 +2214,8 @@ test('following imports pages, proposes cited accounts and serializes approvals 
         data: { id: username === 'alice' ? '41' : '42', username, connection_status: ['none'] },
       });
     }
+    if (url.pathname === '/2/users/778')
+      return Response.json({ data: { id: '778', username: 'newbie', connection_status: [] } });
     if (url.pathname === '/2/users/41' || url.pathname === '/2/users/42')
       return Response.json({
         data: {
@@ -2350,6 +2352,15 @@ test('following imports pages, proposes cited accounts and serializes approvals 
         await sql`select payload->>'evidence' as evidence from action_intents where agent_id=${agentId} and payload->>'targetId'='778'`
       )[0]?.evidence,
     ).toBe('Verified new follower');
+    const followBackId = (followBack as { intentId: string }).intentId;
+    expect(await reviewProposedAction(admin, agentId, followBackId, 'approved')).toHaveProperty(
+      'message',
+    );
+    await processOutboundJob(await claimOwn(), signal);
+    expect(seen.filter((s) => s === 'POST /2/users/716532/following')).toHaveLength(1);
+    expect(
+      (await sql`select reason from outbound_actions where intent_id=${followBackId}`)[0]?.reason,
+    ).toContain('no longer follows');
   } finally {
     mock.mockRestore();
     if (secret === undefined) delete process.env.ORBIT_ENCRYPTION_KEY;
