@@ -22,6 +22,7 @@ import {
   configurations,
   controls,
   credentials,
+  emailMailboxes,
   introductionProposals,
   jobs,
   personIdentities,
@@ -35,6 +36,7 @@ import {
   usageCounters,
   webCrawls,
 } from '@/lib/schema';
+import { inboundEmailConfigured } from '@/lib/server/email-mutations';
 import { startingToolLibrary } from '@/lib/server/starting-tools';
 import { assignedCatalog, recentTregActivity } from '@/lib/server/treg-catalog';
 import { versionSummaries } from '@/lib/server/version-refs';
@@ -264,6 +266,27 @@ export async function getAgentPictureKey(id: string) {
       ?.key ?? null
   );
 }
+export async function getAgentOnboarding(id: string) {
+  await requireAdmin();
+  const [row] = await db()
+    .select({
+      name: agents.name,
+      credentialId: credentials.agentId,
+      mailbox: { enabled: emailMailboxes.enabled, address: emailMailboxes.address },
+    })
+    .from(agents)
+    .leftJoin(credentials, eq(credentials.agentId, agents.id))
+    .leftJoin(emailMailboxes, eq(emailMailboxes.agentId, agents.id))
+    .where(eq(agents.id, id));
+  if (!row) return null;
+  return {
+    name: row.name,
+    keySource: openRouterKeySource(Boolean(row.credentialId)),
+    mailbox: row.mailbox,
+    emailConfigured: inboundEmailConfigured(),
+  };
+}
+
 export async function getAgentWorkspace(id: string, focusRunId?: string) {
   await requireAdmin();
   const agent = (await db().select().from(agents).where(eq(agents.id, id))).at(0);

@@ -30,7 +30,7 @@ export function DmInbox({
     m +
     (thread ? '&dmThread=' + thread : '');
   return (
-    <section className="workspace-section space-y-4">
+    <section className="dm-inbox space-y-4">
       <h2>X DMs{username ? ' · @' + username : ''}</h2>
       {!inbox.threads.length && (
         <p>
@@ -40,12 +40,12 @@ export function DmInbox({
           </Link>
         </p>
       )}
-      <nav aria-label="DM conversations" className="flex flex-wrap gap-3">
+      <nav aria-label="DM conversations" className="dm-conversations">
         {inbox.threads.map((t) => (
           <Link
             key={t.id}
             aria-current={t.id === inbox.selected ? 'page' : undefined}
-            className="underline"
+            className="button button-outline"
             href={href(t.id)}
           >
             {t.peer}
@@ -72,10 +72,10 @@ export function DmInbox({
       {inbox.messages.map((m) => (
         <article
           id={m.intent_id ? 'dm-' + m.intent_id : undefined}
-          className="rounded-md border p-3 space-y-2 break-words"
+          className="dm-message space-y-2 break-words"
           key={m.id}
         >
-          <p>
+          <p className="library-meta">
             {m.self ? 'Sent' : 'Received'} ·{' '}
             {new Date(m.occurred_at).toISOString().slice(0, 16).replace('T', ' ')} UTC · {m.status}
           </p>
@@ -92,6 +92,7 @@ export function DmInbox({
             <div>
               <WorkspaceForm
                 action={reviewDm}
+                variant="default"
                 label="Approve and queue"
                 disabled={!canApprove || !m.can_review}
               >
@@ -111,7 +112,7 @@ export function DmInbox({
                 />
                 <p>{dmFooter}</p>
               </WorkspaceForm>
-              <WorkspaceForm action={reviewDm} label="Reject draft">
+              <WorkspaceForm action={reviewDm} variant="destructive" label="Reject draft">
                 <DmReviewFields
                   agentId={agentId}
                   intentId={m.intent_id}

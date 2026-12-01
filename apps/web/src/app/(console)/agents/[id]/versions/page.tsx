@@ -55,8 +55,10 @@ export default async function VersionsPage({
   ));
 
   return (
-    <main className="workspace-main version-workspace" id="main">
-      <Link href={'/agents/' + id}>{agent.name}</Link>
+    <main className="workspace-main version-workspace" id="main" tabIndex={-1}>
+      <nav className="agent-breadcrumb" aria-label="Breadcrumb">
+        <Link href={'/agents/' + id}>{agent.name}</Link>
+      </nav>
       <h1>Versions</h1>
       <p>
         {agent.pin
@@ -86,7 +88,7 @@ export default async function VersionsPage({
           v{left.version} → v{right.version}
         </p>
         {left.id === right.id ? (
-          <p>Both refs point to the same version.</p>
+          <p>Choose two different versions to see changes.</p>
         ) : (
           <>
             {sections.length ? (
@@ -97,13 +99,15 @@ export default async function VersionsPage({
                     {changes.map((change) => (
                       <div key={change.field}>
                         <dt>{change.field}</dt>
-                        <dd>
-                          <del>
-                            <pre>{change.before || '—'}</pre>
-                          </del>
-                          <ins>
-                            <pre>{change.after || '—'}</pre>
-                          </ins>
+                        <dd className="version-change">
+                          <div>
+                            <span>From v{left.version}</span>
+                            <pre>{change.before || 'Empty'}</pre>
+                          </div>
+                          <div>
+                            <span>To v{right.version}</span>
+                            <pre>{change.after || 'Empty'}</pre>
+                          </div>
                         </dd>
                       </div>
                     ))}
@@ -153,9 +157,13 @@ function VersionHistory({
   return (
     <section>
       <h2>Version history</h2>
-      <nav>
-        <Link href={path}>Active and tagged</Link> ·{' '}
-        <Link href={path + '?all=1'}>All versions</Link>
+      <nav className="version-history-filters" aria-label="Version history filter">
+        <Link aria-current={!all && !q.number ? 'page' : undefined} href={path}>
+          Active and tagged
+        </Link>
+        <Link aria-current={all && !q.number ? 'page' : undefined} href={path + '?all=1'}>
+          All versions
+        </Link>
       </nav>
       <form>
         <label>
@@ -174,7 +182,7 @@ function VersionHistory({
       ))}
       {!rows.length && <p>No matching version.</p>}
       {pages > 1 && (
-        <nav>
+        <nav aria-label="Version history pages">
           {page > 1 && <Link href={path + `?all=${Number(all)}&page=${page - 1}`}>Previous</Link>}{' '}
           Page {page} of {pages}{' '}
           {page < pages && <Link href={path + `?all=${Number(all)}&page=${page + 1}`}>Next</Link>}

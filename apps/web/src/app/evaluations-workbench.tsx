@@ -47,6 +47,8 @@ function comparisonBlocker(
   }
   if (!left || !right)
     return 'A selected version is unavailable. Choose a replacement before starting the comparison.';
+  if (left.split(':')[0] === right.split(':')[0])
+    return 'Choose two different configuration versions.';
   return null;
 }
 
@@ -56,6 +58,7 @@ function versionsFor(versions: VersionRow[], agentId: string) {
 
 export function EvaluationsWorkbench({
   agentId,
+  initialCase,
   initialLeft,
   initialRight,
   agents,
@@ -64,6 +67,7 @@ export function EvaluationsWorkbench({
   versions,
 }: {
   agentId?: string;
+  initialCase?: string;
   initialLeft?: string;
   initialRight?: string;
   agents: { id: string; name: string }[];
@@ -75,7 +79,10 @@ export function EvaluationsWorkbench({
   const router = useRouter();
   const [selectedAgent, setSelectedAgent] = useState(() => firstAgentId(agents, agentId));
   const [caseId, setCaseId] = useState(
-    () => cases.find((row) => row.agentId === firstAgentId(agents, agentId))?.id ?? '',
+    () =>
+      cases.find((row) => row.agentId === selectedAgent && row.id === initialCase)?.id ??
+      cases.find((row) => row.agentId === selectedAgent)?.id ??
+      '',
   );
   const initialVersions = versionsFor(versions, firstAgentId(agents, agentId));
   const [leftId, setLeftId] = useState(() => initialVersion(initialVersions, initialLeft, 1));
@@ -101,8 +108,7 @@ export function EvaluationsWorkbench({
         <div>
           <h1>Evaluations</h1>
           <p className="muted">
-            Save agent runs or inbound messages as cases, then replay the same input against two
-            configuration versions. Replay never dispatches external writes.
+            Replay a saved case against two versions. Neither version sends live actions.
           </p>
         </div>
       </div>
@@ -110,9 +116,6 @@ export function EvaluationsWorkbench({
       <section className="evaluation-compare-panel" aria-labelledby="start-comparison-heading">
         <div className="editor-section-heading">
           <h2 id="start-comparison-heading">Compare two configurations</h2>
-          <p className="muted">
-            Pick a saved case and two versions. Results stay available to reopen.
-          </p>
         </div>
         {agents.length === 0 && (
           <p className="muted">Create an agent before starting comparisons.</p>
@@ -216,7 +219,10 @@ export function EvaluationsWorkbench({
           </form>
         )}
         {selectedCase && (
-          <p className="evaluation-case-preview muted preserve-text">{selectedCase.input}</p>
+          <details className="evaluation-input evaluation-case-preview">
+            <summary>Preview case input</summary>
+            <p className="preserve-text">{selectedCase.input}</p>
+          </details>
         )}
       </section>
 

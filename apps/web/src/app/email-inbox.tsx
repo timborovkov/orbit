@@ -8,6 +8,7 @@ import { SaveEmailCaseForm } from '@/app/save-evaluation-case-form';
 import { WorkspaceForm } from '@/app/workspace-form';
 import { Button } from '@/components/ui/button';
 import { formatUtcTimestamp } from '@/lib/format';
+import { EMAIL_REPLY_ROUTINE } from '@/lib/runtime/routines/settings';
 import type { getEmailInbox } from '@/lib/server/email-queries';
 
 type Inbox = Awaited<ReturnType<typeof getEmailInbox>>;
@@ -24,10 +25,15 @@ function MailboxSettings({
       <div>
         <h2 id="mailbox-heading">Inbound email</h2>
         <p className="muted">
-          Drafts are saved in Shadow and Live. In Live, the Email replies routine controls sending,
-          including delay and approval.
+          Shadow saves drafts. In Live, the reply routine controls when an email can be sent.
         </p>
         {mailbox && <p className="email-address">{mailbox.address}</p>}
+        <Link
+          className="person-source-link"
+          href={`/agents/${agentId}?tab=routines#routine-${EMAIL_REPLY_ROUTINE}-heading`}
+        >
+          Email reply settings
+        </Link>
         {!configured && <p className="muted">Configure Resend receiving to enable email.</p>}
       </div>
       <WorkspaceForm
@@ -52,7 +58,7 @@ function ThreadList({ inbox, page, inboxUrl }: { inbox: Inbox; page: number; inb
           {inbox.threads.map((thread) => (
             <li key={thread.id}>
               <Link
-                href={inboxUrl(thread.id)}
+                href={inboxUrl(thread.id) + '#email-thread-heading'}
                 aria-current={thread.id === inbox.selectedId ? 'true' : undefined}
               >
                 <strong>{thread.subject || '(No subject)'}</strong>

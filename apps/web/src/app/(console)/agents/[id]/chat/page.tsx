@@ -43,8 +43,7 @@ export default async function AdminChatPage({
       <header className="space-y-2">
         <h1>Chat with {chat.name}</h1>
         <p className="muted">
-          Ask about a decision or discuss a change to this agent’s settings. Replies use the agent’s
-          model budget.
+          Ask about decisions or settings. Replies use this agent’s model budget.
         </p>
         <div className="flex flex-wrap gap-4">
           <Link className="person-source-link" href={`${base}?tab=configure`}>

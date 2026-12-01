@@ -14,9 +14,11 @@ import {
 export function ApprovalsFilter({
   agents,
   filterAgentId,
+  filterRunId,
 }: {
   agents: { id: string; name: string }[];
   filterAgentId: string | null;
+  filterRunId: string | undefined;
 }) {
   const router = useRouter();
   const value = filterAgentId ?? 'all';
@@ -30,6 +32,7 @@ export function ApprovalsFilter({
           onValueChange={(next) => {
             const params = new URLSearchParams();
             if (next && next !== 'all') params.set('agent', next);
+            if (filterRunId) params.set('run', filterRunId);
             const query = params.toString();
             router.push(query ? `/approvals?${query}` : '/approvals');
           }}

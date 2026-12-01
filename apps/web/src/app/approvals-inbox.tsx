@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useMemo, useState, useTransition } from 'react';
+import { useId, useMemo, useRef, useState, useTransition } from 'react';
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -22,6 +22,7 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from '@/components/ui/empty';
+import { Input } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { approvalBlockReason, clarifyApprovalError } from '@/lib/approvals/block-reason';
@@ -524,16 +525,76 @@ function PendingList({
 }
 
 function ResolvedList({ resolved, renderedAt }: { resolved: ApprovalItem[]; renderedAt: string }) {
+  const searchRef = useRef<HTMLInputElement>(null);
+  const [outcome, setOutcome] = useState('all');
+  const [query, setQuery] = useState('');
+  const words = query.trim().toLowerCase().split(/\s+/);
+  const matches = resolved.filter((item) => {
+    const status = item.reviewNote === 'expired' ? 'expired' : item.status;
+    if (outcome !== 'all' && status !== outcome) return false;
+    const text = [
+      item.agentName,
+      actionLabels[item.actionType],
+      item.actionType,
+      item.subject,
+      item.reviewedBy,
+      item.runId,
+      ...item.recipients,
+    ]
+      .join(' ')
+      .toLowerCase();
+    return words.every((word) => text.includes(word));
+  });
   return (
     <section className="surface" aria-labelledby="approval-history-title">
       <div className="section-heading">
         <div className="section-label">
           <h2 id="approval-history-title">History</h2>
-          <span className="count">{resolved.length}</span>
+          <span className="count" aria-live="polite">
+            {matches.length} of {resolved.length}
+          </span>
         </div>
       </div>
+      <div className="decision-filters" role="group" aria-label="Filter decision history">
+        <Input
+          type="search"
+          ref={searchRef}
+          aria-label="Search decisions"
+          placeholder="Search agent, action or reviewer"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        <select
+          aria-label="Decision outcome"
+          value={outcome}
+          onChange={(e) => setOutcome(e.target.value)}
+        >
+          <option value="all">All outcomes</option>
+          <option value="approved">Approved</option>
+          <option value="rejected">Rejected</option>
+          <option value="expired">Expired</option>
+        </select>
+        {(query || outcome !== 'all') && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              setQuery('');
+              setOutcome('all');
+              searchRef.current?.focus();
+            }}
+          >
+            Clear filters
+          </Button>
+        )}
+      </div>
+      {!matches.length && (
+        <p className="field-hint" role="status">
+          No decisions match these filters.
+        </p>
+      )}
       <ul className="approvals-card-list" aria-label="Resolved approvals">
-        {resolved.map((item) => (
+        {matches.map((item) => (
           <HistoryCard key={item.id} item={item} renderedAt={renderedAt} />
         ))}
       </ul>
@@ -686,7 +747,7 @@ export function ApprovalsInbox({
             }}
             onToggle={(key, checked) => {
               setSelected((current) => {
-                const next = new Set(current);
+                const next = new Set([...current].filter((value) => pendingKeySet.has(value)));
                 if (!checked) next.delete(key);
                 else if (next.size < selectionLimit) next.add(key);
                 return next;

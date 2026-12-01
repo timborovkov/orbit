@@ -75,8 +75,16 @@ export function EvaluationLists({
                   {cases.map((row) => (
                     <tr key={row.id}>
                       <td>
-                        <div className="library-primary">{row.title}</div>
-                        <div className="library-secondary preserve-text">{row.input}</div>
+                        <Link
+                          className="library-primary person-source-link"
+                          href={`/evaluations?agent=${row.agentId}&case=${row.id}#start-comparison-heading`}
+                        >
+                          {row.title}
+                        </Link>
+                        <details className="evaluation-input">
+                          <summary>View input</summary>
+                          <p className="preserve-text">{row.input}</p>
+                        </details>
                       </td>
                       <td>{row.agentName}</td>
                       <td>
@@ -96,8 +104,16 @@ export function EvaluationLists({
               {cases.map((row) => (
                 <li key={row.id} className="library-card">
                   <div className="library-card-copy">
-                    <div className="library-primary">{row.title}</div>
-                    <div className="library-secondary preserve-text">{row.input}</div>
+                    <Link
+                      className="library-primary person-source-link"
+                      href={`/evaluations?agent=${row.agentId}&case=${row.id}#start-comparison-heading`}
+                    >
+                      {row.title}
+                    </Link>
+                    <details className="evaluation-input">
+                      <summary>View input</summary>
+                      <p className="preserve-text">{row.input}</p>
+                    </details>
                     <div className="library-meta">
                       {row.agentName} · <CaseSource {...row} /> ·{' '}
                       <time dateTime={row.createdAt}>

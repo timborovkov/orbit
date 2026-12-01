@@ -7,10 +7,7 @@ export default async function AgentsPage() {
   return (
     <main className="workspace-main" id="main" tabIndex={-1}>
       <div className="page-heading">
-        <div>
-          <h1>Agents</h1>
-          <p className="muted">Find an agent to manage its work, configuration and access.</p>
-        </div>
+        <h1>Agents</h1>
         <CreateAgent templates={presets} />
       </div>
       <AgentDirectory agents={team} />

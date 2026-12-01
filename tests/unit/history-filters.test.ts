@@ -74,6 +74,19 @@ const scrambledDays = [
   },
 ];
 
+test('run search matches visible titles, authors and IDs alongside structured filters', () => {
+  const run = { ...runs[0]!, id: 'run-049', authorHandle: '@Ada', sourceTitle: 'Review R&amp;D' };
+  const filters = {
+    status: 'completed' as const,
+    source: 'all',
+    configurationId: 'all',
+    query: 'ada   R&D 049',
+  };
+  expect(matchesHistoryFilters(run, filters)).toBe(true);
+  expect(matchesHistoryFilters(run, { ...filters, source: 'discovery' })).toBe(false);
+  expect(matchesHistoryFilters(run, { ...filters, query: 'unrelated' })).toBe(false);
+});
+
 test('matchesHistoryFilters supports status, source, and configuration', () => {
   expect(
     matchesHistoryFilters(runs[0]!, {
