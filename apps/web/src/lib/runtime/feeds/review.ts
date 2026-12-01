@@ -3,7 +3,7 @@ import { and, eq } from 'drizzle-orm';
 import { db } from '@/lib/db';
 import { authorizeAction, type PolicyContext } from '@/lib/policy/gateway';
 import { enqueueChannelEvent } from '@/lib/runtime/channels/ingest';
-import { runs, sourceEvents, xReplyCredentials } from '@/lib/schema';
+import { agents, runs, sourceEvents, xReplyCredentials } from '@/lib/schema';
 
 export interface FeedReplyTarget {
   postId: string;
@@ -38,8 +38,13 @@ export async function reviewFeedPost(
     if (decision.decision !== 'allow')
       return { error: 'Feed reply evaluation is unavailable for this run.' };
     const [run] = await tx
-      .select({ configurationId: runs.configurationId, parent: sourceEvents.payload })
+      .select({
+        configurationId: runs.configurationId,
+        parent: sourceEvents.payload,
+        lifecycle: agents.lifecycle,
+      })
       .from(runs)
+      .innerJoin(agents, eq(agents.id, runs.agentId))
       .leftJoin(sourceEvents, eq(sourceEvents.runId, runs.id))
       .where(eq(runs.id, runId));
     if (!run || run.parent?.kind === 'feed-post')
@@ -70,6 +75,7 @@ export async function reviewFeedPost(
         payload: {
           ...target.evidence,
           kind: 'feed-post',
+          shadowFeedDraft: policy.lifecycle === 'shadow' || run.lifecycle === 'shadow',
           accountId: target.accountId,
           connectionId: target.connectionId,
         },

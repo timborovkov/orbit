@@ -184,7 +184,10 @@ test('feed tool reads the owning account and checks the current grant on every p
     expect(provider).toHaveBeenCalledTimes(1);
 
     await persistFeedGrant(admin, agentId, true);
-    await persistChannelGrant(admin, agentId, X_REPLY_ACTION, true);
+    expect((await makeTools()).review_feed_post).toBeDefined();
+    await sql`UPDATE agents SET lifecycle='live' WHERE id=${agentId}`;
+    expect((await makeTools()).review_feed_post).toBeUndefined();
+    await sql`UPDATE agents SET lifecycle='shadow' WHERE id=${agentId}`;
     const createdAt = new Date().toISOString();
     const searchPost = {
       id: '455',
@@ -231,7 +234,11 @@ test('feed tool reads the owning account and checks the current grant on every p
     const [source] =
       await sql`SELECT author_id,payload FROM source_events WHERE agent_id=${agentId} AND provider_event_id='456'`;
     expect(source?.author_id).toBe('789');
-    expect(source?.payload).toMatchObject({ kind: 'feed-post', accountId: '123' });
+    expect(source?.payload).toMatchObject({
+      kind: 'feed-post',
+      accountId: '123',
+      shadowFeedDraft: true,
+    });
     expect(
       (
         await sql`SELECT payload FROM jobs WHERE payload->>'agentId'=${agentId} AND type='channel.event'`
@@ -255,6 +262,41 @@ test('feed tool reads the owning account and checks the current grant on every p
     const [bound] =
       await sql`SELECT run_id FROM source_events WHERE agent_id=${agentId} AND provider_event_id='456'`;
     expect(bound?.run_id).toBeTruthy();
+    // A later grant and Live transition must never promote this shadow selection.
+    await sql`UPDATE agents SET lifecycle='live' WHERE id=${agentId}`;
+    await persistChannelGrant(admin, agentId, X_REPLY_ACTION, true);
+    const previousKey = process.env.OPENROUTER_API_KEY;
+    process.env.OPENROUTER_API_KEY = 'fixture';
+    try {
+      const inference: ModelCall = Object.assign(
+        async (request: Parameters<ModelCall>[0]) => {
+          const result = await replyInference(request);
+          return {
+            ...result,
+            decision: { ...result.decision, answer: null, citations: [], memoryCitations: [] },
+          };
+        },
+        { quote: replyInference.quote },
+      );
+      await processSimulationJob({ runId: bound!.run_id }, () => inference, signal);
+      const [completed] =
+        await sql`SELECT status,result FROM simulation_runs WHERE id=${bound!.run_id}`;
+      expect(completed?.result.error).toBeNull();
+      expect(completed?.result.actions).toContainEqual(
+        expect.objectContaining({
+          type: X_REPLY_ACTION,
+          policy: 'suppressed',
+          draft: 'I can show you how The Timeline works.',
+        }),
+      );
+      expect(
+        await sql`SELECT id FROM action_intents WHERE run_id=${bound!.run_id} AND action_type='x.reply'`,
+      ).toHaveLength(0);
+      expect(await sql`SELECT id FROM outbound_actions WHERE agent_id=${agentId}`).toHaveLength(0);
+    } finally {
+      if (previousKey === undefined) delete process.env.OPENROUTER_API_KEY;
+      else process.env.OPENROUTER_API_KEY = previousKey;
+    }
     const checkApproval = () =>
       db().transaction((tx) =>
         discoveryApprovalBlockReason(tx, {

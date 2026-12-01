@@ -899,11 +899,18 @@ async function processSimulationRun(
     // discovery loads the source-event target used for dispatch keys and delivery.
     const dmReplay = origin === 'replay' && adapter?.id === 'x_dm';
     const xChannel = adapter?.id === X_PROVIDER;
+    // Bind shadow selections to a draft even if the account goes live before evaluation.
+    const shadowFeedDraft =
+      xChannel &&
+      !publication &&
+      origin !== 'replay' &&
+      (sourceEvent?.payload.shadowFeedDraft === true ||
+        (sourceEvent?.payload.kind === 'feed-post' && basePolicy.lifecycle === 'shadow'));
     const xReplyEnabled =
       !publication &&
       sourceEvent?.payload.kind !== 'following' &&
       xChannel &&
-      basePolicy.enabledTools.includes(X_REPLY_ACTION);
+      (shadowFeedDraft || basePolicy.enabledTools.includes(X_REPLY_ACTION));
     const xDiscovery = origin !== 'replay' && xChannel;
     const xReplyLive = xDiscovery && xReplyEnabled;
     const source =
@@ -1201,7 +1208,9 @@ ${publicMaterial}`,
             replyCommitments,
             actionTypes: publication
               ? [publication.actionType]
-              : channelProposalTypes(adapter, sourceEvent?.payload.kind, basePolicy.enabledTools),
+              : shadowFeedDraft
+                ? [X_REPLY_ACTION]
+                : channelProposalTypes(adapter, sourceEvent?.payload.kind, basePolicy.enabledTools),
             memoryCapture: source
               ? {
                   source: source.text,
@@ -1501,6 +1510,13 @@ ${publicMaterial}`,
                         'An X reply needs a draft of up to 280 characters without additional mentions.',
                     };
                   }
+                  if (shadowFeedDraft)
+                    return {
+                      ...action,
+                      type: actionType,
+                      policy: 'suppressed' as const,
+                      effect: 'Shadow feed draft only. Nothing was queued for delivery.',
+                    };
                   const decision = await telemetry.withSpan(
                     'orbit.policy',
                     {
