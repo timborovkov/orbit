@@ -188,6 +188,7 @@ export async function getApprovalsInbox(filterAgentId?: string, filterRunId?: st
         payload: actionIntents.payload,
         actionType: actionIntents.actionType,
         tregWriteReview,
+        richDraft: sql<boolean>`coalesce(${actionIntents.payload}->>'richDraft','false')='true'`,
         draft: sql<string | null>`${actionIntents.payload}->>'draft'`,
         subject: sql<string | null>`${actionIntents.payload}->>'subject'`,
         followingAccount: sql<
@@ -378,6 +379,7 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
         dmThreadId: sql<string | null>`${actionIntents.payload}->>'threadId'`,
         actionType: actionIntents.actionType,
         tregWriteReview,
+        richDraft: sql<boolean>`coalesce(${actionIntents.payload}->>'richDraft','false')='true'`,
         draft: sql<string | null>`${actionIntents.payload}->>'draft'`,
         subject: sql<string | null>`${actionIntents.payload}->>'subject'`,
         followingAccount: sql<

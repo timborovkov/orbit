@@ -11,6 +11,7 @@ import { reviewProposal, reviewProposalsBulk } from '@/actions/policy';
 import { ApprovalDraftField } from '@/app/approval-draft-field';
 import { type ApprovalPost, ApprovalSourcePost } from '@/app/approval-source-post';
 import { FollowingProposal } from '@/app/following-proposal';
+import { PublicationPreview } from '@/app/publication-preview';
 import { TregWritePreview } from '@/app/treg-write-preview';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -31,7 +32,7 @@ import { formatAge, formatUtcTimestamp } from '@/lib/format';
 import { INTRODUCTION_REVIEW } from '@/lib/runtime/introductions/types';
 import { EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
 import { dmReviewHref } from '@/lib/runtime/x/dm/input';
-import { X_POST_ACTION, xOriginalPost } from '@/lib/runtime/x/publication-input';
+import { parsePublication, X_POST_ACTION } from '@/lib/runtime/x/publication-input';
 import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 import type { TregWriteReview } from '@/lib/treg';
 import { cn } from '@/lib/utils';
@@ -53,6 +54,7 @@ const actionLabels = {
 } as Record<string, string>;
 
 export interface ApprovalItem {
+  richDraft?: boolean;
   id: string;
   tregWriteReview?: TregWriteReview | null;
   dmThreadId?: string | null;
@@ -167,6 +169,7 @@ function PendingDraftBlock({
         <ApprovalDraftField
           id={draftId}
           actionType={item.actionType}
+          richDraft={item.richDraft}
           draft={draft}
           readOnly={pendingUi}
           onChange={onChangeDraft}
@@ -181,7 +184,7 @@ function PendingDraftBlock({
             disabled={
               pendingUi ||
               Boolean(approveBlockedReason) ||
-              (isPost && !xOriginalPost.safeParse(draft).success)
+              (isPost && !parsePublication(draft, item.richDraft === true))
             }
             title={approveBlockedReason ?? undefined}
             onClick={onSaveApprove}
@@ -194,9 +197,13 @@ function PendingDraftBlock({
   }
   return (
     <div className="approvals-draft-block">
-      <blockquote className="approvals-preview">
-        {(item.draft ?? '').trim() || 'No draft text.'}
-      </blockquote>
+      {item.richDraft && item.draft ? (
+        <PublicationPreview draft={item.draft} />
+      ) : (
+        <blockquote className="approvals-preview">
+          {(item.draft ?? '').trim() || 'No draft text.'}
+        </blockquote>
+      )}
       {item.actionType !== INTRODUCTION_REVIEW && item.actionType !== EMAIL_INTRODUCTION_ACTION && (
         <Button
           type="button"

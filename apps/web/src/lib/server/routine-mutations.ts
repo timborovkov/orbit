@@ -1,5 +1,7 @@
 import 'server-only';
 
+import { isDeepStrictEqual } from 'node:util';
+
 import { eq } from 'drizzle-orm';
 
 import { db } from '@/lib/db';
@@ -13,11 +15,18 @@ import {
   X_PUBLISH_ROUTINE,
   X_REPLY_ROUTINE,
 } from '@/lib/runtime/routines/settings';
+import type { EditorialPolicy } from '@/lib/runtime/x/editorial-policy';
 import { X_MENTIONS_JOB, X_PUBLICATION_JOB } from '@/lib/runtime/x/types';
 import { scheduleXWork, xPublicationSettings } from '@/lib/runtime/x/work';
 import { xReplyCredentials } from '@/lib/schema';
 import { lockConfiguration, saveNextConfiguration } from '@/lib/server/workspace-mutations';
 import { saveDmSettings } from '@/lib/server/x-dm';
+
+function editorialSchedule(policy?: EditorialPolicy) {
+  if (!policy) return;
+  const { weeklyMinimum, weeklyMaximum, quiet, preferred, timezone, spacingHours } = policy;
+  return { weeklyMinimum, weeklyMaximum, quiet, preferred, timezone, spacingHours };
+}
 
 export async function persistRoutineSetting(
   actor: string,
@@ -76,7 +85,12 @@ export async function persistRoutineSetting(
       if (
         routineId === X_PUBLISH_ROUTINE &&
         previous &&
-        previous.intervalHours !== setting.intervalHours &&
+        (previous.intervalHours !== setting.intervalHours ||
+          (!setting.intervalHours &&
+            !isDeepStrictEqual(
+              editorialSchedule(previous.editorialPolicy),
+              editorialSchedule(setting.editorialPolicy),
+            ))) &&
         setting.enabled &&
         previous.enabled
       )

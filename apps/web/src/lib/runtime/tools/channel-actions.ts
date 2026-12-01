@@ -14,7 +14,7 @@ import type { ToolCallRecord } from '@/lib/runtime/skills';
 import type { ToolStepGate } from '@/lib/runtime/tool-steps';
 import { discoveryRunBlockReason } from '@/lib/runtime/x/discovery-filters/staleness';
 import { DM_ACTION, replyText } from '@/lib/runtime/x/dm/input';
-import { X_POST_ACTION, xOriginalPost } from '@/lib/runtime/x/publication-input';
+import { parsePublication, X_POST_ACTION } from '@/lib/runtime/x/publication-input';
 import { loadXReplyTarget, resolveXReplyKey } from '@/lib/runtime/x/reply';
 import { X_REPLY_ACTION, xReplyDraft } from '@/lib/runtime/x/reply-input';
 import { xPublicationSettings } from '@/lib/runtime/x/work';
@@ -58,12 +58,19 @@ async function bind(
       .select()
       .from(xReplyCredentials)
       .where(eq(xReplyCredentials.agentId, agentId));
-    if (!connection || connection.revokedAt || !xOriginalPost.safeParse(draft).success)
+    if (!connection || connection.revokedAt || !parsePublication(draft, true))
       return {
         error:
           'An original post needs a connected X account and up to 280 characters without mentions.',
       };
     const settings = await xPublicationSettings(tx, connection);
+    const richDraft = Boolean(settings.editorialPolicy?.formats?.length);
+    const plan = parsePublication(draft, richDraft);
+    if (
+      !plan ||
+      (plan.format !== 'text' && !settings.editorialPolicy?.formats?.includes(plan.format))
+    )
+      return { error: 'This publication format is unavailable.' };
     if (!settings.enabled) return { error: 'The X publishing routine is disabled.' };
     return {
       candidate: {
@@ -73,6 +80,7 @@ async function bind(
           settings.mode !== 'automatic' || (!settings.intervalHours && !settings.explicitlyEnabled),
         payload: {
           draft,
+          richDraft,
           accountId: connection.userId,
           connectionId: connection.connectionId,
           publicMaterial: connection.postPublicMaterial,

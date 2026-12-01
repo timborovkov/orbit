@@ -44,6 +44,7 @@ export function xAuthorizationUrl(
     redirect_uri: redirectUri,
     scope: [
       ...scopes,
+      'media.write',
       ...(includeDms ? ['dm.read', 'dm.write'] : []),
       ...(includeFollows ? ['follows.read', 'follows.write'] : []),
     ].join(' '),

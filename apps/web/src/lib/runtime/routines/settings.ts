@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import type { Tx } from '@/lib/db';
+import { editorialPolicy } from '@/lib/runtime/x/editorial-policy';
 import { followingSettings } from '@/lib/runtime/x/following/settings';
 
 export const X_DISCOVERY_ROUTINE = 'x.discovery';
@@ -17,6 +18,9 @@ export const routineSetting = z.object({
   delaySeconds: z.number().int().min(0).max(86400).optional(),
   intervalMinutes: z.number().int().min(1).max(1440).optional(),
   intervalHours: z.number().int().min(1).max(168).nullable().optional(),
+  monitorEngagement: z.boolean().optional(),
+  inspectPublicMedia: z.boolean().optional(),
+  editorialPolicy: editorialPolicy.optional(),
   publishingInstructions: z.string().trim().max(12000).optional(),
 });
 export const routineSettings = z.record(
@@ -62,6 +66,8 @@ export function activeRoutineSetting(
   if (version >= connectionMinimum || (id !== X_PUBLISH_ROUTINE && id !== X_REPLY_ROUTINE))
     return setting;
   const {
+    editorialPolicy: _editorialPolicy,
+    monitorEngagement: _monitorEngagement,
     enabled: _enabled,
     intervalHours: _interval,
     mode: _mode,
