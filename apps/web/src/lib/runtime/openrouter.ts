@@ -187,6 +187,8 @@ export function openRouterInference(apiKey: string, fetchImpl?: typeof fetch): M
       prepareStep: async ({ stepNumber }) => {
         signal.throwIfAborted();
         await beforeProviderCall?.(stepNumber);
+        if (request.requirePublicSearch && stepNumber === 0)
+          return { toolChoice: { type: 'tool' as const, toolName: 'treg_web_search' } };
         if (hasTools && stepNumber >= toolSteps) return { activeTools: [] };
       },
       output: Output.object({ schema }),

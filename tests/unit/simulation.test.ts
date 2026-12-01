@@ -1246,3 +1246,109 @@ test('OpenRouter pricing needs an exact model and a compatible priced endpoint',
     fetchMock.mockRestore();
   }
 });
+
+test.each([false, true])(
+  'public verification survives an empty candidate list (quota blocked: %s)',
+  async (blocked) => {
+    const { BudgetError } = await import('@/lib/budgets');
+    const calls: string[] = [];
+    const result = await simulate(
+      config,
+      'Ukraine only became a country in 1991. Before that it had no history of its own.',
+      async (request) => {
+        calls.push(request.stage!);
+        if (request.stage === 'evaluator') {
+          expect(request.assessResearch).toBe(true);
+          return {
+            decision: { ...decision, actions: [], needsPublicSearch: true },
+            inputTokens: 1,
+            outputTokens: 1,
+          };
+        }
+        expect(request.requirePublicSearch).toBe(true);
+        expect(request.tools?.treg_web_search).toBeDefined();
+        return {
+          decision: { ...decision, actions: [], answer: null, citations: [], memoryCitations: [] },
+          inputTokens: 1,
+          outputTokens: 1,
+        };
+      },
+      async () => {},
+      {
+        channelMode: 'evaluate',
+        retrievalTools: () => ({ treg_web_search: { description: 'Public search' } as never }),
+        prepare: async (request) => {
+          if (blocked && request.stage === 'main' && request.tools?.treg_web_search)
+            throw new BudgetError('daily-requests');
+        },
+      },
+    );
+    expect(calls).toEqual(blocked ? ['evaluator'] : ['evaluator', 'main']);
+    expect(result.error).toBe(blocked ? new BudgetError('daily-requests').message : null);
+  },
+);
+
+test('required Treg search passes evidence back before the final decision', async () => {
+  const { openRouterInference } = await import('@/lib/runtime/openrouter');
+  let requests = 0;
+  const transport = Object.assign(
+    async (_url: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      const search = requests++ === 0;
+      if (search) expect(body.tool_choice).toMatchObject({ function: { name: 'treg_web_search' } });
+      else
+        expect(body.messages).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              role: 'tool',
+              content: expect.stringContaining('verified fixture'),
+            }),
+          ]),
+        );
+      const message = search
+        ? {
+            role: 'assistant',
+            content: null,
+            tool_calls: [
+              {
+                id: 'call1',
+                type: 'function',
+                function: {
+                  name: 'treg_web_search',
+                  arguments: '{"q":"Ukrainian statehood before 1991"}',
+                },
+              },
+            ],
+          }
+        : { role: 'assistant', content: JSON.stringify(decision) };
+      return Response.json({
+        id: 'fixture',
+        model: 'test/main',
+        created: 1,
+        object: 'chat.completion',
+        choices: [{ index: 0, message, finish_reason: search ? 'tool_calls' : 'stop' }],
+        usage: { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 },
+      });
+    },
+    { preconnect: fetch.preconnect },
+  );
+  const result = await openRouterInference(
+    'test-key',
+    transport,
+  )({
+    model: 'test/main',
+    input: 'Ukraine only became a country in 1991. Before that it had no history of its own.',
+    system: 'Decide whether to reply.',
+    signal: AbortSignal.timeout(3000),
+    requirePublicSearch: true,
+    maxToolSteps: 1,
+    tools: {
+      treg_web_search: {
+        ...(pingTool as object),
+        execute: async () => ({ excerpt: 'verified fixture' }),
+      } as never,
+    },
+  });
+  expect(requests).toBe(2);
+  expect(result.decision.actions).toEqual(decision.actions);
+});
