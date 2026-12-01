@@ -1,4 +1,5 @@
 import type { WebTool } from '@/lib/research';
+import { feedTools } from '@/lib/runtime/feeds/tool';
 import { parseWebResearchSeeds } from '@/lib/runtime/research/seeds';
 import { webResearchTools } from '@/lib/runtime/research/tools';
 import type { prepareRunTools } from '@/lib/runtime/resources';
@@ -24,6 +25,7 @@ export function agentLookupTools(
     executionToken: run.executionToken,
   };
   return {
+    ...feedTools(shared),
     ...retrievalTools({ ...options, ...shared }),
     ...webResearchTools({
       ...shared,

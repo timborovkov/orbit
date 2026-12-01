@@ -409,6 +409,14 @@ export function evaluateCandidate(
     }
   }
   const isMcp = action.type.startsWith('mcp:');
+  if (
+    action.type === 'social.feed' &&
+    (!ctx.runId ||
+      !action.executionToken ||
+      ctx.executionContext === 'replay' ||
+      ctx.runOrigin === 'playground')
+  )
+    return { decision: 'deny', reasons: ['Feed access requires an active channel run.'] };
   const inRunTool = action.type === 'load_skill' || isMcp;
   const registered = channelAction(action.type);
   if (
@@ -433,6 +441,7 @@ export function evaluateCandidate(
     return (
       !isMeteredResearchTool(tool) &&
       tool !== KNOWLEDGE_SEARCH_TOOL &&
+      tool !== 'social.feed' &&
       !isCommitmentTool(tool) &&
       !peopleGrant.safeParse(tool).success &&
       (!channelGrant || channelGrant.usesProviderGrant)
@@ -448,7 +457,7 @@ export function evaluateCandidate(
     ? !mcpGranted
     : action.type === 'load_skill'
       ? false
-      : research || action.type === KNOWLEDGE_SEARCH_TOOL
+      : research || action.type === 'social.feed' || action.type === KNOWLEDGE_SEARCH_TOOL
         ? !ctx.enabledTools.includes(action.type)
         : (!registered || registered.action.usesProviderGrant) &&
           nativeEnablementTools.length > 0 &&
@@ -481,7 +490,11 @@ export function evaluateCandidate(
     month: ctx.usage.month,
     // Tools inside an already admitted run do not open another concurrency slot.
     activeRuns:
-      ctx.runId && (research || action.type === KNOWLEDGE_SEARCH_TOOL || inRunTool)
+      ctx.runId &&
+      (research ||
+        action.type === 'social.feed' ||
+        action.type === KNOWLEDGE_SEARCH_TOOL ||
+        inRunTool)
         ? 0
         : ctx.usage.activeRuns,
   };

@@ -1205,6 +1205,7 @@ ${publicMaterial}`,
             skillsForStage: resources.skillsForStage,
             retrievalTools:
               deepMemory ||
+              agent.enabledTools.includes('social.feed') ||
               deepHistory ||
               deepKnowledge ||
               webTools.length ||
