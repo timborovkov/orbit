@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 
+import { agentClock } from '@/lib/runtime/agent-clock';
 import {
   editorialPolicy,
   editorialRestriction,
@@ -40,4 +41,13 @@ test('editorial cadence varies and respects local posting windows across DST', (
   expect(nextEditorialOpportunity(policy, now, () => 1).getTime()).toBeGreaterThan(
     nextEditorialOpportunity(policy, now, () => 0).getTime(),
   );
+});
+
+test('agent clock uses the publishing timezone across midnight and defaults to UTC', () => {
+  const config = {
+    routines: { 'x.publication': { editorialPolicy: { ...policy, timezone: 'Europe/Kyiv' } } },
+  };
+  const now = new Date('2026-12-01T23:05:00Z');
+  expect(agentClock(config, now)).toMatch(/Europe\/Kyiv: .*2 December 2026.*01:05:00/);
+  expect(agentClock({}, now)).toMatch(/UTC: .*1 December 2026.*23:05:00/);
 });
