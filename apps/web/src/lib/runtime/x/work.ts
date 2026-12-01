@@ -20,7 +20,7 @@ import { getXUserToken } from '@/lib/runtime/x/oauth';
 import { X_POST_ACTION, xPublishingSettings } from '@/lib/runtime/x/publication-input';
 import { X_REPLY_ACTION, xPostId } from '@/lib/runtime/x/reply-input';
 import { xRetryAt } from '@/lib/runtime/x/reply-provider';
-import { xThreadPost } from '@/lib/runtime/x/thread-context';
+import { quotedOriginalContext, xThreadPost } from '@/lib/runtime/x/thread-context';
 import {
   X_MENTIONS_JOB,
   X_OWN_REPLIES_JOB,
@@ -422,6 +422,19 @@ export async function processXMentions(job: JobRecord, signal: AbortSignal, fetc
         continue;
       const replyTo = post.referenced_tweets?.find(({ type }) => type === 'replied_to')?.id;
       const parent = mentionParent(page, post, confirmedTexts, current.username, replyTo);
+      const quote = quotedOriginalContext(
+        post.referenced_tweets,
+        page.includes?.tweets?.filter((item) =>
+          page.includes?.users.some((user) => user.id === item.author_id && !user.protected),
+        ),
+      );
+      if (quote && parent)
+        quote.posts.push({
+          id: parent.id,
+          role: 'Parent',
+          author: parent.author,
+          text: parent.text,
+        });
       const previous = threadWork.get(post.conversation_id) ?? Promise.resolve();
       threadWork.set(
         post.conversation_id,
@@ -444,6 +457,7 @@ export async function processXMentions(job: JobRecord, signal: AbortSignal, fetc
               recipients: [`x:${post.author_id}`],
               payload: {
                 kind: 'mention',
+                ...(quote ? { discoveryThread: quote } : {}),
                 connectionId: current.connectionId,
                 ...(parent ? { threadParent: parent } : {}),
               },

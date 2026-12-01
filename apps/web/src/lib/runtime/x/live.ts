@@ -2,7 +2,7 @@ import { resolvePostType } from '@/lib/runtime/x/discovery-filters/snapshot';
 import { compareSnowflake } from '@/lib/runtime/x/fixture';
 import { xRetryAt } from '@/lib/runtime/x/reply-provider';
 import { resolveXBearerToken } from '@/lib/runtime/x/settings';
-import { fetchXThreadContext } from '@/lib/runtime/x/thread-context';
+import { fetchXThreadContext, quotedOriginalContext } from '@/lib/runtime/x/thread-context';
 import type {
   XSearchAdapter,
   XSearchAvailability,
@@ -70,7 +70,7 @@ interface UserPayload {
 
 interface SearchResponse {
   data?: TweetPayload[];
-  includes?: { users?: UserPayload[] };
+  includes?: { users?: UserPayload[]; tweets?: unknown[] };
   meta?: {
     newest_id?: string;
     oldest_id?: string;
@@ -102,6 +102,7 @@ function mapPage(body: SearchResponse): XSearchPost[] {
     .map((tweet) => {
       const author = tweet.author_id ? users.get(tweet.author_id) : undefined;
       const metrics = tweet.public_metrics;
+      const quote = quotedOriginalContext(tweet.referenced_tweets, body.includes?.tweets);
       return {
         id: tweet.id,
         text: tweet.text,
@@ -137,7 +138,11 @@ function mapPage(body: SearchResponse): XSearchPost[] {
             }
           : undefined,
         // Embed author so persisted payloads can rebuild filter snapshots.
-        raw: { ...tweet, ...(author ? { __author: author } : {}) },
+        raw: {
+          ...tweet,
+          ...(quote ? { discoveryThread: quote } : {}),
+          ...(author ? { __author: author } : {}),
+        },
       };
     });
 }
@@ -209,7 +214,7 @@ export function createLiveXSearchAdapter(
         url.searchParams.set('sort_order', 'recency');
         url.searchParams.set('max_results', String(maxResults));
         url.searchParams.set('tweet.fields', X_DISCOVERY_TWEET_FIELDS);
-        url.searchParams.set('expansions', 'author_id');
+        url.searchParams.set('expansions', 'author_id,referenced_tweets.id');
         url.searchParams.set('user.fields', X_DISCOVERY_USER_FIELDS);
         if (request.sinceId) url.searchParams.set('since_id', request.sinceId);
         else if (request.startTime) url.searchParams.set('start_time', request.startTime);
