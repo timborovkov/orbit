@@ -70,7 +70,7 @@ export async function persistChannelEvent(
     .orderBy(sourceEvents.accountId)
     .limit(1);
   if (existing) {
-    if (!publicPost) return;
+    if (!publicPost || event.payload?.kind === 'feed-post') return;
     const payload =
       event.accountId && !existing.accountId
         ? { ...existing.payload, ...event.payload }
