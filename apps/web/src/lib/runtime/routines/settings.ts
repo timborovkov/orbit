@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import type { Tx } from '@/lib/db';
 import { editorialPolicy } from '@/lib/runtime/x/editorial-policy';
+import { followingSettings } from '@/lib/runtime/x/following/settings';
 
 export const X_DISCOVERY_ROUTINE = 'x.discovery';
 export const X_PUBLISH_ROUTINE = 'x.publication';
@@ -11,6 +12,7 @@ export const EMAIL_REPLY_ROUTINE = 'email.inbox';
 
 const responseMode = z.enum(['disabled', 'approval', 'automatic']);
 export const routineSetting = z.object({
+  following: followingSettings.optional(),
   enabled: z.boolean().optional(),
   mode: responseMode.optional(),
   delaySeconds: z.number().int().min(0).max(86400).optional(),

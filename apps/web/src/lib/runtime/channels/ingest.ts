@@ -311,7 +311,7 @@ export async function admitChannelEvent(
     toolFlow:
       source.providerEventId.startsWith('publication:') && source.payload.kind === 'publication'
         ? 'publication'
-        : discovery
+        : discovery || (source.provider === 'x' && source.payload.kind === 'following')
           ? 'discovery'
           : 'replies',
     introductionWork: Boolean(assigned) && source.payload.kind !== 'publication',

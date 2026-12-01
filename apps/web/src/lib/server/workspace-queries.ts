@@ -189,6 +189,12 @@ export async function getApprovalsInbox(filterAgentId?: string, filterRunId?: st
         richDraft: sql<boolean>`coalesce(${actionIntents.payload}->>'richDraft','false')='true'`,
         draft: sql<string | null>`${actionIntents.payload}->>'draft'`,
         subject: sql<string | null>`${actionIntents.payload}->>'subject'`,
+        followingAccount: sql<
+          string | null
+        >`case when ${actionIntents.actionType} in ('x.follow','x.unfollow') then ${actionIntents.payload}->>'username' end`,
+        followingEvidence: sql<
+          string | null
+        >`case when ${actionIntents.actionType} in ('x.follow','x.unfollow') then ${actionIntents.payload}->>'evidence' end`,
         reason: sql<string | null>`${actionIntents.payload}->>'reason'`,
         recipients: actionIntents.recipients,
         sourcePost: approvalPostSelection,
@@ -224,7 +230,7 @@ export async function getApprovalsInbox(filterAgentId?: string, filterRunId?: st
           item.actionType === 'x_dm.reply' && typeof payload.threadId === 'string'
             ? payload.threadId
             : null,
-        sourcePost: describeApprovalPost(sourcePost),
+        sourcePost: item.followingAccount ? null : describeApprovalPost(sourcePost),
         blockedReason:
           assignedIntroduction &&
           item.status === 'pending' &&
@@ -353,6 +359,12 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
         richDraft: sql<boolean>`coalesce(${actionIntents.payload}->>'richDraft','false')='true'`,
         draft: sql<string | null>`${actionIntents.payload}->>'draft'`,
         subject: sql<string | null>`${actionIntents.payload}->>'subject'`,
+        followingAccount: sql<
+          string | null
+        >`case when ${actionIntents.actionType} in ('x.follow','x.unfollow') then ${actionIntents.payload}->>'username' end`,
+        followingEvidence: sql<
+          string | null
+        >`case when ${actionIntents.actionType} in ('x.follow','x.unfollow') then ${actionIntents.payload}->>'evidence' end`,
         reason: sql<string | null>`${actionIntents.payload}->>'reason'`,
         recipients: actionIntents.recipients,
         sourcePost: approvalPostSelection,
@@ -499,7 +511,7 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
         : undefined),
     reviews: reviews.map(({ sourcePost, ...review }) => ({
       ...review,
-      sourcePost: describeApprovalPost(sourcePost),
+      sourcePost: review.followingAccount ? null : describeApprovalPost(sourcePost),
     })),
     pendingApprovalCount: pendingApprovals,
     globalPaused: controlRows[0]?.paused ?? true,

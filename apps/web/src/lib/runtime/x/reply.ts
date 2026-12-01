@@ -36,6 +36,9 @@ export async function loadXReplyTarget(store: Db | Tx, agentId: string, runId: s
     );
   if (
     !event?.authorId ||
+    (event.sourcePayload.kind === 'feed-post' &&
+      (event.sourcePayload.accountId !== event.userId ||
+        event.sourcePayload.connectionId !== event.connectionId)) ||
     (event.sourceAccount &&
       (event.sourceAccount !== event.userId ||
         event.sourcePayload.connectionId !== event.connectionId)) ||

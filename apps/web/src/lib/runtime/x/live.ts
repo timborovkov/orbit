@@ -33,6 +33,13 @@ const X_DISCOVERY_TWEET_FIELDS =
 const X_DISCOVERY_USER_FIELDS =
   'username,name,created_at,public_metrics,verified,description,location';
 
+export function setXDiscoveryFields(url: URL) {
+  url.searchParams.set('tweet.fields', X_DISCOVERY_TWEET_FIELDS);
+  url.searchParams.set('expansions', 'author_id,referenced_tweets.id,attachments.media_keys');
+  url.searchParams.set('media.fields', 'type,url,alt_text');
+  url.searchParams.set('user.fields', X_DISCOVERY_USER_FIELDS);
+}
+
 interface TweetMetrics {
   like_count?: number;
   retweet_count?: number;
@@ -90,7 +97,7 @@ function newestAmong(posts: XSearchPost[], fallback: string | null): string | nu
   );
 }
 
-function mapPage(body: SearchResponse): XSearchPost[] {
+export function mapXDiscoveryPage(body: SearchResponse): XSearchPost[] {
   const users = new Map(
     (body.includes?.users ?? [])
       .filter((user): user is UserPayload & { id: string } => Boolean(user.id))
@@ -215,10 +222,7 @@ export function createLiveXSearchAdapter(
         url.searchParams.set('query', query);
         url.searchParams.set('sort_order', 'recency');
         url.searchParams.set('max_results', String(maxResults));
-        url.searchParams.set('tweet.fields', X_DISCOVERY_TWEET_FIELDS);
-        url.searchParams.set('expansions', 'author_id,referenced_tweets.id,attachments.media_keys');
-        url.searchParams.set('media.fields', 'type,url,alt_text');
-        url.searchParams.set('user.fields', X_DISCOVERY_USER_FIELDS);
+        setXDiscoveryFields(url);
         if (request.sinceId) url.searchParams.set('since_id', request.sinceId);
         else if (request.startTime) url.searchParams.set('start_time', request.startTime);
         if (request.untilId) url.searchParams.set('until_id', request.untilId);
@@ -242,7 +246,7 @@ export function createLiveXSearchAdapter(
           throw new XSearchRequestError(response, detail);
         }
         const body = (await response.json()) as SearchResponse;
-        const pagePosts = mapPage(body);
+        const pagePosts = mapXDiscoveryPage(body);
         if (
           (body.errors?.length && !body.data?.length) ||
           pagePosts.length !== (body.data?.length ?? 0)

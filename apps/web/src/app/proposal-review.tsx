@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { Inbox } from 'lucide-react';
 
 import { ApprovalSourcePost } from '@/app/approval-source-post';
+import { FollowingProposal } from '@/app/following-proposal';
 import { ProposalReviewCard } from '@/app/proposal-review-card';
 import {
   Empty,
@@ -88,6 +89,11 @@ export function ProposalReview({
                   <p className="wrap-break-word">Subject {proposal.subject}</p>
                 </>
               )}
+              <FollowingProposal
+                account={proposal.followingAccount}
+                evidence={proposal.followingEvidence}
+                recipients={proposal.recipients}
+              />
               <ApprovalSourcePost post={proposal.sourcePost} />
               {proposal.reason && <p>{proposal.reason}</p>}
               {proposal.status === 'pending' ? (

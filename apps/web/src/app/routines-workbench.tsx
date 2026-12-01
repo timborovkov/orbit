@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { saveRoutine } from '@/actions/routines';
 import { EditorialFields } from '@/app/editorial-fields';
 import { WorkspaceForm } from '@/app/workspace-form';
+import { FollowingFields } from '@/app/x-following';
 import { Button } from '@/components/ui/button';
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
@@ -132,6 +133,19 @@ export function RoutinesWorkbench({
               )}
               {routine.id === X_REPLY_ROUTINE && connection?.ownRepliesPollResult && (
                 <p role="status">{connection.ownRepliesPollResult}</p>
+              )}
+              {routine.id === 'x.following' && (
+                <>
+                  <FollowingFields settings={settings} />
+                  <p>
+                    Grant Follow on X and Unfollow on X in Access. Each change requires approval.
+                  </p>
+                  {enabled && !connection?.followScopes && (
+                    <Link href={'/agents/' + agentId + '?tab=access'}>
+                      Reconnect X to grant following permissions
+                    </Link>
+                  )}
+                </>
               )}
               {minutes !== undefined && (
                 <Field>

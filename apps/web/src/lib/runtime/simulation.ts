@@ -265,6 +265,7 @@ export interface SimulationResult {
 export interface SimulateOptions {
   adminChatPrompt?: Pick<Parameters<ModelCall>[0], 'system' | 'input'>;
   channelMode?: ChannelRunMode;
+  followingReview?: boolean;
   dmReplyPrompt?: string;
   postMedia?: { images: { url: string; alt?: string }[]; destinations: string[] };
   publicationInstruction?: string;
@@ -427,6 +428,7 @@ export async function simulate(
       : config;
   const drafting = options.channelMode === 'draft';
   const canProposeIntroduction = Boolean(options.tools?.propose_introduction);
+  const canUseActionTool = canProposeIntroduction || options.followingReview;
   const introductionInstructions = canProposeIntroduction
     ? ' A potential People introduction can be relevant even without a channel action. The main stage uses the People proposal tool for introductions. Keep introduction candidates out of the channel actions.'
     : '';
@@ -456,7 +458,7 @@ export async function simulate(
     await checkpoint(result);
     return (
       decision.relevant &&
-      (decision.actions.length > 0 || (stage === 'evaluator' && canProposeIntroduction))
+      (decision.actions.length > 0 || (stage === 'evaluator' && canUseActionTool))
     );
   };
 
@@ -509,7 +511,7 @@ export async function simulate(
           (drafting
             ? !options.followUpDraft && !evaluator.decision.relevant
             : (!evaluator.decision.relevant ||
-                (evaluator.decision.actions.length === 0 && !canProposeIntroduction)) &&
+                (evaluator.decision.actions.length === 0 && !canUseActionTool)) &&
               !hasReference)
         ) {
           break;
@@ -614,7 +616,13 @@ export async function simulate(
             : '';
         // Memory and knowledge need one retrieval round. External lookups may need a follow-up.
         const providerToolSteps =
-          canRetrieve && !hasConfiguredTools && !hasWebTools && !hasTregTools
+          canRetrieve &&
+          !hasConfiguredTools &&
+          !hasWebTools &&
+          !hasTregTools &&
+          !retrievalTools.x_follow &&
+          !retrievalTools.x_unfollow &&
+          !retrievalTools.social_feed
             ? Math.min(options.maxToolSteps ?? 1, 1)
             : options.maxToolSteps;
         if (options.adminChatPrompt) {

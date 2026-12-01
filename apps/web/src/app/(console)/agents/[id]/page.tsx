@@ -37,6 +37,7 @@ interface WorkspaceSearch {
   emailMessage?: string;
   emailPage?: string;
   messagePage?: string;
+  followingPage?: string;
   memoryPage?: string;
   xConnection?: string;
   dmThread?: string;
@@ -236,6 +237,7 @@ export default async function AgentWorkspace({
             activityEvents={activityEvents}
             xAccount={xReplyConnection}
             memory={memory}
+            followingPage={page.safeParse(search.followingPage).data ?? 1}
             memoryPage={memoryPage}
             emailPage={emailPage}
             today={today}

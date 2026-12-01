@@ -10,6 +10,7 @@ import { Inbox, Pencil } from 'lucide-react';
 import { reviewProposal, reviewProposalsBulk } from '@/actions/policy';
 import { ApprovalDraftField } from '@/app/approval-draft-field';
 import { type ApprovalPost, ApprovalSourcePost } from '@/app/approval-source-post';
+import { FollowingProposal } from '@/app/following-proposal';
 import { PublicationPreview } from '@/app/publication-preview';
 import { TregWritePreview } from '@/app/treg-write-preview';
 import { Badge } from '@/components/ui/badge';
@@ -66,6 +67,8 @@ export interface ApprovalItem {
   sourcePost: ApprovalPost | null;
   draft: string | null;
   subject?: string | null;
+  followingAccount?: string | null;
+  followingEvidence?: string | null;
   reason: string | null;
   blockedReason?: string;
   status: 'pending' | 'approved' | 'rejected' | 'expired' | null;
@@ -156,6 +159,7 @@ function PendingDraftBlock({
   onSaveApprove: () => void;
   onStartEdit: () => void;
 }) {
+  if (['x.follow', 'x.unfollow'].includes(item.actionType)) return null;
   if (item.tregWriteReview) return <TregWritePreview review={item.tregWriteReview} />;
   if (editing) {
     const isPost = item.actionType === X_POST_ACTION;
@@ -298,6 +302,11 @@ function PendingCard({
           </div>
         </div>
         <ProposalContext item={item} />
+        <FollowingProposal
+          account={item.followingAccount}
+          evidence={item.followingEvidence}
+          recipients={item.recipients}
+        />
         <ApprovalSourcePost post={item.sourcePost} />
         {approveBlockedReason ? (
           <p role="status" className="form-error">
@@ -355,6 +364,11 @@ function HistoryCard({ item, renderedAt }: { item: ApprovalItem; renderedAt: str
           ) : null}
         </div>
         <ProposalContext item={item} />
+        <FollowingProposal
+          account={item.followingAccount}
+          evidence={item.followingEvidence}
+          recipients={item.recipients}
+        />
         <ApprovalSourcePost post={item.sourcePost} />
         {item.draft ? <blockquote className="approvals-preview">{item.draft}</blockquote> : null}
       </div>

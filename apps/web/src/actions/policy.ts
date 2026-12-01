@@ -13,6 +13,7 @@ import {
   persistChannelGrant,
   persistCommitmentGrant,
   persistConsentRequirements,
+  persistFeedGrant,
   recordConsent,
   reviewProposedAction,
   reviewProposedActionsBulk,
@@ -116,6 +117,19 @@ export async function saveChannelGrant(form: FormData) {
   if (!parsed.success) return { error: 'Choose a valid channel action.' };
   const { agentId, type, enabled } = parsed.data;
   const result = await persistChannelGrant(actor, agentId, type, enabled === 'true');
+  revalidatePath(`/agents/${agentId}`);
+  return result;
+}
+
+export async function saveFeedGrant(form: FormData) {
+  await checkOrigin();
+  const actor = await requireAdmin();
+  const parsed = z
+    .object({ agentId: z.uuid(), enabled: z.enum(['true', 'false']) })
+    .safeParse(Object.fromEntries(form));
+  if (!parsed.success) return { error: 'Choose a valid feed permission.' };
+  const { agentId, enabled } = parsed.data;
+  const result = await persistFeedGrant(actor, agentId, enabled === 'true');
   revalidatePath(`/agents/${agentId}`);
   return result;
 }

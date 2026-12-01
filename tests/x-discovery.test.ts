@@ -17,6 +17,7 @@ import type { ChannelAction } from '@/lib/runtime/channels/types';
 import { configSchema } from '@/lib/runtime/config';
 import { isRetryableInfrastructureError, RetryableInfrastructureError } from '@/lib/runtime/errors';
 import { processSimulationJob, processSimulationRunForOrigin } from '@/lib/runtime/execute';
+import { feedTools } from '@/lib/runtime/feeds/tool';
 import { HISTORY_SEARCH } from '@/lib/runtime/memory/types';
 import { processOutboundJob } from '@/lib/runtime/outbound/process';
 import { CHANNEL_OUTBOUND_JOB } from '@/lib/runtime/outbound/types';
@@ -27,12 +28,15 @@ import { encryptSecret } from '@/lib/runtime/secrets';
 import type { ModelCall } from '@/lib/runtime/simulation';
 import { createToolStepGate } from '@/lib/runtime/tool-steps';
 import { loadRecentlyEngagedAuthorIds } from '@/lib/runtime/x/discovery-filters/server';
+import { discoveryApprovalBlockReason } from '@/lib/runtime/x/discovery-filters/staleness';
 import { processXEngagement } from '@/lib/runtime/x/engagement';
 import {
   createFixtureXSearchAdapter,
   FIXTURE_X_POSTS,
   FIXTURE_X_REPLY_POST,
 } from '@/lib/runtime/x/fixture';
+import { followingTools } from '@/lib/runtime/x/following/tools';
+import { processFollowing, scheduleFollowing } from '@/lib/runtime/x/following/work';
 import { createLiveXSearchAdapter } from '@/lib/runtime/x/live';
 import { getXUserToken } from '@/lib/runtime/x/oauth';
 import { processXOwnReplies } from '@/lib/runtime/x/own-replies';
@@ -60,6 +64,7 @@ import {
 import { selectAgentMemoryEvidence } from '@/lib/server/memory-queries';
 import {
   persistChannelGrant,
+  persistFeedGrant,
   recordConsent,
   reviewProposedAction,
 } from '@/lib/server/policy-mutations';
@@ -129,6 +134,146 @@ async function createAgent(name: string, query: string, lifecycle = 'shadow') {
     VALUES(${id},1,${sql.json(config)},${admin})`;
   return id;
 }
+
+test('feed tool reads the owning account and checks the current grant on every page', async () => {
+  const agentId = await createAgent('Feed reader', '*');
+  const executionToken = randomUUID();
+  const [run] =
+    await sql`INSERT INTO simulation_runs(agent_id, configuration_id, input, actor, origin, status, result, expires_at, execution_token)
+    SELECT ${agentId}, id, '', ${admin}, 'discovery', 'running', '{"actions":[],"steps":[],"error":null}'::jsonb, now() + interval '1 minute', ${executionToken}
+    FROM agent_configurations WHERE agent_id=${agentId} RETURNING id`;
+  const makeTools = async (steps = 3) =>
+    feedTools({
+      policy: (await loadPolicyContext(agentId, admin, run!.id))!,
+      executionToken,
+      gate: createToolStepGate(steps),
+      signal,
+      calls: [],
+    });
+  expect(await makeTools()).toEqual({});
+  await persistFeedGrant(admin, agentId, true);
+  const feed = (await makeTools()).social_feed!;
+  const call = (toolCallId: string) =>
+    feed.execute!({ provider: 'x' }, { toolCallId, messages: [], context: {} });
+  const originalKey = process.env.ORBIT_ENCRYPTION_KEY;
+  process.env.ORBIT_ENCRYPTION_KEY = 'a'.repeat(64);
+  const provider = spyOn(globalThis, 'fetch').mockResolvedValue(
+    Response.json({ meta: { result_count: 0 } }),
+  );
+  try {
+    const encrypted = encryptSecret(xReplySecretSubject(agentId), 'fixture-feed-token');
+    await sql`INSERT INTO x_reply_credentials(agent_id,user_id,username,encrypted_token)
+      VALUES(${agentId},'123','feed_fixture',${encrypted})`;
+    await sql`UPDATE agents SET budgets=budgets || '{"dailySpendCents":0,"monthlySpendCents":0}'::jsonb WHERE id=${agentId}`;
+    expect(await call('first')).toEqual({ untrustedPosts: [], nextCursor: null });
+    expect(String(provider.mock.calls[0]?.[0])).toContain(
+      '/users/123/timelines/reverse_chronological',
+    );
+    const usage =
+      await sql`SELECT requests FROM usage_counters WHERE agent_id=${agentId} ORDER BY period`;
+    expect(usage.map(({ requests }) => Number(requests))).toEqual([1, 1]);
+    await sql`UPDATE agents SET budgets=budgets || '{"dailyRequests":1}'::jsonb WHERE id=${agentId}`;
+    expect(await call('over-budget')).toHaveProperty('error', 'Feed access denied.');
+    await sql`UPDATE agents SET budgets=${sql.json(budgetDefaults)} WHERE id=${agentId}`;
+    await persistFeedGrant(admin, agentId, false);
+    expect(await call('revoked')).toHaveProperty('error', 'Feed access denied.');
+    expect(await call('exhausted')).toHaveProperty(
+      'error',
+      'Maximum tool steps for this run reached.',
+    );
+    expect(provider).toHaveBeenCalledTimes(1);
+
+    await persistFeedGrant(admin, agentId, true);
+    await persistChannelGrant(admin, agentId, X_REPLY_ACTION, true);
+    const createdAt = new Date().toISOString();
+    const searchPost = {
+      id: '455',
+      text: 'Found by search first',
+      authorId: '789',
+      createdAt,
+      lang: 'en',
+      raw: { lang: 'en' },
+    };
+    const poll = (posts: (typeof searchPost)[], evaluate: boolean) =>
+      processDiscoveryPoll({ payload: { agentId } }, signal, {
+        adapter: createFixtureXSearchAdapter(posts),
+        evaluate,
+      });
+    expect(await poll([searchPost], false)).toMatchObject({ inserted: 1 });
+    const tools = await makeTools(4);
+    const context = { messages: [], context: {}, toolCallId: 'read-for-review' };
+    provider.mockResolvedValueOnce(
+      Response.json({
+        data: [
+          { id: '455', author_id: '789', text: searchPost.text },
+          {
+            id: '456',
+            author_id: '789',
+            text: 'A feed post',
+            created_at: createdAt,
+            lang: 'en',
+            public_metrics: { like_count: 12 },
+            referenced_tweets: [{ type: 'retweeted', id: '101' }],
+          },
+        ],
+        includes: {
+          users: [{ id: '789', username: 'reader', public_metrics: { followers_count: 150 } }],
+        },
+        meta: { result_count: 2 },
+      }),
+    );
+    await tools.social_feed!.execute!({ provider: 'x' }, context);
+    const review = (postId: string) =>
+      tools.review_feed_post!.execute!({ postId }, { ...context, toolCallId: 'review-' + postId });
+    expect(await review('555')).toHaveProperty('error');
+    expect(await review('455')).toEqual({ status: 'This post was already discovered.' });
+    expect(await review('456')).toEqual({ status: 'Queued for reply evaluation.' });
+    const [source] =
+      await sql`SELECT author_id,payload FROM source_events WHERE agent_id=${agentId} AND provider_event_id='456'`;
+    expect(source?.author_id).toBe('789');
+    expect(source?.payload).toMatchObject({ kind: 'feed-post', accountId: '123' });
+    expect(
+      (
+        await sql`SELECT payload FROM jobs WHERE payload->>'agentId'=${agentId} AND type='channel.event'`
+      )[0]?.payload.recipients,
+    ).toEqual(['x:789']);
+
+    await sql`UPDATE simulation_runs SET status='completed',finished_at=now() WHERE id=${run!.id}`;
+    expect(await poll([{ ...searchPost, id: '456' }], true)).toMatchObject({
+      inserted: 0,
+      evaluated: 1,
+    });
+    const rows =
+      await sql`SELECT provider_event_id,run_id FROM source_events WHERE agent_id=${agentId} ORDER BY provider_event_id`;
+    expect(rows).toHaveLength(2);
+    expect(rows[0]?.run_id).toBeTruthy();
+    expect(rows[1]?.run_id).toBeNull();
+    await sql`UPDATE simulation_runs SET status='completed',finished_at=now() WHERE id=${rows[0]!.run_id}`;
+    const [job] = await claimJobs({ workerId, types: [CHANNEL_EVENT_JOB] });
+    await processChannelEventJob(job!);
+    await completeJob(job!.id, workerId);
+    const [bound] =
+      await sql`SELECT run_id FROM source_events WHERE agent_id=${agentId} AND provider_event_id='456'`;
+    expect(bound?.run_id).toBeTruthy();
+    const checkApproval = () =>
+      db().transaction((tx) =>
+        discoveryApprovalBlockReason(tx, {
+          agentId,
+          runId: bound!.run_id,
+          id: randomUUID(),
+          actionType: X_REPLY_ACTION,
+        }),
+      );
+    await sql`UPDATE agent_configurations SET config=jsonb_set(config,'{xDiscoveryFilters}', '{"rules":[{"field":"post.likes","op":"gte","value":10},{"field":"author.followers","op":"gte","value":100}]}') WHERE agent_id=${agentId}`;
+    expect(await checkApproval()).toBeNull();
+    await sql`UPDATE agent_configurations SET config=jsonb_set(config,'{xDiscoveryFilters}', '{"rules":[{"field":"post.type","op":"eq","value":"original"}]}') WHERE agent_id=${agentId}`;
+    expect(await checkApproval()).toContain('retweet');
+  } finally {
+    provider.mockRestore();
+    if (originalKey === undefined) delete process.env.ORBIT_ENCRYPTION_KEY;
+    else process.env.ORBIT_ENCRYPTION_KEY = originalKey;
+  }
+});
 
 test('publishing history rechecks tool access and audits searches on an owned run', async () => {
   const agentId = await createAgent('Publishing history access', '');
@@ -2226,4 +2371,205 @@ test('watched trends use provider time, expose evidence, and expire with the las
   ]);
   expect(await observedTrends(agentId, ['#other'], now)).toEqual([]);
   expect(await observedTrends(agentId, ['#build'], new Date(now.getTime() + 3600000))).toEqual([]);
+});
+
+test('following imports pages, proposes cited accounts and serializes approvals for the last slot', async () => {
+  const agentId = await createAgent('Following manager', '', 'live');
+  const token = randomUUID(),
+    secret = process.env.ORBIT_ENCRYPTION_KEY;
+  process.env.ORBIT_ENCRYPTION_KEY = 'a'.repeat(64);
+  await sql`update controls set paused=false where id=1`;
+  const seen: string[] = [];
+  let followerScan = 0;
+  let accepted = false;
+  const mock = spyOn(globalThis, 'fetch').mockImplementation((async (input, init) => {
+    const url = new URL(String(input));
+    seen.push((init?.method ?? 'GET') + ' ' + url.pathname);
+    if (url.pathname.endsWith('/timelines/reverse_chronological'))
+      return Response.json({
+        data: [
+          { id: '222', text: 'The dataset from @alice and @bob is online.', author_id: '890' },
+        ],
+        meta: { result_count: 1 },
+      });
+    if (url.pathname.endsWith('/followers')) {
+      followerScan++;
+      const users = [
+        { id: '777', username: 'existing' },
+        ...(followerScan > 1 ? [{ id: '778', username: 'newbie' }] : []),
+      ];
+      return Response.json({ data: users, meta: { result_count: users.length } });
+    }
+    if (url.pathname === '/2/users/716532/following' && !init?.method)
+      return Response.json(
+        url.searchParams.has('pagination_token')
+          ? { meta: { result_count: 0 } }
+          : {
+              data: [{ id: '890', username: 'reporter' }],
+              meta: { result_count: 1, next_token: 'older' },
+            },
+      );
+    if (url.pathname === '/2/users/716532')
+      return Response.json({ data: { id: '716532', public_metrics: { following_count: 1 } } });
+    if (url.pathname.includes('/by/username/')) {
+      const username = url.pathname.split('/').at(-1);
+      if (username === 'newbie')
+        return Response.json({ data: { id: '778', username, connection_status: ['followed_by'] } });
+      return Response.json({
+        data: { id: username === 'alice' ? '41' : '42', username, connection_status: ['none'] },
+      });
+    }
+    if (url.pathname === '/2/users/778')
+      return Response.json({ data: { id: '778', username: 'newbie', connection_status: [] } });
+    if (url.pathname === '/2/users/41' || url.pathname === '/2/users/42')
+      return Response.json({
+        data: {
+          id: url.pathname.slice(-2),
+          username: url.pathname.endsWith('41') ? 'alice' : 'bob',
+          connection_status: accepted ? ['following'] : [],
+        },
+      });
+    if (init?.method === 'DELETE') return Response.json({ data: { following: false } });
+    if (init?.method === 'POST')
+      return Response.json({ data: { following: false, pending_follow: true } });
+    throw new Error('Unexpected fixture URL ' + url.pathname);
+  }) as typeof fetch);
+  try {
+    const encrypted = encryptSecret(xReplySecretSubject(agentId), 'test-following');
+    await sql`insert into x_reply_credentials(agent_id,user_id,username,encrypted_token,oauth_scopes) values(${agentId},'716532','agent',${encrypted},array['follows.read','follows.write'])`;
+    await sql`update agents set enabled_tools='["social.feed","x.follow","x.unfollow"]' where id=${agentId}`;
+    await sql`update agent_configurations set config=jsonb_set(config,'{routines}', '{"x.following":{"enabled":true,"following":{"strategy":"Find primary sources","target":1,"cap":2}}}') where agent_id=${agentId}`;
+    await db().transaction((tx) => scheduleFollowing(tx, agentId));
+    const [job] = await claimJobs({ workerId, types: ['x.following.review'], limit: 1 });
+    expect(await processFollowing(job!, signal)).toHaveProperty('deferUntil');
+    expect(await processFollowing(job!, signal)).toBeUndefined();
+    expect((await sql`select managed from x_following where agent_id=${agentId}`)[0]?.managed).toBe(
+      false,
+    );
+    const [followersJob] = await claimJobs({ workerId, types: ['x.followers.discover'], limit: 1 });
+    const followerEvents = () =>
+      sql`select payload from source_events where agent_id=${agentId} and payload ? 'newFollowerIds'`;
+    await processFollowing(followersJob!, signal);
+    expect(await followerEvents()).toHaveLength(0);
+    await processFollowing(followersJob!, signal);
+    expect((await followerEvents()).map((row) => row.payload.newFollowerIds)).toEqual([['778']]);
+    expect(
+      (
+        await sql`select count(*)::int as n from x_followers where agent_id=${agentId} and pending_since is not null`
+      )[0]?.n,
+    ).toBe(0);
+    const [run] =
+      await sql`insert into simulation_runs(agent_id,configuration_id,input,actor,origin,status,result,expires_at,execution_token)
+     select ${agentId},id,'following',${admin},'discovery','running','{"actions":[],"steps":[],"error":null}',now()+interval '2 minutes',${token} from agent_configurations where agent_id=${agentId} returning id`;
+    await sql`update source_events set run_id=${run!.id} where agent_id=${agentId} and not (payload ? 'newFollowerIds')`;
+    const shared = {
+      policy: (await loadPolicyContext(agentId, admin, run!.id))!,
+      executionToken: token,
+      signal,
+      gate: createToolStepGate(10),
+      calls: [],
+    };
+    const observed = new Map<string, { id: string; text: string; authorId?: string }>();
+    const context = { toolCallId: 'feed', messages: [], context: {} };
+    await feedTools({ ...shared, onPost: (p) => observed.set(p.id, p) }).social_feed!.execute!(
+      { provider: 'x' },
+      context,
+    );
+    const tools = followingTools(shared, observed, true, 'Find primary sources');
+    const propose = (username: string, postId: string) =>
+      tools.x_follow!.execute!(
+        { username, reason: 'Published the cited dataset.', postId },
+        { ...context, toolCallId: randomUUID() },
+      );
+    expect(await propose('alice', '999')).toHaveProperty('error');
+    expect(await propose('alice', '222')).toHaveProperty('status', 'needs-approval');
+    expect(await propose('alice', '222')).toHaveProperty(
+      'status',
+      'Already reviewed or awaiting action.',
+    );
+    expect(await propose('bob', '222')).toHaveProperty('status', 'needs-approval');
+    const proposals =
+      await sql`select id,payload from action_intents where agent_id=${agentId} and action_type='x.follow'`;
+    expect(proposals).toHaveLength(2);
+    expect(proposals[0]?.payload.evidence).toBe('https://x.com/i/status/222');
+    const results = await Promise.all(
+      proposals.map((p) => reviewProposedAction(admin, agentId, p.id, 'approved')),
+    );
+    expect(results.filter((r) => 'error' in r)).toHaveLength(1);
+    expect(results.find((r) => 'error' in r)).toHaveProperty(
+      'error',
+      'The following cap has been reached.',
+    );
+    const claimOwn = async () => {
+      await sql`update jobs set priority=100000 where type=${CHANNEL_OUTBOUND_JOB} and status='pending' and payload->>'agentId'=${agentId}`;
+      return claimXReply(agentId);
+    };
+    const outbound = await claimOwn();
+    await processOutboundJob(outbound, signal);
+    await processOutboundJob(outbound, signal);
+    expect(seen.filter((s) => s === 'POST /2/users/716532/following')).toHaveLength(1);
+    expect(
+      (await sql`select state from x_following where agent_id=${agentId} and managed`)[0]?.state,
+    ).toBe('pending');
+    await completeJob(outbound.id, workerId);
+    accepted = true;
+    const [managed] =
+      await sql`update x_following set state='following' where agent_id=${agentId} and managed returning target_id,username`;
+    await sql`update source_events set payload=payload || ${sql.json({ cleanupIds: [managed!.target_id, '890'] })}::jsonb where run_id=${run!.id}`;
+    const review = (name: string) =>
+      tools[name]!.execute!(
+        { username: managed!.username, reason: 'The publication changed its editorial focus.' },
+        { ...context, toolCallId: randomUUID() },
+      );
+    expect(await review('x_keep')).toHaveProperty('status', 'Kept');
+    expect(
+      (await sql`select reviewed_at from x_following where agent_id=${agentId} and managed`)[0]
+        ?.reviewed_at,
+    ).toBeTruthy();
+    const unfollow = (await review('x_unfollow')) as { intentId: string };
+    expect(
+      await reviewProposedAction(admin, agentId, unfollow.intentId, 'approved'),
+    ).toHaveProperty('message');
+    await sql`update x_following set pin_handle=username where agent_id=${agentId} and managed`;
+    const blocked = await claimOwn();
+    await processOutboundJob(blocked, signal);
+    await completeJob(blocked.id, workerId);
+    expect(seen.filter((s) => s.startsWith('DELETE '))).toHaveLength(0);
+    await sql`update x_following set pin_handle=null where agent_id=${agentId} and managed`;
+    const retry = (await review('x_unfollow')) as { intentId: string };
+    expect(await reviewProposedAction(admin, agentId, retry.intentId, 'approved')).toHaveProperty(
+      'message',
+    );
+    await processOutboundJob(await claimOwn(), signal);
+    expect(seen.filter((s) => s.startsWith('DELETE '))).toHaveLength(1);
+    expect(
+      await sql`select state from x_following where agent_id=${agentId} and managed`,
+    ).toHaveLength(0);
+    await sql`update source_events set run_id=null where run_id=${run!.id}`;
+    await sql`update source_events set run_id=${run!.id} where agent_id=${agentId} and payload ? 'newFollowerIds'`;
+    const followBack = await tools.x_follow!.execute!(
+      { username: 'newbie', reason: 'A new follower covering the research topic.' },
+      { ...context, toolCallId: randomUUID() },
+    );
+    expect(followBack).toHaveProperty('status', 'needs-approval');
+    expect(
+      (
+        await sql`select payload->>'evidence' as evidence from action_intents where agent_id=${agentId} and payload->>'targetId'='778'`
+      )[0]?.evidence,
+    ).toBe('Verified new follower');
+    const followBackId = (followBack as { intentId: string }).intentId;
+    expect(await reviewProposedAction(admin, agentId, followBackId, 'approved')).toHaveProperty(
+      'message',
+    );
+    await processOutboundJob(await claimOwn(), signal);
+    expect(seen.filter((s) => s === 'POST /2/users/716532/following')).toHaveLength(1);
+    expect(
+      (await sql`select reason from outbound_actions where intent_id=${followBackId}`)[0]?.reason,
+    ).toContain('no longer follows');
+  } finally {
+    mock.mockRestore();
+    if (secret === undefined) delete process.env.ORBIT_ENCRYPTION_KEY;
+    else process.env.ORBIT_ENCRYPTION_KEY = secret;
+    await sql`update controls set paused=${initialControls!.paused} where id=1`;
+  }
 });

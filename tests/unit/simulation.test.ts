@@ -1118,7 +1118,7 @@ test('web-only retrieval preserves a cited answer for Playground rendering', asy
   });
 });
 
-test('web retrieval tools receive the full tool-step budget', async () => {
+test.each(['web_search', 'social_feed'])('%s receives the full tool-step budget', async (name) => {
   let mainSteps: number | undefined;
   await simulate(
     config,
@@ -1130,7 +1130,7 @@ test('web retrieval tools receive the full tool-step budget', async () => {
     async () => {},
     {
       maxToolSteps: 6,
-      retrievalTools: () => ({ web_search: { description: 'search' } as never }),
+      retrievalTools: () => ({ [name]: { description: 'lookup' } as never }),
     },
   );
   expect(mainSteps).toBe(6);

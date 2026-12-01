@@ -522,7 +522,7 @@ send-outcome rendering, and the mobile layout in both themes at 1440px and 390px
 ### Access
 
 Group Lifecycle and Budgets under Operation. Permissions holds Approval rules,
-Commitments and Consent. Tools and connections holds Skills, MCP, Web research,
+Commitments and Consent. Tools and connections holds Skills, MCP, Social feeds, Web research,
 Treg and OpenRouter. Use the same groups in the compact Select at 900px and below.
 Keep the selected section in the URL and preserve drafts while switching panels.
 
@@ -536,6 +536,7 @@ Keep the selected section in the URL and preserve drafts while switching panels.
   separate. Scenario consent settings and evidence records follow. People proposals
   collect both participants’ decisions on the introduction detail page.
 - **Skills and MCP** use checkboxes to assign library entries. Attached MCP connections show a nested checklist of administrator-classified read-only tools. New attachments start with an empty checklist.
+- **Social feeds** shows the connected X account and its read permission together. Link directly to account settings. Chromium coverage checks grant persistence and revocation across desktop and compact Access layouts.
 - **Web research** shows independent grant checkboxes and a multiline list of
   approved crawl targets. The Firecrawl key uses the shared credential form.
   Show the credential source next to the Firecrawl heading.
@@ -811,3 +812,7 @@ Version history opens on the active, latest, and tagged revisions. Keep tag name
 Browser verification covered creating and removing a tag at 390px, then comparing tagged versions, moving a tag before queuing an eval, and switching the running version at desktop width.
 
 The X publishing routine groups editorial preferences with their local timezone and posting windows. Explicit daily limits, minimum spacing and quiet hours apply at dispatch. The format controls depend on the connected account, and Publishing activity links each confirmed segment of a partial thread.
+
+The Following operations tab shows the connected X account, list limits and relationship history. Strategy, cleanup guidance and pinned handles are edited in Routines.
+
+With the X following routine enabled, a daily paginated scan tracks the connected account’s followers. The first complete scan establishes a baseline. Later scans surface up to 12 newly observed followers at a time for the agent to evaluate against its strategy. Follow-back proposals verify the incoming relationship by X account ID and use the usual approval and capacity checks.
