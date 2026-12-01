@@ -71,6 +71,9 @@ export async function getXReplyConnection(
       dmReplyMode: xReplyCredentials.dmReplyMode,
       dmPollResult: xReplyCredentials.dmPollResult,
       dmPolledAt: xReplyCredentials.dmPolledAt,
+      subscriptionType: xReplyCredentials.subscriptionType,
+      publishScope: sql<boolean>`${xReplyCredentials.oauthScopes} @> ARRAY['tweet.write']::text[]`,
+      mediaScope: sql<boolean>`${xReplyCredentials.oauthScopes} @> ARRAY['media.write']::text[]`,
       dmScopes: sql<boolean>`${xReplyCredentials.oauthScopes} @> ARRAY['dm.read','dm.write']::text[]`,
       username: xReplyCredentials.username,
       expiresAt: xReplyCredentials.expiresAt,
@@ -142,7 +145,7 @@ async function saveConnection(
   agentId: string,
   name: string,
   actor: string,
-  account: { id: string; username: string },
+  account: { id: string; username: string; subscription_type?: string },
   credentials: ReturnType<typeof xTokenValues>,
 ) {
   const [current] = await tx
@@ -181,6 +184,7 @@ async function saveConnection(
           postAutomatic: false,
           postPublicMaterial: '',
         }),
+    subscriptionType: account.subscription_type ?? null,
     userId: account.id,
     username: account.username,
     aiReplyApprovedAt: sameAccount ? current.aiReplyApprovedAt : null,

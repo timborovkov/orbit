@@ -16,11 +16,11 @@ import type { LifecycleState } from '@/lib/lifecycle';
 import { INTRODUCTION_REVIEW } from '@/lib/runtime/introductions/types';
 import { EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
 import { dmReviewHref } from '@/lib/runtime/x/dm/input';
-import { X_POST_ACTION, xOriginalPost } from '@/lib/runtime/x/publication-input';
+import { parsePublication, X_POST_ACTION } from '@/lib/runtime/x/publication-input';
 import type { TregWriteReview } from '@/lib/treg';
 
 function invalidOriginalDraft(actionType: string, draft: string) {
-  return actionType === X_POST_ACTION && !xOriginalPost.safeParse(draft).success;
+  return actionType === X_POST_ACTION && !parsePublication(draft, true);
 }
 
 export function ProposalReviewCard({

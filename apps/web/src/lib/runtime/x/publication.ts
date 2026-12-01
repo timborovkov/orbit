@@ -4,9 +4,10 @@ import type { Tx } from '@/lib/db';
 import { activeConfiguration } from '@/lib/runtime/active-configuration';
 import type { ActionIntent, ChannelAction, OutboundRow } from '@/lib/runtime/channels/types';
 import { configuredRoutine, X_PUBLISH_ROUTINE } from '@/lib/runtime/routines/settings';
+import { editorialRestriction } from '@/lib/runtime/x/editorial-policy';
 import { getXUserToken, markXTokenRevoked } from '@/lib/runtime/x/oauth';
-import { X_POST_ACTION, xOriginalPost } from '@/lib/runtime/x/publication-input';
-import { createXPost } from '@/lib/runtime/x/reply-provider';
+import { parsePublication, X_POST_ACTION } from '@/lib/runtime/x/publication-input';
+import { sendPublication } from '@/lib/runtime/x/rich-publication';
 import { X_PROVIDER } from '@/lib/runtime/x/types';
 import { xPublicationSettings } from '@/lib/runtime/x/work';
 import {
@@ -142,7 +143,7 @@ async function guidanceChanged(tx: Tx, intent: ActionIntent) {
 }
 
 export async function validateXPublication(tx: Tx, intent: ActionIntent) {
-  if (!xOriginalPost.safeParse(intent.payload.draft).success)
+  if (!parsePublication(intent.payload.draft, intent.payload.richDraft === true))
     return 'Enter an original post of up to 280 weighted characters without mentions.';
   const target = await publicationConnection(tx, intent);
   if (!target) return 'This post needs the X connection that was active when it was drafted.';
@@ -173,9 +174,53 @@ export const prepareXPublication: ChannelAction['prepareDelivery'] = async (
   ) {
     return { error: 'Automatic X posting is disabled or this post requires review.' };
   }
-  const draft = xOriginalPost.safeParse(outbound.body);
-  if (!draft.success) return { error: 'The saved X post is invalid.' };
-  if (await hasPriorXPublication(tx, outbound, target.connection.userId, draft.data))
+  if (settings.editorialPolicy) {
+    const activityAt =
+      sql<Date>`coalesce(${outboundActions.threadStartedAt}, ${outboundActions.dispatchedAt})`.mapWith(
+        outboundActions.dispatchedAt,
+      );
+    const recent = await tx
+      .select({ at: activityAt })
+      .from(outboundActions)
+      .innerJoin(actionIntents, eq(actionIntents.id, outboundActions.intentId))
+      .where(
+        and(
+          eq(outboundActions.agentId, outbound.agentId),
+          eq(outboundActions.actionType, X_POST_ACTION),
+          ne(outboundActions.id, outbound.id),
+          sql`${actionIntents.payload}->>'accountId' = ${target.connection.userId}`,
+          sql`${activityAt} >= now() - interval '8 days'`,
+          or(
+            isNotNull(outboundActions.threadStartedAt),
+            eq(outboundActions.status, 'sent'),
+            eq(outboundActions.status, 'sending'),
+            and(
+              eq(outboundActions.status, 'failed'),
+              isNotNull(outboundActions.dispatchAttempt),
+              sql`${outboundActions.providerResult}->>'status' IS NULL`,
+            ),
+          ),
+        ),
+      );
+    const reason = editorialRestriction(
+      settings.editorialPolicy,
+      recent.flatMap(({ at }) => (at ? [at] : [])),
+      new Date(),
+    );
+    if (reason) return { error: reason };
+  }
+  const draft = parsePublication(outbound.body, intent.payload.richDraft === true);
+  if (!draft) return { error: 'The saved X post is invalid.' };
+  if (
+    draft.format !== 'text' &&
+    (!settings.editorialPolicy?.formats?.includes(draft.format) ||
+      !target.connection.oauthScopes.includes('tweet.write') ||
+      (draft.format === 'long' &&
+        !['Premium', 'PremiumPlus'].includes(target.connection.subscriptionType ?? '')) ||
+      (draft.format === 'image' && !target.connection.oauthScopes.includes('media.write')))
+  )
+    return { error: 'This format is disabled or the connected account lacks the required scope.' };
+  if (await hasPriorXPublication(tx, outbound, target.connection.userId, outbound.body))
     return {
       error: 'Identical text was already submitted or is awaiting confirmation on this X account.',
     };
@@ -185,7 +230,13 @@ export const prepareXPublication: ChannelAction['prepareDelivery'] = async (
   return {
     recipients: [],
     send: async (signal) => {
-      const result = await createXPost(token, draft.data, signal);
+      const result = await sendPublication(
+        draft,
+        token,
+        target.connection.userId,
+        outbound.threadPostIds,
+        signal,
+      );
       if (result.raw.status === 401) await markXTokenRevoked(tx, outbound.agentId);
       return result;
     },

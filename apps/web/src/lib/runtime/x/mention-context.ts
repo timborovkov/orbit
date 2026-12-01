@@ -20,6 +20,7 @@ export async function loadConfirmedXParents(
         eq(outboundActions.agentId, agentId),
         eq(outboundActions.actionType, X_POST_ACTION),
         eq(outboundActions.status, 'sent'),
+        sql`not (coalesce(${actionIntents.payload}->>'richDraft','false') = 'true' AND ${outboundActions.body} LIKE E'Repost:\\n%')`,
         inArray(outboundActions.providerMessageId, ids),
         sql`${actionIntents.payload}->>'accountId' = ${accountId}`,
       ),

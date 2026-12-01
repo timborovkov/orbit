@@ -1,5 +1,6 @@
 import { resolvePostType } from '@/lib/runtime/x/discovery-filters/snapshot';
 import { compareSnowflake } from '@/lib/runtime/x/fixture';
+import { postMedia } from '@/lib/runtime/x/post-media';
 import { xRetryAt } from '@/lib/runtime/x/reply-provider';
 import { resolveXBearerToken } from '@/lib/runtime/x/settings';
 import { fetchXThreadContext, quotedOriginalContext } from '@/lib/runtime/x/thread-context';
@@ -70,7 +71,7 @@ interface UserPayload {
 
 interface SearchResponse {
   data?: TweetPayload[];
-  includes?: { users?: UserPayload[]; tweets?: unknown[] };
+  includes?: { users?: UserPayload[]; media?: unknown[]; tweets?: unknown[] };
   meta?: {
     newest_id?: string;
     oldest_id?: string;
@@ -140,6 +141,7 @@ function mapPage(body: SearchResponse): XSearchPost[] {
         // Embed author so persisted payloads can rebuild filter snapshots.
         raw: {
           ...tweet,
+          mediaContext: postMedia(tweet, body.includes?.media),
           ...(quote ? { discoveryThread: quote } : {}),
           ...(author ? { __author: author } : {}),
         },
@@ -214,7 +216,8 @@ export function createLiveXSearchAdapter(
         url.searchParams.set('sort_order', 'recency');
         url.searchParams.set('max_results', String(maxResults));
         url.searchParams.set('tweet.fields', X_DISCOVERY_TWEET_FIELDS);
-        url.searchParams.set('expansions', 'author_id,referenced_tweets.id');
+        url.searchParams.set('expansions', 'author_id,referenced_tweets.id,attachments.media_keys');
+        url.searchParams.set('media.fields', 'type,url,alt_text');
         url.searchParams.set('user.fields', X_DISCOVERY_USER_FIELDS);
         if (request.sinceId) url.searchParams.set('since_id', request.sinceId);
         else if (request.startTime) url.searchParams.set('start_time', request.startTime);

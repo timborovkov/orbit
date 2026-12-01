@@ -17,6 +17,7 @@ import { DM_ACTION, DM_EVALUATE, DM_POLL } from '@/lib/runtime/x/dm/input';
 import { compareSnowflake } from '@/lib/runtime/x/fixture';
 import { loadConfirmedXParents } from '@/lib/runtime/x/mention-context';
 import { getXUserToken } from '@/lib/runtime/x/oauth';
+import { postMedia } from '@/lib/runtime/x/post-media';
 import { X_POST_ACTION, xPublishingSettings } from '@/lib/runtime/x/publication-input';
 import { X_REPLY_ACTION, xPostId } from '@/lib/runtime/x/reply-input';
 import { xRetryAt } from '@/lib/runtime/x/reply-provider';
@@ -87,6 +88,7 @@ export async function xPublicationSettings(tx: Tx, connection: Connection) {
     enabled: settings.enabled !== false && mode !== 'disabled',
     mode,
     intervalHours,
+    editorialPolicy: settings.editorialPolicy,
     explicitlyEnabled: settings.enabled === true,
   };
 }
@@ -244,10 +246,14 @@ const mentionPage = z.object({
         author_id: xPostId,
         conversation_id: xPostId,
         created_at: z.iso.datetime({ offset: true }),
+        attachments: z.object({ media_keys: z.array(z.string()).optional() }).optional(),
         in_reply_to_user_id: xPostId.optional(),
         referenced_tweets: z.array(z.object({ id: xPostId, type: z.string() })).optional(),
         entities: z
-          .object({ mentions: z.array(z.object({ id: xPostId.optional() })).optional() })
+          .object({
+            urls: z.array(z.unknown()).optional(),
+            mentions: z.array(z.object({ id: xPostId.optional() })).optional(),
+          })
           .optional(),
       }),
     )
@@ -255,6 +261,7 @@ const mentionPage = z.object({
     .default([]),
   includes: z
     .object({
+      media: z.array(z.unknown()).optional(),
       tweets: z.array(xThreadPost).optional(),
       users: z.array(
         z.object({
@@ -341,8 +348,10 @@ export async function processXMentions(job: JobRecord, signal: AbortSignal, fetc
   url.search = new URLSearchParams({
     max_results: '10',
     'tweet.fields':
-      'author_id,conversation_id,created_at,entities,in_reply_to_user_id,referenced_tweets',
-    expansions: 'author_id,referenced_tweets.id,referenced_tweets.id.author_id',
+      'author_id,conversation_id,created_at,entities,in_reply_to_user_id,referenced_tweets,attachments',
+    'media.fields': 'type,url,alt_text',
+    expansions:
+      'author_id,referenced_tweets.id,referenced_tweets.id.author_id,attachments.media_keys',
     'user.fields': 'protected',
     ...(connection.mentionsSinceId ? { since_id: connection.mentionsSinceId } : {}),
     ...(connection.mentionsPageToken ? { pagination_token: connection.mentionsPageToken } : {}),
@@ -457,6 +466,7 @@ export async function processXMentions(job: JobRecord, signal: AbortSignal, fetc
               recipients: [`x:${post.author_id}`],
               payload: {
                 kind: 'mention',
+                mediaContext: postMedia(post, page.includes?.media),
                 ...(quote ? { discoveryThread: quote } : {}),
                 connectionId: current.connectionId,
                 ...(parent ? { threadParent: parent } : {}),

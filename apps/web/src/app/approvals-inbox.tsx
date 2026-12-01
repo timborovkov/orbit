@@ -29,7 +29,7 @@ import { formatAge, formatUtcTimestamp } from '@/lib/format';
 import { INTRODUCTION_REVIEW } from '@/lib/runtime/introductions/types';
 import { EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
 import { dmReviewHref } from '@/lib/runtime/x/dm/input';
-import { X_POST_ACTION, xOriginalPost } from '@/lib/runtime/x/publication-input';
+import { parsePublication, X_POST_ACTION } from '@/lib/runtime/x/publication-input';
 import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 import type { TregWriteReview } from '@/lib/treg';
 import { cn } from '@/lib/utils';
@@ -176,7 +176,7 @@ function PendingDraftBlock({
             disabled={
               pendingUi ||
               Boolean(approveBlockedReason) ||
-              (isPost && !xOriginalPost.safeParse(draft).success)
+              (isPost && !parsePublication(draft, true))
             }
             title={approveBlockedReason ?? undefined}
             onClick={onSaveApprove}

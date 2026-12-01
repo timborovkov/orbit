@@ -36,7 +36,9 @@ test('X lookup verifies the user token and stores no provider error body', async
   expect(await identifyXReplyAccount(token, fetchImpl)).toMatchObject({
     error: expect.stringContaining('403'),
   });
-  expect(calls.mock.calls[0]?.[0]).toBe('https://api.x.com/2/users/me');
+  expect(calls.mock.calls[0]?.[0]).toBe(
+    'https://api.x.com/2/users/me?user.fields=subscription_type',
+  );
 });
 
 test.each([

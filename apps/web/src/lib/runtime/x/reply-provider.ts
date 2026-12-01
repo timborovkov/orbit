@@ -5,6 +5,7 @@ import { xPostId } from '@/lib/runtime/x/reply-input';
 const api = 'https://api.x.com/2/';
 const identity = z.object({
   id: xPostId,
+  subscription_type: z.string().max(60).optional(),
   username: z.string().regex(/^[a-z0-9_]{1,15}$/i),
 });
 const postLookup = z.object({
@@ -40,7 +41,7 @@ export function xRetryAt(response: Response) {
 
 export async function identifyXReplyAccount(token: string, fetchImpl: typeof fetch = fetch) {
   try {
-    const response = await fetchImpl(api + 'users/me', {
+    const response = await fetchImpl(api + 'users/me?user.fields=subscription_type', {
       headers: headers(token),
       redirect: 'error',
       signal: AbortSignal.timeout(8000),
@@ -126,6 +127,7 @@ export async function createXPost(
   signal: AbortSignal,
   fetchImpl: typeof fetch = fetch,
   replyTo?: string,
+  attachment?: { quote_tweet_id: string } | { media: { media_ids: string[] } },
 ) {
   // A thrown request or an invalid success response leaves creation unconfirmed.
   const response = await fetchImpl(api + 'tweets', {
@@ -135,6 +137,7 @@ export async function createXPost(
     body: JSON.stringify({
       text,
       ...(replyTo ? { reply: { in_reply_to_tweet_id: replyTo } } : {}),
+      ...attachment,
       made_with_ai: true,
     }),
     signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),

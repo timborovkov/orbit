@@ -6,7 +6,11 @@ import { z } from 'zod';
 
 import { checkOrigin, requireAdmin } from '@/lib/auth';
 import { channelRoutines } from '@/lib/runtime/channels/registry';
-import { routineSetting } from '@/lib/runtime/routines/settings';
+import {
+  routineSetting,
+  X_PUBLISH_ROUTINE,
+  X_REPLY_ROUTINE,
+} from '@/lib/runtime/routines/settings';
 import { persistRoutineSetting } from '@/lib/server/routine-mutations';
 
 const fields = z.object({
@@ -25,7 +29,14 @@ export async function saveRoutine(form: FormData) {
   if (!definition) return { error: 'Choose a built-in routine.' };
   const inbound = definition.trigger === 'inbound';
   const publishing = definition.publication;
+  const window = (name: string) => {
+    const start = form.get(name + 'Start');
+    const end = form.get(name + 'End');
+    return start || end ? { start, end } : undefined;
+  };
   const input = routineSetting.safeParse({
+    monitorEngagement:
+      routineId === X_REPLY_ROUTINE ? form.get('monitorEngagement') === 'on' : undefined,
     enabled: form.get('enabled') === 'on',
     mode: inbound || publishing ? form.get('mode') : undefined,
     delaySeconds: inbound ? Number(form.get('delaySeconds') ?? NaN) : undefined,
@@ -38,10 +49,30 @@ export async function saveRoutine(form: FormData) {
         ? null
         : Number(form.get('intervalHours') ?? NaN)
       : undefined,
+    editorialPolicy:
+      routineId === X_PUBLISH_ROUTINE && form.get('editorialEnabled') === 'on'
+        ? {
+            formats: form.getAll('formats'),
+            providerTrends: form.get('providerTrends') === 'on',
+            timezone: form.get('timezone'),
+            topics: form.get('topics'),
+            formatMix: form.get('formatMix'),
+            quiet: window('quiet'),
+            preferred: window('preferred'),
+            ...Object.fromEntries(
+              ['weeklyMinimum', 'weeklyMaximum', 'spacingHours', 'dailyLimit'].map((name) => [
+                name,
+                Number(form.get(name) || NaN),
+              ]),
+            ),
+          }
+        : undefined,
     publishingInstructions: publishing ? form.get('publishingInstructions') : undefined,
   });
   if (!input.success)
-    return { error: 'Check the response delay, interval and publishing instructions.' };
+    return {
+      error: 'Check the response delay, interval, timezone, editorial ranges and posting windows.',
+    };
   const result = await persistRoutineSetting(actor, agentId, version, routineId, input.data);
   revalidatePath(`/agents/${agentId}`);
   return result;

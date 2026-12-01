@@ -809,3 +809,5 @@ screen-reader speech and real provider quality each need their own evidence.
 Version history opens on the active, latest, and tagged revisions. Keep tag names beside resolved version numbers in comparisons. A pinned workspace identifies the editing and running versions independently. Compare saved fields by workspace section, with removed and added text readable in either theme.
 
 Browser verification covered creating and removing a tag at 390px, then comparing tagged versions, moving a tag before queuing an eval, and switching the running version at desktop width.
+
+The X publishing routine groups editorial preferences with their local timezone and posting windows. Explicit daily limits, minimum spacing and quiet hours apply at dispatch. The format controls depend on the connected account, and Publishing activity links each confirmed segment of a partial thread.

@@ -299,14 +299,38 @@ export async function processOutboundJob(
     if (!outcome) return null;
     if (outcome.ok) {
       const sentAt = new Date();
+      const segments = outcome.threadSegment ? [...row.threadPostIds, outcome.id] : [];
+      if (segments.length) {
+        await tx
+          .update(outboundActions)
+          .set({ threadPostIds: segments, threadStartedAt: row.threadStartedAt ?? sentAt })
+          .where(eq(outboundActions.id, row.id));
+        if (!outcome.threadSegment?.last) {
+          await recordOutboundUsage(tx, row.agentId);
+          await markOutboundStatus(tx, row.id, {
+            status: 'queued',
+            dispatchAttempt: null,
+            dispatchedAt: null,
+            provider,
+            reason: 'Thread in progress.',
+          });
+          return { deferUntil: sentAt };
+        }
+      }
       if (timing.response) await recordRoutineResponseSent(tx, timing.response, sentAt);
       await schedulePublicationMetrics(tx, row, intent, sentAt);
       await markOutboundStatus(tx, row.id, {
         status: 'sent',
         reason: null,
         provider,
-        providerMessageId: outcome.id,
-        providerResult: outcome.raw,
+        providerMessageId: segments[0] ?? outcome.id,
+        providerResult: segments.length
+          ? {
+              ...outcome.raw,
+              url: 'https://x.com/i/web/status/' + segments[0],
+              threadPostIds: segments,
+            }
+          : outcome.raw,
         completedAt: new Date(),
       });
       await recordOutboundUsage(

@@ -16,6 +16,19 @@ export async function PublicationActivity({ agentId }: { agentId: string }) {
       {actions.map((action) => (
         <article key={action.id}>
           <p className="break-words whitespace-pre-wrap">{action.text}</p>
+          {Boolean(action.threadPostIds?.length) && (
+            <div>
+              <p>
+                {action.status === 'sent' ? 'Published thread' : 'Partially published thread'} ·{' '}
+                {action.status}
+              </p>
+              {action.threadPostIds?.map((id, index) => (
+                <a key={id} href={'https://x.com/i/web/status/' + id}>
+                  Post {index + 1}{' '}
+                </a>
+              ))}
+            </div>
+          )}
           {action.runId && (
             <Link href={`/agents/${agentId}?tab=history&run=${action.runId}`}>View run</Link>
           )}

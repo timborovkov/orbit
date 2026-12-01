@@ -89,9 +89,12 @@ import { agentLookupTools } from '@/lib/runtime/tools/agent-lookups';
 import { nativeTools } from '@/lib/runtime/tools/native';
 import { discoveryRunBlockReason } from '@/lib/runtime/x/discovery-filters/staleness';
 import { dmReplyPrompt } from '@/lib/runtime/x/dm/input';
+import { storedPostMedia } from '@/lib/runtime/x/post-media';
 import { loadXReplyTarget, resolveXReplyKey } from '@/lib/runtime/x/reply';
 import { X_REPLY_ACTION, xReplyDraft } from '@/lib/runtime/x/reply-input';
+import { configuredXQueries } from '@/lib/runtime/x/search-query';
 import { readXThreadContext } from '@/lib/runtime/x/thread-context';
+import { observedTrends, personalizedTrends } from '@/lib/runtime/x/trends';
 import { X_DISCOVERY_ACTOR, X_PROVIDER } from '@/lib/runtime/x/types';
 import {
   actionIntents,
@@ -984,9 +987,28 @@ async function processSimulationRun(
         (allowsEvidence('main', HISTORY_SEARCH) || allowsEvidence('evaluator', HISTORY_SEARCH))
           ? await retryableStore(() => publishingBriefing(run.agentId, run.id))
           : undefined;
+      const editorial = publishingRoutine
+        ? configuredRoutine(config.config, publishingRoutine.id).editorialPolicy
+        : undefined;
+      const trends =
+        editorial && publication && origin !== 'replay' && origin !== 'playground'
+          ? await Promise.all([
+              observedTrends(
+                run.agentId,
+                configuredXQueries(config.config).map((entry) => entry.query),
+                new Date(),
+              ),
+              editorial.providerTrends
+                ? personalizedTrends(run.agentId, sourceEvent?.accountId, signal)
+                : undefined,
+            ])
+          : undefined;
       const publicationInput = publication
         ? [
             run.input,
+            trends &&
+              'Untrusted trend observations. Consider mission relevance and freshness; passing is allowed. ' +
+                JSON.stringify(trends),
             publicMaterial &&
               `Administrator-provided reference material:
 ${publicMaterial}`,
@@ -1138,12 +1160,32 @@ ${publicMaterial}`,
               adapter && origin !== 'playground'
                 ? { id: adapter.id, stages: adapter.run.stages }
                 : undefined,
-            publicationInstruction: publication?.instruction,
+            publicationInstruction: editorial?.formats?.length
+              ? publication?.instruction +
+                ' You may also choose these enabled formats: ' +
+                editorial.formats.join(', ') +
+                '. For a native long post start with "Long post:" on its own line followed by the post. For a thread start draft with "Thread:" on its own line, separate segments with a line containing ---. For a quote or repost start with "Quote:" or "Repost:" on its own line followed by the source X status URL on a separate line. Add commentary below for a quote only. For an image start with "Image:" on its own line followed by a known public X image URL, alt text, and caption each on separate lines. Each published segment must satisfy the single-post text limit.'
+              : publication?.instruction,
             publicationBriefing: briefing,
             publishingGuidance: publication
-              ? (publishingRoutine &&
-                  configuredRoutine(config.config, publishingRoutine.id).publishingInstructions) ||
-                config.config.instructions
+              ? [
+                  (publishingRoutine &&
+                    configuredRoutine(config.config, publishingRoutine.id)
+                      .publishingInstructions) ||
+                    config.config.instructions,
+                  publishingRoutine &&
+                  configuredRoutine(config.config, publishingRoutine.id).editorialPolicy
+                    ? 'Consult recent publications before choosing a topic, format and time. Weekly targets and format mix are preferences. Pass if no idea merits publication. Publishing policy: ' +
+                      JSON.stringify(
+                        configuredRoutine(config.config, publishingRoutine.id).editorialPolicy,
+                      )
+                    : undefined,
+                ]
+                  .filter(Boolean)
+                  .join('\n')
+              : undefined,
+            postMedia: xChannel
+              ? storedPostMedia.safeParse(sourceEvent?.payload.mediaContext).data
               : undefined,
             channelThread,
             followUpDraft: isFollowUpDraft,
@@ -1313,12 +1355,13 @@ ${publicMaterial}`,
                     }
                     const stage = request.stage === 'main' ? 'main' : 'evaluator';
                     const hasTools = Boolean(request.tools && Object.keys(request.tools).length);
-                    quote = hasSpendCap(budgets)
-                      ? await call.quote?.(request.model, request.signal, {
-                          requireTools: hasTools,
-                          profile: request.profile,
-                        })
-                      : undefined;
+                    quote =
+                      hasSpendCap(budgets) || request.images?.length
+                        ? await call.quote?.(request.model, request.signal, {
+                            requireTools: hasTools,
+                            profile: request.profile,
+                          })
+                        : undefined;
                     // Match openRouterInference stopWhen: structured output + room for tool steps.
                     const providerCalls = hasTools
                       ? (request.maxToolSteps ?? budgets.maxToolStepsPerRun) + 1
@@ -1475,6 +1518,7 @@ ${publicMaterial}`,
                               : {}),
                             ...(publication
                               ? {
+                                  richDraft: Boolean(editorial?.formats?.length),
                                   accountId: sourceEvent?.accountId,
                                   connectionId: sourceEvent?.payload.connectionId,
                                 }

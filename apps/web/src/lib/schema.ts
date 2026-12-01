@@ -177,6 +177,7 @@ export const credentials = pgTable('agent_credentials', {
 
 export const xReplyCredentials = pgTable('x_reply_credentials', {
   routineMinVersion: integer('routine_min_version').notNull().default(1),
+  subscriptionType: text('subscription_type'),
   agentId: uuid('agent_id')
     .primaryKey()
     .references(() => agents.id, { onDelete: 'cascade' }),
@@ -605,6 +606,11 @@ export const outboundActions = pgTable('outbound_actions', {
   }),
   threadId: uuid('thread_id'),
   provider: text('provider'),
+  threadStartedAt: timestamp('thread_started_at', { withTimezone: true }),
+  threadPostIds: text('thread_post_ids')
+    .array()
+    .notNull()
+    .default(sql`'{}'::text[]`),
   providerMessageId: text('provider_message_id'),
   providerResult: jsonb('provider_result').$type<Record<string, unknown>>(),
   jobId: uuid('job_id').references(() => jobs.id, { onDelete: 'set null' }),

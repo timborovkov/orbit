@@ -37,7 +37,7 @@ export function xAuthorizationUrl(state: string, challenge: string, includeDms =
     response_type: 'code',
     client_id: app.clientId,
     redirect_uri: redirectUri,
-    scope: (includeDms ? [...scopes, 'dm.read', 'dm.write'] : scopes).join(' '),
+    scope: [...scopes, 'media.write', ...(includeDms ? ['dm.read', 'dm.write'] : [])].join(' '),
     state,
     code_challenge: challenge,
     code_challenge_method: 'S256',

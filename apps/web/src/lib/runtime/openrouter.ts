@@ -31,6 +31,7 @@ const priceFields = z.object({
   prompt: rate,
   completion: rate,
   request: rate.optional(),
+  image: rate.optional(),
   input_cache_read: rate.optional(),
   input_cache_write: rate.optional(),
   input_cache_write_1h: rate.optional(),
@@ -40,6 +41,7 @@ const endpoint = z.object({
   tag: z.string().regex(/^[\w/-]+$/),
   context_length: z.number().int().positive().max(10_000_000),
   max_completion_tokens: z.number().int().positive().nullish(),
+  input_modalities: z.array(z.string()).optional(),
   supported_parameters: z.array(z.string()),
   pricing: priceFields.extend({ overrides: z.array(priceFields.partial()).optional() }),
 });
@@ -110,6 +112,8 @@ async function quoteOpenRouter(
       return [
         {
           endpoint: tag,
+          supportsImages:
+            result.data.input_modalities?.includes('image') && rates.every((r) => !r.image),
           upperBoundMicros,
           maxPrice: {
             prompt: promptRate * microsPerDollar,
@@ -180,7 +184,22 @@ export function openRouterInference(apiKey: string, fetchImpl?: typeof fetch): M
           })
         : languageModel,
       instructions: system,
-      prompt: input,
+      ...(request.images?.length && quote?.supportsImages
+        ? {
+            messages: [
+              {
+                role: 'user' as const,
+                content: [
+                  { type: 'text' as const, text: input },
+                  ...request.images.map((image) => ({
+                    type: 'image' as const,
+                    image: new URL(image),
+                  })),
+                ],
+              },
+            ],
+          }
+        : { prompt: input }),
       tools: hasTools ? tools : undefined,
       // Structured output counts as a step; leave room for tool calls when attached.
       stopWhen: hasTools ? isStepCount(toolSteps + 1) : undefined,

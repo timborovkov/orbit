@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import { db } from '@/lib/db';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
+import { enqueueJob } from '@/lib/queue/jobs';
 import type { JobRecord } from '@/lib/queue/types';
 import { enqueueChannelEvent } from '@/lib/runtime/channels/ingest';
 import { latestRoutineSetting } from '@/lib/runtime/routines/responses';
@@ -11,7 +12,12 @@ import { compareSnowflake } from '@/lib/runtime/x/fixture';
 import { createLiveXSearchAdapter, XSearchRequestError } from '@/lib/runtime/x/live';
 import { X_POST_ACTION } from '@/lib/runtime/x/publication-input';
 import { X_REPLY_ACTION, xPostId } from '@/lib/runtime/x/reply-input';
-import { X_PROVIDER, type XSearchAdapter, type XSearchResult } from '@/lib/runtime/x/types';
+import {
+  X_ENGAGEMENT_JOB,
+  X_PROVIDER,
+  type XSearchAdapter,
+  type XSearchResult,
+} from '@/lib/runtime/x/types';
 import { lockXWork } from '@/lib/runtime/x/work';
 import { actionIntents, outboundActions, xReplyCredentials } from '@/lib/schema';
 
@@ -24,7 +30,7 @@ const entities = z.object({
 
 const defer = (ms = pollInterval) => ({ deferUntil: new Date(Date.now() + ms) });
 
-async function availableWork(tx: Parameters<typeof lockXWork>[0], job: JobRecord) {
+export async function availableXReplyWork(tx: Parameters<typeof lockXWork>[0], job: JobRecord) {
   const work = await lockXWork(tx, job);
   if (
     !work ||
@@ -36,7 +42,7 @@ async function availableWork(tx: Parameters<typeof lockXWork>[0], job: JobRecord
   const settings = await latestRoutineSetting(tx, work.agent.id, X_REPLY_ROUTINE);
   if (!(settings.enabled ?? work.connection.mentionsEnabled) || settings.mode === 'disabled')
     return;
-  return work;
+  return { ...work, monitorEngagement: settings.monitorEngagement };
 }
 
 export async function processXOwnReplies(
@@ -45,7 +51,7 @@ export async function processXOwnReplies(
   search: XSearchAdapter = createLiveXSearchAdapter(),
 ) {
   const snapshot = await db().transaction(async (tx) => {
-    const work = await availableWork(tx, job);
+    const work = await availableXReplyWork(tx, job);
     if (!work) return;
     const { connection } = work;
     const publications = await tx
@@ -56,6 +62,7 @@ export async function processXOwnReplies(
         and(
           eq(outboundActions.agentId, work.agent.id),
           eq(outboundActions.status, 'sent'),
+          sql`not (coalesce(${actionIntents.payload}->>'richDraft','false') = 'true' AND ${outboundActions.body} LIKE E'Repost:\\n%')`,
           eq(outboundActions.actionType, X_POST_ACTION),
           sql`${actionIntents.payload}->>'accountId' = ${connection.userId}`,
           gt(outboundActions.completedAt, new Date(Date.now() - threadWindow)),
@@ -63,6 +70,32 @@ export async function processXOwnReplies(
       )
       .orderBy(desc(outboundActions.completedAt))
       .limit(10);
+    if (work.monitorEngagement) {
+      const bucket = Math.floor(Date.now() / (15 * pollInterval));
+      await Promise.all(
+        publications.flatMap((post) => {
+          if (!post.id || !xPostId.safeParse(post.id).success) return [];
+          return ['quote_tweets', 'retweeted_by'].map((feed) =>
+            enqueueJob(tx, {
+              type: X_ENGAGEMENT_JOB,
+              payload: {
+                agentId: work.agent.id,
+                connectionId: connection.connectionId,
+                postId: post.id,
+                feed,
+              },
+              idempotencyKey: [
+                X_ENGAGEMENT_JOB,
+                connection.connectionId,
+                post.id,
+                feed,
+                bucket,
+              ].join(':'),
+            }),
+          );
+        }),
+      );
+    }
     return {
       connection,
       roots: publications.flatMap(({ id, text }) =>
@@ -94,7 +127,7 @@ export async function processXOwnReplies(
     signal.throwIfAborted();
   }
   return db().transaction(async (tx) => {
-    const work = await availableWork(tx, job);
+    const work = await availableXReplyWork(tx, job);
     if (!work) return defer();
     const current = work.connection;
     if (
@@ -172,6 +205,7 @@ export async function processXOwnReplies(
               responseBranch: parent,
               payload: {
                 kind: 'own-post-reply',
+                mediaContext: post.raw.mediaContext,
                 connectionId: current.connectionId,
                 threadParent: { id: root, author: current.username, text: earlier },
                 ...(parentPost && parent !== root && parentPost.authorId

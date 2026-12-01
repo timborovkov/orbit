@@ -97,6 +97,19 @@ export function RoutinesWorkbench({
                 />
                 <FieldLabel htmlFor={`${prefix}-enabled`}>Enable routine</FieldLabel>
               </Field>
+              {routine.id === X_REPLY_ROUTINE && (
+                <Field orientation="horizontal">
+                  <input
+                    type="checkbox"
+                    name="monitorEngagement"
+                    id={prefix + '-engagement'}
+                    defaultChecked={settings.monitorEngagement}
+                  />
+                  <FieldLabel htmlFor={prefix + '-engagement'}>
+                    Monitor quotes and reposts of recent publications
+                  </FieldLabel>
+                </Field>
+              )}
               {routine.id === X_REPLY_ROUTINE && connection?.ownRepliesPollResult && (
                 <p role="status">{connection.ownRepliesPollResult}</p>
               )}
@@ -174,6 +187,124 @@ export function RoutinesWorkbench({
                         : 'Leave blank to turn off recurring posts.'}
                     </FieldDescription>
                   </Field>
+                  {routine.id === X_PUBLISH_ROUTINE && (
+                    <fieldset>
+                      <legend>Publishing policy</legend>
+                      {connection?.publishScope && !connection.revokedAt && (
+                        <fieldset>
+                          <legend>Allowed post formats</legend>
+                          {(
+                            [
+                              'thread',
+                              'repost',
+                              ...(connection.mediaScope ? ['image' as const] : []),
+                            ] as const
+                          ).map((format) => (
+                            <label key={format}>
+                              <input
+                                name="formats"
+                                value={format}
+                                type="checkbox"
+                                defaultChecked={settings.editorialPolicy?.formats?.includes(format)}
+                              />{' '}
+                              {format === 'thread'
+                                ? 'Thread'
+                                : format === 'image'
+                                  ? 'Image with alt text'
+                                  : 'Native repost'}
+                            </label>
+                          ))}
+                          {['Premium', 'PremiumPlus'].includes(
+                            connection.subscriptionType ?? '',
+                          ) ? (
+                            <label>
+                              <input
+                                name="formats"
+                                type="checkbox"
+                                value="long"
+                                defaultChecked={settings.editorialPolicy?.formats?.includes('long')}
+                              />{' '}
+                              Native long-form post
+                            </label>
+                          ) : (
+                            <p className="muted">
+                              Native long-form publishing requires verified X Premium access.
+                            </p>
+                          )}
+                          <label>
+                            <input
+                              name="formats"
+                              value="quote"
+                              type="checkbox"
+                              defaultChecked={settings.editorialPolicy?.formats?.includes('quote')}
+                            />{' '}
+                            I verified Enterprise quote-post entitlement for this account and enable
+                            quote posts
+                          </label>
+                        </fieldset>
+                      )}
+                      <label>
+                        <input
+                          name="providerTrends"
+                          type="checkbox"
+                          defaultChecked={settings.editorialPolicy?.providerTrends}
+                        />{' '}
+                        Check X personalized trend availability when planning a post
+                      </label>
+                      <label>
+                        <input
+                          type="checkbox"
+                          name="editorialEnabled"
+                          defaultChecked={Boolean(settings.editorialPolicy)}
+                        />{' '}
+                        Apply publishing policy
+                      </label>
+                      {(
+                        [
+                          ['timezone', 'Timezone', 'UTC'],
+                          ['topics', 'Topics', ''],
+                          ['formatMix', 'Preferred format mix', ''],
+                          ['weeklyMinimum', 'Preferred weekly minimum', 3],
+                          ['weeklyMaximum', 'Preferred weekly maximum', 5],
+                          ['spacingHours', 'Minimum spacing (hours)', 6],
+                          ['dailyLimit', 'Daily publication limit', 2],
+                        ] as const
+                      ).map(([key, label, fallback]) => (
+                        <Field key={key}>
+                          <FieldLabel htmlFor={prefix + key}>{label}</FieldLabel>
+                          <Input
+                            name={key}
+                            id={prefix + key}
+                            type={typeof fallback === 'number' ? 'number' : 'text'}
+                            defaultValue={settings.editorialPolicy?.[key] ?? fallback}
+                          />
+                        </Field>
+                      ))}
+                      {(['preferred', 'quiet'] as const).map((period) => (
+                        <fieldset key={period}>
+                          <legend>
+                            {period === 'quiet' ? 'Quiet hours' : 'Preferred posting window'}
+                          </legend>
+                          {(['start', 'end'] as const).map((edge) => {
+                            const name = period + (edge === 'start' ? 'Start' : 'End');
+                            return (
+                              <Field key={edge}>
+                                <FieldLabel htmlFor={prefix + name}>
+                                  {edge === 'start' ? 'From' : 'Until'}
+                                </FieldLabel>
+                                <Input
+                                  type="time"
+                                  id={prefix + name}
+                                  name={name}
+                                  defaultValue={settings.editorialPolicy?.[period]?.[edge]}
+                                />
+                              </Field>
+                            );
+                          })}
+                        </fieldset>
+                      ))}
+                    </fieldset>
+                  )}
                   <Field>
                     <FieldLabel htmlFor={`${prefix}-guidance`}>Publishing instructions</FieldLabel>
                     <Textarea
