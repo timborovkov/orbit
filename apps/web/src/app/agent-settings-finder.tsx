@@ -53,6 +53,7 @@ const destinations = [
     ['x-dms', 'X DMs', 'Operations', 'direct messages conversations'],
     ['email', 'Email', 'Operations', 'inbox threads replies'],
     ['follow-ups', 'Follow-ups', 'Operations', 'reminders commitments due'],
+    ['following', 'Following', 'Operations', 'X followers follow back relationships'],
     ['history', 'History', 'Operations', 'run logs replay failures'],
     ['approvals', 'Approvals', 'Operations', 'review pending proposals'],
   ].map(([tab, title, context, terms]) => ({ tab, title, context, terms, section: '' })),

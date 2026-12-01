@@ -59,6 +59,7 @@ export const accessSections = [
   { id: 'availability', category: 'Permissions', title: 'Tool availability', icon: ShieldCheck },
   { id: 'skills', category: 'Tools and connections', title: 'Skills', icon: BookOpen },
   { id: 'mcp', category: 'Tools and connections', title: 'MCP', icon: Plug },
+  { id: 'feeds', category: 'Tools and connections', title: 'Social feeds', icon: Globe },
   { id: 'research', category: 'Tools and connections', title: 'Web research', icon: Globe },
   { id: 'treg', category: 'Tools and connections', title: 'Treg', icon: Plug },
   { id: 'openrouter', category: 'Tools and connections', title: 'OpenRouter', icon: KeyRound },

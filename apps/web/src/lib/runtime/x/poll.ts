@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, isNull, ne, or } from 'drizzle-orm';
+import { and, asc, desc, eq, isNull, ne, or, sql } from 'drizzle-orm';
 
 import { db, type Tx } from '@/lib/db';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
@@ -370,6 +370,8 @@ async function listUnevaluatedEvents(tx: Tx, agentId: string) {
         eq(sourceEvents.agentId, agentId),
         eq(sourceEvents.provider, X_PROVIDER),
         isNull(sourceEvents.accountId),
+        // Feed selections share the post deduplication key, but their channel job owns admission.
+        sql`${sourceEvents.payload}->>'kind' IS DISTINCT FROM 'feed-post'`,
         isNull(sourceEvents.runId),
         or(isNull(sourceEvents.admissionStatus), ne(sourceEvents.admissionStatus, 'rejected')),
       ),

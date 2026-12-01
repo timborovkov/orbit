@@ -166,13 +166,17 @@ test('Scout setup, private opt-in and People linking continue the same proposal'
     await expect(page.getByText('Ready for review', { exact: true })).toBeVisible();
     const accessUrl = `/agents/${scout}?tab=access&access=consent`;
     await page.goto(accessUrl);
-    await settings.getByRole('link', { name: 'Tim Browser Fixture' }).click();
+    const recipientLink = settings.getByRole('link', { name: 'Tim Browser Fixture' });
+    const recipientPath = await recipientLink.getAttribute('href');
+    expect(recipientPath).toMatch(/^\/people\/[a-f0-9-]{36}$/);
+    await page.goto(recipientPath!);
     await page.getByRole('button', { name: 'Revoke email confirmation' }).click();
     await expect(page.getByText('Confirmed internal email', { exact: true })).toHaveCount(0);
     await page.goto(accessUrl);
     await expect(settings.getByText(/selected email confirmation changed/)).toBeVisible();
 
-    await settings.getByRole('link', { name: 'Tim Browser Fixture' }).click();
+    await expect(recipientLink).toHaveAttribute('href', recipientPath!);
+    await page.goto(recipientPath!);
     await page.locator('summary').filter({ hasText: 'Confirm internal email' }).click();
     const replacement = `tim-replacement-${randomUUID()}@example.test`;
     await page.getByRole('textbox', { name: 'Email address', exact: true }).fill(replacement);

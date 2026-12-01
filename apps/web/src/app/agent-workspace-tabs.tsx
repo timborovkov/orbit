@@ -18,11 +18,13 @@ import { PublicationActivity } from '@/app/publication-activity';
 import { RoutinesWorkbench } from '@/app/routines-workbench';
 import { WorkspaceForm } from '@/app/workspace-form';
 import { WorkspaceTabs } from '@/app/workspace-tabs';
+import { FollowingList } from '@/app/x-following';
 import { KNOWLEDGE_SEARCH_TOOL } from '@/lib/knowledge/types';
 import type { LifecycleState } from '@/lib/lifecycle';
 import { channelGrantOptions } from '@/lib/runtime/channels/registry';
 import { isCommitmentTool } from '@/lib/runtime/follow-ups/types';
 import type { OpenRouterKeySource } from '@/lib/runtime/openrouter-key';
+import { configuredRoutine } from '@/lib/runtime/routines/settings';
 import type { getEmailInbox } from '@/lib/server/email-queries';
 import type {
   listActivityEventsForAgent,
@@ -74,6 +76,7 @@ export function AgentWorkspaceTabs({
   activityEvents,
   xAccount,
   memory,
+  followingPage,
   memoryPage,
   dmInbox,
   emailPage,
@@ -114,6 +117,7 @@ export function AgentWorkspaceTabs({
   activityEvents: Awaited<ReturnType<typeof listActivityEventsForAgent>>;
   xAccount: Awaited<ReturnType<typeof getXReplyConnection>>;
   memory: Awaited<ReturnType<typeof listAgentMemories>>;
+  followingPage: number;
   memoryPage: number;
   dmInbox: React.ReactNode;
   emailPage: number;
@@ -280,6 +284,7 @@ export function AgentWorkspaceTabs({
             />
           ),
         },
+        followingTab(id, followingPage, xAccount, current),
         {
           id: 'follow-ups',
           group: 'Operations',
@@ -305,6 +310,29 @@ export function AgentWorkspaceTabs({
       ]}
     />
   );
+}
+
+function followingTab(
+  id: string,
+  followingPage: number,
+  xAccount: Awaited<ReturnType<typeof getXReplyConnection>>,
+  current: Workspace['current'],
+) {
+  return {
+    id: 'following',
+    group: 'Operations' as const,
+    label: 'Following',
+    content: (
+      <FollowingList
+        agentId={id}
+        page={followingPage}
+        username={xAccount.connection?.username}
+        settings={
+          xAccount.connection?.following ?? configuredRoutine(current.config, 'x.following')
+        }
+      />
+    ),
+  };
 }
 
 function routinesTab(

@@ -77,7 +77,7 @@ export function ReviewSettings({
       <nav className="approval-jumps" aria-label="Approval settings">
         <a href="#approval-review-settings">Review policy</a>
         {channelActions.length > 0 && <a href="#channel-grants">Channel permissions</a>}
-        <a href="#agent-x-account">X account</a>
+        <a href="#x-account">X account</a>
       </nav>
       <div id="approval-review-settings">
         <ApprovalToolsForm
@@ -228,7 +228,7 @@ function XAccountSettings({
   const { connection, connectionHealth, oauthConfigured, oauthStatus } = xAccount;
   const connectionId = connection?.connectionId ?? '';
   return (
-    <Card id="agent-x-account" className="access-card shadow-none">
+    <Card id="x-account" className="access-card shadow-none">
       <CardHeader className="pb-3">
         <CardTitle className="text-base" role="heading" aria-level={4}>
           X account

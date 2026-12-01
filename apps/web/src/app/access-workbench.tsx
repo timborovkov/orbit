@@ -2,9 +2,10 @@
 
 import type { ReactNode } from 'react';
 
+import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 
-import { saveCommitmentGrant } from '@/actions/policy';
+import { saveCommitmentGrant, saveFeedGrant } from '@/actions/policy';
 import { AccessPanel } from '@/app/access-panel';
 import { accessSections as sections } from '@/app/agent-settings-sections';
 import { BudgetSettings, type BudgetUsageView } from '@/app/budget-settings';
@@ -185,6 +186,13 @@ export function AccessWorkbench({
         selections={mcpSelections}
       />
     ),
+    feeds: active === 'feeds' && (
+      <FeedAccess
+        agentId={agentId}
+        xAccount={xAccount}
+        feedEnabled={enabledTools.includes('social.feed')}
+      />
+    ),
     research: <ResearchAccess key={agentId} agentId={agentId} {...research} />,
     availability: (
       <ToolExceptions
@@ -300,5 +308,43 @@ export function AccessWorkbench({
         ))}
       </div>
     </div>
+  );
+}
+
+function FeedAccess({
+  agentId,
+  xAccount,
+  feedEnabled,
+}: {
+  agentId: string;
+  xAccount: Awaited<ReturnType<typeof getXReplyConnection>>;
+  feedEnabled: boolean;
+}) {
+  return (
+    <section className="access-workbench" aria-labelledby="social-feeds-heading">
+      <div className="editor-section-heading">
+        <h2 id="social-feeds-heading">Social feeds</h2>
+        <p className="muted">Let this agent read posts from its connected X home timeline.</p>
+      </div>
+      <p>
+        {xAccount.connection
+          ? `@${xAccount.connection.username} · ${xAccount.connectionHealth}`
+          : 'No X account connected.'}{' '}
+        <Link
+          className="underline underline-offset-2"
+          href={`/agents/${agentId}?tab=access&access=approvals#x-account`}
+        >
+          Manage X account
+        </Link>
+      </p>
+      <WorkspaceForm
+        action={saveFeedGrant}
+        label={feedEnabled ? 'Disable feed access' : 'Enable feed access'}
+      >
+        <input type="hidden" name="agentId" value={agentId} />
+        <input type="hidden" name="enabled" value={String(!feedEnabled)} />
+        <p>Feed access · {feedEnabled ? 'Enabled' : 'Disabled'}</p>
+      </WorkspaceForm>
+    </section>
   );
 }
