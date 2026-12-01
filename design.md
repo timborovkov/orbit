@@ -522,7 +522,7 @@ send-outcome rendering, and the mobile layout in both themes at 1440px and 390px
 ### Access
 
 Group Lifecycle and Budgets under Operation. Permissions holds Approval rules,
-Commitments and Consent. Tools and connections holds Skills, MCP, Web research,
+Commitments and Consent. Tools and connections holds Skills, MCP, Social feeds, Web research,
 Treg and OpenRouter. Use the same groups in the compact Select at 900px and below.
 Keep the selected section in the URL and preserve drafts while switching panels.
 
@@ -536,6 +536,7 @@ Keep the selected section in the URL and preserve drafts while switching panels.
   separate. Scenario consent settings and evidence records follow. People proposals
   collect both participants’ decisions on the introduction detail page.
 - **Skills and MCP** use checkboxes to assign library entries. Attached MCP connections show a nested checklist of administrator-classified read-only tools. New attachments start with an empty checklist.
+- **Social feeds** shows the connected X account and its read permission together. Link directly to account settings. Chromium coverage checks grant persistence and revocation across desktop and compact Access layouts.
 - **Web research** shows independent grant checkboxes and a multiline list of
   approved crawl targets. The Firecrawl key uses the shared credential form.
   Show the credential source next to the Firecrawl heading.

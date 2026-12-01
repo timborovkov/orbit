@@ -230,8 +230,12 @@ export async function loadPolicyContext(
   };
 }
 
-function isMeteredResearchTool(type: string) {
-  return isWebTool(type) || (isTregCapability(type) && !type.startsWith('treg.write.'));
+function isMeteredLookup(type: string) {
+  return (
+    type === 'social.feed' ||
+    isWebTool(type) ||
+    (isTregCapability(type) && !type.startsWith('treg.write.'))
+  );
 }
 
 export function evaluateCandidate(
@@ -301,6 +305,22 @@ export function evaluateCandidate(
       decision: allowed ? 'allow' : 'deny',
       reasons: [allowed ? 'Read saved Treg result.' : 'This Treg grant is unavailable.'],
     };
+  }
+  if (action.type === 'social.review_feed_post') {
+    const permitted =
+      ctx.runId &&
+      ctx.runOrigin &&
+      action.executionToken &&
+      action.readOnly &&
+      !['admin_chat', 'playground', 'replay'].includes(ctx.runOrigin) &&
+      ['social.feed', 'x.reply'].every(
+        (type) =>
+          ctx.enabledTools.includes(type) &&
+          !matchingException(ctx.toolExceptions ?? [], type, toolContext),
+      );
+    return permitted
+      ? { decision: 'allow', reasons: ['Feed reply evaluation is granted.'] }
+      : { decision: 'deny', reasons: ['Feed reply evaluation is unavailable.'] };
   }
   if (peopleGrant.safeParse(action.type).success) {
     if (!ctx.runId || !ctx.runOrigin || !action.executionToken) {
@@ -381,9 +401,9 @@ export function evaluateCandidate(
     return { decision: 'deny', reasons };
   }
 
-  const research = isMeteredResearchTool(action.type);
+  const meteredLookup = isMeteredLookup(action.type);
   if (
-    research &&
+    meteredLookup &&
     (!action.readOnly ||
       !ctx.runId ||
       !ctx.runOrigin ||
@@ -395,7 +415,7 @@ export function evaluateCandidate(
       reasons: [
         isTregOperation(action.type)
           ? 'Treg requires an active authorised run.'
-          : 'Web research requires an active authorised run.',
+          : 'External lookups require an active authorised run.',
       ],
     };
   }
@@ -409,6 +429,8 @@ export function evaluateCandidate(
     }
   }
   const isMcp = action.type.startsWith('mcp:');
+  if (action.type === 'social.feed' && ctx.runOrigin === 'playground')
+    return { decision: 'deny', reasons: ['Feed access requires an active channel run.'] };
   const inRunTool = action.type === 'load_skill' || isMcp;
   const registered = channelAction(action.type);
   if (
@@ -431,7 +453,7 @@ export function evaluateCandidate(
   const nativeEnablementTools = ctx.enabledTools.filter((tool) => {
     const channelGrant = channelAction(tool)?.action;
     return (
-      !isMeteredResearchTool(tool) &&
+      !isMeteredLookup(tool) &&
       tool !== KNOWLEDGE_SEARCH_TOOL &&
       !isCommitmentTool(tool) &&
       !peopleGrant.safeParse(tool).success &&
@@ -448,7 +470,7 @@ export function evaluateCandidate(
     ? !mcpGranted
     : action.type === 'load_skill'
       ? false
-      : research || action.type === KNOWLEDGE_SEARCH_TOOL
+      : meteredLookup || action.type === KNOWLEDGE_SEARCH_TOOL
         ? !ctx.enabledTools.includes(action.type)
         : (!registered || registered.action.usesProviderGrant) &&
           nativeEnablementTools.length > 0 &&
@@ -481,7 +503,7 @@ export function evaluateCandidate(
     month: ctx.usage.month,
     // Tools inside an already admitted run do not open another concurrency slot.
     activeRuns:
-      ctx.runId && (research || action.type === KNOWLEDGE_SEARCH_TOOL || inRunTool)
+      ctx.runId && (meteredLookup || action.type === KNOWLEDGE_SEARCH_TOOL || inRunTool)
         ? 0
         : ctx.usage.activeRuns,
   };
@@ -550,7 +572,7 @@ export function evaluateCandidate(
   // the stage reservation already covers them (and may exactly fill the spend cap).
   const requestLimit = inRunTool
     ? checkRequestBudgets(snapshot, BigInt(0), 0, { checkSpend: false })
-    : checkRequestBudgets(snapshot, BigInt(0), 1, { checkSpend: !research });
+    : checkRequestBudgets(snapshot, BigInt(0), 1, { checkSpend: !meteredLookup });
   if (requestLimit) {
     reasons.push(budgetViolationMessage(requestLimit));
     return { decision: 'deny', reasons, violation: requestLimit };
@@ -777,11 +799,7 @@ export async function authorizeAction(
 
     // Research provider requests use the existing request counters. Crawl page usage is reserved
     // separately by the crawl admission transaction and OpenRouter spend is independent.
-    if (
-      !action.savedTregResult &&
-      isMeteredResearchTool(action.type) &&
-      evaluated.decision === 'allow'
-    ) {
+    if (!action.savedTregResult && isMeteredLookup(action.type) && evaluated.decision === 'allow') {
       await recordRequestUsage(
         tx,
         ctx.agentId,

@@ -221,7 +221,7 @@ function XAccountSettings({
   const { connection, connectionHealth, oauthConfigured, oauthStatus } = xAccount;
   const connectionId = connection?.connectionId ?? '';
   return (
-    <Card className="access-card shadow-none">
+    <Card id="x-account" className="access-card shadow-none">
       <CardHeader className="pb-3">
         <CardTitle className="text-base" role="heading" aria-level={4}>
           X account
