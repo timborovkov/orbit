@@ -1288,67 +1288,101 @@ test.each([false, true])(
   },
 );
 
-test('required Treg search passes evidence back before the final decision', async () => {
-  const { openRouterInference } = await import('@/lib/runtime/openrouter');
-  let requests = 0;
-  const transport = Object.assign(
-    async (_url: string | URL | Request, init?: RequestInit) => {
-      const body = JSON.parse(String(init?.body));
-      const search = requests++ === 0;
-      if (search) expect(body.tool_choice).toMatchObject({ function: { name: 'treg_web_search' } });
-      else
-        expect(body.messages).toEqual(
-          expect.arrayContaining([
-            expect.objectContaining({
-              role: 'tool',
-              content: expect.stringContaining('verified fixture'),
-            }),
-          ]),
-        );
-      const message = search
-        ? {
-            role: 'assistant',
-            content: null,
-            tool_calls: [
-              {
-                id: 'call1',
-                type: 'function',
-                function: {
-                  name: 'treg_web_search',
-                  arguments: '{"q":"Ukrainian statehood before 1991"}',
+test.each([true, false])(
+  'planner receives Treg evidence before finishing (evaluator required it: %s)',
+  async (required) => {
+    const { openRouterInference } = await import('@/lib/runtime/openrouter');
+    let requests = 0;
+    const transport = Object.assign(
+      async (_url: string | URL | Request, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body));
+        const search = requests++ === 0;
+        if (search) {
+          expect(body.tool_choice).toBe('required');
+          expect(body.response_format).toBeUndefined();
+          expect(body.tools.map((t: { function: { name: string } }) => t.function.name)).toEqual(
+            required ? ['treg_web_search'] : ['treg_web_search', 'finish_response_plan'],
+          );
+        } else
+          expect(body.messages).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({
+                role: 'tool',
+                content: expect.stringContaining('verified fixture'),
+              }),
+            ]),
+          );
+        const message = search
+          ? {
+              role: 'assistant',
+              content: null,
+              tool_calls: [
+                {
+                  id: 'call1',
+                  type: 'function',
+                  function: {
+                    name: 'treg_web_search',
+                    arguments: '{"q":"Ukrainian statehood before 1991"}',
+                  },
                 },
-              },
-            ],
-          }
-        : { role: 'assistant', content: JSON.stringify(decision) };
-      return Response.json({
-        id: 'fixture',
-        model: 'test/main',
-        created: 1,
-        object: 'chat.completion',
-        choices: [{ index: 0, message, finish_reason: search ? 'tool_calls' : 'stop' }],
-        usage: { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 },
-      });
-    },
+              ],
+            }
+          : {
+              role: 'assistant',
+              content: null,
+              tool_calls: [
+                {
+                  id: 'finish1',
+                  type: 'function',
+                  function: { name: 'finish_response_plan', arguments: JSON.stringify(decision) },
+                },
+              ],
+            };
+        return Response.json({
+          id: 'fixture',
+          model: 'test/main',
+          created: 1,
+          object: 'chat.completion',
+          choices: [{ index: 0, message, finish_reason: 'tool_calls' }],
+          usage: { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 },
+        });
+      },
+      { preconnect: fetch.preconnect },
+    );
+    const result = await openRouterInference(
+      'test-key',
+      transport,
+    )({
+      model: 'test/main',
+      input: 'Ukraine only became a country in 1991. Before that it had no history of its own.',
+      system: 'Decide whether to reply.',
+      signal: AbortSignal.timeout(3000),
+      requirePublicSearch: required,
+      plannerLoop: true,
+      maxToolSteps: 1,
+      tools: {
+        treg_web_search: {
+          ...(pingTool as object),
+          execute: async () => ({ excerpt: 'verified fixture' }),
+        } as never,
+      },
+    });
+    expect(requests).toBe(2);
+    expect(result.decision.actions).toEqual(decision.actions);
+  },
+);
+
+test('Playground surfaces the provider status without the provider response body', async () => {
+  const { openRouterInference } = await import('@/lib/runtime/openrouter');
+  const transport = Object.assign(
+    async () => Response.json({ error: { message: 'private provider details' } }, { status: 429 }),
     { preconnect: fetch.preconnect },
   );
-  const result = await openRouterInference(
-    'test-key',
-    transport,
-  )({
-    model: 'test/main',
-    input: 'Ukraine only became a country in 1991. Before that it had no history of its own.',
-    system: 'Decide whether to reply.',
-    signal: AbortSignal.timeout(3000),
-    requirePublicSearch: true,
-    maxToolSteps: 1,
-    tools: {
-      treg_web_search: {
-        ...(pingTool as object),
-        execute: async () => ({ excerpt: 'verified fixture' }),
-      } as never,
-    },
-  });
-  expect(requests).toBe(2);
-  expect(result.decision.actions).toEqual(decision.actions);
+  const result = await simulate(
+    config,
+    'A public post',
+    openRouterInference('test-key', transport),
+    async () => {},
+  );
+  expect(result.error).toBe('OpenRouter evaluator: rate limit (HTTP 429).');
 });

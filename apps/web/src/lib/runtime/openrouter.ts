@@ -1,7 +1,17 @@
 import { createOpenRouter } from '@openrouter/ai-sdk-provider';
-import { generateText, isStepCount, NoObjectGeneratedError, Output, streamText } from 'ai';
+import {
+  APICallError,
+  generateText,
+  isStepCount,
+  NoObjectGeneratedError,
+  Output,
+  streamText,
+  tool,
+  type ToolSet,
+} from 'ai';
 import { z } from 'zod';
 
+import { ProviderInferenceError } from '@/lib/runtime/errors';
 import {
   defaultOutputTokens,
   type ResolvedModelProfile,
@@ -63,13 +73,22 @@ function explicitParameters(profile: ResolvedModelProfile) {
 async function quoteOpenRouter(
   model: string,
   signal: AbortSignal,
-  options?: { requireTools?: boolean; imageCount?: number; profile?: ResolvedModelProfile },
+  options?: {
+    requireTools?: boolean;
+    plannerLoop?: boolean;
+    imageCount?: number;
+    profile?: ResolvedModelProfile;
+  },
   fetchImpl = fetch,
 ): Promise<InferenceQuote | undefined> {
   // A dynamic alias cannot be quoted against another model's endpoints.
   if (!/^[\w.-]+\/[\w.-]+(?::[\w.-]+)?$/.test(model)) return;
   const profile = options?.profile ?? { modelId: model, maxOutputTokens: defaultOutputTokens };
-  const required = ['structured_outputs', 'max_tokens', ...explicitParameters(profile)];
+  const required = [
+    options?.plannerLoop ? 'tool_choice' : 'structured_outputs',
+    'max_tokens',
+    ...explicitParameters(profile),
+  ];
   if (options?.requireTools) required.push('tools');
   try {
     const response = await fetchImpl(`https://openrouter.ai/api/v1/models/${model}/endpoints`, {
@@ -137,7 +156,7 @@ async function quoteOpenRouter(
 
 function invalidEvaluatorDecision(error: NoObjectGeneratedError) {
   // Preserve the failure category without forwarding provider text or nested exceptions.
-  return new Error('The evaluator returned an invalid structured decision.', {
+  return new ProviderInferenceError('The evaluator returned an invalid structured decision.', {
     cause: error.finishReason === 'length' ? 'Output token limit reached' : 'Invalid model output',
   });
 }
@@ -245,14 +264,84 @@ export function openRouterInference(apiKey: string, fetchImpl?: typeof fetch): M
     } satisfies Parameters<typeof generateText>[0];
     let response;
     try {
-      response = request.onAnswerPreview ? await streamAdminAnswer() : await generateText(options);
+      if (request.plannerLoop && tools) {
+        const finish = 'finish_response_plan';
+        const plannerTools: ToolSet = {
+          ...tools,
+          [finish]: tool({
+            description:
+              'Return the final decision, including a reply draft or a reason to skip. Call this alone when no more evidence is needed.',
+            inputSchema: schema,
+          }),
+        };
+        const plan = await generateText({
+          ...options,
+          model: languageModel,
+          instructions:
+            options.instructions +
+            ' Call an authorized lookup now if you need evidence. After reading its result, call finish_response_plan with your decision. If the post already supplies enough evidence, call finish_response_plan immediately. A plan to research is unfinished.',
+          tools: plannerTools,
+          output: undefined,
+          toolChoice: 'required',
+          prepareStep: async ({ stepNumber }) => {
+            signal.throwIfAborted();
+            await beforeProviderCall?.(stepNumber);
+            if (stepNumber >= toolSteps) return { activeTools: [finish] };
+            if (stepNumber === 0 && request.requirePublicSearch)
+              return { activeTools: ['treg_web_search'] };
+          },
+        });
+        const last = plan.steps.at(-1)?.toolCalls ?? [];
+        if (last.length !== 1 || last[0]?.toolName !== finish)
+          throw new ProviderInferenceError(
+            plan.finishReason === 'length'
+              ? 'Response planner reached the model output token limit.'
+              : 'Response planner ended without a final decision tool call.',
+          );
+        const parsed = schema.safeParse(last[0].input);
+        if (!parsed.success)
+          throw new ProviderInferenceError('Response planner returned an invalid final decision.');
+        response = { output: parsed.data, usage: plan.totalUsage, steps: plan.steps };
+      } else {
+        response = request.onAnswerPreview
+          ? await streamAdminAnswer()
+          : await generateText(options);
+      }
     } catch (error) {
+      if (isStructuredOutputWithToolsError(error)) {
+        throw new ProviderInferenceError(structuredOutputWithToolsErrorMessage, { cause: error });
+      }
+      if (APICallError.isInstance(error)) {
+        const status = error.statusCode;
+        const categories: Record<number, string> = {
+          400: 'request rejected',
+          401: 'authorization failed',
+          402: 'insufficient credit',
+          403: 'access denied',
+          404: 'model or endpoint unavailable',
+          408: 'timeout',
+          422: 'request rejected',
+          429: 'rate limit',
+          504: 'upstream timeout',
+        };
+        const category =
+          (status && categories[status]) ||
+          (status && status >= 500 ? 'upstream service failure' : 'provider request failed');
+        throw new ProviderInferenceError(
+          `OpenRouter ${request.stage ?? 'model'}: ${category}${status ? ` (HTTP ${status})` : ''}.`,
+        );
+      }
       if (request.stage === 'evaluator' && NoObjectGeneratedError.isInstance(error)) {
         throw invalidEvaluatorDecision(error);
       }
-      if (isStructuredOutputWithToolsError(error)) {
-        throw new Error(structuredOutputWithToolsErrorMessage, { cause: error });
-      }
+      if (NoObjectGeneratedError.isInstance(error))
+        throw new ProviderInferenceError(
+          error.finishReason === 'length'
+            ? 'Model output token limit reached before the decision was complete.'
+            : 'The model returned an invalid structured decision.',
+        );
+      if (error instanceof Error && error.name === 'TimeoutError')
+        throw new ProviderInferenceError('OpenRouter request timed out.');
       throw error;
     }
 
