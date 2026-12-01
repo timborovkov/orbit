@@ -44,6 +44,8 @@ test('Access tab shows environment default and agent override without revealing 
   await page.getByRole('button', { name: 'Disable feed access' }).click();
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect(page.getByText('Feed access · Disabled')).toBeVisible();
+  await page.getByRole('link', { name: 'Manage X account' }).click();
+  await expect(page.locator('#x-account')).toBeVisible();
   await openAccessSection(page, 'OpenRouter');
 
   await expect(

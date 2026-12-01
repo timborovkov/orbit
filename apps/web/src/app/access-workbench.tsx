@@ -376,7 +376,12 @@ function FeedAccess({
         {xAccount.connection
           ? `@${xAccount.connection.username} · ${xAccount.connectionHealth}`
           : 'No X account connected.'}{' '}
-        <Link href={`/agents/${agentId}?tab=access&access=approvals`}>Manage X account</Link>
+        <Link
+          className="underline underline-offset-2"
+          href={`/agents/${agentId}?tab=access&access=approvals#x-account`}
+        >
+          Manage X account
+        </Link>
       </p>
       <WorkspaceForm
         action={saveFeedGrant}
