@@ -2,6 +2,7 @@
 
 import { type ReactNode, useEffect, useState } from 'react';
 
+import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 
 import {
@@ -16,7 +17,7 @@ import {
   WalletCards,
 } from 'lucide-react';
 
-import { saveCommitmentGrant } from '@/actions/policy';
+import { saveCommitmentGrant, saveFeedGrant } from '@/actions/policy';
 import { AccessPanel } from '@/app/access-panel';
 import { BudgetSettings, type BudgetUsageView } from '@/app/budget-settings';
 import { LifecycleControls } from '@/app/lifecycle-controls';
@@ -59,6 +60,7 @@ const sections = [
   { id: 'availability', category: 'Permissions', title: 'Tool availability', icon: ShieldCheck },
   { id: 'skills', category: 'Tools and connections', title: 'Skills', icon: BookOpen },
   { id: 'mcp', category: 'Tools and connections', title: 'MCP', icon: Plug },
+  { id: 'feeds', category: 'Tools and connections', title: 'Social feeds', icon: Globe },
   { id: 'research', category: 'Tools and connections', title: 'Web research', icon: Globe },
   { id: 'treg', category: 'Tools and connections', title: 'Treg', icon: Plug },
   { id: 'openrouter', category: 'Tools and connections', title: 'OpenRouter', icon: KeyRound },
@@ -161,6 +163,7 @@ export function AccessWorkbench({
   }, []);
 
   const commitmentToolSet = new Set(enabledCommitmentTools);
+  const feedEnabled = enabledTools.includes('social.feed');
   const panels: Record<(typeof sections)[number]['id'], ReactNode> = {
     lifecycle: <LifecycleControls agentId={agentId} lifecycle={lifecycle} />,
     budgets: <BudgetSettings agentId={agentId} budgets={budgets} usage={usage} />,
@@ -223,6 +226,28 @@ export function AccessWorkbench({
         connections={mcpConnections}
         selections={mcpSelections}
       />
+    ),
+    feeds: (
+      <section className="access-workbench" aria-labelledby="social-feeds-heading">
+        <div className="editor-section-heading">
+          <h2 id="social-feeds-heading">Social feeds</h2>
+          <p className="muted">Let this agent read posts from its connected X home timeline.</p>
+        </div>
+        <p>
+          {xAccount.connection
+            ? `@${xAccount.connection.username} · ${xAccount.connectionHealth}`
+            : 'No X account connected.'}{' '}
+          <Link href={`/agents/${agentId}?tab=access&access=approvals`}>Manage X account</Link>
+        </p>
+        <WorkspaceForm
+          action={saveFeedGrant}
+          label={feedEnabled ? 'Disable feed access' : 'Enable feed access'}
+        >
+          <input type="hidden" name="agentId" value={agentId} />
+          <input type="hidden" name="enabled" value={String(!feedEnabled)} />
+          <p>Feed access · {feedEnabled ? 'Enabled' : 'Disabled'}</p>
+        </WorkspaceForm>
+      </section>
     ),
     research: <ResearchAccess key={agentId} agentId={agentId} {...research} />,
     availability: (

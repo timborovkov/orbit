@@ -31,6 +31,13 @@ test('Access tab shows environment default and agent override without revealing 
   await expect(page.getByRole('dialog')).not.toBeVisible();
   await expect(page).toHaveURL(/\/agents\//);
   await openWorkspaceTab(page, 'Access');
+  await openAccessSection(page, 'Social feeds');
+  await expect(page.getByText('No X account connected.', { exact: false })).toBeVisible();
+  await page.getByRole('button', { name: 'Enable feed access' }).click();
+  await expect(page.getByText('Feed access · Enabled')).toBeVisible();
+  await page.reload();
+  await page.getByRole('button', { name: 'Disable feed access' }).click();
+  await expect(page.getByText('Feed access · Disabled')).toBeVisible();
   await openAccessSection(page, 'OpenRouter');
 
   await expect(

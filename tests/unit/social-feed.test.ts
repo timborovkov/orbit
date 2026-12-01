@@ -29,3 +29,21 @@ test('scrolls the connected X account timeline and stops after the final page', 
   });
   expect(cursors).toEqual([null, 'older']);
 });
+
+test('provider errors and incomplete pages cannot look like the end of the feed', async () => {
+  for (const response of [
+    new Response('private upstream detail', { status: 403 }),
+    new Response('', { status: 429 }),
+    Response.json({ meta: { result_count: 1 } }),
+  ]) {
+    await expect(
+      fetchXFeedPage(
+        '123',
+        'fixture',
+        undefined,
+        new AbortController().signal,
+        async () => response,
+      ),
+    ).rejects.toThrow();
+  }
+});

@@ -1,4 +1,4 @@
-export interface FeedPage {
+interface FeedPage {
   posts: { id: string; text: string; authorId?: string; url: string }[];
   nextCursor: string | null;
 }
