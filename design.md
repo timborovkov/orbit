@@ -72,8 +72,8 @@ spacing:
   editor: '32px'
 components:
   button-primary:
-    backgroundColor: '{colors.button}'
-    textColor: '{colors.button-ink}'
+    backgroundColor: '{colors.workspace-selection}'
+    textColor: '{colors.workspace-accent}'
     rounded: '{rounded.control}'
     height: '36px'
     padding: '0 13px'
@@ -125,7 +125,7 @@ behavior or design decisions change.
 
 Use the semantic tokens in the frontmatter for both light and dark appearances.
 Use violet for the primary action in a page heading and on the sign-in form.
-In forms, primary saves reverse the neutral foreground/background pair.
+Repeated workspace actions use an outline at rest. Editing a form gives its save button a violet tint in both themes. Use that tint for the principal action in a review, and a danger outline for removal or rejection.
 Violet also identifies the current destination, selected tasks and editor caret. Blue marks
 keyboard focus. Red marks errors and destructive actions. The reversible global
 pause uses a neutral outlined button. Use text alongside status colours.
@@ -239,7 +239,7 @@ errors and reveal the containing section before focusing an invalid field.
 Use a shared form dialog with a compact header, scrollable body and a visible
 action footer. Match the width to the task. Use a narrow dialog for agent
 creation, a medium dialog for connections and a wide dialog for skills.
-Separate save bars with a top border and subtle fill. Shared workspace forms
+Separate save bars with a top border and subtle fill. Give each independently saved routine a titled card with its own fields and footer. Let cards share a row when each can retain at least 25rem of width. Shared workspace forms
 keep entries when a request fails. Settings retain their values after save.
 Show units, time zones and the scope of a change alongside the relevant control.
 
@@ -782,6 +782,8 @@ run in History, saving an optional X search and inspecting the operating mode. S
 above the draft. Keep the full email input in a disclosure for inspection.
 The local walkthrough used a signed test webhook, the queue and worker, and
 fixture email and model responses. It kept the agent in Shadow.
+
+Seeded Chromium checks covered all twelve agent tasks at 320, 390, 1024 and 1440px, the four Configuration and eleven Access sections on desktop, and saving and reloading a routine. The agent, skill, MCP connection and knowledge library creation dialogs opened and closed with Escape in desktop Dark and phone Light.
 
 Review the console as an operational tool. Use the task-appropriate
 Impeccable, Emil Design Engineering, Better Interface or focused design

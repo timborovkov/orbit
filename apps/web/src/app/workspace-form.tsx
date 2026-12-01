@@ -13,6 +13,7 @@ export function WorkspaceForm({
   saveHint,
   preserveValues = saveState,
   disabled = false,
+  variant,
   revision,
 }: {
   action: (form: FormData) => Promise<{ error?: string; message?: string }>;
@@ -22,6 +23,7 @@ export function WorkspaceForm({
   saveHint?: string;
   preserveValues?: boolean;
   disabled?: boolean;
+  variant?: 'default' | 'destructive' | 'outline';
   revision?: string | number;
 }) {
   const [draft, setDraft] = useState<{
@@ -111,7 +113,11 @@ export function WorkspaceForm({
             <span>{visibleDraft.saveHint ?? 'Save to apply these settings to this agent.'}</span>
           </div>
         )}
-        <SubmitButton disabled={busy} pendingLabel={pendingLabel}>
+        <SubmitButton
+          variant={variant ?? (saveStatus === 'Unsaved changes' ? 'default' : 'outline')}
+          disabled={busy}
+          pendingLabel={pendingLabel}
+        >
           {pending ? pendingLabel : label}
         </SubmitButton>
       </div>

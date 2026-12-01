@@ -125,7 +125,7 @@ export function TregCatalog({
               <p className="my-2 break-all text-sm">
                 {g.method} {g.path}
               </p>
-              <WorkspaceForm label="Remove grant" action={revokeCatalogTool}>
+              <WorkspaceForm variant="destructive" label="Remove grant" action={revokeCatalogTool}>
                 {hidden}
                 <input type="hidden" name="id" value={g.id} />
               </WorkspaceForm>

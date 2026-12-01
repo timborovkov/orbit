@@ -60,7 +60,11 @@ export function IntroductionRecipientSettings({
         </p>
       )}
       {selected && (
-        <WorkspaceForm action={saveIntroductionRecipient} label="Remove recipient">
+        <WorkspaceForm
+          action={saveIntroductionRecipient}
+          variant="destructive"
+          label="Remove recipient"
+        >
           <input type="hidden" name="agentId" value={agentId} />
           <input type="hidden" name="recipient" value="remove" />
         </WorkspaceForm>

@@ -83,7 +83,11 @@ export function AgentSetupGuide({
             ) : emailConfigured ? (
               <>
                 <p>Give {agentName} an inbox. Each incoming email can start a run.</p>
-                <WorkspaceForm action={updateEmailMailbox} label="Create agent inbox">
+                <WorkspaceForm
+                  action={updateEmailMailbox}
+                  variant="default"
+                  label="Create agent inbox"
+                >
                   <input type="hidden" name="agentId" value={agentId} />
                   <input type="hidden" name="enabled" value="true" />
                 </WorkspaceForm>

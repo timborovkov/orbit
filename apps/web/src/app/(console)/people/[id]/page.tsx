@@ -181,6 +181,7 @@ function PersonIdentities({ person }: { person: PersonView }) {
                   {identity.emailConfirmed && (
                     <WorkspaceForm
                       action={removeInternalEmailConfirmation}
+                      variant="destructive"
                       label="Revoke email confirmation"
                     >
                       <input type="hidden" name="personId" value={person.id} />
@@ -218,7 +219,11 @@ function PersonContacts({ person }: { person: PersonView }) {
                   <p className="muted">Account ID {contact.providerAccountId}</p>
                 )}
               </div>
-              <WorkspaceForm action={deletePersonContact} label="Remove contact">
+              <WorkspaceForm
+                action={deletePersonContact}
+                variant="destructive"
+                label="Remove contact"
+              >
                 <input type="hidden" name="personId" value={person.id} />
                 <input type="hidden" name="contactId" value={contact.id} />
               </WorkspaceForm>

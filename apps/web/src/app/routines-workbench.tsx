@@ -38,7 +38,7 @@ export function RoutinesWorkbench({
   const connection = xAccount.connection;
   const approvals = new Set(approvalTools);
   return (
-    <section className="access-workbench" aria-label="Routines">
+    <section className="routine-list" aria-label="Routines">
       {channelRoutines().map((routine) => {
         const settings = configuredRoutine(config, routine.id);
         const inbound = routine.trigger === 'inbound';
@@ -71,16 +71,13 @@ export function RoutinesWorkbench({
                 : 'automatic');
         const prefix = `routine-${routine.id}`;
         return (
-          <section
-            key={routine.id}
-            className="access-workbench"
-            aria-labelledby={`${prefix}-heading`}
-          >
-            <div className="editor-section-heading">
+          <section key={routine.id} className="routine-card" aria-labelledby={`${prefix}-heading`}>
+            <header className="routine-heading">
               <h2 id={`${prefix}-heading`}>{routine.label}</h2>
-            </div>
+            </header>
             <WorkspaceForm
-              key={version}
+              revision={version}
+              preserveValues
               action={saveRoutine}
               label={`Save ${routine.label} routine`}
             >
@@ -118,7 +115,9 @@ export function RoutinesWorkbench({
               )}
               {routine.id === X_DISCOVERY_ROUTINE && (
                 <Button asChild variant="outline">
-                  <Link href={`/agents/${agentId}?tab=configure`}>Edit discovery queries</Link>
+                  <Link href={`/agents/${agentId}?tab=configure&config=discovery`}>
+                    Edit discovery queries
+                  </Link>
                 </Button>
               )}
               {(inbound || publishing) && (
@@ -159,6 +158,7 @@ export function RoutinesWorkbench({
                     <Input
                       id={`${prefix}-interval`}
                       name="intervalHours"
+                      aria-describedby={`${prefix}-interval-help`}
                       type="number"
                       min={minimumIntervalHours}
                       max={168}
@@ -168,7 +168,7 @@ export function RoutinesWorkbench({
                           : settings.intervalHours) ?? ''
                       }
                     />
-                    <FieldDescription>
+                    <FieldDescription id={`${prefix}-interval-help`}>
                       {routine.scheduleOpportunity
                         ? 'Leave blank to use one-off opportunities.'
                         : 'Leave blank to turn off recurring posts.'}
@@ -179,10 +179,11 @@ export function RoutinesWorkbench({
                     <Textarea
                       id={`${prefix}-guidance`}
                       name="publishingInstructions"
+                      aria-describedby={`${prefix}-guidance-help`}
                       maxLength={12000}
                       defaultValue={settings.publishingInstructions ?? ''}
                     />
-                    <FieldDescription>
+                    <FieldDescription id={`${prefix}-guidance-help`}>
                       Leave blank to use the agent’s operating instructions.
                     </FieldDescription>
                   </Field>

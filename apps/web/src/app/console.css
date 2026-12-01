@@ -486,11 +486,8 @@ html:has(.console-bar) {
 }
 .agent-tabs-shell .agent-tabs {
   flex-wrap: wrap;
-  padding: 4px;
-  gap: 3px;
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  background: var(--surface);
+  border-block: 1px solid var(--border);
+  background: transparent;
 }
 .agent-tabs-shell .agent-tabs button {
   min-height: 36px;
@@ -804,7 +801,7 @@ html:has(.console-bar) {
 
 .agent-tabs-shell .agent-tabs {
   gap: 16px;
-  padding: 12px 10px;
+  padding: 10px 0;
   align-items: stretch;
 }
 .task-group {
@@ -1103,4 +1100,117 @@ html:has(.console-bar) {
   display: inline-flex;
   align-items: center;
   min-block-size: 32px;
+}
+
+.agent-title-row .agent-version {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px 8px;
+  max-width: 100%;
+}
+.agent-version > .muted {
+  flex-basis: 100%;
+}
+.agent-version > .button {
+  text-decoration: none;
+}
+.config-sections,
+.access-sections-shell {
+  background: var(--subtle);
+}
+.access-sections button[aria-pressed='true'] {
+  color: var(--workspace-accent);
+  background: var(--workspace-selection);
+  box-shadow: none;
+}
+.workspace-form > fieldset:has(> [data-slot='field']) {
+  display: grid;
+  gap: 16px;
+}
+@media (max-width: 760px) {
+  .agent-title-row .agent-version {
+    justify-content: flex-start;
+  }
+}
+.routine-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 25rem), 1fr));
+  align-items: start;
+  gap: 20px;
+}
+.routine-card {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.routine-heading {
+  padding: 16px 20px;
+  border-block-end: 1px solid var(--border);
+}
+.routine-heading h2 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+}
+.routine-card .workspace-form > fieldset {
+  display: grid;
+  gap: 18px;
+  padding: 20px;
+}
+.routine-card input[type='checkbox'] {
+  width: 1rem;
+  height: 1rem;
+  accent-color: var(--workspace-accent);
+}
+.routine-card .native-select {
+  min-height: 40px;
+  padding-inline: 10px;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--control-border);
+  border-radius: 6px;
+}
+.routine-card fieldset > .button {
+  justify-self: start;
+}
+.routine-card .workspace-form-footer {
+  margin: 0;
+  padding: 12px 20px;
+  background: var(--subtle);
+  border-block-start: 1px solid var(--border);
+  border-radius: 0 0 10px 10px;
+}
+.routine-card .form-error {
+  margin: 0 20px 16px;
+}
+
+.dm-inbox,
+.follow-ups-schedule,
+.memory-workbench,
+.knowledge-workspace-sections > .access-workbench,
+.workspace-tab-panel > .access-workbench {
+  max-width: 52rem;
+  padding: clamp(16px, 2vw, 28px);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.dm-conversations {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.dm-conversations a[aria-current] {
+  border-color: var(--workspace-accent);
+  color: var(--workspace-accent);
+  background: var(--workspace-selection);
+}
+.dm-message {
+  padding: 16px;
+  background: var(--subtle);
+  border-inline-start: 2px solid var(--strong-border);
+  border-radius: 4px;
 }

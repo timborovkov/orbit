@@ -103,7 +103,7 @@ export function WorkspaceTabs({
                   {group.tasks.map((item) => (
                     <SelectItem key={item.id} value={item.id}>
                       {item.label}
-                      {item.count !== undefined ? ` ${item.count}` : ''}
+                      {item.count ? ` ${item.count}` : ''}
                     </SelectItem>
                   ))}
                 </SelectGroup>
@@ -149,7 +149,7 @@ export function WorkspaceTabs({
                       }}
                     >
                       {item.label}
-                      {item.count !== undefined && <span className="tab-count">{item.count}</span>}
+                      {Boolean(item.count) && <span className="tab-count">{item.count}</span>}
                     </button>
                   ))}
                 </div>
