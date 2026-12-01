@@ -22,9 +22,9 @@ export function IntroductionRecipientSettings({
         </p>
         {selected && (
           <div className="wrap-break-word">
-            <Link className="underline" href={`/people/${selected.personId}`}>
+            <a className="underline" href={`/people/${selected.personId}#person-identities`}>
               {selected.name ?? 'Assigned person'}
-            </Link>
+            </a>
             <p>{selected.address}</p>
             {!selected.valid && (
               <p className="form-error">

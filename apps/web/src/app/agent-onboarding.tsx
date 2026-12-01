@@ -32,8 +32,6 @@ export function AgentOnboarding({
   const base = `/agents/${agentId}`;
   const index = steps.findIndex((item) => item.id === step);
   const Icon = steps[index].icon;
-  const previous = steps[index - 1];
-  const next = steps[index + 1];
   return (
     <main id="main" tabIndex={-1} className="workspace-main onboarding">
       <header className="onboarding-header">
@@ -110,61 +108,95 @@ export function AgentOnboarding({
               )}
             </>
           )}
-          {step === 'finish' && (
-            <>
-              <p>
-                {keySource === 'none'
-                  ? 'Add a model key when you’re ready to try a prompt. Your configuration is available now.'
-                  : 'Open Playground, give the agent a real example, and review its draft before enabling live work.'}
-              </p>
-              <dl className="onboarding-summary">
-                <div>
-                  <dt>Model connection</dt>
-                  <dd>
-                    {keySource === 'environment'
-                      ? 'Workspace key'
-                      : keySource === 'agent'
-                        ? 'Agent key'
-                        : 'Set up later'}
-                  </dd>
-                </div>
-                <div>
-                  <dt>Email inbox</dt>
-                  <dd>{mailbox?.enabled ? mailbox.address : 'Off'}</dd>
-                </div>
-              </dl>
-            </>
-          )}
+          {step === 'finish' && <OnboardingSummary keySource={keySource} mailbox={mailbox} />}
         </div>
-        <footer className="onboarding-footer">
-          {previous && (
-            <Button asChild variant="ghost">
-              <Link replace href={base + '?onboarding=' + previous.id}>
-                <ArrowLeft size={15} aria-hidden="true" /> Back
-              </Link>
-            </Button>
-          )}
-          {next ? (
-            <Button asChild>
-              <Link replace href={base + '?onboarding=' + next.id}>
-                {step === 'model' && keySource === 'none'
-                  ? 'Continue without a key'
-                  : step === 'inbox' && !mailbox?.enabled
-                    ? 'Continue without email'
-                    : 'Continue'}{' '}
-                <ArrowRight size={15} aria-hidden="true" />
-              </Link>
-            </Button>
-          ) : (
-            <Button asChild>
-              <Link replace href={keySource === 'none' ? base : base + '?tab=playground'}>
-                {keySource === 'none' ? 'Open workspace' : 'Open Playground'}{' '}
-                <ArrowRight size={15} aria-hidden="true" />
-              </Link>
-            </Button>
-          )}
-        </footer>
+        <OnboardingNavigation
+          base={base}
+          index={index}
+          keySource={keySource}
+          hasInbox={Boolean(mailbox?.enabled)}
+        />
       </section>
     </main>
+  );
+}
+
+function OnboardingSummary({
+  keySource,
+  mailbox,
+}: {
+  keySource: OpenRouterKeySource;
+  mailbox?: { enabled: boolean; address: string } | null;
+}) {
+  return (
+    <>
+      <p>
+        {keySource === 'none'
+          ? 'Add a model key when you’re ready to try a prompt. Your configuration is available now.'
+          : 'Open Playground, give the agent a real example, and review its draft before enabling live work.'}
+      </p>
+      <dl className="onboarding-summary">
+        <div>
+          <dt>Model connection</dt>
+          <dd>
+            {keySource === 'environment'
+              ? 'Workspace key'
+              : keySource === 'agent'
+                ? 'Agent key'
+                : 'Set up later'}
+          </dd>
+        </div>
+        <div>
+          <dt>Email inbox</dt>
+          <dd>{mailbox?.enabled ? mailbox.address : 'Off'}</dd>
+        </div>
+      </dl>
+    </>
+  );
+}
+
+function OnboardingNavigation({
+  base,
+  index,
+  keySource,
+  hasInbox,
+}: {
+  base: string;
+  index: number;
+  keySource: OpenRouterKeySource;
+  hasInbox: boolean;
+}) {
+  const previous = steps[index - 1];
+  const next = steps[index + 1];
+  const step = steps[index].id;
+  return (
+    <footer className="onboarding-footer">
+      {previous && (
+        <Button asChild variant="ghost">
+          <Link replace href={base + '?onboarding=' + previous.id}>
+            <ArrowLeft size={15} aria-hidden="true" /> Back
+          </Link>
+        </Button>
+      )}
+      {next ? (
+        <Button asChild>
+          <Link replace href={base + '?onboarding=' + next.id}>
+            {step === 'model' && keySource === 'none'
+              ? 'Continue without a key'
+              : step === 'inbox' && !hasInbox
+                ? 'Continue without email'
+                : 'Continue'}{' '}
+            <ArrowRight size={15} aria-hidden="true" />
+          </Link>
+        </Button>
+      ) : (
+        <Button asChild>
+          <Link replace href={keySource === 'none' ? base : base + '?tab=playground'}>
+            {keySource === 'none' ? 'Open workspace' : 'Open Playground'}{' '}
+            <ArrowRight size={15} aria-hidden="true" />
+          </Link>
+        </Button>
+      )}
+    </footer>
   );
 }

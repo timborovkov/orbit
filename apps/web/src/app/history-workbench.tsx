@@ -96,7 +96,6 @@ export function HistoryWorkbench({
 }) {
   const versionFor = (configurationId: string) =>
     versions.find((version) => version.id === configurationId)?.version ?? '—';
-  const searchRef = useRef<HTMLInputElement>(null);
   const [filters, setFilters] = useState<HistoryFilters>(defaultHistoryFilters);
   // Parent remounts this workbench when focusRunId changes (see key=); land on that page.
   const [page, setPage] = useState(() => {
@@ -133,92 +132,14 @@ export function HistoryWorkbench({
           </div>
 
           {history.length > 0 && (
-            <div className="history-filters" role="group" aria-label="Filter runs">
-              <Input
-                type="search"
-                ref={searchRef}
-                aria-label="Search runs"
-                placeholder="Search title, author or run ID"
-                value={filters.query ?? ''}
-                onChange={(event) => updateFilters({ ...filters, query: event.target.value })}
-              />
-              <Select
-                value={filters.status}
-                onValueChange={(value) => {
-                  updateFilters({ ...filters, status: value as HistoryFilterStatus });
-                }}
-              >
-                <SelectTrigger aria-label="Filter by status" className="history-filter-control">
-                  <SelectValue placeholder="Status" />
-                </SelectTrigger>
-                <SelectContent>
-                  {statusOptions.map((option) => (
-                    <SelectItem key={option.value} value={option.value}>
-                      {option.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-
-              <Select
-                value={filters.source}
-                onValueChange={(value) => {
-                  updateFilters({ ...filters, source: value });
-                }}
-              >
-                <SelectTrigger aria-label="Filter by source" className="history-filter-control">
-                  <SelectValue placeholder="Source" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All sources</SelectItem>
-                  {sources.map((source) => (
-                    <SelectItem key={source} value={source}>
-                      {source}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-
-              <Select
-                value={filters.configurationId}
-                onValueChange={(value) => {
-                  updateFilters({ ...filters, configurationId: value });
-                }}
-              >
-                <SelectTrigger
-                  aria-label="Filter by configuration version"
-                  className="history-filter-control"
-                >
-                  <SelectValue placeholder="Version" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All versions</SelectItem>
-                  {versions.map((version) => (
-                    <SelectItem key={version.id} value={version.id}>
-                      Version {version.version}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <span className="field-hint" role="status">
-                {filtered.length} of {history.length} runs
-              </span>
-              {(filters.query ||
-                filters.status !== 'all' ||
-                filters.source !== 'all' ||
-                filters.configurationId !== 'all') && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => {
-                    updateFilters(defaultHistoryFilters);
-                    searchRef.current?.focus();
-                  }}
-                >
-                  Clear filters
-                </Button>
-              )}
-            </div>
+            <RunFilters
+              filters={filters}
+              sources={sources}
+              versions={versions}
+              shown={filtered.length}
+              total={history.length}
+              updateFilters={updateFilters}
+            />
           )}
 
           {!history.length && (
@@ -378,6 +299,112 @@ export function HistoryWorkbench({
         {activityEvents.length > 0 && <ActivityTimeline events={activityEvents} />}
         {publishingActivity}
       </div>
+    </div>
+  );
+}
+
+function RunFilters({
+  filters,
+  sources,
+  versions,
+  shown,
+  total,
+  updateFilters,
+}: {
+  filters: HistoryFilters;
+  sources: string[];
+  versions: WorkspaceVersions;
+  shown: number;
+  total: number;
+  updateFilters: (next: HistoryFilters) => void;
+}) {
+  const searchRef = useRef<HTMLInputElement>(null);
+  return (
+    <div className="history-filters" role="group" aria-label="Filter runs">
+      <Input
+        type="search"
+        ref={searchRef}
+        aria-label="Search runs"
+        placeholder="Search title, author or run ID"
+        value={filters.query ?? ''}
+        onChange={(event) => updateFilters({ ...filters, query: event.target.value })}
+      />
+      <Select
+        value={filters.status}
+        onValueChange={(value) => {
+          updateFilters({ ...filters, status: value as HistoryFilterStatus });
+        }}
+      >
+        <SelectTrigger aria-label="Filter by status" className="history-filter-control">
+          <SelectValue placeholder="Status" />
+        </SelectTrigger>
+        <SelectContent>
+          {statusOptions.map((option) => (
+            <SelectItem key={option.value} value={option.value}>
+              {option.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+
+      <Select
+        value={filters.source}
+        onValueChange={(value) => {
+          updateFilters({ ...filters, source: value });
+        }}
+      >
+        <SelectTrigger aria-label="Filter by source" className="history-filter-control">
+          <SelectValue placeholder="Source" />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="all">All sources</SelectItem>
+          {sources.map((source) => (
+            <SelectItem key={source} value={source}>
+              {source}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+
+      <Select
+        value={filters.configurationId}
+        onValueChange={(value) => {
+          updateFilters({ ...filters, configurationId: value });
+        }}
+      >
+        <SelectTrigger
+          aria-label="Filter by configuration version"
+          className="history-filter-control"
+        >
+          <SelectValue placeholder="Version" />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="all">All versions</SelectItem>
+          {versions.map((version) => (
+            <SelectItem key={version.id} value={version.id}>
+              Version {version.version}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <span className="field-hint" role="status">
+        {shown} of {total} runs
+      </span>
+      {(filters.query ||
+        filters.status !== 'all' ||
+        filters.source !== 'all' ||
+        filters.configurationId !== 'all') && (
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => {
+            updateFilters(defaultHistoryFilters);
+            searchRef.current?.focus();
+          }}
+        >
+          Clear filters
+        </Button>
+      )}
     </div>
   );
 }

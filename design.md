@@ -549,7 +549,7 @@ identities and contacts from the all-agents view.
 
 Use a disclosure in the directory to add an internal contact. In Identities,
 let an administrator confirm an address and show a confirmed state with a
-revocation action. Internal contacts use the same People detail page.
+revocation action. The assigned recipient in Access links directly to these identities. Internal contacts use the same People detail page.
 
 Show active private memory facts with source links below the timeline when an
 agent is selected. Place each fact on the current person of its source identity.

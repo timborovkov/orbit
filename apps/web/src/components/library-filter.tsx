@@ -9,8 +9,8 @@ import { Input } from '@/components/ui/input';
 
 export function useLibraryFilter() {
   const params = useSearchParams();
-  const [query, setQuery] = useState(params.get('q') ?? '');
-  const [requestedUsage, setUsage] = useState(params.get('usage') ?? '');
+  const [query, setQuery] = useState(() => params.get('q') ?? '');
+  const [requestedUsage, setUsage] = useState(() => params.get('usage') ?? '');
   useEffect(() => {
     function restore() {
       const current = new URLSearchParams(window.location.search);
@@ -56,7 +56,7 @@ export function LibraryFilter({
 }) {
   const search = useRef<HTMLInputElement>(null);
   return (
-    <div className="library-filter" role="search" aria-label={label}>
+    <search className="library-filter" aria-label={label}>
       <Input
         ref={search}
         aria-label={label}
@@ -89,6 +89,6 @@ export function LibraryFilter({
           Clear filters
         </Button>
       )}
-    </div>
+    </search>
   );
 }

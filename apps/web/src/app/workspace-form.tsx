@@ -136,38 +136,12 @@ export function WorkspaceForm({
       )}
       <div className="workspace-form-footer">
         {saveState && (
-          <div className="save-status" aria-live="polite">
-            {saveStatus === 'Unsaved changes' && <strong>{saveStatus}</strong>}
-            {editedSections.length > 0 && (
-              <div className="draft-section-links" role="group" aria-label="Edited sections">
-                <span>Edited sections</span>
-                {editedSections.map((title) => (
-                  <button
-                    type="button"
-                    key={title}
-                    onClick={() => {
-                      const panel = formRef.current?.querySelector<HTMLElement>(
-                        `[data-config-title="${CSS.escape(title)}"]`,
-                      );
-                      if (!panel) return;
-                      formRef.current
-                        ?.querySelector<HTMLButtonElement>(
-                          `button[aria-controls="${CSS.escape(panel.id)}"]`,
-                        )
-                        ?.click();
-                      requestAnimationFrame(() => panel.querySelector('h2')?.focus());
-                    }}
-                  >
-                    {title}
-                  </button>
-                ))}
-              </div>
-            )}
-            {(saveStatus === 'All changes saved' || saveStatus === 'Changes discarded') && (
-              <span>{saveStatus}</span>
-            )}
-            {visibleDraft.saveHint && <span>{visibleDraft.saveHint}</span>}
-          </div>
+          <SaveStatus
+            saveStatus={saveStatus}
+            editedSections={editedSections}
+            formRef={formRef}
+            saveHint={visibleDraft.saveHint}
+          />
         )}
         {configurationDraft && saveStatus === 'Unsaved changes' && (
           <AlertDialog>
@@ -223,5 +197,52 @@ export function WorkspaceForm({
         </SubmitButton>
       </div>
     </form>
+  );
+}
+
+function SaveStatus({
+  saveStatus,
+  editedSections,
+  formRef,
+  saveHint,
+}: {
+  saveStatus: string;
+  editedSections: string[];
+  formRef: React.RefObject<HTMLFormElement | null>;
+  saveHint?: string;
+}) {
+  return (
+    <div className="save-status" aria-live="polite">
+      {saveStatus === 'Unsaved changes' && <strong>{saveStatus}</strong>}
+      {editedSections.length > 0 && (
+        <div className="draft-section-links" role="group" aria-label="Edited sections">
+          <span>Edited sections</span>
+          {editedSections.map((title) => (
+            <button
+              type="button"
+              key={title}
+              onClick={() => {
+                const panel = formRef.current?.querySelector<HTMLElement>(
+                  `[data-config-title="${CSS.escape(title)}"]`,
+                );
+                if (!panel) return;
+                formRef.current
+                  ?.querySelector<HTMLButtonElement>(
+                    `button[aria-controls="${CSS.escape(panel.id)}"]`,
+                  )
+                  ?.click();
+                requestAnimationFrame(() => panel.querySelector('h2')?.focus());
+              }}
+            >
+              {title}
+            </button>
+          ))}
+        </div>
+      )}
+      {(saveStatus === 'All changes saved' || saveStatus === 'Changes discarded') && (
+        <span>{saveStatus}</span>
+      )}
+      {saveHint && <span>{saveHint}</span>}
+    </div>
   );
 }
