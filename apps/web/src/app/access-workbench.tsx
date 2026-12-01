@@ -1,6 +1,6 @@
 'use client';
 
-import { type ReactNode, useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
 
 import { useSearchParams } from 'next/navigation';
 
@@ -121,20 +121,6 @@ export function AccessWorkbench({
     window.history.pushState(null, '', url);
   }
 
-  const [compact, setCompact] = useState(false);
-
-  useEffect(() => {
-    const media = window.matchMedia('(max-width: 900px)');
-    const sync = () => {
-      setCompact(media.matches);
-    };
-    sync();
-    media.addEventListener('change', sync);
-    return () => {
-      media.removeEventListener('change', sync);
-    };
-  }, []);
-
   const commitmentToolSet = new Set(enabledCommitmentTools);
   const panels: Record<(typeof sections)[number]['id'], ReactNode> = {
     lifecycle: <LifecycleControls agentId={agentId} lifecycle={lifecycle} />,
@@ -251,63 +237,57 @@ export function AccessWorkbench({
 
   return (
     <div className="access-editor">
-      {compact ? (
-        <div className="access-sections-compact">
-          <label className="field-hint" htmlFor="access-section-compact">
-            Access settings
-          </label>
-          <Select
-            value={active}
-            onValueChange={(value) => {
-              selectSection(value);
-            }}
-          >
-            <SelectTrigger
-              id="access-section-compact"
-              className="w-full"
-              aria-label="Access section"
-            >
-              <SelectValue placeholder="Section" />
-            </SelectTrigger>
-            <SelectContent>
-              {sectionGroups.map((group) => (
-                <SelectGroup key={group.title}>
-                  <SelectLabel className="task-group-label">{group.title}</SelectLabel>
-                  {group.entries.map((section) => (
-                    <SelectItem key={section.id} value={section.id}>
-                      {section.title}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-      ) : (
-        <div className="access-sections-shell">
-          <nav className="access-sections" aria-label="Access sections">
+      <div className="access-sections-compact">
+        <label className="field-hint" htmlFor="access-section-compact">
+          Access settings
+        </label>
+        <Select
+          value={active}
+          onValueChange={(value) => {
+            selectSection(value);
+          }}
+        >
+          <SelectTrigger id="access-section-compact" className="w-full" aria-label="Access section">
+            <SelectValue>{sections.find((section) => section.id === active)?.title}</SelectValue>
+          </SelectTrigger>
+          <SelectContent>
             {sectionGroups.map((group) => (
-              <div className="access-nav-group" key={group.title}>
-                <p className="task-group-label">{group.title}</p>
+              <SelectGroup key={group.title}>
+                <SelectLabel className="task-group-label">{group.title}</SelectLabel>
                 {group.entries.map((section) => (
-                  <button
-                    key={section.id}
-                    type="button"
-                    aria-pressed={active === section.id}
-                    className={cn(active === section.id && 'is-active')}
-                    onClick={() => {
-                      selectSection(section.id);
-                    }}
-                  >
-                    <section.icon size={16} aria-hidden="true" />
+                  <SelectItem key={section.id} value={section.id}>
                     {section.title}
-                  </button>
+                  </SelectItem>
                 ))}
-              </div>
+              </SelectGroup>
             ))}
-          </nav>
-        </div>
-      )}
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="access-sections-shell">
+        <nav className="access-sections" aria-label="Access sections">
+          {sectionGroups.map((group) => (
+            <div className="access-nav-group" key={group.title}>
+              <p className="task-group-label">{group.title}</p>
+              {group.entries.map((section) => (
+                <button
+                  key={section.id}
+                  type="button"
+                  aria-pressed={active === section.id}
+                  className={cn(active === section.id && 'is-active')}
+                  onClick={() => {
+                    selectSection(section.id);
+                  }}
+                >
+                  <section.icon size={16} aria-hidden="true" />
+                  {section.title}
+                </button>
+              ))}
+            </div>
+          ))}
+        </nav>
+      </div>
+
       <div className="access-fields-body">
         {sections.map((section) => (
           <div

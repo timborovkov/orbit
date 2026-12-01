@@ -511,6 +511,26 @@ html:has(.console-bar) {
   font-size: 0.76rem;
   padding: 7px 20px;
 }
+@media (width > 600px) {
+  .agent-tabs-compact {
+    display: none;
+  }
+}
+@media (width <= 600px) {
+  .agent-tabs-shell {
+    display: none;
+  }
+}
+@media (width > 900px) {
+  .access-sections-compact {
+    display: none;
+  }
+}
+@media (width <= 900px) {
+  .access-sections-shell {
+    display: none;
+  }
+}
 .agent-tabs-shell .agent-tabs {
   flex-wrap: wrap;
   border-block: 1px solid var(--border);
