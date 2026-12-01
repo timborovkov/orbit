@@ -4,6 +4,7 @@ import { db, type Tx } from '@/lib/db';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
 import { enqueueJob } from '@/lib/queue/jobs';
 import type { JobRecord } from '@/lib/queue/types';
+import { activeConfiguration } from '@/lib/runtime/active-configuration';
 import { admitChannelEvent, persistChannelEvent } from '@/lib/runtime/channels/ingest';
 import { type AgentConfig, configSchema, discoveryQueries } from '@/lib/runtime/config';
 import {
@@ -399,7 +400,7 @@ async function resolvePollContinuation(
     await tx
       .select()
       .from(configurations)
-      .where(eq(configurations.agentId, agentId))
+      .where(activeConfiguration(agentId))
       .orderBy(desc(configurations.version))
       .limit(1)
   ).at(0);
@@ -483,7 +484,7 @@ export async function processDiscoveryPoll(
       await tx
         .select()
         .from(configurations)
-        .where(eq(configurations.agentId, agentId))
+        .where(activeConfiguration(agentId))
         .orderBy(desc(configurations.version))
         .limit(1)
     ).at(0);
@@ -681,7 +682,7 @@ export async function processDiscoveryPoll(
       tx
         .select({ id: configurations.id })
         .from(configurations)
-        .where(eq(configurations.agentId, agentId))
+        .where(activeConfiguration(agentId))
         .orderBy(desc(configurations.version))
         .limit(1),
     ]);

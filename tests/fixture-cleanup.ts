@@ -1,6 +1,7 @@
 import type { Sql } from 'postgres';
 
 const optionalTables = [
+  'configuration_tags',
   'agent_treg_credentials',
   'treg_usage',
   'x_dm_messages',

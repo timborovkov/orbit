@@ -160,7 +160,7 @@ export function AgentWorkspaceTabs({
               canSimulate={canSimulate}
               lifecycle={lifecycle}
               versions={versions}
-              currentConfigurationId={current.id}
+              currentConfigurationId={agent.pinnedConfigurationId ?? current.id}
               history={history}
               latestRun={latestPlaygroundRun}
               versionFor={versionFor}

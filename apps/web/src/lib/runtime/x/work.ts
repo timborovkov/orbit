@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto';
 
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { db, type Tx } from '@/lib/db';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
 import { activeJobClaim, enqueueJob, releaseClaim } from '@/lib/queue/jobs';
 import type { JobRecord } from '@/lib/queue/types';
+import { activeConfigurationId } from '@/lib/runtime/active-configuration';
 import { lockApprovalAgent, recordApprovalReviews } from '@/lib/runtime/approval-work';
 import { enqueueChannelEvent } from '@/lib/runtime/channels/ingest';
 import { configureRoutineJob } from '@/lib/runtime/routines/jobs';
@@ -26,7 +27,7 @@ import {
   X_PROVIDER,
   X_PUBLICATION_JOB,
 } from '@/lib/runtime/x/types';
-import { actionIntents, agents, configurations, jobs, runs, xReplyCredentials } from '@/lib/schema';
+import { actionIntents, agents, jobs, runs, xReplyCredentials } from '@/lib/schema';
 
 const mentionInterval = 15 * 60_000;
 type Connection = typeof xReplyCredentials.$inferSelect;
@@ -37,16 +38,6 @@ async function loadConnection(tx: Tx, agentId: string) {
     .from(xReplyCredentials)
     .where(eq(xReplyCredentials.agentId, agentId));
   return connection;
-}
-
-async function currentConfiguration(tx: Tx, agentId: string) {
-  const [config] = await tx
-    .select({ id: configurations.id })
-    .from(configurations)
-    .where(eq(configurations.agentId, agentId))
-    .orderBy(desc(configurations.version))
-    .limit(1);
-  return config?.id;
 }
 
 export async function scheduleXWork(tx: Tx, agentId: string, reset = false, only?: string) {
@@ -137,7 +128,7 @@ export async function previewXPublication(tx: Tx, agentId: string, connectionId:
     return { error: 'An active agent with the X post grant is required.' };
   const [connection, config] = await Promise.all([
     loadConnection(tx, agentId),
-    currentConfiguration(tx, agentId),
+    activeConfigurationId(tx, agentId),
   ]);
   if (!connection || connection.revokedAt || !config)
     return { error: 'Connect an X account first.' };
@@ -165,7 +156,7 @@ export async function lockXWork(tx: Tx, job: JobRecord) {
   if (!claim) return;
   const [connection, configurationId] = await Promise.all([
     loadConnection(tx, agentId),
-    currentConfiguration(tx, agentId),
+    activeConfigurationId(tx, agentId),
   ]);
   if (!connection || connection.connectionId !== connectionId || !configurationId) return;
   return { agent, connection, configurationId };

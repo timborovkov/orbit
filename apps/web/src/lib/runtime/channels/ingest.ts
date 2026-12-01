@@ -6,6 +6,7 @@ import { canAcceptBackgroundWork } from '@/lib/lifecycle';
 import { recipientId } from '@/lib/policy/scopes';
 import { activeJobClaim, enqueueJob } from '@/lib/queue/jobs';
 import type { JobRecord } from '@/lib/queue/types';
+import { activeConfiguration } from '@/lib/runtime/active-configuration';
 import { channelAdapter } from '@/lib/runtime/channels/registry';
 import { admitRun } from '@/lib/runtime/execute';
 import { linkReplyCommitments, resolveConversationReply } from '@/lib/runtime/follow-ups/replies';
@@ -96,7 +97,7 @@ export async function ingestChannelEvent(input: z.input<typeof eventInput>) {
     const [config] = await tx
       .select({ id: configurations.id })
       .from(configurations)
-      .where(eq(configurations.agentId, event.agentId))
+      .where(activeConfiguration(event.agentId))
       .orderBy(desc(configurations.version))
       .limit(1);
     if (!config) return null;

@@ -1,6 +1,7 @@
 import { and, desc, eq } from 'drizzle-orm';
 
 import type { Tx } from '@/lib/db';
+import { activeConfiguration } from '@/lib/runtime/active-configuration';
 import { loadRecentlyEngagedAuthorIds } from '@/lib/runtime/x/discovery-filters/engagement';
 import { formatFilterSkipReason, postAgeExpiryAt } from '@/lib/runtime/x/discovery-filters/engine';
 import { normalizeDiscoveryFilters } from '@/lib/runtime/x/discovery-filters/schema';
@@ -38,7 +39,7 @@ async function latestFilters(tx: Tx, agentId: string) {
     await tx
       .select({ config: configurations.config })
       .from(configurations)
-      .where(eq(configurations.agentId, agentId))
+      .where(activeConfiguration(agentId))
       .orderBy(desc(configurations.version))
       .limit(1)
   ).at(0);

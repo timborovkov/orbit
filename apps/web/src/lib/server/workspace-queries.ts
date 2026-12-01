@@ -37,6 +37,7 @@ import {
 } from '@/lib/schema';
 import { startingToolLibrary } from '@/lib/server/starting-tools';
 import { assignedCatalog, recentTregActivity } from '@/lib/server/treg-catalog';
+import { versionSummaries } from '@/lib/server/version-refs';
 import type { TregKeySource, TregWriteReview } from '@/lib/treg';
 
 const tregWriteReview = sql<TregWriteReview | null>`(
@@ -275,6 +276,7 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
     .orderBy(desc(activeCrawl), desc(webCrawls.finishedAt))
     .limit(1);
   const [
+    [current],
     versions,
     keys,
     tregKeys,
@@ -292,7 +294,9 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
       .select()
       .from(configurations)
       .where(eq(configurations.agentId, id))
-      .orderBy(desc(configurations.version)),
+      .orderBy(desc(configurations.version))
+      .limit(1),
+    versionSummaries(id),
     db()
       .select({ agentId: credentials.agentId })
       .from(credentials)
@@ -393,7 +397,7 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
       .where(eq(agentMcpConnections.agentId, id)),
     db().select({ paused: controls.paused }).from(controls).where(eq(controls.id, 1)).limit(1),
   ]);
-  const current = versions.at(0);
+
   if (!current) return null;
   const jobIds = history.map(({ run }) => run.jobId).filter((jobId): jobId is string => !!jobId);
   const linkedJobs = jobIds.length
