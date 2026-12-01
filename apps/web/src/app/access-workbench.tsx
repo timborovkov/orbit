@@ -163,7 +163,6 @@ export function AccessWorkbench({
   }, []);
 
   const commitmentToolSet = new Set(enabledCommitmentTools);
-  const feedEnabled = enabledTools.includes('social.feed');
   const panels: Record<(typeof sections)[number]['id'], ReactNode> = {
     lifecycle: <LifecycleControls agentId={agentId} lifecycle={lifecycle} />,
     budgets: <BudgetSettings agentId={agentId} budgets={budgets} usage={usage} />,
@@ -228,26 +227,11 @@ export function AccessWorkbench({
       />
     ),
     feeds: (
-      <section className="access-workbench" aria-labelledby="social-feeds-heading">
-        <div className="editor-section-heading">
-          <h2 id="social-feeds-heading">Social feeds</h2>
-          <p className="muted">Let this agent read posts from its connected X home timeline.</p>
-        </div>
-        <p>
-          {xAccount.connection
-            ? `@${xAccount.connection.username} · ${xAccount.connectionHealth}`
-            : 'No X account connected.'}{' '}
-          <Link href={`/agents/${agentId}?tab=access&access=approvals`}>Manage X account</Link>
-        </p>
-        <WorkspaceForm
-          action={saveFeedGrant}
-          label={feedEnabled ? 'Disable feed access' : 'Enable feed access'}
-        >
-          <input type="hidden" name="agentId" value={agentId} />
-          <input type="hidden" name="enabled" value={String(!feedEnabled)} />
-          <p>Feed access · {feedEnabled ? 'Enabled' : 'Disabled'}</p>
-        </WorkspaceForm>
-      </section>
+      <FeedAccess
+        agentId={agentId}
+        xAccount={xAccount}
+        feedEnabled={enabledTools.includes('social.feed')}
+      />
     ),
     research: <ResearchAccess key={agentId} agentId={agentId} {...research} />,
     availability: (
@@ -370,5 +354,38 @@ export function AccessWorkbench({
         ))}
       </div>
     </div>
+  );
+}
+
+function FeedAccess({
+  agentId,
+  xAccount,
+  feedEnabled,
+}: {
+  agentId: string;
+  xAccount: Awaited<ReturnType<typeof getXReplyConnection>>;
+  feedEnabled: boolean;
+}) {
+  return (
+    <section className="access-workbench" aria-labelledby="social-feeds-heading">
+      <div className="editor-section-heading">
+        <h2 id="social-feeds-heading">Social feeds</h2>
+        <p className="muted">Let this agent read posts from its connected X home timeline.</p>
+      </div>
+      <p>
+        {xAccount.connection
+          ? `@${xAccount.connection.username} · ${xAccount.connectionHealth}`
+          : 'No X account connected.'}{' '}
+        <Link href={`/agents/${agentId}?tab=access&access=approvals`}>Manage X account</Link>
+      </p>
+      <WorkspaceForm
+        action={saveFeedGrant}
+        label={feedEnabled ? 'Disable feed access' : 'Enable feed access'}
+      >
+        <input type="hidden" name="agentId" value={agentId} />
+        <input type="hidden" name="enabled" value={String(!feedEnabled)} />
+        <p>Feed access · {feedEnabled ? 'Enabled' : 'Disabled'}</p>
+      </WorkspaceForm>
+    </section>
   );
 }

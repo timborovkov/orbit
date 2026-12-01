@@ -36,7 +36,13 @@ test('Access tab shows environment default and agent override without revealing 
   await page.getByRole('button', { name: 'Enable feed access' }).click();
   await expect(page.getByText('Feed access · Enabled')).toBeVisible();
   await page.reload();
+  await expect(page.getByText('Feed access · Enabled')).toBeVisible();
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await capturePage(page, `test-results/access-social-feeds-${width}.png`);
+  }
   await page.getByRole('button', { name: 'Disable feed access' }).click();
+  await page.setViewportSize({ width: 1440, height: 900 });
   await expect(page.getByText('Feed access · Disabled')).toBeVisible();
   await openAccessSection(page, 'OpenRouter');
 

@@ -17,6 +17,7 @@ import type { ChannelAction } from '@/lib/runtime/channels/types';
 import { configSchema } from '@/lib/runtime/config';
 import { isRetryableInfrastructureError, RetryableInfrastructureError } from '@/lib/runtime/errors';
 import { processSimulationJob, processSimulationRunForOrigin } from '@/lib/runtime/execute';
+import { feedTools } from '@/lib/runtime/feeds/tool';
 import { HISTORY_SEARCH } from '@/lib/runtime/memory/types';
 import { processOutboundJob } from '@/lib/runtime/outbound/process';
 import { CHANNEL_OUTBOUND_JOB } from '@/lib/runtime/outbound/types';
@@ -58,6 +59,7 @@ import {
 import { selectAgentMemoryEvidence } from '@/lib/server/memory-queries';
 import {
   persistChannelGrant,
+  persistFeedGrant,
   recordConsent,
   reviewProposedAction,
 } from '@/lib/server/policy-mutations';
@@ -127,6 +129,53 @@ async function createAgent(name: string, query: string, lifecycle = 'shadow') {
     VALUES(${id},1,${sql.json(config)},${admin})`;
   return id;
 }
+
+test('feed tool reads the owning account and checks the current grant on every page', async () => {
+  const agentId = await createAgent('Feed reader', '');
+  const executionToken = randomUUID();
+  const [run] =
+    await sql`INSERT INTO simulation_runs(agent_id, configuration_id, input, actor, origin, status, result, expires_at, execution_token)
+    SELECT ${agentId}, id, '', ${admin}, 'discovery', 'running', '{"actions":[],"steps":[],"error":null}'::jsonb, now() + interval '1 minute', ${executionToken}
+    FROM agent_configurations WHERE agent_id=${agentId} RETURNING id`;
+  const makeTools = async () =>
+    feedTools({
+      policy: (await loadPolicyContext(agentId, admin, run!.id))!,
+      executionToken,
+      gate: createToolStepGate(2),
+      signal,
+      calls: [],
+    });
+  expect(await makeTools()).toEqual({});
+  await persistFeedGrant(admin, agentId, true);
+  const feed = (await makeTools()).social_feed!;
+  const call = (toolCallId: string) =>
+    feed.execute!({ provider: 'x' }, { toolCallId, messages: [], context: {} });
+  const originalKey = process.env.ORBIT_ENCRYPTION_KEY;
+  process.env.ORBIT_ENCRYPTION_KEY = 'a'.repeat(64);
+  const provider = spyOn(globalThis, 'fetch').mockResolvedValue(
+    Response.json({ meta: { result_count: 0 } }),
+  );
+  try {
+    const encrypted = encryptSecret(xReplySecretSubject(agentId), 'fixture-feed-token');
+    await sql`INSERT INTO x_reply_credentials(agent_id,user_id,username,encrypted_token)
+      VALUES(${agentId},'123','feed_fixture',${encrypted})`;
+    expect(await call('first')).toEqual({ untrustedPosts: [], nextCursor: null });
+    expect(String(provider.mock.calls[0]?.[0])).toContain(
+      '/users/123/timelines/reverse_chronological',
+    );
+    await persistFeedGrant(admin, agentId, false);
+    expect(await call('revoked')).toHaveProperty('error', 'Feed access denied.');
+    expect(await call('exhausted')).toHaveProperty(
+      'error',
+      'Maximum tool steps for this run reached.',
+    );
+    expect(provider).toHaveBeenCalledTimes(1);
+  } finally {
+    provider.mockRestore();
+    if (originalKey === undefined) delete process.env.ORBIT_ENCRYPTION_KEY;
+    else process.env.ORBIT_ENCRYPTION_KEY = originalKey;
+  }
+});
 
 test('publishing history rechecks tool access and audits searches on an owned run', async () => {
   const agentId = await createAgent('Publishing history access', '');
