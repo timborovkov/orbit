@@ -65,7 +65,13 @@ export function AgentWorkspaceHeader({
             <MessageSquare aria-hidden="true" />
             Admin chat
           </Link>
-          <span className="muted">{keyLabel}</span>
+          <Link
+            className="muted"
+            href={`/agents/${id}?tab=access&access=openrouter`}
+            title="Manage the model connection"
+          >
+            {keyLabel}
+          </Link>
         </div>
       </div>
     </>

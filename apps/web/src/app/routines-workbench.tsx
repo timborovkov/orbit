@@ -1,5 +1,7 @@
 import Link from 'next/link';
 
+import { ChevronDown } from 'lucide-react';
+
 import { saveRoutine } from '@/actions/routines';
 import { WorkspaceForm } from '@/app/workspace-form';
 import { Button } from '@/components/ui/button';
@@ -69,127 +71,148 @@ export function RoutinesWorkbench({
                     approvals.has(routine.action))
                 ? 'approval'
                 : 'automatic');
+        const sendingLabel =
+          mode === 'approval'
+            ? 'Approval required'
+            : mode === 'automatic'
+              ? 'Automatic in Live'
+              : 'Sending disabled';
+        const summary = !enabled
+          ? 'Off'
+          : inbound || publishing
+            ? sendingLabel
+            : minutes !== undefined
+              ? `Every ${settings.intervalMinutes ?? minutes} min`
+              : 'Enabled';
         const prefix = `routine-${routine.id}`;
         return (
           <section key={routine.id} className="routine-card" aria-labelledby={`${prefix}-heading`}>
-            <header className="routine-heading">
-              <h2 id={`${prefix}-heading`}>{routine.label}</h2>
-            </header>
-            <WorkspaceForm
-              revision={version}
-              preserveValues
-              action={saveRoutine}
-              label={`Save ${routine.label} routine`}
-            >
-              <input type="hidden" name="agentId" value={agentId} />
-              <input type="hidden" name="routineId" value={routine.id} />
-              <input type="hidden" name="version" value={version} />
-              <Field orientation="horizontal">
-                <input
-                  key={enabled ? 'enabled' : 'disabled'}
-                  id={`${prefix}-enabled`}
-                  name="enabled"
-                  type="checkbox"
-                  defaultChecked={enabled}
-                />
-                <FieldLabel htmlFor={`${prefix}-enabled`}>Enable routine</FieldLabel>
-              </Field>
-              {routine.id === X_REPLY_ROUTINE && connection?.ownRepliesPollResult && (
-                <p role="status">{connection.ownRepliesPollResult}</p>
-              )}
-              {minutes !== undefined && (
-                <Field>
-                  <FieldLabel htmlFor={`${prefix}-cadence`}>
-                    {routine.id === X_DISCOVERY_ROUTINE ? 'Discovery' : 'Run'} interval (minutes)
-                  </FieldLabel>
-                  <Input
-                    id={`${prefix}-cadence`}
-                    name="intervalMinutes"
-                    type="number"
-                    min={1}
-                    max={1440}
-                    required
-                    defaultValue={settings.intervalMinutes ?? minutes}
+            <details open={routine.id === EMAIL_REPLY_ROUTINE}>
+              <summary className="routine-heading">
+                <h2 id={`${prefix}-heading`}>{routine.label}</h2>
+                <span className="routine-state">{summary}</span>
+                <ChevronDown size={16} aria-hidden="true" />
+              </summary>
+              <WorkspaceForm
+                revision={version}
+                preserveValues
+                action={saveRoutine}
+                label={`Save ${routine.label} routine`}
+              >
+                <input type="hidden" name="agentId" value={agentId} />
+                <input type="hidden" name="routineId" value={routine.id} />
+                <input type="hidden" name="version" value={version} />
+                <Field orientation="horizontal">
+                  <input
+                    key={enabled ? 'enabled' : 'disabled'}
+                    id={`${prefix}-enabled`}
+                    name="enabled"
+                    type="checkbox"
+                    defaultChecked={enabled}
                   />
+                  <FieldLabel htmlFor={`${prefix}-enabled`}>Enable routine</FieldLabel>
                 </Field>
-              )}
-              {routine.id === X_DISCOVERY_ROUTINE && (
-                <Button asChild variant="outline">
-                  <Link href={`/agents/${agentId}?tab=configure&config=discovery`}>
-                    Edit discovery queries
-                  </Link>
-                </Button>
-              )}
-              {(inbound || publishing) && (
-                <Field>
-                  <FieldLabel htmlFor={`${prefix}-mode`}>Sending mode</FieldLabel>
-                  <select
-                    id={`${prefix}-mode`}
-                    name="mode"
-                    defaultValue={mode}
-                    className="native-select"
-                  >
-                    <option value="automatic">Automatic in Live</option>
-                    <option value="approval">Require approval</option>
-                    <option value="disabled">Disabled</option>
-                  </select>
-                </Field>
-              )}
-              {inbound && (
-                <Field>
-                  <FieldLabel htmlFor={`${prefix}-delay`}>
-                    Minimum response delay (seconds)
-                  </FieldLabel>
-                  <Input
-                    id={`${prefix}-delay`}
-                    name="delaySeconds"
-                    type="number"
-                    min={0}
-                    max={86400}
-                    required
-                    defaultValue={settings.delaySeconds ?? defaultResponseDelaySeconds}
-                  />
-                </Field>
-              )}
-              {publishing && (
-                <>
+                {routine.id === X_REPLY_ROUTINE && connection?.ownRepliesPollResult && (
+                  <p role="status">{connection.ownRepliesPollResult}</p>
+                )}
+                {minutes !== undefined && (
                   <Field>
-                    <FieldLabel htmlFor={`${prefix}-interval`}>Posting interval (hours)</FieldLabel>
+                    <FieldLabel htmlFor={`${prefix}-cadence`}>
+                      {routine.id === X_DISCOVERY_ROUTINE ? 'Discovery' : 'Run'} interval (minutes)
+                    </FieldLabel>
                     <Input
-                      id={`${prefix}-interval`}
-                      name="intervalHours"
-                      aria-describedby={`${prefix}-interval-help`}
+                      id={`${prefix}-cadence`}
+                      name="intervalMinutes"
                       type="number"
-                      min={minimumIntervalHours}
-                      max={168}
-                      defaultValue={
-                        (routine.id === X_PUBLISH_ROUTINE && settings.intervalHours === undefined
-                          ? connection?.postIntervalHours
-                          : settings.intervalHours) ?? ''
-                      }
+                      min={1}
+                      max={1440}
+                      required
+                      defaultValue={settings.intervalMinutes ?? minutes}
                     />
-                    <FieldDescription id={`${prefix}-interval-help`}>
-                      {routine.scheduleOpportunity
-                        ? 'Leave blank to use one-off opportunities.'
-                        : 'Leave blank to turn off recurring posts.'}
-                    </FieldDescription>
                   </Field>
+                )}
+                {routine.id === X_DISCOVERY_ROUTINE && (
+                  <Button asChild variant="outline">
+                    <Link href={`/agents/${agentId}?tab=configure&config=discovery`}>
+                      Edit discovery queries
+                    </Link>
+                  </Button>
+                )}
+                {(inbound || publishing) && (
                   <Field>
-                    <FieldLabel htmlFor={`${prefix}-guidance`}>Publishing instructions</FieldLabel>
-                    <Textarea
-                      id={`${prefix}-guidance`}
-                      name="publishingInstructions"
-                      aria-describedby={`${prefix}-guidance-help`}
-                      maxLength={12000}
-                      defaultValue={settings.publishingInstructions ?? ''}
-                    />
-                    <FieldDescription id={`${prefix}-guidance-help`}>
-                      Leave blank to use the agent’s operating instructions.
-                    </FieldDescription>
+                    <FieldLabel htmlFor={`${prefix}-mode`}>Sending mode</FieldLabel>
+                    <select
+                      id={`${prefix}-mode`}
+                      name="mode"
+                      defaultValue={mode}
+                      className="native-select"
+                    >
+                      <option value="automatic">Automatic in Live</option>
+                      <option value="approval">Require approval</option>
+                      <option value="disabled">Disabled</option>
+                    </select>
                   </Field>
-                </>
-              )}
-            </WorkspaceForm>
+                )}
+                {inbound && (
+                  <Field>
+                    <FieldLabel htmlFor={`${prefix}-delay`}>
+                      Minimum response delay (seconds)
+                    </FieldLabel>
+                    <Input
+                      id={`${prefix}-delay`}
+                      name="delaySeconds"
+                      type="number"
+                      min={0}
+                      max={86400}
+                      required
+                      defaultValue={settings.delaySeconds ?? defaultResponseDelaySeconds}
+                    />
+                  </Field>
+                )}
+                {publishing && (
+                  <>
+                    <Field>
+                      <FieldLabel htmlFor={`${prefix}-interval`}>
+                        Posting interval (hours)
+                      </FieldLabel>
+                      <Input
+                        id={`${prefix}-interval`}
+                        name="intervalHours"
+                        aria-describedby={`${prefix}-interval-help`}
+                        type="number"
+                        min={minimumIntervalHours}
+                        max={168}
+                        defaultValue={
+                          (routine.id === X_PUBLISH_ROUTINE && settings.intervalHours === undefined
+                            ? connection?.postIntervalHours
+                            : settings.intervalHours) ?? ''
+                        }
+                      />
+                      <FieldDescription id={`${prefix}-interval-help`}>
+                        {routine.scheduleOpportunity
+                          ? 'Leave blank to use one-off opportunities.'
+                          : 'Leave blank to turn off recurring posts.'}
+                      </FieldDescription>
+                    </Field>
+                    <Field>
+                      <FieldLabel htmlFor={`${prefix}-guidance`}>
+                        Publishing instructions
+                      </FieldLabel>
+                      <Textarea
+                        id={`${prefix}-guidance`}
+                        name="publishingInstructions"
+                        aria-describedby={`${prefix}-guidance-help`}
+                        maxLength={12000}
+                        defaultValue={settings.publishingInstructions ?? ''}
+                      />
+                      <FieldDescription id={`${prefix}-guidance-help`}>
+                        Leave blank to use the agent’s operating instructions.
+                      </FieldDescription>
+                    </Field>
+                  </>
+                )}
+              </WorkspaceForm>
+            </details>
           </section>
         );
       })}

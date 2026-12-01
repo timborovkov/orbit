@@ -128,11 +128,6 @@ export default async function PeoplePage({
           <Link href={personHref(linkSource.personId)}>Cancel linking</Link>
         ) : (
           <nav aria-label="People sections" className="people-tabs">
-            <Button size="sm" asChild>
-              <Link href="/people" aria-current="page">
-                People
-              </Link>
-            </Button>
             <Button variant="outline" size="sm" asChild>
               <Link href="/people/introductions">
                 <UsersRoundIcon aria-hidden="true" />

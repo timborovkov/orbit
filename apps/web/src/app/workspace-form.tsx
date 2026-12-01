@@ -166,7 +166,7 @@ export function WorkspaceForm({
             {(saveStatus === 'All changes saved' || saveStatus === 'Changes discarded') && (
               <span>{saveStatus}</span>
             )}
-            <span>{visibleDraft.saveHint ?? 'Save to apply these settings to this agent.'}</span>
+            {visibleDraft.saveHint && <span>{visibleDraft.saveHint}</span>}
           </div>
         )}
         {configurationDraft && saveStatus === 'Unsaved changes' && (

@@ -108,8 +108,7 @@ export function EvaluationsWorkbench({
         <div>
           <h1>Evaluations</h1>
           <p className="muted">
-            Save agent runs or inbound messages as cases, then replay the same input against two
-            configuration versions. Replay never dispatches external writes.
+            Replay a saved case against two versions. Neither version sends live actions.
           </p>
         </div>
       </div>
@@ -117,9 +116,6 @@ export function EvaluationsWorkbench({
       <section className="evaluation-compare-panel" aria-labelledby="start-comparison-heading">
         <div className="editor-section-heading">
           <h2 id="start-comparison-heading">Compare two configurations</h2>
-          <p className="muted">
-            Pick a saved case and two versions. Results stay available to reopen.
-          </p>
         </div>
         {agents.length === 0 && (
           <p className="muted">Create an agent before starting comparisons.</p>

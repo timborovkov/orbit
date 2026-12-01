@@ -11,7 +11,6 @@ import { LibraryEmpty, LibraryPageHeading, LibraryTable } from '@/components/lib
 import { McpConnectionForm } from '@/components/mcp-connection-form';
 import { emptyMcpEditor, type McpEditorState } from '@/components/mcp-editor-state';
 import { type AgentOption, OpenAgentMenu } from '@/components/open-agent-menu';
-import { TermHint } from '@/components/term-hint';
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -87,15 +86,7 @@ export function McpLibrary({ items, agents }: { items: McpListItem[]; agents: Ag
     <>
       <LibraryPageHeading
         title="MCP connections"
-        description={
-          <>
-            Connect shared tool servers and manage which agents can use them. Tool calls follow{' '}
-            <TermHint hint="The policy gateway checks each tool call against the agent's permissions and approval rules.">
-              Orbit&apos;s safety rules
-            </TermHint>
-            .
-          </>
-        }
+        description="Connect tool servers and choose which tools each agent can use."
         action={
           <Button
             type="button"
@@ -126,7 +117,7 @@ export function McpLibrary({ items, agents }: { items: McpListItem[]; agents: Ag
         <LibraryEmpty
           icon={<Plug />}
           title="No MCP connections yet"
-          description="Register a shared HTTP or SSE server, choose which tools agents may see, then open an agent's Access → MCP to attach the connection."
+          description="Register a server, then grant an agent access to its tools."
         />
       ) : !visible.length ? (
         <LibraryEmpty title="No matches" description="Try another search or clear the filters." />

@@ -63,7 +63,9 @@ export function AgentOnboarding({
               ? 'Connect a model'
               : step === 'inbox'
                 ? 'Give your agent an inbox'
-                : 'Try a first run'}
+                : keySource === 'none'
+                  ? 'Your workspace is ready'
+                  : 'Try a first run'}
           </h2>
           {step === 'model' && (
             <>

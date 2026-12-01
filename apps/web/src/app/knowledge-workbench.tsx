@@ -107,7 +107,18 @@ export function KnowledgeWorkbench({
           <div className="editor-section-heading">
             <h2 id="agent-shared-libraries-title">Shared libraries</h2>
             {!searchEnabled && sharedLibraries.length > 0 && (
-              <p className="muted">Enable knowledge search in Playground to use these libraries.</p>
+              <button
+                type="button"
+                className="knowledge-source-link"
+                onClick={() => {
+                  setActive('playground');
+                  requestAnimationFrame(() =>
+                    document.getElementById('knowledge-playground-toggle')?.focus(),
+                  );
+                }}
+              >
+                Set up Playground retrieval
+              </button>
             )}
           </div>
           {sharedLibraries.length ? (

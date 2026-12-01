@@ -11,7 +11,6 @@ import { LibraryEmpty, LibraryPageHeading, LibraryTable } from '@/components/lib
 import { type AgentOption, OpenAgentMenu } from '@/components/open-agent-menu';
 import { SkillEditorForm } from '@/components/skill-editor-form';
 import { emptySkillEditor, type SkillEditorState } from '@/components/skill-editor-state';
-import { TermHint } from '@/components/term-hint';
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -83,12 +82,7 @@ export function SkillsLibrary({
     <>
       <LibraryPageHeading
         title="Skills"
-        description={
-          <>
-            Agents see the name and description of each assigned skill. They load its instructions
-            when they <TermHint hint="Runtime tool: load_skill">use the skill</TermHint>.
-          </>
-        }
+        description="Assign reusable instructions to agents. Each agent loads a skill when it needs it."
         action={
           <Button
             type="button"
@@ -119,13 +113,7 @@ export function SkillsLibrary({
         <LibraryEmpty
           icon={<BookOpen />}
           title="No skills yet"
-          description={
-            <>
-              Create a reusable skill once, then open an agent&apos;s Access → Skills to attach it.
-              The full text loads only when an agent{' '}
-              <TermHint hint="Runtime tool: load_skill">opens the skill</TermHint>.
-            </>
-          }
+          description="Create a skill, then assign it from the agent’s Access settings."
         />
       ) : !visible.length ? (
         <LibraryEmpty title="No matches" description="Try another search or clear the filters." />

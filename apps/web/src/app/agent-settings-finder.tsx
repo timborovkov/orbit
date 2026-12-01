@@ -46,6 +46,16 @@ const destinations = [
     terms:
       'Email replies X discovery publishing sending mode delay schedule interval direct messages',
   },
+  ...[
+    ['playground', 'Playground', 'Setup', 'test a prompt simulate draft'],
+    ['knowledge', 'Knowledge', 'Resources', 'documents upload libraries search'],
+    ['memory', 'Memory', 'Resources', 'retention evidence corrections forget'],
+    ['x-dms', 'X DMs', 'Operations', 'direct messages conversations'],
+    ['email', 'Email', 'Operations', 'inbox threads replies'],
+    ['follow-ups', 'Follow-ups', 'Operations', 'reminders commitments due'],
+    ['history', 'History', 'Operations', 'run logs replay failures'],
+    ['approvals', 'Approvals', 'Operations', 'review pending proposals'],
+  ].map(([tab, title, context, terms]) => ({ tab, title, context, terms, section: '' })),
 ];
 
 export function AgentSettingsFinder() {
@@ -53,11 +63,16 @@ export function AgentSettingsFinder() {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const words = query.toLowerCase().trim().split(/\s+/);
-  const results = destinations.filter((item) =>
-    words.every((word) =>
-      [item.title, item.context, item.terms].join(' ').toLowerCase().includes(word),
-    ),
-  );
+  const results = destinations.filter((item) => {
+    if (!query.trim()) {
+      return (
+        ['identity', 'models', 'budgets', 'openrouter'].includes(item.section) ||
+        item.tab === 'routines'
+      );
+    }
+    const text = [item.title, item.context, item.terms].join(' ').toLowerCase();
+    return words.every((word) => text.includes(word));
+  });
   return (
     <Dialog
       open={open}
@@ -73,11 +88,11 @@ export function AgentSettingsFinder() {
         </Button>
       </DialogTrigger>
       <DialogContent aria-describedby={undefined}>
-        <DialogTitle>Find agent settings</DialogTitle>
+        <DialogTitle>Find settings or a workspace section</DialogTitle>
         <Input
           type="search"
           aria-label="Search settings"
-          placeholder="Search settings"
+          placeholder="Search by task or setting"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />

@@ -49,6 +49,13 @@ test('the admin can enable Sarah’s inbox and inspect a draft on mobile', async
     await expect(emailRoutine.getByLabel('Enable routine')).toBeChecked();
     await expect(emailRoutine.getByLabel('Minimum response delay (seconds)')).toHaveValue('60');
     await expect(emailRoutine.getByLabel('Sending mode')).toHaveValue('approval');
+    const discovery = page.getByRole('region', { name: 'X discovery', exact: true });
+    const discoverySummary = discovery.locator('summary');
+    await expect(discovery.getByLabel('Discovery interval (minutes)')).toBeHidden();
+    await discoverySummary.focus();
+    await discoverySummary.press('Enter');
+    await expect(discovery.getByLabel('Discovery interval (minutes)')).toBeVisible();
+    await discoverySummary.press('Enter');
     const originalSize = page.viewportSize();
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 900 });

@@ -152,8 +152,7 @@ menu presents the same groups. Keep appearance and sign-out in the top bar.
 Group daily work under Workspace (Overview, Agents, Approvals, People and
 Evaluations) and reusable resources under Library (Templates, Knowledge,
 Skills and MCP connections). Highlight the current section on detail pages.
-Show the pending count beside Approvals. Find settings in the agent header searches Configuration, Access and Routines by task or field. Selecting a result updates the URL so Back returns to the prior task. The agent breadcrumb returns to the
-directory. Show the signed-in identity in the rail or compact menu.
+Show the pending count beside Approvals. Find settings in the agent header searches all workspace tabs and the nested Configuration and Access sections by task or field. Selecting a result updates the URL so Back returns to the prior task. Before typing, show a short set of common settings. The agent breadcrumb returns to the directory. Show the signed-in identity in the rail or compact menu.
 
 Give main content 24–48px horizontal gutters on larger screens and 16px on
 phones. Start content 32px below the bar on desktop and 24px on phones.
@@ -173,8 +172,7 @@ channel's permalink builder for X and future channels such as Reddit.
 
 Lead with Create agent and a fleet summary backed by the workspace counts.
 Use the orbital horizon image behind the summary, with a dark overlay behind
-text. The overview lists the five newest agents and links to the complete
-directory. Keep missions readable in full, including line breaks and long words.
+text. Each count opens the directory with its matching lifecycle filter. The overview previews two lines of each mission for the five newest agents. The directory shows the full mission.
 
 Place the pending approval count and the link to its inbox together.
 Keep the global pause state beside its control and the recent audit activity
@@ -198,7 +196,7 @@ sign-in.
 Open the directory from the rail, compact menu or overview. Search matches
 agent names and missions. Combine search with a lifecycle filter and retain
 both in the URL. Show the result count, provide a clear-filters action for
-an empty match and keep agent creation available when the workspace is empty.
+any active filter and return focus to search after clearing it. Keep agent creation available when the workspace is empty.
 
 ### Sign-in and appearance
 
@@ -239,7 +237,7 @@ errors and reveal the containing section before focusing an invalid field.
 Use a shared form dialog with a compact header, scrollable body and a visible
 action footer. Match the width to the task. Use a narrow dialog for agent
 creation, a medium dialog for connections and a wide dialog for skills.
-Separate save bars with a top border and subtle fill. Give each independently saved routine a titled card with its own fields and footer. Let cards share a row when each can retain at least 25rem of width. Shared workspace forms
+Separate save bars with a top border and subtle fill. List routines in one column. Each summary shows the saved sending mode, cadence or off state and opens its own editor. Email replies starts expanded and its heading remains a direct link from the inbox. Shared workspace forms
 keep entries when a request fails. Settings retain their values after save.
 Show units, time zones and the scope of a change alongside the relevant control.
 
@@ -279,9 +277,7 @@ After creation, show one onboarding step at a time: connect a model, optionally 
 ## Agent workspace
 
 Show agent identity, lifecycle, current configuration version and OpenRouter
-status above the task tabs. Group Configuration, Playground and Access under
-Setup. Group Knowledge and Memory under Resources. Operations holds Email,
-Follow-ups, History and Approvals. Save evaluation cases from History or Email
+status above the task tabs. Link the provider status to its Access settings. Group Configuration, Playground, Access and Routines under Setup. Group Knowledge and Memory under Resources. Operations holds X DMs, Email, Follow-ups, History and Approvals. Save evaluation cases from History or Email
 and open comparisons from global Evaluations.
 
 Use wrapping tabs with Left, Right, Home and End support above 600px and a
@@ -803,3 +799,5 @@ screen-reader speech and real provider quality each need their own evidence.
 Version history opens on the active, latest, and tagged revisions. Keep tag names beside resolved version numbers in comparisons. A pinned workspace identifies the editing and running versions independently. Compare saved fields by workspace section, with removed and added text readable in either theme.
 
 Browser verification covered creating and removing a tag at 390px, then comparing tagged versions, moving a tag before queuing an eval, and switching the running version at desktop width.
+
+The console review exercised fleet filters, all agent tabs, the Configuration, Access and Knowledge sections, routine disclosures, and the four creation dialogs. Seeded pages fit at 320px in light appearance and 1440px in dark appearance. The knowledge readiness badge also passed a contrast check in system appearance with each device preference.

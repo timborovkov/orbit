@@ -189,7 +189,6 @@ export default async function IntroductionPage({ params }: { params: Promise<{ i
         </Badge>
       </div>
       {introduction.blockedReason && <p>{introduction.blockedReason}</p>}
-      <Dismissal introduction={introduction} />
       <IntroductionSource introduction={introduction} />
       <section className="space-y-4" aria-labelledby="introduction-scope">
         <h2 id="introduction-scope">Disclosure and consent</h2>
@@ -245,6 +244,7 @@ export default async function IntroductionPage({ params }: { params: Promise<{ i
           <Link href={`/approvals?agent=${introduction.agentId}`}>View in Approvals</Link>
         </section>
       )}
+      <Dismissal introduction={introduction} />
     </>
   );
 }

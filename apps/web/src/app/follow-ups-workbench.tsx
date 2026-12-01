@@ -190,10 +190,7 @@ export function FollowUpsWorkbench({ agentId, items }: { agentId: string; items:
       <section className="follow-ups-schedule" aria-labelledby="follow-ups-schedule-heading">
         <div className="editor-section-heading">
           <h2 id="follow-ups-schedule-heading">Schedule a follow-up</h2>
-          <p className="muted">
-            Create an internal reminder for this agent. Conversation commitments also appear in the
-            follow-up list.
-          </p>
+          <p className="muted">Reminders are private to this agent.</p>
         </div>
         <WorkspaceForm action={scheduleFollowUpWithUtcDue} label="Schedule follow-up">
           <input type="hidden" name="agentId" value={agentId} />
@@ -204,7 +201,6 @@ export function FollowUpsWorkbench({ agentId, items }: { agentId: string; items:
               label="Subject"
               required
               maxLength={200}
-              description="What should the agent follow up on?"
             />
             <Field>
               <FieldLabel htmlFor={`${formId}-due`}>

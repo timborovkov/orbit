@@ -36,16 +36,17 @@ export default async function ApprovalsPage({
       data-testid="approvals-page"
     >
       <div className="page-heading">
-        <div>
-          <h1>Approvals</h1>
-          <p className="muted">Pending proposals across agents.</p>
-        </div>
+        <h1>Approvals</h1>
         <span className="runtime-status" aria-live="polite">
           {pendingCount} pending
         </span>
       </div>
 
-      <ApprovalsFilter agents={team} filterAgentId={filterAgentId ?? null} />
+      <ApprovalsFilter
+        agents={team}
+        filterAgentId={filterAgentId ?? null}
+        filterRunId={filterRunId}
+      />
       {resolved.length > 0 && (
         <a className="person-source-link decision-history-link" href="#approval-history-title">
           View decision history ({resolved.length})
