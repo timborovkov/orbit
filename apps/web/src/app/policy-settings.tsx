@@ -74,18 +74,25 @@ export function ReviewSettings({
         <h2>Approval rules</h2>
         <p className="muted">Actions that must wait for an administrator before continuing.</p>
       </div>
-      <ApprovalToolsForm
-        agentId={agentId}
-        configurationVersion={configurationVersion}
-        approvalTools={approvalTools}
-        approvalExpiresAfterHours={approvalExpiresAfterHours}
-        approvalOnReject={approvalOnReject}
-        approvalSpendCents={approvalSpendCents}
-        channelActions={[
-          ...channelActions.filter((action) => !action.alwaysRequiresApproval),
-          ...tregWrites,
-        ]}
-      />
+      <nav className="approval-jumps" aria-label="Approval settings">
+        <a href="#approval-review-settings">Review policy</a>
+        {channelActions.length > 0 && <a href="#channel-grants">Channel permissions</a>}
+        <a href="#agent-x-account">X account</a>
+      </nav>
+      <div id="approval-review-settings">
+        <ApprovalToolsForm
+          agentId={agentId}
+          configurationVersion={configurationVersion}
+          approvalTools={approvalTools}
+          approvalExpiresAfterHours={approvalExpiresAfterHours}
+          approvalOnReject={approvalOnReject}
+          approvalSpendCents={approvalSpendCents}
+          channelActions={[
+            ...channelActions.filter((action) => !action.alwaysRequiresApproval),
+            ...tregWrites,
+          ]}
+        />
+      </div>
       <section
         className="live-sending"
         data-testid="live-sending"
@@ -103,7 +110,7 @@ export function ReviewSettings({
         </div>
         <div className="access-card-stack">
           {channelActions.length > 0 && (
-            <Card className="access-card shadow-none">
+            <Card id="channel-grants" className="access-card shadow-none">
               <CardHeader className="pb-3">
                 <CardTitle className="text-base" role="heading" aria-level={4}>
                   Channel permissions
@@ -112,7 +119,7 @@ export function ReviewSettings({
                   Allow specific outbound actions on connected channels.
                 </CardDescription>
               </CardHeader>
-              <CardContent className="access-card-stack">
+              <CardContent className="channel-grants-list">
                 {channelActions.map((action) => (
                   <WorkspaceForm
                     key={action.type}
@@ -221,7 +228,7 @@ function XAccountSettings({
   const { connection, connectionHealth, oauthConfigured, oauthStatus } = xAccount;
   const connectionId = connection?.connectionId ?? '';
   return (
-    <Card className="access-card shadow-none">
+    <Card id="agent-x-account" className="access-card shadow-none">
       <CardHeader className="pb-3">
         <CardTitle className="text-base" role="heading" aria-level={4}>
           X account
@@ -366,7 +373,11 @@ function XAccountSettings({
           </>
         )}
         {connection && (
-          <WorkspaceForm action={saveXReplyConnection} label="Disconnect X account">
+          <WorkspaceForm
+            action={saveXReplyConnection}
+            variant="destructive"
+            label="Disconnect X account"
+          >
             <input type="hidden" name="agentId" value={agentId} />
             <input type="hidden" name="connectionId" value={connection.connectionId} />
             <input type="hidden" name="disconnect" value="true" />

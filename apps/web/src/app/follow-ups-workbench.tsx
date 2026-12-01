@@ -96,72 +96,17 @@ export function FollowUpsWorkbench({ agentId, items }: { agentId: string; items:
 
   return (
     <div className="follow-ups-workbench">
-      <section className="follow-ups-schedule" aria-labelledby="follow-ups-schedule-heading">
-        <div className="editor-section-heading">
-          <h2 id="follow-ups-schedule-heading">Schedule a follow-up</h2>
-          <p className="muted">
-            Create an internal reminder for this agent. Conversation commitments created by the
-            agent appear below.
-          </p>
-        </div>
-        <WorkspaceForm action={scheduleFollowUpWithUtcDue} label="Schedule follow-up">
-          <input type="hidden" name="agentId" value={agentId} />
-          <FieldGroup className="form-fields">
-            <WorkspaceField
-              id={`${formId}-subject`}
-              name="subject"
-              label="Subject"
-              required
-              maxLength={200}
-              description="What should the agent follow up on?"
-            />
-            <Field>
-              <FieldLabel htmlFor={`${formId}-due`}>
-                Due
-                <span className="field-required-mark" aria-hidden="true">
-                  {' '}
-                  *
-                </span>
-              </FieldLabel>
-              <Input
-                id={`${formId}-due`}
-                name="dueLocal"
-                type="datetime-local"
-                required
-                defaultValue={dueDefault}
-                aria-describedby={`${formId}-due-hint`}
-              />
-              <FieldDescription id={`${formId}-due-hint`}>
-                Choose the date and time in your local time zone.
-              </FieldDescription>
-            </Field>
-            <Field>
-              <FieldLabel htmlFor={`${formId}-note`}>Note</FieldLabel>
-              <Textarea
-                id={`${formId}-note`}
-                name="note"
-                maxLength={2000}
-                rows={3}
-                placeholder="For example, check whether the customer received the replacement."
-                aria-describedby={`${formId}-note-hint`}
-              />
-              <FieldDescription id={`${formId}-note-hint`}>
-                Optional details for the agent. This reminder stays inside Orbit.
-              </FieldDescription>
-            </Field>
-          </FieldGroup>
-        </WorkspaceForm>
-      </section>
-
       <section className="follow-ups-list" aria-labelledby="follow-ups-list-heading">
         <div className="editor-section-heading">
           <h2 id="follow-ups-list-heading">Follow-ups</h2>
-          <p className="muted">Inspect status, attempts, cancellation and recorded outcomes.</p>
+          <a className="person-source-link" href="#follow-up-subject">
+            Schedule a follow-up
+          </a>
         </div>
         {!items.length && (
           <div className="follow-ups-empty">
             <CalendarClock size={24} aria-hidden="true" />
-            <p>No follow-ups yet. Schedule one above.</p>
+            <p>No follow-ups yet. Schedule an internal reminder for this agent.</p>
           </div>
         )}
         {items.map((item) => (
@@ -241,6 +186,62 @@ export function FollowUpsWorkbench({ agentId, items }: { agentId: string; items:
             )}
           </details>
         ))}
+      </section>
+      <section className="follow-ups-schedule" aria-labelledby="follow-ups-schedule-heading">
+        <div className="editor-section-heading">
+          <h2 id="follow-ups-schedule-heading">Schedule a follow-up</h2>
+          <p className="muted">
+            Create an internal reminder for this agent. Conversation commitments also appear in the
+            follow-up list.
+          </p>
+        </div>
+        <WorkspaceForm action={scheduleFollowUpWithUtcDue} label="Schedule follow-up">
+          <input type="hidden" name="agentId" value={agentId} />
+          <FieldGroup className="form-fields">
+            <WorkspaceField
+              id="follow-up-subject"
+              name="subject"
+              label="Subject"
+              required
+              maxLength={200}
+              description="What should the agent follow up on?"
+            />
+            <Field>
+              <FieldLabel htmlFor={`${formId}-due`}>
+                Due
+                <span className="field-required-mark" aria-hidden="true">
+                  {' '}
+                  *
+                </span>
+              </FieldLabel>
+              <Input
+                id={`${formId}-due`}
+                name="dueLocal"
+                type="datetime-local"
+                required
+                defaultValue={dueDefault}
+                aria-describedby={`${formId}-due-hint`}
+              />
+              <FieldDescription id={`${formId}-due-hint`}>
+                Choose the date and time in your local time zone.
+              </FieldDescription>
+            </Field>
+            <Field>
+              <FieldLabel htmlFor={`${formId}-note`}>Note</FieldLabel>
+              <Textarea
+                id={`${formId}-note`}
+                name="note"
+                maxLength={2000}
+                rows={3}
+                placeholder="For example, check whether the customer received the replacement."
+                aria-describedby={`${formId}-note-hint`}
+              />
+              <FieldDescription id={`${formId}-note-hint`}>
+                Optional details for the agent. This reminder stays inside Orbit.
+              </FieldDescription>
+            </Field>
+          </FieldGroup>
+        </WorkspaceForm>
       </section>
     </div>
   );

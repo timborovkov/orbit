@@ -43,7 +43,7 @@ export default async function Templates() {
           </details>
         )}
         {items.map((template) => (
-          <details key={template.id} className="template-row">
+          <details key={template.id} className="template-row" name="template-editor">
             <summary>
               <Layers size={18} aria-hidden="true" />
               <div>
@@ -69,14 +69,17 @@ export default async function Templates() {
                 modelOptions={modelOptions}
               />
             </WorkspaceForm>
-            <StartingTools
-              options={options}
-              key={template.revision + ':tools'}
-              initial={template.toolDefaults}
-              workspace={workspace?.defaults}
-              template={template.id}
-              revision={template.revision}
-            />
+            <details className="template-tool-settings form-disclosure">
+              <summary>Starting tools and flow exceptions</summary>
+              <StartingTools
+                options={options}
+                key={template.revision + ':tools'}
+                initial={template.toolDefaults}
+                workspace={workspace?.defaults}
+                template={template.id}
+                revision={template.revision}
+              />
+            </details>
           </details>
         ))}
       </div>

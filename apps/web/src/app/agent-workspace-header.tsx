@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { History, MessageSquare } from 'lucide-react';
 
 import { AgentAvatar } from '@/app/agent-avatar';
+import { AgentSettingsFinder } from '@/app/agent-settings-finder';
 import { lifecycleLabels, type LifecycleState } from '@/lib/lifecycle';
 
 export function AgentWorkspaceHeader({
@@ -49,6 +50,7 @@ export function AgentWorkspaceHeader({
           </div>
         </div>
         <div className="agent-version">
+          <AgentSettingsFinder />
           <Link
             className="button button-ghost button-small"
             title="Browse and compare versions"

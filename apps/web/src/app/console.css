@@ -1214,3 +1214,112 @@ html:has(.console-bar) {
   border-inline-start: 2px solid var(--strong-border);
   border-radius: 4px;
 }
+
+.follow-ups-workbench,
+.email-inbox {
+  max-width: none;
+}
+.follow-ups-list {
+  min-width: 0;
+}
+.email-inbox > section,
+.follow-ups-workbench > section {
+  min-width: 0;
+}
+.email-mailbox .workspace-form-footer {
+  margin: 0;
+}
+.email-thread-list a[aria-current='true'] {
+  box-shadow: inset 3px 0 var(--workspace-accent);
+  background: var(--workspace-selection);
+}
+.email-thread-list time {
+  font-size: 0.75rem;
+}
+.template-tool-settings {
+  margin: 16px;
+}
+.template-tool-settings > form {
+  padding: 16px;
+}
+.evaluation-input summary {
+  width: fit-content;
+  color: var(--workspace-accent);
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+.evaluation-input p {
+  margin-top: 8px;
+  max-width: 66ch;
+  overflow-wrap: anywhere;
+}
+@media (min-width: 1180px) {
+  .follow-ups-workbench {
+    grid-template-columns: minmax(0, 3fr) minmax(20rem, 2fr);
+    align-items: start;
+    gap: 24px;
+  }
+  .email-inbox {
+    grid-template-columns: minmax(15rem, 1fr) minmax(0, 2.3fr);
+    align-items: start;
+  }
+  .email-mailbox {
+    grid-column: 1 / -1;
+  }
+}
+.settings-results {
+  display: grid;
+  max-height: min(50dvh, 22rem);
+  overflow-y: auto;
+  gap: 2px;
+  padding: 3px;
+}
+.settings-results button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 40px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  text-align: start;
+}
+.settings-results button:hover,
+.settings-results button:focus-visible {
+  background: var(--workspace-selection);
+  color: var(--workspace-accent);
+}
+.settings-results small {
+  color: var(--muted);
+}
+.approval-jumps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  padding-block-end: 14px;
+  margin-block-end: 20px;
+  border-bottom: 1px solid var(--border);
+}
+.approval-jumps a {
+  color: var(--workspace-accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.channel-grants-list > form {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+  padding-block: 10px;
+}
+.channel-grants-list > form + form {
+  border-block-start: 1px solid var(--border);
+}
+.access-fields-body .channel-grants-list .workspace-form-footer {
+  margin: 0;
+}
+.channel-grants-list .workspace-form-footer button {
+  white-space: normal;
+  height: auto;
+}

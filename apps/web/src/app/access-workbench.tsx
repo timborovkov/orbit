@@ -4,20 +4,9 @@ import { type ReactNode, useEffect, useState } from 'react';
 
 import { useSearchParams } from 'next/navigation';
 
-import {
-  BookOpen,
-  CalendarClock,
-  Globe,
-  KeyRound,
-  PauseCircle,
-  Plug,
-  Scale,
-  ShieldCheck,
-  WalletCards,
-} from 'lucide-react';
-
 import { saveCommitmentGrant } from '@/actions/policy';
 import { AccessPanel } from '@/app/access-panel';
+import { accessSections as sections } from '@/app/agent-settings-sections';
 import { BudgetSettings, type BudgetUsageView } from '@/app/budget-settings';
 import { LifecycleControls } from '@/app/lifecycle-controls';
 import { ConsentSettings, ReviewSettings } from '@/app/policy-settings';
@@ -49,20 +38,6 @@ import { startingTools } from '@/lib/starting-tools';
 import { cn } from '@/lib/utils';
 
 type Workspace = NonNullable<Awaited<ReturnType<typeof getAgentWorkspace>>>;
-
-const sections = [
-  { id: 'lifecycle', category: 'Operation', title: 'Lifecycle', icon: PauseCircle },
-  { id: 'budgets', category: 'Operation', title: 'Budgets', icon: WalletCards },
-  { id: 'approvals', category: 'Permissions', title: 'Approval rules', icon: Scale },
-  { id: 'commitments', category: 'Permissions', title: 'Commitments', icon: CalendarClock },
-  { id: 'consent', category: 'Permissions', title: 'Consent', icon: ShieldCheck },
-  { id: 'availability', category: 'Permissions', title: 'Tool availability', icon: ShieldCheck },
-  { id: 'skills', category: 'Tools and connections', title: 'Skills', icon: BookOpen },
-  { id: 'mcp', category: 'Tools and connections', title: 'MCP', icon: Plug },
-  { id: 'research', category: 'Tools and connections', title: 'Web research', icon: Globe },
-  { id: 'treg', category: 'Tools and connections', title: 'Treg', icon: Plug },
-  { id: 'openrouter', category: 'Tools and connections', title: 'OpenRouter', icon: KeyRound },
-] as const;
 
 const sectionGroups = ['Operation', 'Permissions', 'Tools and connections'].map((title) => ({
   title,

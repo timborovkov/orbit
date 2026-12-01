@@ -152,7 +152,7 @@ menu presents the same groups. Keep appearance and sign-out in the top bar.
 Group daily work under Workspace (Overview, Agents, Approvals, People and
 Evaluations) and reusable resources under Library (Templates, Knowledge,
 Skills and MCP connections). Highlight the current section on detail pages.
-Show the pending count beside Approvals. The agent breadcrumb returns to the
+Show the pending count beside Approvals. Find settings in the agent header searches Configuration, Access and Routines by task or field. Selecting a result updates the URL so Back returns to the prior task. The agent breadcrumb returns to the
 directory. Show the signed-in identity in the rail or compact menu.
 
 Give main content 24–48px horizontal gutters on larger screens and 16px on
@@ -441,7 +441,7 @@ pages in new tabs.
 
 ### Follow-ups
 
-Administrators create internal reminders from the Follow-ups tab. Agent-created
+Lead the Follow-ups tab with the queue. Put the reminder form beside it on wide screens and link directly to its subject field on phones. Agent-created
 commitments appear in the same list with the reply deadline or due time.
 Use the History disclosure pattern for notes, source and attempts. Keep
 cancellation available while the timer or draft is pending. Use “Waiting
@@ -719,7 +719,7 @@ Approval links open the page containing the selected private reply and anchor to
 
 ### Evaluations
 
-Global Evaluations navigation lists saved cases and comparisons. Cases come
+Global Evaluations navigation lists saved cases and comparisons. A case title opens the comparison form with that case and its agent selected. Keep lengthy inputs inside a disclosure. Cases come
 from completed History runs or inbound email via an inline “Save as case” form.
 Use the source channel label in the case list and comparison heading. Starting a
 comparison requires one case and two distinct configuration versions for the same
@@ -782,6 +782,8 @@ run in History, saving an optional X search and inspecting the operating mode. S
 above the draft. Keep the full email input in a disclosure for inspection.
 The local walkthrough used a signed test webhook, the queue and worker, and
 fixture email and model responses. It kept the agent in Shadow.
+
+Seeded Chromium verified the settings finder and Back, jumping from email to its reply routine, focusing the reminder subject, opening template tool defaults, and choosing a saved case for comparison. The follow-up, email, template and evaluation views fit at 390px and 1440px.
 
 Seeded Chromium checks covered all twelve agent tasks at 320, 390, 1024 and 1440px, the four Configuration and eleven Access sections on desktop, and saving and reloading a routine. The agent, skill, MCP connection and knowledge library creation dialogs opened and closed with Escape in desktop Dark and phone Light.
 
