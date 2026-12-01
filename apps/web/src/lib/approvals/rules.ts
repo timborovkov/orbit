@@ -33,6 +33,7 @@ export function actionNeedsApproval(input: {
   if (input.preliminary) return false;
   if (input.requiredByAdapter) return true;
   if (input.approvalTools.includes(input.actionType)) return true;
+  if (input.actionType === 'x.follow' && input.approvalTools.includes('follow')) return true;
   if (
     input.approvalSpendCents !== null &&
     input.daySpendMicros >= BigInt(input.approvalSpendCents) * BigInt(10_000)

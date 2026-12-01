@@ -9,12 +9,18 @@ import { authorizeAction } from '@/lib/policy/gateway';
 import { lockApprovalAgent } from '@/lib/runtime/approval-work';
 import type { feedTools } from '@/lib/runtime/feeds/tool';
 import type { ObservedPost } from '@/lib/runtime/feeds/types';
+import { enqueueOutbound } from '@/lib/runtime/outbound/dispatch';
 import { createXSearchAdapter } from '@/lib/runtime/x/adapter';
-import { resolveFollowingUser, XFollowingError, xId } from '@/lib/runtime/x/following/provider';
+import {
+  listContains,
+  resolveFollowingUser,
+  XFollowingError,
+  xId,
+} from '@/lib/runtime/x/following/provider';
 import { handle } from '@/lib/runtime/x/following/settings';
-import { currentFollowing } from '@/lib/runtime/x/following/store';
+import { currentFollowing, occupiedSlots } from '@/lib/runtime/x/following/store';
 import { getXUserToken } from '@/lib/runtime/x/oauth';
-import { sourceEvents } from '@/lib/schema';
+import { actionIntents, sourceEvents } from '@/lib/schema';
 
 export function followingTools(
   options: Parameters<typeof feedTools>[0],
@@ -86,7 +92,7 @@ export function followingTools(
       description:
         (action === 'keep'
           ? 'Record a keep decision in the assigned cleanup review.'
-          : 'Propose an X ' + action + ' for administrator approval.') +
+          : 'Propose an X ' + action + ' under the configured approval policy.') +
         ' Admin strategy: ' +
         (action === 'follow' ? strategy : cleanup) +
         ' Supply an observed evidence post ID for discovered accounts. New follower candidates from the routine can use the verified incoming relationship as evidence. Pinned or predefined accounts can use admin guidance.',
@@ -203,7 +209,8 @@ export function followingTools(
               source.payload.kind === 'following' &&
               Array.isArray(source.payload.newFollowerIds) &&
               source.payload.newFollowerIds.includes(target.id) &&
-              target.connection_status?.includes('followed_by')
+              (target.connection_status?.includes('followed_by') ??
+                (await listContains(credential.token, accountId, target.id, 'followers', signal)))
             )
               evidence = 'Verified new follower';
             else if (![...cfg.settings.pins, ...cfg.settings.consider].includes(username))
@@ -241,15 +248,26 @@ export function followingTools(
             )
             .digest('hex');
           const [existing] = await tx.execute(
-            sql`select i.id from action_intents i left join outbound_actions o on o.intent_id=i.id where i.agent_id=${agentId} and i.action_type in ('x.follow','x.unfollow') and i.payload->>'accountId'=${accountId} and i.payload->>'targetId'=${target.id} and (i.review_status='pending' or o.status in ('queued','sending') or (i.review_status='rejected' and i.payload->>'fingerprint'=${fingerprint})) limit 1`,
+            sql`select i.id from action_intents i left join outbound_actions o on o.intent_id=i.id where i.agent_id=${agentId} and i.action_type in ('x.follow','x.unfollow') and i.payload->>'accountId'=${accountId} and i.payload->>'targetId'=${target.id} and (
+              i.review_status='pending' or o.status in ('queued','sending')
+              or exists(select 1 from x_following_dispatch h where h.intent_id=i.id)
+              or (${action}='follow' and i.action_type='x.follow' and o.status='failed'
+                and o.completed_at > now() - interval '24 hours')
+              or (i.review_status='rejected' and i.payload->>'fingerprint'=${fingerprint})
+            ) limit 1`,
           );
-          if (existing) return { status: 'Already reviewed or awaiting action.' };
+          if (existing)
+            return { status: 'Already reviewed, recently attempted, or awaiting action.' };
+          if (
+            action === 'follow' &&
+            (await occupiedSlots(tx, agentId, accountId)) >= cfg.settings.cap
+          )
+            return { error: 'The following cap has been reached.' };
           const result = await authorizeAction(
             policy,
             {
               type: 'x.' + action,
               executionToken,
-              requiresReview: true,
               recipients: ['x:' + target.id],
               idempotencyKey: 'following:' + runId + ':' + toolCallId,
               payload: {
@@ -266,6 +284,13 @@ export function followingTools(
             },
             tx,
           );
+          if (result.decision === 'allow') {
+            const [intent] = await tx
+              .select()
+              .from(actionIntents)
+              .where(eq(actionIntents.id, result.intentId));
+            if (intent) await enqueueOutbound(tx, intent, policy.actor);
+          }
           if (action === 'unfollow' && result.decision === 'needs-approval')
             await tx.execute(
               sql`update x_following set reviewed_at=now() where agent_id=${agentId} and account_id=${accountId} and target_id=${target.id}`,

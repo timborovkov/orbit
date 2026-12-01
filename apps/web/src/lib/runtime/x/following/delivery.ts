@@ -63,7 +63,7 @@ export function followingAction(type: 'x.follow' | 'x.unfollow'): ChannelAction 
     type,
     label: type === 'x.follow' ? 'Follow on X' : 'Unfollow on X',
     provider: 'x-api',
-    alwaysRequiresApproval: true,
+    alwaysRequiresApproval: type === 'x.unfollow',
     reviewInShadow: true,
     requiresDispatchMarker: true,
     refreshCredentials: refreshXOutboundCredential,
@@ -93,7 +93,13 @@ export function followingAction(type: 'x.follow' | 'x.unfollow'): ChannelAction 
             tx.execute(sql`delete from x_following_dispatch where intent_id=${row.intentId}`);
           let attempted = false;
           try {
-            const live = await relationshipStatus(token, p.targetId, signal);
+            const live = await relationshipStatus(
+              token,
+              p.accountId,
+              p.targetId,
+              signal,
+              intent.payload.evidence === 'Verified new follower',
+            );
             if (type === 'x.follow' && live.state !== 'removed') {
               await release();
               return {
@@ -156,7 +162,9 @@ export function followingAction(type: 'x.follow' | 'x.unfollow'): ChannelAction 
               error:
                 e instanceof XFollowingError
                   ? 'X rejected the relationship change.'
-                  : 'Relationship change unconfirmed. Reconcile with X before retrying.',
+                  : attempted
+                    ? 'Relationship change unconfirmed. Reconcile with X before retrying.'
+                    : 'Could not verify the X relationship before sending.',
             };
           }
         },

@@ -35,6 +35,7 @@ import {
   FIXTURE_X_POSTS,
   FIXTURE_X_REPLY_POST,
 } from '@/lib/runtime/x/fixture';
+import { relationshipStatus } from '@/lib/runtime/x/following/provider';
 import { followingTools } from '@/lib/runtime/x/following/tools';
 import { processFollowing, scheduleFollowing } from '@/lib/runtime/x/following/work';
 import { createLiveXSearchAdapter } from '@/lib/runtime/x/live';
@@ -2428,8 +2429,10 @@ test('following imports pages, proposes cited accounts and serializes approvals 
     secret = process.env.ORBIT_ENCRYPTION_KEY;
   process.env.ORBIT_ENCRYPTION_KEY = 'a'.repeat(64);
   await sql`update controls set paused=false where id=1`;
+  await sql`update agents set approval_tools='["follow"]' where id=${agentId}`;
   const seen: string[] = [];
   let followerScan = 0;
+  let confirmsFollower = false;
   let accepted = false;
   const mock = spyOn(globalThis, 'fetch').mockImplementation((async (input, init) => {
     const url = new URL(String(input));
@@ -2462,20 +2465,29 @@ test('following imports pages, proposes cited accounts and serializes approvals 
       return Response.json({ data: { id: '716532', public_metrics: { following_count: 1 } } });
     if (url.pathname.includes('/by/username/')) {
       const username = url.pathname.split('/').at(-1);
-      if (username === 'newbie')
-        return Response.json({ data: { id: '778', username, connection_status: ['followed_by'] } });
+      if (username === 'newbie') return Response.json({ data: { id: '778', username } });
       return Response.json({
         data: { id: username === 'alice' ? '41' : '42', username, connection_status: ['none'] },
       });
     }
+    if (url.pathname === '/2/users/890' || url.pathname === '/2/users/891')
+      return Response.json({
+        data: { id: url.pathname.slice(-3), username: 'protected_user', protected: true },
+      });
     if (url.pathname === '/2/users/778')
-      return Response.json({ data: { id: '778', username: 'newbie', connection_status: [] } });
+      return Response.json({
+        data: {
+          id: '778',
+          username: 'newbie',
+          ...(confirmsFollower ? { protected: false } : { connection_status: [] }),
+        },
+      });
     if (url.pathname === '/2/users/41' || url.pathname === '/2/users/42')
       return Response.json({
         data: {
           id: url.pathname.slice(-2),
           username: url.pathname.endsWith('41') ? 'alice' : 'bob',
-          connection_status: accepted ? ['following'] : [],
+          ...(accepted ? { connection_status: ['following'] } : { protected: false }),
         },
       });
     if (init?.method === 'DELETE') return Response.json({ data: { following: false } });
@@ -2484,6 +2496,13 @@ test('following imports pages, proposes cited accounts and serializes approvals 
     throw new Error('Unexpected fixture URL ' + url.pathname);
   }) as typeof fetch);
   try {
+    expect(await relationshipStatus('test', '716532', '890', signal)).toHaveProperty(
+      'state',
+      'following',
+    );
+    await expect(relationshipStatus('test', '716532', '891', signal)).rejects.toThrow(
+      'pending relationship state',
+    );
     const encrypted = encryptSecret(xReplySecretSubject(agentId), 'test-following');
     await sql`insert into x_reply_credentials(agent_id,user_id,username,encrypted_token,oauth_scopes) values(${agentId},'716532','agent',${encrypted},array['follows.read','follows.write'])`;
     await sql`update agents set enabled_tools='["social.feed","x.follow","x.unfollow"]' where id=${agentId}`;
@@ -2515,7 +2534,7 @@ test('following imports pages, proposes cited accounts and serializes approvals 
       policy: (await loadPolicyContext(agentId, admin, run!.id))!,
       executionToken: token,
       signal,
-      gate: createToolStepGate(10),
+      gate: createToolStepGate(20),
       calls: [],
     };
     const observed = new Map<string, { id: string; text: string; authorId?: string }>();
@@ -2534,7 +2553,7 @@ test('following imports pages, proposes cited accounts and serializes approvals 
     expect(await propose('alice', '222')).toHaveProperty('status', 'needs-approval');
     expect(await propose('alice', '222')).toHaveProperty(
       'status',
-      'Already reviewed or awaiting action.',
+      'Already reviewed, recently attempted, or awaiting action.',
     );
     expect(await propose('bob', '222')).toHaveProperty('status', 'needs-approval');
     const proposals =
@@ -2596,25 +2615,49 @@ test('following imports pages, proposes cited accounts and serializes approvals 
     ).toHaveLength(0);
     await sql`update source_events set run_id=null where run_id=${run!.id}`;
     await sql`update source_events set run_id=${run!.id} where agent_id=${agentId} and payload ? 'newFollowerIds'`;
+    await sql`update agents set approval_tools='[]' where id=${agentId}`;
     const followBack = await tools.x_follow!.execute!(
       { username: 'newbie', reason: 'A new follower covering the research topic.' },
       { ...context, toolCallId: randomUUID() },
     );
-    expect(followBack).toHaveProperty('status', 'needs-approval');
+    expect(followBack).toHaveProperty('status', 'allow');
     expect(
       (
         await sql`select payload->>'evidence' as evidence from action_intents where agent_id=${agentId} and payload->>'targetId'='778'`
       )[0]?.evidence,
     ).toBe('Verified new follower');
     const followBackId = (followBack as { intentId: string }).intentId;
-    expect(await reviewProposedAction(admin, agentId, followBackId, 'approved')).toHaveProperty(
-      'message',
-    );
+
     await processOutboundJob(await claimOwn(), signal);
     expect(seen.filter((s) => s === 'POST /2/users/716532/following')).toHaveLength(1);
     expect(
       (await sql`select reason from outbound_actions where intent_id=${followBackId}`)[0]?.reason,
     ).toContain('no longer follows');
+    const retryFollow = () =>
+      tools.x_follow!.execute!(
+        { username: 'newbie', reason: 'Another review of this account.' },
+        { ...context, toolCallId: randomUUID() },
+      );
+    expect(await retryFollow()).toHaveProperty(
+      'status',
+      'Already reviewed, recently attempted, or awaiting action.',
+    );
+    await sql`update outbound_actions set completed_at=now()-interval '25 hours' where intent_id=${followBackId}`;
+    await sql`insert into x_following_dispatch(intent_id,agent_id,account_id,target_id,action_type) values(${followBackId},${agentId},'716532','778','x.follow')`;
+    expect(await retryFollow()).toHaveProperty(
+      'status',
+      'Already reviewed, recently attempted, or awaiting action.',
+    );
+    await sql`delete from x_following_dispatch where intent_id=${followBackId}`;
+    confirmsFollower = true;
+    const automatic = (await retryFollow()) as { status: string; intentId: string };
+    expect(automatic.status).toBe('allow');
+    await processOutboundJob(await claimOwn(), signal);
+    expect(
+      (await sql`select status from outbound_actions where intent_id=${automatic.intentId}`)[0]
+        ?.status,
+    ).toBe('sent');
+    expect(seen.filter((s) => s === 'POST /2/users/716532/following')).toHaveLength(2);
   } finally {
     mock.mockRestore();
     if (secret === undefined) delete process.env.ORBIT_ENCRYPTION_KEY;
