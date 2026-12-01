@@ -611,7 +611,11 @@ export async function simulate(
             : '';
         // Memory and knowledge need one retrieval round. External lookups may need a follow-up.
         const providerToolSteps =
-          canRetrieve && !hasConfiguredTools && !hasWebTools && !hasTregTools
+          canRetrieve &&
+          !hasConfiguredTools &&
+          !hasWebTools &&
+          !hasTregTools &&
+          !retrievalTools.social_feed
             ? Math.min(options.maxToolSteps ?? 1, 1)
             : options.maxToolSteps;
         if (options.adminChatPrompt) {

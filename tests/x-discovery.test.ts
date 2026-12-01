@@ -141,7 +141,7 @@ test('feed tool reads the owning account and checks the current grant on every p
     feedTools({
       policy: (await loadPolicyContext(agentId, admin, run!.id))!,
       executionToken,
-      gate: createToolStepGate(2),
+      gate: createToolStepGate(3),
       signal,
       calls: [],
     });
@@ -163,6 +163,12 @@ test('feed tool reads the owning account and checks the current grant on every p
     expect(String(provider.mock.calls[0]?.[0])).toContain(
       '/users/123/timelines/reverse_chronological',
     );
+    const usage =
+      await sql`SELECT requests FROM usage_counters WHERE agent_id=${agentId} ORDER BY period`;
+    expect(usage.map(({ requests }) => Number(requests))).toEqual([1, 1]);
+    await sql`UPDATE agents SET budgets=budgets || '{"dailyRequests":1}'::jsonb WHERE id=${agentId}`;
+    expect(await call('over-budget')).toHaveProperty('error', 'Feed access denied.');
+    await sql`UPDATE agents SET budgets=${sql.json(budgetDefaults)} WHERE id=${agentId}`;
     await persistFeedGrant(admin, agentId, false);
     expect(await call('revoked')).toHaveProperty('error', 'Feed access denied.');
     expect(await call('exhausted')).toHaveProperty(

@@ -792,7 +792,7 @@ export async function authorizeAction(
     // separately by the crawl admission transaction and OpenRouter spend is independent.
     if (
       !action.savedTregResult &&
-      isMeteredResearchTool(action.type) &&
+      (isMeteredResearchTool(action.type) || action.type === 'social.feed') &&
       evaluated.decision === 'allow'
     ) {
       await recordRequestUsage(

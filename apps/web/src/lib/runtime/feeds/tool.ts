@@ -35,7 +35,7 @@ export function feedTools(options: {
           type: 'social.feed',
           readOnly: true,
           executionToken: options.executionToken,
-          idempotencyKey: `social.feed:${policy.runId}:${toolCallId}`,
+          idempotencyKey: `social.feed:${policy.runId}:${toolCallId}:${crypto.randomUUID()}`,
         });
         const record = { tool: 'social.feed', args: { provider }, policy: decision.decision };
         if (decision.decision !== 'allow') {
