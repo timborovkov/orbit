@@ -159,6 +159,7 @@ test('feed tool reads the owning account and checks the current grant on every p
     const encrypted = encryptSecret(xReplySecretSubject(agentId), 'fixture-feed-token');
     await sql`INSERT INTO x_reply_credentials(agent_id,user_id,username,encrypted_token)
       VALUES(${agentId},'123','feed_fixture',${encrypted})`;
+    await sql`UPDATE agents SET budgets=budgets || '{"dailySpendCents":0,"monthlySpendCents":0}'::jsonb WHERE id=${agentId}`;
     expect(await call('first')).toEqual({ untrustedPosts: [], nextCursor: null });
     expect(String(provider.mock.calls[0]?.[0])).toContain(
       '/users/123/timelines/reverse_chronological',
