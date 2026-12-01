@@ -26,6 +26,27 @@ export async function saveRoutine(form: FormData) {
   const inbound = definition.trigger === 'inbound';
   const publishing = definition.publication;
   const input = routineSetting.safeParse({
+    following:
+      routineId === 'x.following'
+        ? {
+            strategy: form.get('strategy'),
+            cleanup: form.get('cleanup'),
+            consider: z
+              .string()
+              .catch('')
+              .parse(form.get('consider'))
+              .split(/[\s,]+/)
+              .filter(Boolean),
+            pins: z
+              .string()
+              .catch('')
+              .parse(form.get('pins'))
+              .split(/[\s,]+/)
+              .filter(Boolean),
+            target: Number(form.get('target')),
+            cap: Number(form.get('cap')),
+          }
+        : undefined,
     enabled: form.get('enabled') === 'on',
     mode: inbound || publishing ? form.get('mode') : undefined,
     delaySeconds: inbound ? Number(form.get('delaySeconds') ?? NaN) : undefined,
@@ -40,6 +61,8 @@ export async function saveRoutine(form: FormData) {
       : undefined,
     publishingInstructions: publishing ? form.get('publishingInstructions') : undefined,
   });
+  if (!input.success && routineId === 'x.following')
+    return { error: 'Check handles and limits. The target must fit within the hard cap.' };
   if (!input.success)
     return { error: 'Check the response delay, interval and publishing instructions.' };
   const result = await persistRoutineSetting(actor, agentId, version, routineId, input.data);

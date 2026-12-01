@@ -31,6 +31,23 @@ test('Access tab shows environment default and agent override without revealing 
   await expect(page.getByRole('dialog')).not.toBeVisible();
   await expect(page).toHaveURL(/\/agents\//);
   await openWorkspaceTab(page, 'Access');
+  await openWorkspaceTab(page, 'Routines');
+  const following = page.getByRole('region', { name: 'X following', exact: true });
+  await following.getByLabel('Following strategy').fill('Follow authors of primary research.');
+  await following.getByLabel('Enable routine').check();
+  await following.getByRole('button', { name: 'Save X following routine' }).click();
+  await expect(page.getByText('Routine saved.', { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(following.getByLabel('Enable routine')).toBeChecked();
+  await expect(following.getByLabel('Following strategy')).toHaveValue(
+    'Follow authors of primary research.',
+  );
+  await following.scrollIntoViewIfNeeded();
+  await capturePage(page, 'test-results/x-following-routine.png');
+  await openWorkspaceTab(page, 'Following');
+  await expect(page.getByRole('link', { name: 'Following settings' })).toBeVisible();
+  await capturePage(page, 'test-results/x-following-list.png');
+  await openWorkspaceTab(page, 'Access');
   await openAccessSection(page, 'Social feeds');
   await expect(page.getByText('No X account connected.', { exact: false })).toBeVisible();
   await page.getByRole('button', { name: 'Enable feed access' }).click();

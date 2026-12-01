@@ -14,6 +14,7 @@ import { canAcceptBackgroundWork } from '@/lib/lifecycle';
 import { lockApprovalAgent } from '@/lib/runtime/approval-work';
 import {
   activeRoutineSetting,
+  configuredRoutine,
   X_PUBLISH_ROUTINE,
   X_REPLY_ROUTINE,
 } from '@/lib/runtime/routines/settings';
@@ -71,6 +72,7 @@ export async function getXReplyConnection(
       dmReplyMode: xReplyCredentials.dmReplyMode,
       dmPollResult: xReplyCredentials.dmPollResult,
       dmPolledAt: xReplyCredentials.dmPolledAt,
+      followScopes: sql<boolean>`${xReplyCredentials.oauthScopes} @> ARRAY['follows.read','follows.write']::text[]`,
       dmScopes: sql<boolean>`${xReplyCredentials.oauthScopes} @> ARRAY['dm.read','dm.write']::text[]`,
       username: xReplyCredentials.username,
       expiresAt: xReplyCredentials.expiresAt,
@@ -119,6 +121,7 @@ export async function getXReplyConnection(
     connection: connection
       ? {
           ...connection,
+          following: configuredRoutine(latest?.config, 'x.following'),
           mentionsEnabled:
             (replies.enabled ?? connection.mentionsEnabled) && replies.mode !== 'disabled',
           postAutomatic:
@@ -283,11 +286,24 @@ export async function startXOAuth(
     if (!(await lockApprovalAgent(tx, agentId))) return { error: 'Agent not found.' };
     if (!(await matchesXConnection(tx, agentId, expectedConnectionId)))
       return { error: xConnectionChanged };
-    const [connection] = await tx
-      .select({ enabled: xReplyCredentials.dmEnabledAt })
-      .from(xReplyCredentials)
-      .where(eq(xReplyCredentials.agentId, agentId));
-    const url = xAuthorizationUrl(state, hash(verifier), Boolean(connection?.enabled));
+    const [[connection], [latest]] = await Promise.all([
+      tx
+        .select({ enabled: xReplyCredentials.dmEnabledAt })
+        .from(xReplyCredentials)
+        .where(eq(xReplyCredentials.agentId, agentId)),
+      tx
+        .select({ config: configurations.config })
+        .from(configurations)
+        .where(activeConfiguration(agentId))
+        .orderBy(desc(configurations.version))
+        .limit(1),
+    ]);
+    const url = xAuthorizationUrl(
+      state,
+      hash(verifier),
+      Boolean(connection?.enabled),
+      configuredRoutine(latest?.config, 'x.following').enabled,
+    );
     if (!url) return { error: 'X OAuth is unavailable.' };
     await tx
       .insert(xOAuthAttempts)

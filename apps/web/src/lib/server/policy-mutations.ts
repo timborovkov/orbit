@@ -196,6 +196,8 @@ export async function reviewProposedAction(
       const stale = await discoveryApprovalBlockReason(tx, intent, now);
       if (stale) return { error: stale };
     }
+    if (approved && options.editedPayload && ['x.follow', 'x.unfollow'].includes(intent.actionType))
+      return { error: 'A relationship change must be approved as proposed.' };
     if (approved && intent.actionType === EMAIL_INTRODUCTION_ACTION && options.editedPayload) {
       return { error: 'Changing the email requires a new introduction and fresh consent.' };
     }

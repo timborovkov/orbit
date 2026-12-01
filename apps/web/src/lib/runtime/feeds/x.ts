@@ -25,6 +25,7 @@ const pageSchema = z.object({
     .optional(),
   includes: z
     .object({
+      tweets: z.array(z.object({ id: z.string(), author_id: z.string().optional() })).optional(),
       users: z
         .array(
           z.object({
@@ -65,6 +66,10 @@ export async function fetchXFeedPage(
   const url = new URL(`https://api.x.com/2/users/${id}/timelines/reverse_chronological`);
   url.searchParams.set('max_results', '20');
   setXDiscoveryFields(url);
+  url.searchParams.set(
+    'expansions',
+    'author_id,referenced_tweets.id,referenced_tweets.id.author_id',
+  );
   if (cursor) url.searchParams.set('pagination_token', cursor);
   const response = await request(url, {
     headers: { Authorization: `Bearer ${token}` },
@@ -75,6 +80,9 @@ export async function fetchXFeedPage(
   const page = pageSchema.parse(await response.json());
   if ((page.data?.length ?? 0) !== page.meta.result_count)
     throw new Error('Incomplete timeline response.');
+  const users = new Map(page.includes?.users?.map((u) => [u.id, u.username]));
+  const references = new Map(page.data?.map((p) => [p.id, p.referenced_tweets ?? []]));
+  const posts = new Map(page.includes?.tweets?.map((t) => [t.id, t.author_id]));
   return {
     posts: mapXDiscoveryPage(page).map(
       ({ id, text, authorId, conversationId, createdAt, raw }) => ({
@@ -84,6 +92,22 @@ export async function fetchXFeedPage(
         createdAt,
         conversationId,
         evidence: raw,
+        ...(authorId && users.get(authorId) && { authorUsername: users.get(authorId) }),
+        ...(references.get(id)?.length && {
+          references: references.get(id)?.flatMap((ref) => {
+            const sourceAuthor = posts.get(ref.id);
+            return sourceAuthor
+              ? [
+                  {
+                    type: ref.type,
+                    postId: ref.id,
+                    authorId: sourceAuthor,
+                    username: users.get(sourceAuthor),
+                  },
+                ]
+              : [];
+          }),
+        }),
         url: `https://x.com/i/status/${id}`,
       }),
     ),

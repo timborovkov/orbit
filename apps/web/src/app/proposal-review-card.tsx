@@ -43,8 +43,9 @@ export function ProposalReviewCard({
 }) {
   const readOnly =
     Boolean(proposal.tregWriteReview) ||
-    proposal.actionType === INTRODUCTION_REVIEW ||
-    proposal.actionType === EMAIL_INTRODUCTION_ACTION;
+    ['x.follow', 'x.unfollow', INTRODUCTION_REVIEW, EMAIL_INTRODUCTION_ACTION].includes(
+      proposal.actionType,
+    );
   const draftId = useId();
   const router = useRouter();
   const { toast } = useToast();
@@ -116,7 +117,7 @@ export function ProposalReviewCard({
       {proposal.tregWriteReview ? (
         <TregWritePreview review={proposal.tregWriteReview} />
       ) : readOnly ? (
-        <blockquote className="approvals-preview">{proposal.draft}</blockquote>
+        proposal.draft && <blockquote className="approvals-preview">{proposal.draft}</blockquote>
       ) : (
         <ApprovalDraftField
           id={draftId}

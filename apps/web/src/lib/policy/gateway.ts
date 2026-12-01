@@ -233,6 +233,7 @@ export async function loadPolicyContext(
 function isMeteredLookup(type: string) {
   return (
     type === 'social.feed' ||
+    type.startsWith('x.following.') ||
     isWebTool(type) ||
     (isTregCapability(type) && !type.startsWith('treg.write.'))
   );
@@ -305,6 +306,20 @@ export function evaluateCandidate(
       decision: allowed ? 'allow' : 'deny',
       reasons: [allowed ? 'Read saved Treg result.' : 'This Treg grant is unavailable.'],
     };
+  }
+  let followingGrant: string | undefined;
+  if (['x.following.inspect', 'x.following.review', 'x.following.search'].includes(action.type)) {
+    const grant = action.type === 'x.following.review' ? 'x.unfollow' : 'x.follow';
+    const allowed =
+      ctx.runChannel === 'x' &&
+      ctx.runId &&
+      action.readOnly &&
+      action.executionToken &&
+      ctx.executionContext !== 'replay' &&
+      ctx.enabledTools.includes(grant) &&
+      !matchingException(ctx.toolExceptions ?? [], grant, toolContext);
+    if (!allowed) return { decision: 'deny', reasons: ['Following lookup unavailable.'] };
+    followingGrant = grant;
   }
   if (action.type === 'social.review_feed_post') {
     const permitted =
@@ -471,7 +486,7 @@ export function evaluateCandidate(
     : action.type === 'load_skill'
       ? false
       : meteredLookup || action.type === KNOWLEDGE_SEARCH_TOOL
-        ? !ctx.enabledTools.includes(action.type)
+        ? !ctx.enabledTools.includes(followingGrant ?? action.type)
         : (!registered || registered.action.usesProviderGrant) &&
           nativeEnablementTools.length > 0 &&
           !nativeEnablementTools.includes(action.type);

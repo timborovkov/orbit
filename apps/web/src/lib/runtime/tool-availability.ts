@@ -9,6 +9,8 @@ import type { ToolStepGate } from '@/lib/runtime/tool-steps';
 import { matchingException, type ToolStage } from '@/lib/tool-access';
 
 const names: Record<string, string> = {
+  search_follow_candidates: 'x.follow',
+  x_keep: 'x.unfollow',
   email_send: 'email.send',
   search_knowledge: 'knowledge.search',
   search_memory: 'memory.search',
