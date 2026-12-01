@@ -25,7 +25,7 @@ export function feedTools(options: {
   if (!policy.enabledTools.includes('social.feed')) return {};
   const observed = new Map<string, FeedReplyTarget>();
   const canReview =
-    policy.enabledTools.includes('x.reply') &&
+    (policy.lifecycle === 'shadow' || policy.enabledTools.includes('x.reply')) &&
     policy.executionContext !== 'replay' &&
     policy.runOrigin !== 'admin_chat' &&
     policy.runOrigin !== 'playground';
@@ -33,7 +33,7 @@ export function feedTools(options: {
     ...(canReview && {
       review_feed_post: tool({
         description:
-          'Select an X post from a page read in this stage for the normal discovery reply workflow. A separate run evaluates whether a reply is appropriate.',
+          'Select a worthwhile X post from a feed page read in this stage. A separate run decides whether to draft a reply. Posts selected in shadow mode can only produce drafts.',
         inputSchema: z.object({ postId: xPostId }),
         async execute({ postId }, { toolCallId }) {
           signal.throwIfAborted();

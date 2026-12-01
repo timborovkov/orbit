@@ -330,7 +330,7 @@ export function evaluateCandidate(
       !['admin_chat', 'playground', 'replay'].includes(ctx.runOrigin) &&
       ['social.feed', 'x.reply'].every(
         (type) =>
-          ctx.enabledTools.includes(type) &&
+          (ctx.enabledTools.includes(type) || (type === 'x.reply' && ctx.lifecycle === 'shadow')) &&
           !matchingException(ctx.toolExceptions ?? [], type, toolContext),
       );
     return permitted
