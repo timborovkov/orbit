@@ -803,6 +803,6 @@ Browser verification covered creating and removing a tag at 390px, then comparin
 
 The console review exercised fleet filters, all agent tabs, the Configuration, Access and Knowledge sections, routine disclosures, and the four creation dialogs. Seeded pages fit at 320px in light appearance and 1440px in dark appearance. The knowledge readiness badge also passed a contrast check in system appearance with each device preference.
 
-The Following operations tab shows the connected X account, list limits and relationship history. Strategy, cleanup guidance and pinned handles are edited in Routines.
+The Following operations tab shows the connected X account, list limits and relationship history. Following settings opens the X following routine and focuses its strategy field. Keep handle lists and account limits paired on larger screens and stack the fields on phones. Chromium verified keyboard focus and horizontal fit at 320, 390, 1024 and 1440px.
 
 With the X following routine enabled, a daily paginated scan tracks the connected account’s followers. The first complete scan establishes a baseline. Later scans surface up to 12 newly observed followers at a time for the agent to evaluate against its strategy. Follow-back proposals verify the incoming relationship by X account ID and use the usual approval and capacity checks.

@@ -18,6 +18,7 @@ const accessSearchTerms: Partial<Record<(typeof accessSections)[number]['id'], s
   commitments: 'follow-up reminder schedule',
   consent: 'recipient opt in evidence',
   availability: 'enabled tools exceptions',
+  feeds: 'X home timeline posts feed access',
   research: 'Firecrawl web search crawl seeds sources',
   openrouter: 'model provider API key credentials',
   treg: 'provider API key credentials catalog',
@@ -44,7 +45,7 @@ const destinations = [
     tab: 'routines',
     section: '',
     terms:
-      'Email replies X discovery publishing sending mode delay schedule interval direct messages',
+      'Email replies X discovery publishing sending mode delay schedule interval direct messages following strategy pinned handles cleanup target hard cap',
   },
   ...[
     ['playground', 'Playground', 'Setup', 'test a prompt simulate draft'],

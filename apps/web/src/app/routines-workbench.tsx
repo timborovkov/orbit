@@ -119,11 +119,21 @@ export function RoutinesWorkbench({
                 {routine.id === 'x.following' && (
                   <>
                     <FollowingFields settings={settings} />
-                    <p>
-                      Grant Follow on X and Unfollow on X in Access. Each change requires approval.
+                    <p className="muted">
+                      Manage follow and unfollow permissions in{' '}
+                      <Link
+                        className="person-source-link"
+                        href={`/agents/${agentId}?tab=access&access=approvals`}
+                      >
+                        Approval rules
+                      </Link>
+                      . Each change requires approval.
                     </p>
                     {enabled && !connection?.followScopes && (
-                      <Link href={'/agents/' + agentId + '?tab=access&access=approvals#x-account'}>
+                      <Link
+                        className="person-source-link"
+                        href={'/agents/' + agentId + '?tab=access&access=approvals#x-account'}
+                      >
                         Reconnect X to grant following permissions
                       </Link>
                     )}

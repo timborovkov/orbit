@@ -55,6 +55,16 @@ export function WorkspaceTabs({
   }
 
   useEffect(() => {
+    if (selected !== 'routines') return;
+    const field = document.getElementById(window.location.hash.slice(1));
+    const routine = field?.closest<HTMLDetailsElement>('.routine-card details');
+    if (!routine || !field) return;
+    routine.open = true;
+    field.scrollIntoView({ block: 'center' });
+    field.focus({ preventScroll: true });
+  }, [selected]);
+
+  useEffect(() => {
     if (!historyRunId) return;
     const run = document.getElementById(`run-${historyRunId}`);
     if (!(run instanceof HTMLDetailsElement) || openedHistoryRun.current === run) return;

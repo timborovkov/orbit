@@ -321,22 +321,24 @@ function FeedAccess({
   feedEnabled: boolean;
 }) {
   return (
-    <section className="access-workbench" aria-labelledby="social-feeds-heading">
+    <section className="access-workbench space-y-4" aria-labelledby="social-feeds-heading">
       <div className="editor-section-heading">
         <h2 id="social-feeds-heading">Social feeds</h2>
         <p className="muted">Let this agent read posts from its connected X home timeline.</p>
       </div>
-      <p>
-        {xAccount.connection
-          ? `@${xAccount.connection.username} · ${xAccount.connectionHealth}`
-          : 'No X account connected.'}{' '}
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <span>
+          {xAccount.connection
+            ? `@${xAccount.connection.username} · ${xAccount.connectionHealth}`
+            : 'No X account connected.'}
+        </span>
         <Link
-          className="underline underline-offset-2"
+          className="person-source-link"
           href={`/agents/${agentId}?tab=access&access=approvals#x-account`}
         >
           Manage X account
         </Link>
-      </p>
+      </div>
       <WorkspaceForm
         action={saveFeedGrant}
         label={feedEnabled ? 'Disable feed access' : 'Enable feed access'}
