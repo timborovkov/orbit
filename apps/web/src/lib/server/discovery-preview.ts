@@ -1,3 +1,4 @@
+import { activeConfiguration } from '@/lib/runtime/active-configuration';
 import 'server-only';
 import { desc, eq } from 'drizzle-orm';
 
@@ -62,7 +63,7 @@ export async function previewDiscoveryQuery(input: {
   const [version] = await store
     .select({ config: configurations.config })
     .from(configurations)
-    .where(eq(configurations.agentId, input.agentId))
+    .where(activeConfiguration(input.agentId))
     .orderBy(desc(configurations.version))
     .limit(1);
   const parsed = version ? configSchema.safeParse(version.config) : null;

@@ -176,6 +176,7 @@ export default async function AgentWorkspace({
           role={current.config.role}
           lifecycle={lifecycle}
           version={current.version}
+          runningVersion={versions.find((v) => v.id === agent.pinnedConfigurationId)?.version}
           keyLabel={openRouterConnectionLabel(keySource)}
         />
         <PendingRunRefresh

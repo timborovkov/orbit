@@ -109,13 +109,17 @@ export async function startComparison(form: FormData) {
       agentId: z.uuid(),
       caseId: z.uuid(),
       leftConfigurationId: z.uuid(),
+      leftTag: z.string().max(64).optional(),
       rightConfigurationId: z.uuid(),
+      rightTag: z.string().max(64).optional(),
     })
     .safeParse({
       agentId: form.get('agentId'),
       caseId: form.get('caseId'),
       leftConfigurationId: form.get('leftConfigurationId'),
+      leftTag: form.get('leftTag') || undefined,
       rightConfigurationId: form.get('rightConfigurationId'),
+      rightTag: form.get('rightTag') || undefined,
     });
   if (!parsed.success) return { error: 'Select a case and two configurations.' };
 

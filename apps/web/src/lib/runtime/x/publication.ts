@@ -1,6 +1,7 @@
 import { and, desc, eq, isNotNull, ne, or, sql } from 'drizzle-orm';
 
 import type { Tx } from '@/lib/db';
+import { activeConfiguration } from '@/lib/runtime/active-configuration';
 import type { ActionIntent, ChannelAction, OutboundRow } from '@/lib/runtime/channels/types';
 import { configuredRoutine, X_PUBLISH_ROUTINE } from '@/lib/runtime/routines/settings';
 import { getXUserToken, markXTokenRevoked } from '@/lib/runtime/x/oauth';
@@ -129,7 +130,7 @@ async function guidanceChanged(tx: Tx, intent: ActionIntent) {
     tx
       .select({ config: configurations.config })
       .from(configurations)
-      .where(eq(configurations.agentId, intent.agentId))
+      .where(activeConfiguration(intent.agentId))
       .orderBy(desc(configurations.version))
       .limit(1),
   ]);

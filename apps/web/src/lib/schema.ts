@@ -72,6 +72,7 @@ export const agents = pgTable('agents', {
   id: uuid('id').defaultRandom().primaryKey(),
   name: text('name').notNull(),
   mission: text('mission').notNull(),
+  pinnedConfigurationId: uuid('pinned_configuration_id'),
   pictureKey: text('picture_key'),
   lifecycle: text('lifecycle').$type<LifecycleState>().notNull().default('shadow'),
   budgets: jsonb('budgets').$type<AgentBudgets>().notNull(),
@@ -147,7 +148,24 @@ export const configurations = pgTable(
     actor: text('actor').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
-  (table) => [unique().on(table.agentId, table.version)],
+  (table) => [unique().on(table.agentId, table.version), unique().on(table.agentId, table.id)],
+);
+
+export const configurationTags = pgTable(
+  'configuration_tags',
+  {
+    agentId: uuid('agent_id').notNull(),
+    name: text('name').notNull(),
+    configurationId: uuid('configuration_id').notNull(),
+  },
+  (table) => [
+    index('configuration_tags_by_version').on(table.configurationId),
+    primaryKey({ columns: [table.agentId, table.name] }),
+    foreignKey({
+      columns: [table.agentId, table.configurationId],
+      foreignColumns: [configurations.agentId, configurations.id],
+    }).onDelete('cascade'),
+  ],
 );
 
 export const credentials = pgTable('agent_credentials', {
@@ -158,6 +176,7 @@ export const credentials = pgTable('agent_credentials', {
 });
 
 export const xReplyCredentials = pgTable('x_reply_credentials', {
+  routineMinVersion: integer('routine_min_version').notNull().default(1),
   agentId: uuid('agent_id')
     .primaryKey()
     .references(() => agents.id, { onDelete: 'cascade' }),
@@ -487,6 +506,8 @@ export const evaluationComparisons = pgTable('evaluation_comparisons', {
   caseId: uuid('case_id')
     .notNull()
     .references(() => evaluationCases.id, { onDelete: 'cascade' }),
+  leftTag: text('left_tag'),
+  rightTag: text('right_tag'),
   leftConfigurationId: uuid('left_configuration_id')
     .notNull()
     .references(() => configurations.id),

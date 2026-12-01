@@ -275,7 +275,9 @@ export async function startEvaluationComparison(input: {
   agentId: string;
   caseId: string;
   leftConfigurationId: string;
+  leftTag?: string;
   rightConfigurationId: string;
+  rightTag?: string;
 }): Promise<{ comparisonId: string; jobId: string } | { error: string }> {
   if (input.leftConfigurationId === input.rightConfigurationId) {
     return { error: 'Choose two different configuration versions to compare.' };
@@ -324,7 +326,9 @@ export async function startEvaluationComparison(input: {
           agentId: input.agentId,
           caseId: input.caseId,
           leftConfigurationId: input.leftConfigurationId,
+          leftTag: input.leftTag,
           rightConfigurationId: input.rightConfigurationId,
+          rightTag: input.rightTag,
           actor: input.actor,
           status: 'queued',
         })

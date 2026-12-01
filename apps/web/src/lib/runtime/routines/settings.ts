@@ -48,3 +48,22 @@ export function configuredRoutine(raw: unknown, id: string): RoutineSetting {
   if (raw === null || typeof raw !== 'object' || !('routines' in raw)) return {};
   return routineSettings.safeParse(raw.routines).data?.[id] ?? {};
 }
+
+/** Publishing permissions belong to the X account that was connected when they were saved. */
+export function activeRoutineSetting(
+  config: unknown,
+  id: string,
+  version: number,
+  connectionMinimum: number,
+): RoutineSetting {
+  const setting = configuredRoutine(config, id);
+  if (version >= connectionMinimum || (id !== X_PUBLISH_ROUTINE && id !== X_REPLY_ROUTINE))
+    return setting;
+  const {
+    enabled: _enabled,
+    intervalHours: _interval,
+    mode: _mode,
+    ...timingAndGuidance
+  } = setting;
+  return timingAndGuidance;
+}

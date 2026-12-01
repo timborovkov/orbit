@@ -10,6 +10,7 @@ import {
   type EvaluationComparisonRow,
   EvaluationLists,
 } from '@/app/evaluation-lists';
+import { VersionPicker } from '@/app/version-picker';
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
 import {
   Select,
@@ -19,23 +20,10 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { SubmitButton } from '@/components/ui/submit-button';
-
-interface VersionRow {
-  id: string;
-  agentId: string;
-  version: number;
-  name: string;
-}
-
+import type { VersionSummary as VersionRow } from '@/lib/configuration-ref';
 function firstAgentId(agents: { id: string }[], preferred?: string) {
   if (preferred && agents.some((agent) => agent.id === preferred)) return preferred;
   return agents[0]?.id ?? '';
-}
-
-function versionLabel(version: VersionRow, currentVersion: number) {
-  return version.version === currentVersion
-    ? `v${version.version} (current)`
-    : `v${version.version}`;
 }
 
 function comparisonBlocker(
@@ -59,12 +47,16 @@ function versionsFor(versions: VersionRow[], agentId: string) {
 
 export function EvaluationsWorkbench({
   agentId,
+  initialLeft,
+  initialRight,
   agents,
   cases,
   comparisons,
   versions,
 }: {
   agentId?: string;
+  initialLeft?: string;
+  initialRight?: string;
   agents: { id: string; name: string }[];
   cases: EvaluationCaseRow[];
   comparisons: EvaluationComparisonRow[];
@@ -77,17 +69,21 @@ export function EvaluationsWorkbench({
     () => cases.find((row) => row.agentId === firstAgentId(agents, agentId))?.id ?? '',
   );
   const initialVersions = versionsFor(versions, firstAgentId(agents, agentId));
+  const reviewed = (ref?: string) =>
+    ref && initialVersions.some((v) => v.id === ref.split(':')[0]) ? ref : undefined;
   const [leftId, setLeftId] = useState(
-    () => initialVersions.at(1)?.id ?? initialVersions.at(0)?.id ?? '',
+    () => reviewed(initialLeft) ?? initialVersions.at(1)?.id ?? initialVersions.at(0)?.id ?? '',
   );
-  const [rightId, setRightId] = useState(() => initialVersions.at(0)?.id ?? '');
+  const [rightId, setRightId] = useState(
+    () => reviewed(initialRight) ?? initialVersions.at(0)?.id ?? '',
+  );
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
   const agentCases = cases.filter((row) => row.agentId === selectedAgent);
   const selectedCase = agentCases.find((row) => row.id === caseId) ?? agentCases.at(0);
   const currentVersions = versionsFor(versions, selectedAgent);
-  const currentVersion = Math.max(0, ...currentVersions.map((row) => row.version));
+
   const blocker = comparisonBlocker(agents.length, agentCases.length, currentVersions.length);
 
   return (
@@ -125,7 +121,6 @@ export function EvaluationsWorkbench({
                 }
                 if ('comparisonId' in result) {
                   router.push(`/evaluations/${result.comparisonId}`);
-                  router.refresh();
                 }
               });
             }}
@@ -137,6 +132,7 @@ export function EvaluationsWorkbench({
                 <Select
                   value={selectedAgent}
                   onValueChange={(next) => {
+                    if (agentId) router.push('/evaluations?agent=' + next);
                     setSelectedAgent(next);
                     const nextCase = cases.find((row) => row.agentId === next);
                     setCaseId(nextCase?.id ?? '');
@@ -178,43 +174,27 @@ export function EvaluationsWorkbench({
               </Field>
               <Field>
                 <FieldLabel htmlFor={`${formId}-left`}>Configuration A</FieldLabel>
-                <input type="hidden" name="leftConfigurationId" value={leftId} />
-                <Select value={leftId || undefined} onValueChange={setLeftId}>
-                  <SelectTrigger
-                    id={`${formId}-left`}
-                    className="w-full"
-                    aria-label="Configuration A"
-                  >
-                    <SelectValue placeholder="Choose a version" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {currentVersions.map((version) => (
-                      <SelectItem key={version.id} value={version.id}>
-                        {versionLabel(version, currentVersion)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <input type="hidden" name="leftTag" value={leftId.split(':')[1] ?? ''} />
+                <input type="hidden" name="leftConfigurationId" value={leftId.split(':')[0]} />
+                <VersionPicker
+                  id={`${formId}-left`}
+                  label="Configuration A"
+                  value={leftId}
+                  versions={currentVersions}
+                  onChange={setLeftId}
+                />
               </Field>
               <Field>
                 <FieldLabel htmlFor={`${formId}-right`}>Configuration B</FieldLabel>
-                <input type="hidden" name="rightConfigurationId" value={rightId} />
-                <Select value={rightId || undefined} onValueChange={setRightId}>
-                  <SelectTrigger
-                    id={`${formId}-right`}
-                    className="w-full"
-                    aria-label="Configuration B"
-                  >
-                    <SelectValue placeholder="Choose a version" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {currentVersions.map((version) => (
-                      <SelectItem key={version.id} value={version.id}>
-                        {versionLabel(version, currentVersion)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <input type="hidden" name="rightTag" value={rightId.split(':')[1] ?? ''} />
+                <input type="hidden" name="rightConfigurationId" value={rightId.split(':')[0]} />
+                <VersionPicker
+                  id={`${formId}-right`}
+                  label="Configuration B"
+                  value={rightId}
+                  versions={currentVersions}
+                  onChange={setRightId}
+                />
               </Field>
             </FieldGroup>
             {error && <FieldError>{error}</FieldError>}

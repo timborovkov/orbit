@@ -20,6 +20,7 @@ import { KnowledgeToolResult } from '@/app/knowledge-citations';
 import { MemoryToolResult } from '@/app/memory-citations';
 import { PlaygroundComposer } from '@/app/playground-composer';
 import { TregCitations } from '@/app/treg-citations';
+import { VersionPicker } from '@/app/version-picker';
 import { WebToolResult } from '@/app/web-citations';
 import {
   Conversation,
@@ -41,13 +42,7 @@ import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Field, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
+import type { VersionSummary } from '@/lib/configuration-ref';
 import type { PlaygroundUIMessage } from '@/lib/runtime/chat-ui';
 import { isPlaygroundAdmissionBlock } from '@/lib/runtime/playground-block';
 import {
@@ -57,12 +52,6 @@ import {
   type PlaygroundVersionSelection,
 } from '@/lib/runtime/playground-ui';
 import { cn } from '@/lib/utils';
-
-interface AgentVersion {
-  id: string;
-  version: number;
-  name: string;
-}
 
 function lifecycleBlockMessage(lifecycle: string) {
   return lifecycle === 'paused'
@@ -105,7 +94,7 @@ export function PlaygroundChat({
   agentName: string;
   canSimulate: boolean;
   lifecycle: string;
-  versions: AgentVersion[];
+  versions: VersionSummary[];
   currentConfigurationId: string;
   latestRun?: ReactNode;
   runStatuses: Record<string, string>;
@@ -197,7 +186,12 @@ export function PlaygroundChat({
     setRunId(null);
     setStoppedWatching(false);
     setDraft(text);
-    void sendMessage({ text }, { body: { input: text, configurationId, recipients, toolFlow } });
+    void sendMessage(
+      { text },
+      {
+        body: { input: text, configurationId: configurationId.split(':')[0], recipients, toolFlow },
+      },
+    );
   }
 
   function retryBlocked() {
@@ -247,27 +241,16 @@ export function PlaygroundChat({
       <div className="playground-toolbar">
         <Field className="playground-version-field gap-2">
           <FieldLabel htmlFor="run-version">Configuration version</FieldLabel>
-          <Select
+          <VersionPicker
+            id="run-version"
+            label="Configuration version"
+            descriptive
+            versions={versions}
             value={configurationId}
-            onValueChange={(value) => {
-              setVersionSelection({ baseId: currentConfigurationId, overrideId: value });
-            }}
-          >
-            <SelectTrigger
-              id="run-version"
-              className="w-full min-w-0 bg-background text-foreground"
-              aria-label="Configuration version"
-            >
-              <SelectValue placeholder="Choose a version" />
-            </SelectTrigger>
-            <SelectContent>
-              {versions.map((version) => (
-                <SelectItem key={version.id} value={version.id}>
-                  Version {version.version} · {version.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+            onChange={(value) =>
+              setVersionSelection({ baseId: currentConfigurationId, overrideId: value })
+            }
+          />
         </Field>
 
         <Collapsible

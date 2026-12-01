@@ -1,7 +1,6 @@
 import Link from 'next/link';
 
 import { AgentAvatar } from '@/app/agent-avatar';
-import { TermHint } from '@/components/term-hint';
 import { lifecycleLabels, type LifecycleState } from '@/lib/lifecycle';
 
 export function AgentWorkspaceHeader({
@@ -11,6 +10,7 @@ export function AgentWorkspaceHeader({
   role,
   lifecycle,
   version,
+  runningVersion,
   keyLabel,
 }: {
   id: string;
@@ -19,6 +19,7 @@ export function AgentWorkspaceHeader({
   role: string;
   lifecycle: LifecycleState;
   version: number;
+  runningVersion?: number;
   keyLabel: string;
 }) {
   return (
@@ -46,7 +47,11 @@ export function AgentWorkspaceHeader({
           </div>
         </div>
         <div className="agent-version">
-          <TermHint hint={`Configuration v${version}`}>Version {version}</TermHint>
+          <Link title="Browse and compare versions" href={`/agents/${id}/versions`}>
+            {runningVersion
+              ? `Editing v${version} · Running v${runningVersion}`
+              : `Version ${version}`}
+          </Link>
           <span className="muted">{keyLabel}</span>
           <Link className="person-source-link" href={`/agents/${id}/chat`}>
             Admin chat

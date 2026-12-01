@@ -333,39 +333,7 @@ export function HistoryWorkbench({
       </div>
       <section className="version-history">
         <h2>Versions</h2>
-        <p className="muted">Snapshots used by past runs.</p>
-        {versions.map((version) => (
-          <details key={version.id} className="version-history-row">
-            <summary>
-              <span>v{version.version}</span>
-              <time title={formatUtcTimestamp(version.createdAt)}>
-                {formatAge(version.createdAt, now)} ago
-              </time>
-            </summary>
-            <dl className="config-snapshot">
-              {Object.entries(version.config).map(([key, value]) => (
-                <div key={key}>
-                  <dt>{key}</dt>
-                  <dd>
-                    {typeof value === 'string'
-                      ? value || '—'
-                      : Array.isArray(value)
-                        ? value
-                            .map((entry) =>
-                              typeof entry === 'string'
-                                ? entry
-                                : `${entry.query} (${entry.postType}, ${entry.maxAgeHours === undefined ? 'default age' : `${entry.maxAgeHours}h`})`,
-                            )
-                            .join(', ') || '—'
-                        : typeof value === 'boolean' || typeof value === 'number'
-                          ? String(value)
-                          : '—'}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          </details>
-        ))}
+        <Link href={`/agents/${agentId}/versions`}>Browse and compare versions</Link>
       </section>
     </div>
   );
