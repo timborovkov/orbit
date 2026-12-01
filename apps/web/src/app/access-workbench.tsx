@@ -226,7 +226,7 @@ export function AccessWorkbench({
         selections={mcpSelections}
       />
     ),
-    feeds: (
+    feeds: active === 'feeds' && (
       <FeedAccess
         agentId={agentId}
         xAccount={xAccount}
