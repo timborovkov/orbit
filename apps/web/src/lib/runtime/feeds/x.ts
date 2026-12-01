@@ -10,6 +10,8 @@ const pageSchema = z.object({
       z.object({
         id: z.string().regex(/^\d+$/),
         text: z.string(),
+        created_at: z.iso.datetime().optional(),
+        conversation_id: z.string().optional(),
         author_id: z.string().optional(),
       }),
     )
@@ -20,7 +22,11 @@ const pageSchema = z.object({
 export const readXFeed: FeedProvider = async (agentId, cursor, signal) => {
   const credential = await db().transaction((tx) => getXUserToken(tx, agentId));
   if (!credential.token) throw new Error('Connect or reconnect the agent’s X account.');
-  return fetchXFeedPage(credential.connection.userId, credential.token, cursor, signal);
+  return {
+    ...(await fetchXFeedPage(credential.connection.userId, credential.token, cursor, signal)),
+    accountId: credential.connection.userId,
+    connectionId: credential.connection.connectionId,
+  };
 };
 
 export async function fetchXFeedPage(
@@ -33,7 +39,7 @@ export async function fetchXFeedPage(
   const id = z.string().regex(/^\d+$/).parse(userId);
   const url = new URL(`https://api.x.com/2/users/${id}/timelines/reverse_chronological`);
   url.searchParams.set('max_results', '20');
-  url.searchParams.set('tweet.fields', 'author_id');
+  url.searchParams.set('tweet.fields', 'author_id,conversation_id,created_at');
   if (cursor) url.searchParams.set('pagination_token', cursor);
   const response = await request(url, {
     headers: { Authorization: `Bearer ${token}` },
@@ -45,10 +51,12 @@ export async function fetchXFeedPage(
   if ((page.data?.length ?? 0) !== page.meta.result_count)
     throw new Error('Incomplete timeline response.');
   return {
-    posts: (page.data ?? []).map(({ id, text, author_id }) => ({
+    posts: (page.data ?? []).map(({ id, text, author_id, conversation_id, created_at }) => ({
       id,
       text,
       authorId: author_id,
+      ...(created_at && { createdAt: created_at }),
+      ...(conversation_id && { conversationId: conversation_id }),
       url: `https://x.com/i/status/${id}`,
     })),
     nextCursor: page.meta.next_token ?? null,

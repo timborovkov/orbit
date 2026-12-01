@@ -1,5 +1,14 @@
 interface FeedPage {
-  posts: { id: string; text: string; authorId?: string; url: string }[];
+  accountId: string;
+  connectionId: string;
+  posts: {
+    id: string;
+    text: string;
+    authorId?: string;
+    conversationId?: string;
+    createdAt?: string;
+    url: string;
+  }[];
   nextCursor: string | null;
 }
 

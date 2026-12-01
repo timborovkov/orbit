@@ -306,6 +306,22 @@ export function evaluateCandidate(
       reasons: [allowed ? 'Read saved Treg result.' : 'This Treg grant is unavailable.'],
     };
   }
+  if (action.type === 'social.review_feed_post') {
+    const permitted =
+      ctx.runId &&
+      ctx.runOrigin &&
+      action.executionToken &&
+      action.readOnly &&
+      !['admin_chat', 'playground', 'replay'].includes(ctx.runOrigin) &&
+      ['social.feed', 'x.reply'].every(
+        (type) =>
+          ctx.enabledTools.includes(type) &&
+          !matchingException(ctx.toolExceptions ?? [], type, toolContext),
+      );
+    return permitted
+      ? { decision: 'allow', reasons: ['Feed reply evaluation is granted.'] }
+      : { decision: 'deny', reasons: ['Feed reply evaluation is unavailable.'] };
+  }
   if (peopleGrant.safeParse(action.type).success) {
     if (!ctx.runId || !ctx.runOrigin || !action.executionToken) {
       return { decision: 'deny', reasons: ['People tools require an owned run.'] };

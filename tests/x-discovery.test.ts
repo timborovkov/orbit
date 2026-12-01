@@ -177,6 +177,31 @@ test('feed tool reads the owning account and checks the current grant on every p
       'Maximum tool steps for this run reached.',
     );
     expect(provider).toHaveBeenCalledTimes(1);
+
+    await persistFeedGrant(admin, agentId, true);
+    await persistChannelGrant(admin, agentId, X_REPLY_ACTION, true);
+    const tools = await makeTools();
+    const context = { messages: [], context: {}, toolCallId: 'read-for-review' };
+    provider.mockResolvedValueOnce(
+      Response.json({
+        data: [{ id: '456', author_id: '789', text: 'A feed post' }],
+        meta: { result_count: 1 },
+      }),
+    );
+    await tools.social_feed!.execute!({ provider: 'x' }, context);
+    const review = (postId: string) =>
+      tools.review_feed_post!.execute!({ postId }, { ...context, toolCallId: 'review-' + postId });
+    expect(await review('555')).toHaveProperty('error');
+    expect(await review('456')).toEqual({ status: 'Queued for reply evaluation.' });
+    const [source] =
+      await sql`SELECT author_id,payload FROM source_events WHERE agent_id=${agentId} AND provider_event_id='456'`;
+    expect(source?.author_id).toBe('789');
+    expect(source?.payload).toMatchObject({ kind: 'feed-post', accountId: '123' });
+    expect(
+      (
+        await sql`SELECT payload FROM jobs WHERE payload->>'agentId'=${agentId} AND type='channel.event'`
+      )[0]?.payload.recipients,
+    ).toEqual(['x:789']);
   } finally {
     provider.mockRestore();
     if (originalKey === undefined) delete process.env.ORBIT_ENCRYPTION_KEY;
