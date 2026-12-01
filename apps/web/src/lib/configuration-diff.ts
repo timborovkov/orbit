@@ -1,4 +1,4 @@
-import { diff } from 'node:util';
+import { diffArrays } from 'diff';
 
 export interface FieldChange {
   field: string;
@@ -39,15 +39,9 @@ export function configurationDiff(before: unknown, after: unknown, field = ''): 
     b = print(after);
   if (a === b) return [];
   if (typeof before === 'string' && typeof after === 'string') {
-    const edits = diff(after.split('\n'), before.split('\n'));
-    a = edits
-      .filter(([operation]) => operation === -1)
-      .map(([, line]) => line)
-      .join('\n');
-    b = edits
-      .filter(([operation]) => operation === 1)
-      .map(([, line]) => line)
-      .join('\n');
+    const edits = diffArrays(before.split('\n'), after.split('\n'));
+    a = edits.flatMap((edit) => (edit.removed ? edit.value : [])).join('\n');
+    b = edits.flatMap((edit) => (edit.added ? edit.value : [])).join('\n');
   }
   return [{ field, before: a, after: b }];
 }
