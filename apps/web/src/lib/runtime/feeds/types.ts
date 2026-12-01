@@ -8,6 +8,7 @@ interface FeedPage {
     conversationId?: string;
     createdAt?: string;
     url: string;
+    evidence: Record<string, unknown>;
   }[];
   nextCursor: string | null;
 }

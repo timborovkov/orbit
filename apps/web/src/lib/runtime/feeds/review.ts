@@ -8,6 +8,7 @@ import { runs, sourceEvents, xReplyCredentials } from '@/lib/schema';
 export interface FeedReplyTarget {
   postId: string;
   authorId: string;
+  evidence: Record<string, unknown>;
   text: string;
   accountId: string;
   connectionId: string;
@@ -67,6 +68,7 @@ export async function reviewFeedPost(
         authorId: target.authorId,
         recipients: [`x:${target.authorId}`],
         payload: {
+          ...target.evidence,
           kind: 'feed-post',
           accountId: target.accountId,
           connectionId: target.connectionId,

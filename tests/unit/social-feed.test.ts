@@ -14,12 +14,16 @@ test('scrolls the connected X account timeline and stops after the final page', 
   const cursors: (string | null)[] = [];
   const request = async (url: URL, init: RequestInit) => {
     expect(url.pathname).toBe('/2/users/123/timelines/reverse_chronological');
+    expect(url.searchParams.get('tweet.fields')).toContain('referenced_tweets');
+    expect(url.searchParams.get('tweet.fields')).toContain('public_metrics');
+    expect(url.searchParams.get('expansions')).toBe('author_id');
+    expect(url.searchParams.get('user.fields')).toContain('public_metrics');
     expect(new Headers(init.headers).get('authorization')).toBe('Bearer fixture');
     cursors.push(url.searchParams.get('pagination_token'));
     return Response.json(pages.shift());
   };
   const first = await fetchXFeedPage('123', 'fixture', undefined, signal, request);
-  expect(first.posts).toEqual([
+  expect(first.posts).toMatchObject([
     { id: '42', authorId: '2', text: 'first', url: 'https://x.com/i/status/42' },
   ]);
   expect(first.nextCursor).toBe('older');

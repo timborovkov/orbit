@@ -28,6 +28,7 @@ import { encryptSecret } from '@/lib/runtime/secrets';
 import type { ModelCall } from '@/lib/runtime/simulation';
 import { createToolStepGate } from '@/lib/runtime/tool-steps';
 import { loadRecentlyEngagedAuthorIds } from '@/lib/runtime/x/discovery-filters/server';
+import { discoveryApprovalBlockReason } from '@/lib/runtime/x/discovery-filters/staleness';
 import {
   createFixtureXSearchAdapter,
   FIXTURE_X_POSTS,
@@ -131,17 +132,17 @@ async function createAgent(name: string, query: string, lifecycle = 'shadow') {
 }
 
 test('feed tool reads the owning account and checks the current grant on every page', async () => {
-  const agentId = await createAgent('Feed reader', '');
+  const agentId = await createAgent('Feed reader', '*');
   const executionToken = randomUUID();
   const [run] =
     await sql`INSERT INTO simulation_runs(agent_id, configuration_id, input, actor, origin, status, result, expires_at, execution_token)
     SELECT ${agentId}, id, '', ${admin}, 'discovery', 'running', '{"actions":[],"steps":[],"error":null}'::jsonb, now() + interval '1 minute', ${executionToken}
     FROM agent_configurations WHERE agent_id=${agentId} RETURNING id`;
-  const makeTools = async () =>
+  const makeTools = async (steps = 3) =>
     feedTools({
       policy: (await loadPolicyContext(agentId, admin, run!.id))!,
       executionToken,
-      gate: createToolStepGate(3),
+      gate: createToolStepGate(steps),
       signal,
       calls: [],
     });
@@ -180,18 +181,48 @@ test('feed tool reads the owning account and checks the current grant on every p
 
     await persistFeedGrant(admin, agentId, true);
     await persistChannelGrant(admin, agentId, X_REPLY_ACTION, true);
-    const tools = await makeTools();
+    const createdAt = new Date().toISOString();
+    const searchPost = {
+      id: '455',
+      text: 'Found by search first',
+      authorId: '789',
+      createdAt,
+      lang: 'en',
+      raw: { lang: 'en' },
+    };
+    const poll = (posts: (typeof searchPost)[], evaluate: boolean) =>
+      processDiscoveryPoll({ payload: { agentId } }, signal, {
+        adapter: createFixtureXSearchAdapter(posts),
+        evaluate,
+      });
+    expect(await poll([searchPost], false)).toMatchObject({ inserted: 1 });
+    const tools = await makeTools(4);
     const context = { messages: [], context: {}, toolCallId: 'read-for-review' };
     provider.mockResolvedValueOnce(
       Response.json({
-        data: [{ id: '456', author_id: '789', text: 'A feed post' }],
-        meta: { result_count: 1 },
+        data: [
+          { id: '455', author_id: '789', text: searchPost.text },
+          {
+            id: '456',
+            author_id: '789',
+            text: 'A feed post',
+            created_at: createdAt,
+            lang: 'en',
+            public_metrics: { like_count: 12 },
+            referenced_tweets: [{ type: 'retweeted', id: '101' }],
+          },
+        ],
+        includes: {
+          users: [{ id: '789', username: 'reader', public_metrics: { followers_count: 150 } }],
+        },
+        meta: { result_count: 2 },
       }),
     );
     await tools.social_feed!.execute!({ provider: 'x' }, context);
     const review = (postId: string) =>
       tools.review_feed_post!.execute!({ postId }, { ...context, toolCallId: 'review-' + postId });
     expect(await review('555')).toHaveProperty('error');
+    expect(await review('455')).toEqual({ status: 'This post was already discovered.' });
     expect(await review('456')).toEqual({ status: 'Queued for reply evaluation.' });
     const [source] =
       await sql`SELECT author_id,payload FROM source_events WHERE agent_id=${agentId} AND provider_event_id='456'`;
@@ -202,6 +233,37 @@ test('feed tool reads the owning account and checks the current grant on every p
         await sql`SELECT payload FROM jobs WHERE payload->>'agentId'=${agentId} AND type='channel.event'`
       )[0]?.payload.recipients,
     ).toEqual(['x:789']);
+
+    await sql`UPDATE simulation_runs SET status='completed',finished_at=now() WHERE id=${run!.id}`;
+    expect(await poll([{ ...searchPost, id: '456' }], true)).toMatchObject({
+      inserted: 0,
+      evaluated: 1,
+    });
+    const rows =
+      await sql`SELECT provider_event_id,run_id FROM source_events WHERE agent_id=${agentId} ORDER BY provider_event_id`;
+    expect(rows).toHaveLength(2);
+    expect(rows[0]?.run_id).toBeTruthy();
+    expect(rows[1]?.run_id).toBeNull();
+    await sql`UPDATE simulation_runs SET status='completed',finished_at=now() WHERE id=${rows[0]!.run_id}`;
+    const [job] = await claimJobs({ workerId, types: [CHANNEL_EVENT_JOB] });
+    await processChannelEventJob(job!);
+    await completeJob(job!.id, workerId);
+    const [bound] =
+      await sql`SELECT run_id FROM source_events WHERE agent_id=${agentId} AND provider_event_id='456'`;
+    expect(bound?.run_id).toBeTruthy();
+    const checkApproval = () =>
+      db().transaction((tx) =>
+        discoveryApprovalBlockReason(tx, {
+          agentId,
+          runId: bound!.run_id,
+          id: randomUUID(),
+          actionType: X_REPLY_ACTION,
+        }),
+      );
+    await sql`UPDATE agent_configurations SET config=jsonb_set(config,'{xDiscoveryFilters}', '{"rules":[{"field":"post.likes","op":"gte","value":10},{"field":"author.followers","op":"gte","value":100}]}') WHERE agent_id=${agentId}`;
+    expect(await checkApproval()).toBeNull();
+    await sql`UPDATE agent_configurations SET config=jsonb_set(config,'{xDiscoveryFilters}', '{"rules":[{"field":"post.type","op":"eq","value":"original"}]}') WHERE agent_id=${agentId}`;
+    expect(await checkApproval()).toContain('retweet');
   } finally {
     provider.mockRestore();
     if (originalKey === undefined) delete process.env.ORBIT_ENCRYPTION_KEY;

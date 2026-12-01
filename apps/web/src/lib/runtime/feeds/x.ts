@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { db } from '@/lib/db';
 import type { FeedProvider } from '@/lib/runtime/feeds/types';
+import { mapXDiscoveryPage, setXDiscoveryFields } from '@/lib/runtime/x/live';
 import { getXUserToken } from '@/lib/runtime/x/oauth';
 
 const pageSchema = z.object({
@@ -13,8 +14,32 @@ const pageSchema = z.object({
         created_at: z.iso.datetime().optional(),
         conversation_id: z.string().optional(),
         author_id: z.string().optional(),
+        lang: z.string().optional(),
+        in_reply_to_user_id: z.string().optional(),
+        referenced_tweets: z.array(z.object({ type: z.string(), id: z.string() })).optional(),
+        public_metrics: z.record(z.string(), z.number()).optional(),
+        entities: z.object({ urls: z.array(z.unknown()).optional() }).optional(),
+        attachments: z.object({ media_keys: z.array(z.string()).optional() }).optional(),
       }),
     )
+    .optional(),
+  includes: z
+    .object({
+      users: z
+        .array(
+          z.object({
+            id: z.string(),
+            username: z.string().optional(),
+            name: z.string().optional(),
+            description: z.string().optional(),
+            location: z.string().optional(),
+            verified: z.boolean().optional(),
+            created_at: z.string().optional(),
+            public_metrics: z.record(z.string(), z.number()).optional(),
+          }),
+        )
+        .optional(),
+    })
     .optional(),
   meta: z.object({ result_count: z.number(), next_token: z.string().optional() }),
 });
@@ -39,7 +64,7 @@ export async function fetchXFeedPage(
   const id = z.string().regex(/^\d+$/).parse(userId);
   const url = new URL(`https://api.x.com/2/users/${id}/timelines/reverse_chronological`);
   url.searchParams.set('max_results', '20');
-  url.searchParams.set('tweet.fields', 'author_id,conversation_id,created_at');
+  setXDiscoveryFields(url);
   if (cursor) url.searchParams.set('pagination_token', cursor);
   const response = await request(url, {
     headers: { Authorization: `Bearer ${token}` },
@@ -51,14 +76,17 @@ export async function fetchXFeedPage(
   if ((page.data?.length ?? 0) !== page.meta.result_count)
     throw new Error('Incomplete timeline response.');
   return {
-    posts: (page.data ?? []).map(({ id, text, author_id, conversation_id, created_at }) => ({
-      id,
-      text,
-      authorId: author_id,
-      ...(created_at && { createdAt: created_at }),
-      ...(conversation_id && { conversationId: conversation_id }),
-      url: `https://x.com/i/status/${id}`,
-    })),
+    posts: mapXDiscoveryPage(page).map(
+      ({ id, text, authorId, conversationId, createdAt, raw }) => ({
+        id,
+        text,
+        authorId,
+        createdAt,
+        conversationId,
+        evidence: raw,
+        url: `https://x.com/i/status/${id}`,
+      }),
+    ),
     nextCursor: page.meta.next_token ?? null,
   };
 }

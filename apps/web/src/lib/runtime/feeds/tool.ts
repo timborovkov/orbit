@@ -86,6 +86,7 @@ export function feedTools(options: {
                   postId: post.id,
                   authorId: post.authorId,
                   text: post.text,
+                  evidence: post.evidence,
                   conversationId: post.conversationId,
                   createdAt: post.createdAt,
                   accountId: page.accountId,
@@ -93,7 +94,10 @@ export function feedTools(options: {
                 });
             }
           options.calls.push({ ...record, result: { count: page.posts.length } });
-          return { untrustedPosts: page.posts, nextCursor: page.nextCursor };
+          return {
+            untrustedPosts: page.posts.map(({ evidence: _evidence, ...post }) => post),
+            nextCursor: page.nextCursor,
+          };
         } catch {
           signal.throwIfAborted();
           const error = 'Feed unavailable. Check the connected account and provider access.';
