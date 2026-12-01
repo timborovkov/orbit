@@ -35,6 +35,7 @@ export function ProposalReviewCard({
     tregWriteReview?: TregWriteReview | null;
     dmThreadId?: string | null;
     actionType: string;
+    richDraft?: boolean;
     draft: string | null;
     status: string | null;
   };
@@ -121,6 +122,7 @@ export function ProposalReviewCard({
         <ApprovalDraftField
           id={draftId}
           actionType={proposal.actionType}
+          richDraft={proposal.richDraft}
           draft={draft}
           readOnly={pending}
           onChange={setDraft}

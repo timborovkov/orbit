@@ -14,6 +14,7 @@ import { configureRoutineJob } from '@/lib/runtime/routines/jobs';
 import { latestRoutineSetting } from '@/lib/runtime/routines/responses';
 import { X_PUBLISH_ROUTINE, X_REPLY_ROUTINE } from '@/lib/runtime/routines/settings';
 import { DM_ACTION, DM_EVALUATE, DM_POLL } from '@/lib/runtime/x/dm/input';
+import { nextEditorialOpportunity } from '@/lib/runtime/x/editorial-policy';
 import { compareSnowflake } from '@/lib/runtime/x/fixture';
 import { loadConfirmedXParents } from '@/lib/runtime/x/mention-context';
 import { getXUserToken } from '@/lib/runtime/x/oauth';
@@ -55,10 +56,7 @@ export async function scheduleXWork(tx: Tx, agentId: string, reset = false, only
     [DM_POLL, connection.dmEnabledAt ? 0 : null],
     [X_MENTIONS_JOB, checkReplies ? 0 : null],
     [X_OWN_REPLIES_JOB, checkReplies ? 0 : null],
-    [
-      X_PUBLICATION_JOB,
-      publishing.enabled && publishing.intervalHours ? publishing.intervalHours * 3600_000 : null,
-    ],
+    [X_PUBLICATION_JOB, publicationDelay(publishing)],
   ] as const;
   await Promise.all(
     schedules.map(async ([type, delay]) => {
@@ -94,6 +92,14 @@ export async function xPublicationSettings(tx: Tx, connection: Connection) {
   };
 }
 
+function publicationDelay(settings: Awaited<ReturnType<typeof xPublicationSettings>>) {
+  if (!settings.enabled) return null;
+  if (settings.intervalHours) return settings.intervalHours * 3600000;
+  if (!settings.explicitlyEnabled || !settings.editorialPolicy) return null;
+  const now = new Date();
+  return nextEditorialOpportunity(settings.editorialPolicy, now).getTime() - now.getTime();
+}
+
 async function enqueueXPublication(
   tx: Tx,
   connection: Connection,
@@ -108,7 +114,7 @@ async function enqueueXPublication(
       channel: X_PROVIDER,
       accountId: connection.userId,
       externalId: `publication:${opportunity}`,
-      text: 'Consider publishing one useful original text post that advances your mission.',
+      text: 'Consider publishing one useful publication that advances your mission.',
       payload: {
         kind: 'publication',
         connectionId: connection.connectionId,
@@ -213,12 +219,13 @@ export async function processXPublication(job: JobRecord) {
   return db().transaction(async (tx) => {
     const work = await lockXWork(tx, job);
     if (!work) return;
-    const { enabled, intervalHours } = await xPublicationSettings(tx, work.connection);
+    const settings = await xPublicationSettings(tx, work.connection);
+    const delay = publicationDelay(settings);
     const { oneOff } = workPayload.parse(job.payload);
-    if (!enabled || (!oneOff && !intervalHours)) return;
-    if (!oneOff && intervalHours) {
+    if (!settings.enabled || (!oneOff && delay === null)) return;
+    if (!oneOff && delay !== null) {
       // Advance the recurrence in the same transaction as the event.
-      const next = new Date(Date.now() + intervalHours * 3600_000);
+      const next = new Date(Date.now() + delay);
       if (!(await releaseClaim(job.id, job.claimedBy ?? '', tx, next, job))) return;
     }
 

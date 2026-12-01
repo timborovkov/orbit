@@ -24,6 +24,23 @@ export const xPublishingSettings = z.object({
 
 export const richFormats = ['repost', 'quote', 'thread', 'image', 'long'] as const;
 
+const formatInstructions: Record<(typeof richFormats)[number], string> = {
+  repost:
+    'Native repost: use "Repost:" on its own line and the source X status URL on the next line.',
+  quote:
+    'Native quote: use "Quote:", the source X status URL, and your commentary on separate lines.',
+  image: 'Image: use "Image:", a public X photo URL, alt text, and the caption on separate lines.',
+  thread:
+    'Thread: start with "Thread:" on its own line and separate 2–12 posts with a line containing ---. Each post has a 280 weighted-character limit.',
+  long: 'Native long-form: start with "Long post:" on its own line and put the text below. The full draft must fit within 8,000 characters.',
+};
+export function publicationFormatInstructions(formats: readonly (typeof richFormats)[number][]) {
+  return [
+    'For a short post, write plain text of up to 280 weighted characters. Avoid @mentions in every format.',
+    ...formats.map((f) => formatInstructions[f]),
+  ].join('\n');
+}
+
 const target = /^https:\/\/x\.com\/(?:i\/web|[A-Za-z0-9_]{1,15})\/status\/([1-9][0-9]{0,18})$/;
 const imageUrl = /^https:\/\/pbs\.twimg\.com\/media\/[A-Za-z0-9_.-]+(?:\?[A-Za-z0-9_=&.-]+)?$/;
 

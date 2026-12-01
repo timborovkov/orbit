@@ -1,3 +1,4 @@
+import { PublicationPreview } from '@/app/publication-preview';
 import { Field, FieldLabel } from '@/components/ui/field';
 import { Textarea } from '@/components/ui/textarea';
 import {
@@ -13,16 +14,18 @@ export function ApprovalDraftField({
   actionType,
   draft,
   readOnly,
+  richDraft,
   onChange,
 }: {
   id: string;
   actionType: string;
   draft: string;
   readOnly: boolean;
+  richDraft?: boolean;
   onChange: (value: string) => void;
 }) {
   const isPost = actionType === X_POST_ACTION;
-  const publication = isPost && parsePublication(draft, true);
+  const publication = isPost && parsePublication(draft, richDraft === true);
   const lengthId = id + '-length';
   return (
     <Field>
@@ -36,6 +39,7 @@ export function ApprovalDraftField({
         aria-describedby={isPost ? lengthId : undefined}
         onChange={(event) => onChange(event.target.value)}
       />
+      {publication && publication.format !== 'text' && <PublicationPreview draft={draft} />}
       {isPost && (
         <p id={lengthId} className="muted">
           {publication && publication.format !== 'text'

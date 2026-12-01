@@ -35,6 +35,8 @@ export async function saveRoutine(form: FormData) {
     return start || end ? { start, end } : undefined;
   };
   const input = routineSetting.safeParse({
+    inspectPublicMedia:
+      routineId === X_REPLY_ROUTINE ? form.get('inspectPublicMedia') === 'on' : undefined,
     monitorEngagement:
       routineId === X_REPLY_ROUTINE ? form.get('monitorEngagement') === 'on' : undefined,
     enabled: form.get('enabled') === 'on',

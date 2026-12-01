@@ -78,13 +78,15 @@ export async function persistChannelEvent(
     if (event.payload?.kind === 'own-post-quote' && event.payload.discoveryThread)
       payload.discoveryThread = event.payload.discoveryThread;
     // A directly addressed post can qualify even if discovery filtered it out.
-    const promote = Boolean(event.accountId && !existing.accountId && !existing.runId);
+    const promote = Boolean(event.accountId && !existing.accountId);
     const [updated] = await tx
       .update(sourceEvents)
       .set({
         payload,
         accountId: existing.accountId ?? event.accountId,
-        ...(promote ? { admissionStatus: 'pending' as const, admissionReason: null } : {}),
+        ...(promote && !existing.runId
+          ? { admissionStatus: 'pending' as const, admissionReason: null }
+          : {}),
       })
       .where(eq(sourceEvents.id, existing.id))
       .returning();
@@ -183,6 +185,14 @@ export async function enqueueChannelEvent(
         event.responseBranch ?? '',
       ],
     });
+    if (source.runId) {
+      await bindRoutineResponse(
+        tx,
+        { agentId: source.agentId, routineId: routine.id, sourceId: source.id },
+        source.runId,
+      );
+      return null;
+    }
     if (reason) {
       await tx
         .update(sourceEvents)

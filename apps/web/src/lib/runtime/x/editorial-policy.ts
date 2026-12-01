@@ -59,3 +59,28 @@ export function editorialRestriction(policy: EditorialPolicy, recent: Date[], no
   )
     return 'The account has reached its daily publishing limit.';
 }
+
+export function nextEditorialOpportunity(policy: EditorialPolicy, now: Date, random = Math.random) {
+  const weekly = Math.max(1, (policy.weeklyMinimum + policy.weeklyMaximum) / 2);
+  const hours = Math.max(policy.spacingHours, (168 / weekly) * (0.75 + random() / 2));
+  const first = now.getTime() + hours * 3600000;
+  const clock = new Intl.DateTimeFormat('en-GB', {
+    timeZone: policy.timezone,
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  });
+  const inside = (hour: string, range: { start: string; end: string }) =>
+    range.start < range.end
+      ? hour >= range.start && hour < range.end
+      : hour >= range.start || hour < range.end;
+  let fallback: Date | undefined;
+  for (let minutes = 0; minutes <= 48 * 60; minutes++) {
+    const candidate = new Date(first + minutes * 60000);
+    const hour = clock.format(candidate);
+    if (policy.quiet && inside(hour, policy.quiet)) continue;
+    fallback ??= candidate;
+    if (!policy.preferred || inside(hour, policy.preferred)) return candidate;
+  }
+  return fallback ?? new Date(first);
+}

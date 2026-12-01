@@ -29,6 +29,7 @@ test('X lookup verifies the user token and stores no provider error body', async
   const { fetchImpl, calls } = transport(
     response({ data: { id: '100', username: 'fixture_user' } }),
     response({ detail: 'sensitive example' }, 403),
+    response({ detail: 'sensitive fallback' }, 403),
   );
   expect(await identifyXReplyAccount(token, fetchImpl)).toEqual({
     account: { id: '100', username: 'fixture_user' },

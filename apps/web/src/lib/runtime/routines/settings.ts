@@ -17,6 +17,7 @@ export const routineSetting = z.object({
   intervalMinutes: z.number().int().min(1).max(1440).optional(),
   intervalHours: z.number().int().min(1).max(168).nullable().optional(),
   monitorEngagement: z.boolean().optional(),
+  inspectPublicMedia: z.boolean().optional(),
   editorialPolicy: editorialPolicy.optional(),
   publishingInstructions: z.string().trim().max(12000).optional(),
 });

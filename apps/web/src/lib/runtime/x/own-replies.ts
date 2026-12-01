@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, sql } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { db } from '@/lib/db';
@@ -10,7 +10,7 @@ import { latestRoutineSetting } from '@/lib/runtime/routines/responses';
 import { X_REPLY_ROUTINE } from '@/lib/runtime/routines/settings';
 import { compareSnowflake } from '@/lib/runtime/x/fixture';
 import { createLiveXSearchAdapter, XSearchRequestError } from '@/lib/runtime/x/live';
-import { X_POST_ACTION } from '@/lib/runtime/x/publication-input';
+import { recentXPublications } from '@/lib/runtime/x/mention-context';
 import { X_REPLY_ACTION, xPostId } from '@/lib/runtime/x/reply-input';
 import {
   X_ENGAGEMENT_JOB,
@@ -19,7 +19,7 @@ import {
   type XSearchResult,
 } from '@/lib/runtime/x/types';
 import { lockXWork } from '@/lib/runtime/x/work';
-import { actionIntents, outboundActions, xReplyCredentials } from '@/lib/schema';
+import { xReplyCredentials } from '@/lib/schema';
 
 const pollInterval = 60_000;
 const threadWindow = 24 * 3600_000;
@@ -54,22 +54,12 @@ export async function processXOwnReplies(
     const work = await availableXReplyWork(tx, job);
     if (!work) return;
     const { connection } = work;
-    const publications = await tx
-      .select({ id: outboundActions.providerMessageId, text: outboundActions.body })
-      .from(outboundActions)
-      .innerJoin(actionIntents, eq(actionIntents.id, outboundActions.intentId))
-      .where(
-        and(
-          eq(outboundActions.agentId, work.agent.id),
-          eq(outboundActions.status, 'sent'),
-          sql`not (coalesce(${actionIntents.payload}->>'richDraft','false') = 'true' AND ${outboundActions.body} LIKE E'Repost:\\n%')`,
-          eq(outboundActions.actionType, X_POST_ACTION),
-          sql`${actionIntents.payload}->>'accountId' = ${connection.userId}`,
-          gt(outboundActions.completedAt, new Date(Date.now() - threadWindow)),
-        ),
-      )
-      .orderBy(desc(outboundActions.completedAt))
-      .limit(10);
+    const publications = await recentXPublications(
+      tx,
+      work.agent.id,
+      connection.userId,
+      new Date(Date.now() - threadWindow),
+    );
     if (work.monitorEngagement) {
       const bucket = Math.floor(Date.now() / (15 * pollInterval));
       await Promise.all(
@@ -98,9 +88,7 @@ export async function processXOwnReplies(
     }
     return {
       connection,
-      roots: publications.flatMap(({ id, text }) =>
-        id && xPostId.safeParse(id).success ? [{ id, text }] : [],
-      ),
+      roots: publications.filter((post) => post.root),
     };
   });
   if (!snapshot) return defer();

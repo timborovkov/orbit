@@ -124,6 +124,14 @@ export async function getXReplyConnection(
     connection: connection
       ? {
           ...connection,
+          trendSnapshot: connection.trendSnapshot
+            ? {
+                ...connection.trendSnapshot,
+                signals: connection.trendSnapshot.signals.filter(
+                  (s) => Date.parse(s.expiresAt) > Date.now(),
+                ),
+              }
+            : null,
           mentionsEnabled:
             (replies.enabled ?? connection.mentionsEnabled) && replies.mode !== 'disabled',
           postAutomatic:

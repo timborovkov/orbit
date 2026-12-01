@@ -55,12 +55,13 @@ export async function reconcileThreadSegment(tx: Tx, row: OutboundRow, signal: A
     ? timeline.safeParse(await response.json().catch(() => null)).data
     : undefined;
   const parent = row.threadPostIds.at(-1);
+  const confirmed = new Set(row.threadPostIds);
   const matches = page?.data?.filter(
     (post) =>
       post.author_id === credential.connection.userId &&
       post.text === plan.segments[row.threadPostIds.length] &&
       post.referenced_tweets?.find((ref) => ref.type === 'replied_to')?.id === parent &&
-      !row.threadPostIds.includes(post.id) &&
+      !confirmed.has(post.id) &&
       Date.parse(post.created_at) >= since &&
       Date.parse(post.created_at) <= since + 61_000,
   );

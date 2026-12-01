@@ -79,6 +79,7 @@ async function quoteOpenRouter(
     if (!response.ok) return;
     const { data } = modelEndpoints.parse(await response.json());
     if (data.id !== model && (data.id !== undefined || model.includes(':'))) return;
+    const supportsImages = data.architecture?.input_modalities?.includes('image') === true;
     const quotes = data.endpoints.flatMap((entry) => {
       const result = endpoint.safeParse(entry);
       if (!result.success) return [];
@@ -118,9 +119,7 @@ async function quoteOpenRouter(
       return [
         {
           endpoint: tag,
-          ...(options?.imageCount
-            ? { supportsImages: data.architecture?.input_modalities?.includes('image') === true }
-            : {}),
+          ...(options?.imageCount ? { supportsImages } : {}),
           upperBoundMicros,
           maxPrice: {
             prompt: promptRate * microsPerDollar,
@@ -190,7 +189,11 @@ export function openRouterInference(apiKey: string, fetchImpl?: typeof fetch): M
             split: splitStructuredOutputFromTools,
           })
         : languageModel,
-      instructions: system,
+      instructions:
+        request.images?.length && !quote?.supportsImages
+          ? system +
+            ' No image pixels were available to this model. Only report any supplied alt text as such.'
+          : system,
       ...(request.images?.length && quote?.supportsImages
         ? {
             messages: [
@@ -199,8 +202,9 @@ export function openRouterInference(apiKey: string, fetchImpl?: typeof fetch): M
                 content: [
                   { type: 'text' as const, text: input },
                   ...request.images.map((image) => ({
-                    type: 'image' as const,
-                    image: new URL(image),
+                    type: 'file' as const,
+                    mediaType: 'image',
+                    data: new URL(image),
                   })),
                 ],
               },

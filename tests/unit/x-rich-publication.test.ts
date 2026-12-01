@@ -81,3 +81,30 @@ test('media evidence is scoped to attached photos and records expanded destinati
     destinations: ['https://example.org/source'],
   });
 });
+
+test('Premium long-form is a single native post and a failed upload leaves no public post', async () => {
+  const text = 'A substantive paragraph. '.repeat(60).trim();
+  const long = parsePublication('Long post:\n' + text, true)!;
+  expect(long.format).toBe('long');
+  let calls = 0;
+  await sendPublication(long, 'test', '99', [], signal, (async (url, init) => {
+    calls++;
+    expect(String(url)).toBe('https://api.x.com/2/tweets');
+    expect(JSON.parse(String(init?.body)).text).toBe(text);
+    return Response.json({ data: { id: '12345' } });
+  }) as typeof fetch);
+  expect(calls).toBe(1);
+  const image = parsePublication(
+    'Image:\nhttps://pbs.twimg.com/media/test.png\nA chart\nCaption',
+    true,
+  )!;
+  const paths: string[] = [];
+  const result = await sendPublication(image, 'test', '99', [], signal, (async (url) => {
+    paths.push(String(url));
+    return paths.length === 1
+      ? new Response(new Uint8Array([1]), { headers: { 'content-type': 'image/png' } })
+      : new Response(null, { status: 429 });
+  }) as typeof fetch);
+  expect(result).toMatchObject({ ok: false, retryable: true });
+  expect(paths.at(-1)).toBe('https://api.x.com/2/media/upload');
+});

@@ -24,15 +24,13 @@ export function EditorialFields({
           {connection.trendSnapshot.availability && (
             <p>Personalized feed · {connection.trendSnapshot.availability}</p>
           )}
-          {connection.trendSnapshot.signals
-            .filter((s) => Date.parse(s.expiresAt) > Date.now())
-            .map((s) => (
-              <p key={s.source + s.topic}>
-                <strong>{s.topic}</strong> · {s.source}
-                <br />
-                {s.evidence} Observed {s.observedAt}. Expires {s.expiresAt}.
-              </p>
-            ))}
+          {connection.trendSnapshot.signals.map((s) => (
+            <p key={s.source + s.topic}>
+              <strong>{s.topic}</strong> · {s.source}
+              <br />
+              {s.evidence} Observed {s.observedAt}. Expires {s.expiresAt}.
+            </p>
+          ))}
         </section>
       )}
       {connection?.publishScope && !connection.revokedAt && (

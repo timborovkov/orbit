@@ -102,6 +102,19 @@ export function RoutinesWorkbench({
                 <Field orientation="horizontal">
                   <input
                     type="checkbox"
+                    id={prefix + '-inspect'}
+                    name="inspectPublicMedia"
+                    defaultChecked={settings.inspectPublicMedia}
+                  />
+                  <FieldLabel htmlFor={prefix + '-inspect'}>
+                    Inspect images and linked destinations in public X posts
+                  </FieldLabel>
+                </Field>
+              )}
+              {routine.id === X_REPLY_ROUTINE && (
+                <Field orientation="horizontal">
+                  <input
+                    type="checkbox"
                     name="monitorEngagement"
                     id={prefix + '-engagement'}
                     defaultChecked={settings.monitorEngagement}
@@ -190,7 +203,7 @@ export function RoutinesWorkbench({
                     />
                     <FieldDescription>
                       {routine.scheduleOpportunity
-                        ? 'Leave blank to use one-off opportunities.'
+                        ? 'Leave blank for editorial-policy timing, or one-off opportunities without a policy.'
                         : 'Leave blank to turn off recurring posts.'}
                     </FieldDescription>
                   </Field>

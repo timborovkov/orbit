@@ -41,11 +41,14 @@ export function xRetryAt(response: Response) {
 
 export async function identifyXReplyAccount(token: string, fetchImpl: typeof fetch = fetch) {
   try {
-    const response = await fetchImpl(api + 'users/me?user.fields=subscription_type', {
+    const options: RequestInit = {
       headers: headers(token),
       redirect: 'error',
       signal: AbortSignal.timeout(8000),
-    });
+    };
+    let response = await fetchImpl(api + 'users/me?user.fields=subscription_type', options);
+    if (response.status === 400 || response.status === 403)
+      response = await fetchImpl(api + 'users/me', options).catch(() => response);
     if (!response.ok)
       return { error: `X could not verify this user token (HTTP ${response.status}).` };
     const parsed = z.object({ data: identity }).safeParse(await response.json());

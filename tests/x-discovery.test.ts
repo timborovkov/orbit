@@ -1630,7 +1630,7 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
     expect((await publishingHistory(compass, { sentOnly: true, limit: 2 })).actions).toEqual([]);
 
     await persistChannelGrant(admin, lantern, X_REPLY_ACTION, true);
-    await sql`UPDATE agent_configurations SET config=jsonb_set(config,'{routines,x.public-replies,monitorEngagement}','true')
+    await sql`UPDATE agent_configurations SET config=jsonb_set(jsonb_set(config,'{routines,x.public-replies,monitorEngagement}','true'),'{routines,x.public-replies,inspectPublicMedia}','true')
       WHERE agent_id=${lantern}`;
     const ownReplies = await take(X_OWN_REPLIES_JOB, lantern);
     const unavailableSearch = (status: number, headers?: HeadersInit) =>
@@ -1749,12 +1749,27 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
     expect(repost?.run_id).toBeNull();
     expect(await sql`SELECT id FROM jobs WHERE payload->>'sourceId'=${repost!.id}`).toHaveLength(0);
     // Finish this decision before subsequent opportunities on the same account.
-    await evaluate(lantern, async () => ({
-      decision: { relevant: false, priority: 0, reason: 'No response needed', actions: [] },
-      inputTokens: 1,
-      outputTokens: 1,
-      costMicros: 0,
-    }));
+    let evaluations = 0;
+    await evaluate(
+      lantern,
+      Object.assign<ModelCall, Pick<ModelCall, 'quote'>>(
+        async (request) => {
+          evaluations++;
+          expect(request.input).toContain('What do you think of this source?');
+          expect(request.input).toContain(xAccountsFixture.postDraft);
+          expect(request.input).toContain('https://example.org/evidence');
+          expect(request.images).toEqual(['https://pbs.twimg.com/media/chart.png']);
+          return {
+            decision: { relevant: false, priority: 0, reason: 'No response needed', actions: [] },
+            inputTokens: 1,
+            outputTokens: 1,
+            costMicros: 0,
+          };
+        },
+        { quote: replyInference.quote },
+      ),
+    );
+    expect(evaluations).toBe(1);
     const automatic = await opportunity(compass);
     expect(automatic.review_status).toBeNull();
     refreshStatus = 429;

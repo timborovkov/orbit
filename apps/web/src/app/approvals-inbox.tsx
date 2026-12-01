@@ -10,6 +10,7 @@ import { Inbox, Pencil } from 'lucide-react';
 import { reviewProposal, reviewProposalsBulk } from '@/actions/policy';
 import { ApprovalDraftField } from '@/app/approval-draft-field';
 import { type ApprovalPost, ApprovalSourcePost } from '@/app/approval-source-post';
+import { PublicationPreview } from '@/app/publication-preview';
 import { TregWritePreview } from '@/app/treg-write-preview';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -51,6 +52,7 @@ const actionLabels = {
 } as Record<string, string>;
 
 export interface ApprovalItem {
+  richDraft?: boolean;
   id: string;
   tregWriteReview?: TregWriteReview | null;
   dmThreadId?: string | null;
@@ -162,6 +164,7 @@ function PendingDraftBlock({
         <ApprovalDraftField
           id={draftId}
           actionType={item.actionType}
+          richDraft={item.richDraft}
           draft={draft}
           readOnly={pendingUi}
           onChange={onChangeDraft}
@@ -176,7 +179,7 @@ function PendingDraftBlock({
             disabled={
               pendingUi ||
               Boolean(approveBlockedReason) ||
-              (isPost && !parsePublication(draft, true))
+              (isPost && !parsePublication(draft, item.richDraft === true))
             }
             title={approveBlockedReason ?? undefined}
             onClick={onSaveApprove}
@@ -189,9 +192,13 @@ function PendingDraftBlock({
   }
   return (
     <div className="approvals-draft-block">
-      <blockquote className="approvals-preview">
-        {(item.draft ?? '').trim() || 'No draft text.'}
-      </blockquote>
+      {item.richDraft && item.draft ? (
+        <PublicationPreview draft={item.draft} />
+      ) : (
+        <blockquote className="approvals-preview">
+          {(item.draft ?? '').trim() || 'No draft text.'}
+        </blockquote>
+      )}
       {item.actionType !== INTRODUCTION_REVIEW && item.actionType !== EMAIL_INTRODUCTION_ACTION && (
         <Button
           type="button"

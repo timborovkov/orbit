@@ -791,7 +791,7 @@ test('X publishing shows account formats and saves a flexible editorial policy',
     .getByLabel('Preferred format mix')
     .fill('Mostly short takes; an occasional sourced link or thread');
   await form.getByRole('button', { name: 'Save X publishing routine' }).click();
-  await expect(form.getByText('Routine saved.')).toBeVisible();
+  await expect(page.getByText('Routine saved.')).toBeVisible();
   await page.reload();
   await expect(form.getByLabel('Thread', { exact: true })).toBeChecked();
   await expect(form.getByLabel('Topics', { exact: true })).toHaveValue(

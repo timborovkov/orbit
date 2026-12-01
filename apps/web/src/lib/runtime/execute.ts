@@ -73,7 +73,7 @@ import {
 } from '@/lib/runtime/people/history';
 import { prepareRunTools } from '@/lib/runtime/resources';
 import { publishingBriefing } from '@/lib/runtime/routines/history';
-import { configuredRoutine } from '@/lib/runtime/routines/settings';
+import { configuredRoutine, X_REPLY_ROUTINE } from '@/lib/runtime/routines/settings';
 import { publishingTools } from '@/lib/runtime/routines/tools';
 import { concurrencyBusyMessage, laneForOrigin, laneHasCapacity } from '@/lib/runtime/run-lanes';
 import {
@@ -90,6 +90,7 @@ import { nativeTools } from '@/lib/runtime/tools/native';
 import { discoveryRunBlockReason } from '@/lib/runtime/x/discovery-filters/staleness';
 import { dmReplyPrompt } from '@/lib/runtime/x/dm/input';
 import { storedPostMedia } from '@/lib/runtime/x/post-media';
+import { publicationFormatInstructions } from '@/lib/runtime/x/publication-input';
 import { loadXReplyTarget, resolveXReplyKey } from '@/lib/runtime/x/reply';
 import { X_REPLY_ACTION, xReplyDraft } from '@/lib/runtime/x/reply-input';
 import { configuredXQueries } from '@/lib/runtime/x/search-query';
@@ -1159,10 +1160,7 @@ ${publicMaterial}`,
                 ? { id: adapter.id, stages: adapter.run.stages }
                 : undefined,
             publicationInstruction: editorial?.formats?.length
-              ? publication?.instruction +
-                ' You may also choose these enabled formats: ' +
-                editorial.formats.join(', ') +
-                '. For a native long post start with "Long post:" on its own line followed by the post. For a thread start draft with "Thread:" on its own line, separate segments with a line containing ---. For a quote or repost start with "Quote:" or "Repost:" on its own line followed by the source X status URL on a separate line. Add commentary below for a quote only. For an image start with "Image:" on its own line followed by a known public X image URL, alt text, and caption each on separate lines. Each published segment must satisfy the single-post text limit.'
+              ? publicationFormatInstructions(editorial.formats)
               : publication?.instruction,
             publicationBriefing: briefing,
             publishingGuidance: publication
@@ -1171,20 +1169,18 @@ ${publicMaterial}`,
                     configuredRoutine(config.config, publishingRoutine.id)
                       .publishingInstructions) ||
                     config.config.instructions,
-                  publishingRoutine &&
-                  configuredRoutine(config.config, publishingRoutine.id).editorialPolicy
+                  editorial
                     ? 'Consult recent publications before choosing a topic, format and time. Weekly targets and format mix are preferences. Pass if no idea merits publication. Publishing policy: ' +
-                      JSON.stringify(
-                        configuredRoutine(config.config, publishingRoutine.id).editorialPolicy,
-                      )
+                      JSON.stringify(editorial)
                     : undefined,
                 ]
                   .filter(Boolean)
                   .join('\n')
               : undefined,
-            postMedia: xChannel
-              ? storedPostMedia.safeParse(sourceEvent?.payload.mediaContext).data
-              : undefined,
+            postMedia:
+              xChannel && configuredRoutine(config.config, X_REPLY_ROUTINE).inspectPublicMedia
+                ? storedPostMedia.safeParse(sourceEvent?.payload.mediaContext).data
+                : undefined,
             channelThread,
             followUpDraft: isFollowUpDraft,
             replyCommitments,
