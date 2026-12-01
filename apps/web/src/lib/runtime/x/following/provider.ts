@@ -94,21 +94,55 @@ export async function writeFollowing(
   return data.following ? 'following' : data.pending_follow ? 'pending' : 'removed';
 }
 
-export async function relationshipStatus(token: string, id: string, signal: AbortSignal) {
+export async function listContains(
+  token: string,
+  account: string,
+  target: string,
+  relation: 'following' | 'followers',
+  signal: AbortSignal,
+) {
+  let cursor: string | null = null;
+  const seen = new Set<string>();
+  do {
+    const page = await relationshipPage(token, account, cursor, signal, relation);
+    if (page.users.some((entry) => entry.id === target)) return true;
+    cursor = page.cursor;
+    if (cursor && seen.has(cursor)) throw new Error('Incomplete X relationship pagination.');
+    if (cursor) seen.add(cursor);
+  } while (cursor);
+  return false;
+}
+
+export async function relationshipStatus(
+  token: string,
+  account: string,
+  id: string,
+  signal: AbortSignal,
+  checkFollower = false,
+) {
   const { data } = z
-    .object({ data: user.extend({ connection_status: z.array(z.string()) }) })
+    .object({ data: user.extend({ protected: z.boolean().optional() }) })
     .parse(
-      await request(token, '/2/users/' + xId.parse(id) + '?user.fields=connection_status', signal),
+      await request(
+        token,
+        '/2/users/' + xId.parse(id) + '?user.fields=connection_status,protected',
+        signal,
+      ),
     );
   if (data.id !== id) throw new Error('X returned a different account.');
+  const flags = data.connection_status;
+  const following = flags
+    ? flags.includes('following')
+    : await listContains(token, account, id, 'following', signal);
+  // Pending requests to protected accounts do not appear in the following list.
+  if (!flags && !following && data.protected !== false)
+    throw new Error('X did not confirm the pending relationship state.');
   return {
     username: data.username,
-    followsAgent: data.connection_status.includes('followed_by'),
-    state: data.connection_status.includes('following')
-      ? 'following'
-      : data.connection_status.includes('follow_request_sent')
-        ? 'pending'
-        : 'removed',
+    followsAgent: flags
+      ? flags.includes('followed_by')
+      : checkFollower && (await listContains(token, account, id, 'followers', signal)),
+    state: following ? 'following' : flags?.includes('follow_request_sent') ? 'pending' : 'removed',
   } as const;
 }
 
