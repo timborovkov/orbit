@@ -57,6 +57,7 @@ export default async function Templates() {
               revision={template.revision}
               action={saveTemplate}
               label="Save template defaults"
+              configurationDraft
               saveHint="These defaults apply to agents created from this template in the future."
               saveState
             >

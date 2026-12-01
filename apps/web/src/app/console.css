@@ -1442,3 +1442,24 @@ html:has(.console-bar) {
   display: inline-block;
   margin-block-end: 14px;
 }
+
+@media (max-width: 600px) {
+  .workspace-form-footer:has([data-slot='alert-dialog-trigger']) .save-status {
+    flex-basis: 100%;
+  }
+  .workspace-form-footer:has([data-slot='alert-dialog-trigger']) {
+    gap: 6px 12px;
+  }
+}
+
+.draft-section-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 3px 10px;
+}
+.draft-section-links button {
+  color: var(--workspace-accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

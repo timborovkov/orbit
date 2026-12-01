@@ -418,6 +418,7 @@ function ConfigurationPanel({
         revision={current.id}
         action={saveConfiguration}
         label="Save configuration"
+        configurationDraft
         saveHint={`Saving creates version ${current.version + 1} for ${agent.name}.`}
         saveState
       >

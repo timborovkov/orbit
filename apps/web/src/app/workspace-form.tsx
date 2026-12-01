@@ -1,7 +1,19 @@
 'use client';
 
-import { useRef, useState, useTransition } from 'react';
+import { type FormEvent, useRef, useState, useTransition } from 'react';
 
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from '@/components/ui/alert-dialog';
+import { Button } from '@/components/ui/button';
 import { SubmitButton } from '@/components/ui/submit-button';
 import { useToast } from '@/components/ui/toast';
 
@@ -10,6 +22,7 @@ export function WorkspaceForm({
   children,
   label,
   saveState = false,
+  configurationDraft = false,
   saveHint,
   preserveValues = saveState,
   disabled = false,
@@ -20,6 +33,7 @@ export function WorkspaceForm({
   children: React.ReactNode;
   label: string;
   saveState?: boolean;
+  configurationDraft?: boolean;
   saveHint?: string;
   preserveValues?: boolean;
   disabled?: boolean;
@@ -31,6 +45,8 @@ export function WorkspaceForm({
     children: React.ReactNode;
     saveHint: string | undefined;
   }>();
+  const [resetCount, setResetCount] = useState(0);
+  const [editedSections, setEditedSections] = useState<string[]>([]);
   const formRef = useRef<HTMLFormElement>(null);
   const [saveStatus, setSaveStatus] = useState('');
   const [error, setError] = useState<string>();
@@ -43,7 +59,12 @@ export function WorkspaceForm({
     draft && draft.revision !== revision ? draft : { revision, children, saveHint };
   const pendingLabel = saveState ? 'Saving…' : 'Working…';
 
-  function markDirty() {
+  function markDirty(event: FormEvent<HTMLFormElement>) {
+    if (configurationDraft && event.target instanceof Element) {
+      const title = event.target.closest<HTMLElement>('[data-config-title]')?.dataset.configTitle;
+      if (title)
+        setEditedSections((current) => (current.includes(title) ? current : [...current, title]));
+    }
     if (revision !== undefined) setDraft((current) => current ?? { revision, children, saveHint });
     setSaveStatus('Unsaved changes');
     if (toastId.current !== null) {
@@ -65,6 +86,7 @@ export function WorkspaceForm({
         }
         if (!preserveValues) formRef.current?.reset();
         setDraft(undefined);
+        setEditedSections([]);
         setSaveStatus('All changes saved');
         toastId.current = toast(result.message ?? 'Saved');
       } catch {
@@ -97,7 +119,14 @@ export function WorkspaceForm({
       onChange={markDirty}
       className="workspace-form"
     >
-      <fieldset key={visibleDraft.revision} disabled={busy}>
+      <fieldset
+        key={
+          configurationDraft
+            ? JSON.stringify([visibleDraft.revision, resetCount])
+            : visibleDraft.revision
+        }
+        disabled={busy}
+      >
         {visibleDraft.children}
       </fieldset>
       {error && (
@@ -109,9 +138,81 @@ export function WorkspaceForm({
         {saveState && (
           <div className="save-status" aria-live="polite">
             {saveStatus === 'Unsaved changes' && <strong>{saveStatus}</strong>}
-            {saveStatus === 'All changes saved' && <span>{saveStatus}</span>}
+            {editedSections.length > 0 && (
+              <div className="draft-section-links" role="group" aria-label="Edited sections">
+                <span>Edited sections</span>
+                {editedSections.map((title) => (
+                  <button
+                    type="button"
+                    key={title}
+                    onClick={() => {
+                      const panel = formRef.current?.querySelector<HTMLElement>(
+                        `[data-config-title="${CSS.escape(title)}"]`,
+                      );
+                      if (!panel) return;
+                      formRef.current
+                        ?.querySelector<HTMLButtonElement>(
+                          `button[aria-controls="${CSS.escape(panel.id)}"]`,
+                        )
+                        ?.click();
+                      requestAnimationFrame(() => panel.querySelector('h2')?.focus());
+                    }}
+                  >
+                    {title}
+                  </button>
+                ))}
+              </div>
+            )}
+            {(saveStatus === 'All changes saved' || saveStatus === 'Changes discarded') && (
+              <span>{saveStatus}</span>
+            )}
             <span>{visibleDraft.saveHint ?? 'Save to apply these settings to this agent.'}</span>
           </div>
+        )}
+        {configurationDraft && saveStatus === 'Unsaved changes' && (
+          <AlertDialog>
+            <AlertDialogTrigger asChild>
+              <Button type="button" variant="ghost" disabled={busy}>
+                Discard changes
+              </Button>
+            </AlertDialogTrigger>
+            <AlertDialogContent
+              onCloseAutoFocus={(event) => {
+                if (!formRef.current?.querySelector('[data-slot="alert-dialog-trigger"]')) {
+                  event.preventDefault();
+                  formRef.current
+                    ?.querySelector<HTMLButtonElement>(
+                      '.workspace-form-footer button[type="submit"]',
+                    )
+                    ?.focus();
+                }
+              }}
+            >
+              <AlertDialogHeader>
+                <AlertDialogTitle>Discard configuration changes?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  Restore the saved values in every section of this editor.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Keep editing</AlertDialogCancel>
+                <AlertDialogAction
+                  variant="destructive"
+                  onClick={() => {
+                    if (toastId.current !== null) dismiss(toastId.current);
+                    toastId.current = null;
+                    setDraft(undefined);
+                    setEditedSections([]);
+                    setError(undefined);
+                    setSaveStatus('Changes discarded');
+                    setResetCount((current) => current + 1);
+                  }}
+                >
+                  Discard changes
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
         )}
         <SubmitButton
           variant={variant ?? (saveStatus === 'Unsaved changes' ? 'default' : 'outline')}

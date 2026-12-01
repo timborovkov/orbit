@@ -337,7 +337,7 @@ At 600px and below it becomes a compact grid above the fields, and identity fiel
 The configuration buttons use their visible titles and subtitles as accessible names.
 
 Show the agent and next version beside Save configuration. Keep this bar
-in reach while editing, with an in-flow footer on short viewports. Template save bars
+in reach while editing, with an in-flow footer on short viewports. Show the edited sections in that footer and let each link focus its section heading. Discarding an agent or template draft requires confirmation and restores the loaded values across sections. Cancelling returns focus to Discard changes. Template save bars
 explain that their scope is future agents. Each configuration save creates an
 immutable version. Keep unsaved values on conflicts. After saving, Playground defaults to the newest version.
 A deliberately selected historical version can be reused for replay.
@@ -784,6 +784,8 @@ Seeded Chromium verified the settings finder and Back, jumping from email to its
 Chromium checked library filtering, reload, edit focus return, deletion cancellation and agent access links at 390px and 1440px. People profile links reach contact methods directly, and an empty directory page retains the search when paging back. The directory also fit at 320px.
 
 Chromium checked run search, clearing combined filters and decision history at 390px and 1440px. The agent queue opened an expanded originating run, and an awaiting-approval run linked back to its filtered queue.
+
+Chromium verified editing across Identity and Behaviour, heading focus from the save bar, cancelling and confirming discard, and restored values in both agent and template editors at 320px and 1440px. Discovery checks covered restoring polling and a button-added filter rule.
 
 Seeded Chromium checks covered all twelve agent tasks at 320, 390, 1024 and 1440px, the four Configuration and eleven Access sections on desktop, and saving and reloading a routine. The agent, skill, MCP connection and knowledge library creation dialogs opened and closed with Escape in desktop Dark and phone Light.
 

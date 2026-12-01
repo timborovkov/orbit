@@ -124,12 +124,15 @@ export function ConfigFields({
             key={group.id}
             id={`${prefix}-${group.id}-panel`}
             data-config-section={group.id}
+            data-config-title={group.title}
             className="config-field-panel"
             hidden={active !== group.id}
             aria-labelledby={`${prefix}-${group.id}-title`}
           >
             <div className="editor-section-heading">
-              <h2 id={`${prefix}-${group.id}-title`}>{group.title}</h2>
+              <h2 tabIndex={-1} id={`${prefix}-${group.id}-title`}>
+                {group.title}
+              </h2>
               <p className="muted">
                 {template && group.id === 'identity'
                   ? 'Set the role, mission and voice for new agents using this template.'
