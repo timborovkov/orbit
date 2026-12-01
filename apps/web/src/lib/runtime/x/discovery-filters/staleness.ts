@@ -72,7 +72,11 @@ export async function discoveryRunBlockReason(
   const event = await loadDiscoverySourceEvent(tx, agentId, runId);
   if (!event) return 'X discovery post is unavailable.';
 
-  if (event.accountId && event.payload.kind === 'mention') return null;
+  if (
+    event.accountId &&
+    (event.payload.kind === 'mention' || event.payload.kind === 'own-post-quote')
+  )
+    return null;
   const { filters, queries } = await latestFilters(tx, agentId);
   const snapshot = snapshotFromSourceEvent(event);
   if (filters.skipRecentlyEngagedAuthors && event.authorId) {
@@ -167,7 +171,12 @@ export async function listStaleDiscoveryApprovals(
       page.map(async (intent) => {
         if (!intent.runId) return null;
         const event = await loadDiscoverySourceEvent(tx, intent.agentId, intent.runId);
-        if (!event || (event.accountId && event.payload.kind === 'mention')) return null;
+        if (
+          !event ||
+          (event.accountId &&
+            (event.payload.kind === 'mention' || event.payload.kind === 'own-post-quote'))
+        )
+          return null;
         const { filters, queries } = await filtersFor(intent.agentId);
         const decision = evaluateXQueryMatch(
           snapshotFromSourceEvent(event),

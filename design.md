@@ -806,3 +806,5 @@ The console review exercised fleet filters, all agent tabs, the Configuration, A
 The Following operations tab shows the connected X account, list limits and relationship history. Following settings opens the X following routine and focuses its strategy field. Keep handle lists and account limits paired on larger screens and stack the fields on phones. Chromium verified keyboard focus and horizontal fit at 320, 390, 1024 and 1440px.
 
 With the X following routine enabled, a daily paginated scan tracks the connected account’s followers. The first complete scan establishes a baseline. Later scans surface up to 12 newly observed followers at a time for the agent to evaluate against its strategy. Follow-back proposals verify the incoming relationship by X account ID and use the usual approval and capacity checks.
+
+The X publishing routine groups editorial preferences with their local timezone and posting windows. Explicit daily limits, minimum spacing and quiet hours apply at dispatch. The format controls depend on the connected account, and Publishing activity links each confirmed segment of a partial thread.

@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { ChevronDown } from 'lucide-react';
 
 import { saveRoutine } from '@/actions/routines';
+import { EditorialFields } from '@/app/editorial-fields';
 import { WorkspaceForm } from '@/app/workspace-form';
 import { FollowingFields } from '@/app/x-following';
 import { Button } from '@/components/ui/button';
@@ -113,6 +114,38 @@ export function RoutinesWorkbench({
                   />
                   <FieldLabel htmlFor={`${prefix}-enabled`}>Enable routine</FieldLabel>
                 </Field>
+                {routine.id === X_REPLY_ROUTINE && (
+                  <Field orientation="horizontal">
+                    <input
+                      type="checkbox"
+                      id={prefix + '-inspect'}
+                      name="inspectPublicMedia"
+                      defaultChecked={settings.inspectPublicMedia}
+                    />
+                    <FieldLabel htmlFor={prefix + '-inspect'}>
+                      Inspect images and linked destinations in public X posts
+                    </FieldLabel>
+                  </Field>
+                )}
+                {routine.id === X_REPLY_ROUTINE && (
+                  <Field orientation="horizontal">
+                    <input
+                      type="checkbox"
+                      name="monitorEngagement"
+                      id={prefix + '-engagement'}
+                      defaultChecked={settings.monitorEngagement}
+                    />
+                    <FieldLabel htmlFor={prefix + '-engagement'}>
+                      Monitor quotes and reposts of recent publications
+                    </FieldLabel>
+                  </Field>
+                )}
+                {routine.id === X_REPLY_ROUTINE && settings.monitorEngagement && (
+                  <p className="muted">
+                    Quote lookup · {connection?.engagementAccess.quote_tweets ?? 'Unverified'} ·
+                    Repost lookup · {connection?.engagementAccess.retweeted_by ?? 'Unverified'}
+                  </p>
+                )}
                 {routine.id === X_REPLY_ROUTINE && connection?.ownRepliesPollResult && (
                   <p role="status">{connection.ownRepliesPollResult}</p>
                 )}
@@ -214,10 +247,17 @@ export function RoutinesWorkbench({
                       />
                       <FieldDescription id={`${prefix}-interval-help`}>
                         {routine.scheduleOpportunity
-                          ? 'Leave blank to use one-off opportunities.'
+                          ? 'Leave blank for editorial-policy timing, or one-off opportunities without a policy.'
                           : 'Leave blank to turn off recurring posts.'}
                       </FieldDescription>
                     </Field>
+                    {routine.id === X_PUBLISH_ROUTINE && (
+                      <EditorialFields
+                        prefix={prefix}
+                        connection={connection}
+                        policy={settings.editorialPolicy}
+                      />
+                    )}
                     <Field>
                       <FieldLabel htmlFor={`${prefix}-guidance`}>
                         Publishing instructions

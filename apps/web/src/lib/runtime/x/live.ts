@@ -1,8 +1,9 @@
 import { resolvePostType } from '@/lib/runtime/x/discovery-filters/snapshot';
 import { compareSnowflake } from '@/lib/runtime/x/fixture';
+import { postMedia } from '@/lib/runtime/x/post-media';
 import { xRetryAt } from '@/lib/runtime/x/reply-provider';
 import { resolveXBearerToken } from '@/lib/runtime/x/settings';
-import { fetchXThreadContext } from '@/lib/runtime/x/thread-context';
+import { fetchXThreadContext, quotedOriginalContext } from '@/lib/runtime/x/thread-context';
 import type {
   XSearchAdapter,
   XSearchAvailability,
@@ -34,7 +35,8 @@ const X_DISCOVERY_USER_FIELDS =
 
 export function setXDiscoveryFields(url: URL) {
   url.searchParams.set('tweet.fields', X_DISCOVERY_TWEET_FIELDS);
-  url.searchParams.set('expansions', 'author_id');
+  url.searchParams.set('expansions', 'author_id,referenced_tweets.id,attachments.media_keys');
+  url.searchParams.set('media.fields', 'type,url,alt_text');
   url.searchParams.set('user.fields', X_DISCOVERY_USER_FIELDS);
 }
 
@@ -76,7 +78,7 @@ interface UserPayload {
 
 interface SearchResponse {
   data?: TweetPayload[];
-  includes?: { users?: UserPayload[] };
+  includes?: { users?: UserPayload[]; media?: unknown[]; tweets?: unknown[] };
   meta?: {
     newest_id?: string;
     oldest_id?: string;
@@ -108,6 +110,7 @@ export function mapXDiscoveryPage(body: SearchResponse): XSearchPost[] {
     .map((tweet) => {
       const author = tweet.author_id ? users.get(tweet.author_id) : undefined;
       const metrics = tweet.public_metrics;
+      const quote = quotedOriginalContext(tweet.referenced_tweets, body.includes?.tweets);
       return {
         id: tweet.id,
         text: tweet.text,
@@ -143,7 +146,12 @@ export function mapXDiscoveryPage(body: SearchResponse): XSearchPost[] {
             }
           : undefined,
         // Embed author so persisted payloads can rebuild filter snapshots.
-        raw: { ...tweet, ...(author ? { __author: author } : {}) },
+        raw: {
+          ...tweet,
+          mediaContext: postMedia(tweet, body.includes?.media),
+          ...(quote ? { discoveryThread: quote } : {}),
+          ...(author ? { __author: author } : {}),
+        },
       };
     });
 }

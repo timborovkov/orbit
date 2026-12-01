@@ -31,6 +31,7 @@ const priceFields = z.object({
   prompt: rate,
   completion: rate,
   request: rate.optional(),
+  image: rate.optional(),
   input_cache_read: rate.optional(),
   input_cache_write: rate.optional(),
   input_cache_write_1h: rate.optional(),
@@ -44,7 +45,11 @@ const endpoint = z.object({
   pricing: priceFields.extend({ overrides: z.array(priceFields.partial()).optional() }),
 });
 const modelEndpoints = z.object({
-  data: z.object({ id: z.string().optional(), endpoints: z.array(z.unknown()) }),
+  data: z.object({
+    id: z.string().optional(),
+    architecture: z.object({ input_modalities: z.array(z.string()).optional() }).optional(),
+    endpoints: z.array(z.unknown()),
+  }),
 });
 
 function explicitParameters(profile: ResolvedModelProfile) {
@@ -58,7 +63,7 @@ function explicitParameters(profile: ResolvedModelProfile) {
 async function quoteOpenRouter(
   model: string,
   signal: AbortSignal,
-  options?: { requireTools?: boolean; profile?: ResolvedModelProfile },
+  options?: { requireTools?: boolean; imageCount?: number; profile?: ResolvedModelProfile },
   fetchImpl = fetch,
 ): Promise<InferenceQuote | undefined> {
   // A dynamic alias cannot be quoted against another model's endpoints.
@@ -74,6 +79,7 @@ async function quoteOpenRouter(
     if (!response.ok) return;
     const { data } = modelEndpoints.parse(await response.json());
     if (data.id !== model && (data.id !== undefined || model.includes(':'))) return;
+    const supportsImages = data.architecture?.input_modalities?.includes('image') === true;
     const quotes = data.endpoints.flatMap((entry) => {
       const result = endpoint.safeParse(entry);
       if (!result.success) return [];
@@ -103,13 +109,17 @@ async function quoteOpenRouter(
       // Bound separately priced reasoning without assuming that it replaces completion charges.
       const outputRate = completionRate + reasoningRate;
       const upperBoundMicros = Math.ceil(
-        (context_length * inputRate + profile.maxOutputTokens * outputRate + requestRate) *
+        (context_length * inputRate +
+          profile.maxOutputTokens * outputRate +
+          requestRate +
+          Math.min(4, options?.imageCount ?? 0) * Math.max(...rates.map((r) => r.image ?? 0))) *
           microsPerDollar,
       );
       if (!Number.isSafeInteger(upperBoundMicros)) return [];
       return [
         {
           endpoint: tag,
+          ...(options?.imageCount ? { supportsImages } : {}),
           upperBoundMicros,
           maxPrice: {
             prompt: promptRate * microsPerDollar,
@@ -190,8 +200,28 @@ export function openRouterInference(apiKey: string, fetchImpl?: typeof fetch): M
             split: splitStructuredOutputFromTools,
           })
         : languageModel,
-      instructions: system,
-      prompt: input,
+      instructions:
+        request.images?.length && !quote?.supportsImages
+          ? system +
+            ' No image pixels were available to this model. Only report any supplied alt text as such.'
+          : system,
+      ...(request.images?.length && quote?.supportsImages
+        ? {
+            messages: [
+              {
+                role: 'user' as const,
+                content: [
+                  { type: 'text' as const, text: input },
+                  ...request.images.map((image) => ({
+                    type: 'file' as const,
+                    mediaType: 'image',
+                    data: new URL(image),
+                  })),
+                ],
+              },
+            ],
+          }
+        : { prompt: input }),
       tools: hasTools ? tools : undefined,
       // Structured output counts as a step; leave room for tool calls when attached.
       stopWhen: hasTools ? isStepCount(toolSteps + 1) : undefined,

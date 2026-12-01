@@ -130,3 +130,22 @@ test('inaccessible ancestors and an unavailable conversation yield explicit miss
     'Conversation search unavailable.',
   ]);
 });
+
+test('quotes retain separate original text and identify an inaccessible original', async () => {
+  const { quotedOriginalContext } = await import('@/lib/runtime/x/thread-context');
+  const refs = [{ type: 'quoted', id: '100' }];
+  const original = {
+    id: '100',
+    author_id: '10',
+    conversation_id: '90',
+    created_at: '2025-01-01T00:00:00Z',
+    text: 'Original claim',
+  };
+  expect(quotedOriginalContext(refs, [original])?.posts).toEqual([
+    { id: '100', author: '10', role: 'Quoted original', text: 'Original claim' },
+  ]);
+  expect(quotedOriginalContext(refs, [{ ...original, id: '99' }])?.notes).toEqual([
+    'Quoted original unavailable (post 100).',
+  ]);
+  expect(quotedOriginalContext([{ type: 'retweeted', id: '100' }], [original])).toBeUndefined();
+});

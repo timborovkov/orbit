@@ -19,7 +19,7 @@ test('X authorization uses PKCE and exchanges the code with the confidential app
       response_type: 'code',
       client_id: 'fixture-client',
       redirect_uri: 'https://orbit.example.test/api/x/oauth/callback',
-      scope: 'tweet.read tweet.write users.read offline.access',
+      scope: 'tweet.read tweet.write users.read offline.access media.write',
       state: 'fixture-state',
       code_challenge: 'fixture-challenge',
       code_challenge_method: 'S256',

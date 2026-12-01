@@ -72,6 +72,11 @@ export async function getXReplyConnection(
       dmReplyMode: xReplyCredentials.dmReplyMode,
       dmPollResult: xReplyCredentials.dmPollResult,
       dmPolledAt: xReplyCredentials.dmPolledAt,
+      subscriptionType: xReplyCredentials.subscriptionType,
+      trendSnapshot: xReplyCredentials.trendSnapshot,
+      engagementAccess: xReplyCredentials.engagementAccess,
+      publishScope: sql<boolean>`${xReplyCredentials.oauthScopes} @> ARRAY['tweet.write']::text[]`,
+      mediaScope: sql<boolean>`${xReplyCredentials.oauthScopes} @> ARRAY['media.write']::text[]`,
       followScopes: sql<boolean>`${xReplyCredentials.oauthScopes} @> ARRAY['follows.read','follows.write']::text[]`,
       dmScopes: sql<boolean>`${xReplyCredentials.oauthScopes} @> ARRAY['dm.read','dm.write']::text[]`,
       username: xReplyCredentials.username,
@@ -121,6 +126,14 @@ export async function getXReplyConnection(
     connection: connection
       ? {
           ...connection,
+          trendSnapshot: connection.trendSnapshot
+            ? {
+                ...connection.trendSnapshot,
+                signals: connection.trendSnapshot.signals.filter(
+                  (s) => Date.parse(s.expiresAt) > Date.now(),
+                ),
+              }
+            : null,
           following: configuredRoutine(latest?.config, 'x.following'),
           mentionsEnabled:
             (replies.enabled ?? connection.mentionsEnabled) && replies.mode !== 'disabled',
@@ -145,7 +158,7 @@ async function saveConnection(
   agentId: string,
   name: string,
   actor: string,
-  account: { id: string; username: string },
+  account: { id: string; username: string; subscription_type?: string },
   credentials: ReturnType<typeof xTokenValues>,
 ) {
   const [current] = await tx
@@ -160,6 +173,8 @@ async function saveConnection(
     ...(sameAccount
       ? {}
       : {
+          trendSnapshot: null,
+          engagementAccess: {},
           dmEnabledAt: null,
           dmAutomaticSince: null,
           dmReplyMode: 'disabled' as const,
@@ -184,6 +199,7 @@ async function saveConnection(
           postAutomatic: false,
           postPublicMaterial: '',
         }),
+    subscriptionType: account.subscription_type ?? null,
     userId: account.id,
     username: account.username,
     aiReplyApprovedAt: sameAccount ? current.aiReplyApprovedAt : null,

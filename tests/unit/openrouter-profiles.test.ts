@@ -169,6 +169,34 @@ test('a named model variant can be quoted only when OpenRouter reports that exac
   expect(await call.quote?.(variant, baseRequest.signal)).toMatchObject({ endpoint: endpoint.tag });
 });
 
+test('vision posts send the attached image only when the quoted model supports image input', async () => {
+  const image = 'https://pbs.twimg.com/media/fixture.png';
+  let imageInput = true;
+  const messages: unknown[] = [];
+  const call = openRouterInference('fixture', (async (input, init) => {
+    if (String(input).endsWith('/endpoints'))
+      return Response.json({
+        data: {
+          architecture: { input_modalities: imageInput ? ['text', 'image'] : ['text'] },
+          endpoints: [{ ...endpoint, pricing: { ...prices, image: '0.001' } }],
+        },
+      });
+    messages.push(JSON.parse(String(init?.body)).messages);
+    return completion();
+  }) as typeof fetch);
+  for (const supported of [true, false]) {
+    imageInput = supported;
+    const quote = await call.quote?.(profile.modelId, baseRequest.signal, {
+      imageCount: 1,
+      profile,
+    });
+    expect(quote?.supportsImages).toBe(supported);
+    await call({ ...baseRequest, profile, quote, images: [image] });
+  }
+  expect(JSON.stringify(messages[0])).toContain(image);
+  expect(JSON.stringify(messages[1])).not.toContain(image);
+});
+
 test('evaluator requests JSON healing and rejects an unrepaired decision without exposing it', async () => {
   const bodies: Record<string, unknown>[] = [];
   const call = openRouterInference('test-key', (async (_input, init) => {
