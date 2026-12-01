@@ -178,6 +178,20 @@ export const credentials = pgTable('agent_credentials', {
 export const xReplyCredentials = pgTable('x_reply_credentials', {
   routineMinVersion: integer('routine_min_version').notNull().default(1),
   subscriptionType: text('subscription_type'),
+  trendSnapshot: jsonb('trend_snapshot').$type<{
+    availability?: string;
+    signals: {
+      topic: string;
+      source: string;
+      evidence: string;
+      observedAt: string;
+      expiresAt: string;
+    }[];
+  }>(),
+  engagementAccess: jsonb('engagement_access')
+    .$type<Record<string, string>>()
+    .notNull()
+    .default({}),
   agentId: uuid('agent_id')
     .primaryKey()
     .references(() => agents.id, { onDelete: 'cascade' }),

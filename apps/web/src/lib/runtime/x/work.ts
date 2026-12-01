@@ -23,6 +23,7 @@ import { X_REPLY_ACTION, xPostId } from '@/lib/runtime/x/reply-input';
 import { xRetryAt } from '@/lib/runtime/x/reply-provider';
 import { quotedOriginalContext, xThreadPost } from '@/lib/runtime/x/thread-context';
 import {
+  X_ENGAGEMENT_JOB,
   X_MENTIONS_JOB,
   X_OWN_REPLIES_JOB,
   X_PROVIDER,
@@ -547,6 +548,7 @@ export async function cancelXWork(tx: Tx, agentId: string, agentName: string, ac
     .where(
       and(
         inArray(jobs.type, [
+          X_ENGAGEMENT_JOB,
           X_MENTIONS_JOB,
           X_OWN_REPLIES_JOB,
           X_PUBLICATION_JOB,

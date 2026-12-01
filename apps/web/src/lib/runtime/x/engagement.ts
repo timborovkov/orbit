@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { db } from '@/lib/db';
@@ -10,7 +10,7 @@ import { availableXReplyWork } from '@/lib/runtime/x/own-replies';
 import { postMedia } from '@/lib/runtime/x/post-media';
 import { xPostId } from '@/lib/runtime/x/reply-input';
 import { xRetryAt } from '@/lib/runtime/x/reply-provider';
-import { jobs } from '@/lib/schema';
+import { jobs, xReplyCredentials } from '@/lib/schema';
 
 const input = z.object({
   postId: xPostId,
@@ -65,6 +65,20 @@ export async function processXEngagement(job: JobRecord, signal: AbortSignal, fe
   });
   if (response.status === 429)
     return { deferUntil: xRetryAt(response) ?? new Date(Date.now() + 900000) };
+  if (response.ok || response.status === 401 || response.status === 403) {
+    const access = response.ok ? 'Verified' : 'Access denied';
+    await db()
+      .update(xReplyCredentials)
+      .set({
+        engagementAccess: sql`${xReplyCredentials.engagementAccess} || jsonb_build_object(${request.feed}::text,${access}::text)`,
+      })
+      .where(
+        and(
+          eq(xReplyCredentials.agentId, credential.connection.agentId),
+          eq(xReplyCredentials.connectionId, credential.connection.connectionId),
+        ),
+      );
+  }
   if ([401, 403, 404].includes(response.status)) return;
   if (!response.ok) throw new Error('X engagement lookup failed (HTTP ' + response.status + ').');
   const result = page.parse(await response.json());

@@ -66,12 +66,17 @@ export async function persistChannelEvent(
             ? eq(sourceEvents.accountId, event.accountId)
             : isNull(sourceEvents.accountId),
       ),
-    );
+    )
+    .orderBy(sourceEvents.accountId)
+    .limit(1);
   if (existing) {
     if (!publicPost) return;
-    const payload = event.accountId
-      ? { ...existing.payload, ...event.payload }
-      : { ...event.payload, ...existing.payload };
+    const payload =
+      event.accountId && !existing.accountId
+        ? { ...existing.payload, ...event.payload }
+        : { ...event.payload, ...existing.payload };
+    if (event.payload?.kind === 'own-post-quote' && event.payload.discoveryThread)
+      payload.discoveryThread = event.payload.discoveryThread;
     // A directly addressed post can qualify even if discovery filtered it out.
     const promote = Boolean(event.accountId && !existing.accountId && !existing.runId);
     const [updated] = await tx

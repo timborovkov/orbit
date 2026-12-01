@@ -72,6 +72,8 @@ export async function getXReplyConnection(
       dmPollResult: xReplyCredentials.dmPollResult,
       dmPolledAt: xReplyCredentials.dmPolledAt,
       subscriptionType: xReplyCredentials.subscriptionType,
+      trendSnapshot: xReplyCredentials.trendSnapshot,
+      engagementAccess: xReplyCredentials.engagementAccess,
       publishScope: sql<boolean>`${xReplyCredentials.oauthScopes} @> ARRAY['tweet.write']::text[]`,
       mediaScope: sql<boolean>`${xReplyCredentials.oauthScopes} @> ARRAY['media.write']::text[]`,
       dmScopes: sql<boolean>`${xReplyCredentials.oauthScopes} @> ARRAY['dm.read','dm.write']::text[]`,
@@ -160,6 +162,8 @@ async function saveConnection(
     ...(sameAccount
       ? {}
       : {
+          trendSnapshot: null,
+          engagementAccess: {},
           dmEnabledAt: null,
           dmAutomaticSince: null,
           dmReplyMode: 'disabled' as const,

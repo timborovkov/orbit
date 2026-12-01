@@ -94,7 +94,7 @@ import { loadXReplyTarget, resolveXReplyKey } from '@/lib/runtime/x/reply';
 import { X_REPLY_ACTION, xReplyDraft } from '@/lib/runtime/x/reply-input';
 import { configuredXQueries } from '@/lib/runtime/x/search-query';
 import { readXThreadContext } from '@/lib/runtime/x/thread-context';
-import { observedTrends, personalizedTrends } from '@/lib/runtime/x/trends';
+import { publicationTrends } from '@/lib/runtime/x/trends';
 import { X_DISCOVERY_ACTOR, X_PROVIDER } from '@/lib/runtime/x/types';
 import {
   actionIntents,
@@ -992,16 +992,14 @@ async function processSimulationRun(
         : undefined;
       const trends =
         editorial && publication && origin !== 'replay' && origin !== 'playground'
-          ? await Promise.all([
-              observedTrends(
-                run.agentId,
-                configuredXQueries(config.config).map((entry) => entry.query),
-                new Date(),
-              ),
-              editorial.providerTrends
-                ? personalizedTrends(run.agentId, sourceEvent?.accountId, signal)
-                : undefined,
-            ])
+          ? await publicationTrends(
+              run.agentId,
+              sourceEvent?.accountId,
+              sourceEvent?.payload.connectionId,
+              configuredXQueries(config.config).map((q) => q.query),
+              Boolean(editorial.providerTrends),
+              signal,
+            )
           : undefined;
       const publicationInput = publication
         ? [
@@ -1359,6 +1357,7 @@ ${publicMaterial}`,
                       hasSpendCap(budgets) || request.images?.length
                         ? await call.quote?.(request.model, request.signal, {
                             requireTools: hasTools,
+                            imageCount: request.images?.length,
                             profile: request.profile,
                           })
                         : undefined;

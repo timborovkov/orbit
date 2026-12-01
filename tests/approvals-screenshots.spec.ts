@@ -769,3 +769,33 @@ test('two X accounts expose isolated settings and a Shadow preview', async ({ pa
     else process.env.OPENROUTER_API_KEY = priorInference;
   }
 });
+
+test('X publishing shows account formats and saves a flexible editorial policy', async ({
+  page,
+}) => {
+  const agent = await seedApprovals();
+  await sql`INSERT INTO x_reply_credentials(agent_id,user_id,username,encrypted_token,oauth_scopes)
+    VALUES(${agent.id},'880010','editorial_fixture','unusable',ARRAY['tweet.read','tweet.write','users.read'])
+    ON CONFLICT(agent_id) DO UPDATE SET revoked_at=NULL,oauth_scopes=excluded.oauth_scopes`;
+  await page.goto('/agents/' + agent.id + '?tab=routines');
+  const form = page.getByRole('region', { name: 'X publishing', exact: true });
+  await expect(form.getByLabel('Thread', { exact: true })).toBeVisible();
+  await expect(form.getByLabel('Image with alt text')).toHaveCount(0);
+  await expect(form.getByLabel('Native long-form post', { exact: true })).toHaveCount(0);
+  await form.screenshot({ path: artifactPath('x-editorial-before-configuration.png') });
+  await form.getByLabel('Apply publishing policy').check();
+  await form.getByLabel('Thread', { exact: true }).check();
+  await form.getByLabel('Topics', { exact: true }).fill('Open source infrastructure');
+  await form.getByLabel('Timezone').fill('Europe/London');
+  await form
+    .getByLabel('Preferred format mix')
+    .fill('Mostly short takes; an occasional sourced link or thread');
+  await form.getByRole('button', { name: 'Save X publishing routine' }).click();
+  await expect(form.getByText('Routine saved.')).toBeVisible();
+  await page.reload();
+  await expect(form.getByLabel('Thread', { exact: true })).toBeChecked();
+  await expect(form.getByLabel('Topics', { exact: true })).toHaveValue(
+    'Open source infrastructure',
+  );
+  await form.screenshot({ path: artifactPath('x-editorial-after-configuration.png') });
+});

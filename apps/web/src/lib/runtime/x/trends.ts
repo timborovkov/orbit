@@ -1,9 +1,10 @@
-import { sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { db } from '@/lib/db';
 import { lockApprovalAgent } from '@/lib/runtime/approval-work';
 import { getXUserToken } from '@/lib/runtime/x/oauth';
+import { xReplyCredentials } from '@/lib/schema';
 
 export async function observedTrends(agentId: string, watches: string[], now: Date) {
   if (!watches.length) return [];
@@ -40,7 +41,7 @@ export async function observedTrends(agentId: string, watches: string[], now: Da
       expiresAt: new Date(Date.parse(row.latest) + 3600000).toISOString(),
     }));
 }
-export async function personalizedTrends(agentId: string, accountId: unknown, signal: AbortSignal) {
+async function personalizedTrends(agentId: string, accountId: unknown, signal: AbortSignal) {
   const token = await db().transaction(async (tx) => {
     if (!(await lockApprovalAgent(tx, agentId))) return;
     const credential = await getXUserToken(tx, agentId);
@@ -80,9 +81,41 @@ export async function personalizedTrends(agentId: string, accountId: unknown, si
     signals: data.data.data.slice(0, 10).map((t) => ({
       source: 'X personalized trends',
       topic: t.trend_name,
-      postCount: t.post_count,
+      evidence: t.post_count
+        ? t.post_count + ' posts reported by X.'
+        : 'Reported by the account’s personalized trend feed.',
       observedAt: new Date(now).toISOString(),
       expiresAt: new Date(now + 3600000).toISOString(),
     })),
   };
+}
+
+export async function publicationTrends(
+  agentId: string,
+  accountId: unknown,
+  connectionId: unknown,
+  watches: string[],
+  provider: boolean,
+  signal: AbortSignal,
+) {
+  if (typeof accountId !== 'string' || typeof connectionId !== 'string') return;
+  const [watched, feed] = await Promise.all([
+    observedTrends(agentId, watches, new Date()),
+    provider ? personalizedTrends(agentId, accountId, signal) : undefined,
+  ]);
+  const unique = new Map(
+    [...watched, ...(feed?.signals ?? [])].map((s) => [s.source + '\n' + s.topic.toLowerCase(), s]),
+  );
+  const snapshot = { availability: feed?.availability, signals: [...unique.values()] };
+  await db()
+    .update(xReplyCredentials)
+    .set({ trendSnapshot: snapshot })
+    .where(
+      and(
+        eq(xReplyCredentials.agentId, agentId),
+        eq(xReplyCredentials.userId, accountId),
+        eq(xReplyCredentials.connectionId, connectionId),
+      ),
+    );
+  return snapshot;
 }

@@ -142,13 +142,31 @@ async function guidanceChanged(tx: Tx, intent: ActionIntent) {
   return Boolean(draft && current && effective(draft.config) !== effective(current.config));
 }
 
+function unavailableFormat(
+  format: NonNullable<ReturnType<typeof parsePublication>>['format'],
+  settings: Awaited<ReturnType<typeof xPublicationSettings>>,
+  connection: typeof xReplyCredentials.$inferSelect,
+) {
+  if (format === 'text') return;
+  if (
+    !settings.editorialPolicy?.formats?.includes(format) ||
+    !connection.oauthScopes.includes('tweet.write') ||
+    (format === 'long' &&
+      !['Premium', 'PremiumPlus'].includes(connection.subscriptionType ?? '')) ||
+    (format === 'image' && !connection.oauthScopes.includes('media.write'))
+  )
+    return 'This format is disabled or the connected account lacks the required access.';
+}
+
 export async function validateXPublication(tx: Tx, intent: ActionIntent) {
-  if (!parsePublication(intent.payload.draft, intent.payload.richDraft === true))
-    return 'Enter an original post of up to 280 weighted characters without mentions.';
+  const draft = parsePublication(intent.payload.draft, intent.payload.richDraft === true);
+  if (!draft) return 'Enter a valid X draft within the selected format’s length limit.';
   const target = await publicationConnection(tx, intent);
   if (!target) return 'This post needs the X connection that was active when it was drafted.';
-  if (!(await xPublicationSettings(tx, target.connection)).enabled)
-    return 'The X publishing routine is disabled.';
+  const settings = await xPublicationSettings(tx, target.connection);
+  if (!settings.enabled) return 'The X publishing routine is disabled.';
+  const formatError = unavailableFormat(draft.format, settings, target.connection);
+  if (formatError) return formatError;
   if (target.source.payload.publicMaterial !== target.connection.postPublicMaterial)
     return publicMaterialChanged;
   if (await guidanceChanged(tx, intent)) return publishingInstructionsChanged;
@@ -207,19 +225,12 @@ export const prepareXPublication: ChannelAction['prepareDelivery'] = async (
       recent.flatMap(({ at }) => (at ? [at] : [])),
       new Date(),
     );
-    if (reason) return { error: reason };
+    if (reason) return { error: reason, deferUntil: new Date(Date.now() + 15 * 60000) };
   }
   const draft = parsePublication(outbound.body, intent.payload.richDraft === true);
   if (!draft) return { error: 'The saved X post is invalid.' };
-  if (
-    draft.format !== 'text' &&
-    (!settings.editorialPolicy?.formats?.includes(draft.format) ||
-      !target.connection.oauthScopes.includes('tweet.write') ||
-      (draft.format === 'long' &&
-        !['Premium', 'PremiumPlus'].includes(target.connection.subscriptionType ?? '')) ||
-      (draft.format === 'image' && !target.connection.oauthScopes.includes('media.write')))
-  )
-    return { error: 'This format is disabled or the connected account lacks the required scope.' };
+  const formatError = unavailableFormat(draft.format, settings, target.connection);
+  if (formatError) return { error: formatError };
   if (await hasPriorXPublication(tx, outbound, target.connection.userId, outbound.body))
     return {
       error: 'Identical text was already submitted or is awaiting confirmation on this X account.',

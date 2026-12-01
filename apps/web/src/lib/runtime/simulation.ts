@@ -195,7 +195,7 @@ export type ModelCall = ((request: {
   quote?: (
     model: string,
     signal: AbortSignal,
-    options?: { requireTools?: boolean; profile?: ResolvedModelProfile },
+    options?: { requireTools?: boolean; imageCount?: number; profile?: ResolvedModelProfile },
   ) => Promise<InferenceQuote | undefined>;
 };
 type SimulationStep = Omit<ModelResult, 'memoryCandidates' | 'relationshipNote'> & {

@@ -1104,3 +1104,28 @@ html:has(.console-bar) {
   align-items: center;
   min-block-size: 32px;
 }
+
+.routine-settings input[type='checkbox'] {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+}
+.editorial-policy,
+.editorial-policy fieldset {
+  display: grid;
+  gap: 0.75rem;
+}
+.editorial-policy label:has(input[type='checkbox']) {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+}
+.editorial-policy label:has(input[type='checkbox']) {
+  justify-content: flex-start;
+}
+.editorial-preferences,
+.editorial-window {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: 0.75rem;
+}

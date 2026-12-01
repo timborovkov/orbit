@@ -41,12 +41,15 @@ const endpoint = z.object({
   tag: z.string().regex(/^[\w/-]+$/),
   context_length: z.number().int().positive().max(10_000_000),
   max_completion_tokens: z.number().int().positive().nullish(),
-  input_modalities: z.array(z.string()).optional(),
   supported_parameters: z.array(z.string()),
   pricing: priceFields.extend({ overrides: z.array(priceFields.partial()).optional() }),
 });
 const modelEndpoints = z.object({
-  data: z.object({ id: z.string().optional(), endpoints: z.array(z.unknown()) }),
+  data: z.object({
+    id: z.string().optional(),
+    architecture: z.object({ input_modalities: z.array(z.string()).optional() }).optional(),
+    endpoints: z.array(z.unknown()),
+  }),
 });
 
 function explicitParameters(profile: ResolvedModelProfile) {
@@ -60,7 +63,7 @@ function explicitParameters(profile: ResolvedModelProfile) {
 async function quoteOpenRouter(
   model: string,
   signal: AbortSignal,
-  options?: { requireTools?: boolean; profile?: ResolvedModelProfile },
+  options?: { requireTools?: boolean; imageCount?: number; profile?: ResolvedModelProfile },
   fetchImpl = fetch,
 ): Promise<InferenceQuote | undefined> {
   // A dynamic alias cannot be quoted against another model's endpoints.
@@ -105,15 +108,19 @@ async function quoteOpenRouter(
       // Bound separately priced reasoning without assuming that it replaces completion charges.
       const outputRate = completionRate + reasoningRate;
       const upperBoundMicros = Math.ceil(
-        (context_length * inputRate + profile.maxOutputTokens * outputRate + requestRate) *
+        (context_length * inputRate +
+          profile.maxOutputTokens * outputRate +
+          requestRate +
+          Math.min(4, options?.imageCount ?? 0) * Math.max(...rates.map((r) => r.image ?? 0))) *
           microsPerDollar,
       );
       if (!Number.isSafeInteger(upperBoundMicros)) return [];
       return [
         {
           endpoint: tag,
-          supportsImages:
-            result.data.input_modalities?.includes('image') && rates.every((r) => !r.image),
+          ...(options?.imageCount
+            ? { supportsImages: data.architecture?.input_modalities?.includes('image') === true }
+            : {}),
           upperBoundMicros,
           maxPrice: {
             prompt: promptRate * microsPerDollar,

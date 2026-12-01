@@ -27,6 +27,7 @@ import { encryptSecret } from '@/lib/runtime/secrets';
 import type { ModelCall } from '@/lib/runtime/simulation';
 import { createToolStepGate } from '@/lib/runtime/tool-steps';
 import { loadRecentlyEngagedAuthorIds } from '@/lib/runtime/x/discovery-filters/server';
+import { processXEngagement } from '@/lib/runtime/x/engagement';
 import {
   createFixtureXSearchAdapter,
   FIXTURE_X_POSTS,
@@ -41,6 +42,7 @@ import { validateXReplyApproval, xReplySecretSubject } from '@/lib/runtime/x/rep
 import { legacyXReplyKey, X_REPLY_ACTION, xReplyKey } from '@/lib/runtime/x/reply-input';
 import {
   X_DISCOVERY_POLL_JOB,
+  X_ENGAGEMENT_JOB,
   X_MENTIONS_JOB,
   X_OWN_REPLIES_JOB,
   X_PROVIDER,
@@ -1131,6 +1133,7 @@ test.each(['scoped', 'legacy'])(
           recipients: ['x:12001'],
           payload: { kind: 'mention', connectionId: await getConnection() },
         });
+        if (!event) return null;
         const [job] = await claimJobs({ workerId, types: [CHANNEL_EVENT_JOB], limit: 1 });
         expect(job?.id).toBe(event!.jobId);
         await processChannelEventJob(job!);
@@ -1143,7 +1146,10 @@ test.each(['scoped', 'legacy'])(
           (action: { type: string }) => action.type === X_REPLY_ACTION,
         );
       };
-      expect(await evaluateMention(accountA)).toMatchObject({ intentId: intent.id });
+      expect(await evaluateMention(accountA)).toBeNull();
+      expect(
+        await sql`SELECT id FROM source_events WHERE agent_id=${agentId} AND provider_event_id=${post.id}`,
+      ).toHaveLength(1);
       expect(
         await sql`SELECT id FROM action_intents WHERE agent_id=${agentId} AND action_type=${X_REPLY_ACTION}`,
       ).toHaveLength(1);
@@ -1624,6 +1630,8 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
     expect((await publishingHistory(compass, { sentOnly: true, limit: 2 })).actions).toEqual([]);
 
     await persistChannelGrant(admin, lantern, X_REPLY_ACTION, true);
+    await sql`UPDATE agent_configurations SET config=jsonb_set(config,'{routines,x.public-replies,monitorEngagement}','true')
+      WHERE agent_id=${lantern}`;
     const ownReplies = await take(X_OWN_REPLIES_JOB, lantern);
     const unavailableSearch = (status: number, headers?: HeadersInit) =>
       createLiveXSearchAdapter(
@@ -1674,6 +1682,79 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
     });
 
     await evaluate(lantern, replyInference);
+    const quoteId = '50204';
+    const observedAt = new Date();
+    for (let feed = 0; feed < 2; feed++) {
+      const engagement = await take(X_ENGAGEMENT_JOB, lantern);
+      const isQuote = engagement.payload.feed === 'quote_tweets';
+      const transport = Object.assign(
+        async () =>
+          Response.json(
+            isQuote
+              ? {
+                  meta: {},
+                  data: [
+                    {
+                      id: quoteId,
+                      text: 'What do you think of this source?',
+                      author_id: '12003',
+                      conversation_id: quoteId,
+                      created_at: observedAt.toISOString(),
+                      entities: { urls: [{ expanded_url: 'https://example.org/evidence' }] },
+                      attachments: { media_keys: ['3_1'] },
+                      referenced_tweets: [{ type: 'quoted', id: '90001' }],
+                    },
+                  ],
+                  includes: {
+                    media: [
+                      {
+                        media_key: '3_1',
+                        type: 'photo',
+                        url: 'https://pbs.twimg.com/media/chart.png',
+                        alt_text: 'Chart',
+                      },
+                    ],
+                  },
+                }
+              : { meta: {}, data: [{ id: '12004', username: 'reader' }] },
+          ),
+        { preconnect: fetch.preconnect },
+      );
+      await processXEngagement(engagement, signal, transport);
+      await processXEngagement(engagement, signal, transport);
+      await completeJob(engagement.id, workerId, undefined, engagement);
+    }
+    const [quote] =
+      await sql`SELECT id,account_id,payload FROM source_events WHERE agent_id=${lantern} AND provider_event_id=${quoteId}`;
+    expect(quote?.payload).toMatchObject({
+      kind: 'own-post-quote',
+      mediaContext: { images: [{ alt: 'Chart' }], destinations: ['https://example.org/evidence'] },
+      discoveryThread: { posts: [{ role: 'Quoted original', text: xAccountsFixture.postDraft }] },
+    });
+    expect(
+      await ingestChannelEvent({
+        agentId: lantern,
+        channel: 'x',
+        externalId: quoteId,
+        accountId: quote!.account_id,
+        authorId: '12003',
+        threadId: quoteId,
+        text: 'What do you think of this source?',
+        payload: { kind: 'mention', connectionId: lanternConnection },
+      }),
+    ).toBeNull();
+    expect(await sql`SELECT id FROM jobs WHERE payload->>'sourceId'=${quote!.id}`).toHaveLength(1);
+    const [repost] =
+      await sql`SELECT id,run_id FROM source_events WHERE agent_id=${lantern} AND provider_event_id='repost:90001:12004'`;
+    expect(repost?.run_id).toBeNull();
+    expect(await sql`SELECT id FROM jobs WHERE payload->>'sourceId'=${repost!.id}`).toHaveLength(0);
+    // Finish this decision before subsequent opportunities on the same account.
+    await evaluate(lantern, async () => ({
+      decision: { relevant: false, priority: 0, reason: 'No response needed', actions: [] },
+      inputTokens: 1,
+      outputTokens: 1,
+      costMicros: 0,
+    }));
     const automatic = await opportunity(compass);
     expect(automatic.review_status).toBeNull();
     refreshStatus = 429;
@@ -2021,4 +2102,113 @@ test('editing queries mid-window restarts from the last completed cursor', async
   const events =
     await sql`SELECT provider_event_id FROM source_events WHERE agent_id=${agentId} ORDER BY provider_event_id`;
   expect(events.map((row) => row.provider_event_id)).toEqual(['5001', '5002']);
+});
+
+test('thread delivery checkpoints an ambiguous segment, resumes once, and debits each write', async () => {
+  const agentId = await createAgent('Thread checkpoint', '', 'live');
+  const connectionId = randomUUID();
+  const account = '880011';
+  const draft = 'Thread:\nFirst segment\n---\nSecond segment';
+  const token = encryptSecret(xReplySecretSubject(agentId), 'fixture-thread-token');
+  const policy = {
+    timezone: 'UTC',
+    topics: 'Architecture',
+    formatMix: 'Occasional thread',
+    formats: ['thread'],
+    weeklyMinimum: 0,
+    weeklyMaximum: 4,
+    dailyLimit: 1,
+    spacingHours: 24,
+  };
+  await sql`UPDATE controls SET paused=false WHERE id=1`;
+  await sql`UPDATE agents SET enabled_tools=${sql.json([X_POST_ACTION])} WHERE id=${agentId}`;
+  await sql`UPDATE agent_configurations SET config=config || ${sql.json({ routines: { 'x.publication': { enabled: true, mode: 'automatic', editorialPolicy: policy } } })} WHERE agent_id=${agentId}`;
+  await sql`INSERT INTO x_reply_credentials(agent_id,user_id,username,encrypted_token,connection_id,oauth_scopes)
+    VALUES(${agentId},${account},'fixture_thread',${token},${connectionId},ARRAY['tweet.write'])`;
+  const [run] =
+    await sql`INSERT INTO simulation_runs(agent_id,configuration_id,input,actor,origin,status,result,expires_at)
+    SELECT agent_id,id,'Publish a thread',${admin},'discovery','completed','{"actions":[],"steps":[]}'::jsonb,now()+interval '1 hour' FROM agent_configurations WHERE agent_id=${agentId} RETURNING id`;
+  const [intent] =
+    await sql`INSERT INTO action_intents(agent_id,run_id,tool_target_run_id,action_type,idempotency_key,decision,review_status,payload)
+    VALUES(${agentId},${run!.id},${run!.id},${X_POST_ACTION},${randomUUID()},'allow','approved',${sql.json({ draft, richDraft: true, connectionId, accountId: account, publicMaterial: '' })}) RETURNING id`;
+  const [out] =
+    await sql`INSERT INTO outbound_actions(agent_id,intent_id,action_type,status,idempotency_key,body) VALUES(${agentId},${intent!.id},${X_POST_ACTION},'queued',${randomUUID()},${draft}) RETURNING id`;
+  const [job] =
+    await sql`INSERT INTO jobs(type,payload,status) VALUES(${CHANNEL_OUTBOUND_JOB},${sql.json({ agentId, outboundId: out!.id, intentId: intent!.id })},'pending') RETURNING id`;
+  await sql`UPDATE outbound_actions SET job_id=${job!.id} WHERE id=${out!.id}`;
+  const writes: string[] = [];
+  const provider = spyOn(globalThis, 'fetch').mockImplementation(
+    Object.assign(
+      async (url: Parameters<typeof fetch>[0], opts?: RequestInit) => {
+        if (new URL(String(url)).pathname.endsWith('/tweets') && opts?.method === 'POST') {
+          const body = JSON.parse(String(opts.body));
+          writes.push(body.text);
+          if (body.text === 'First segment') throw new Error('Connection lost after acceptance');
+          expect(body.reply).toEqual({ in_reply_to_tweet_id: '880012' });
+          return Response.json({ data: { id: '880013' } });
+        }
+        expect(new URL(String(url)).pathname).toBe('/2/users/' + account + '/tweets');
+        return Response.json({
+          meta: {},
+          data: [
+            {
+              id: '880012',
+              text: 'First segment',
+              author_id: account,
+              created_at: new Date().toISOString(),
+            },
+          ],
+        });
+      },
+      { preconnect: fetch.preconnect },
+    ),
+  );
+  try {
+    for (let i = 0; i < 3; i++) {
+      const pool = await claimJobs({ workerId, types: [CHANNEL_OUTBOUND_JOB], limit: 50 });
+      const claimed = pool.find((j) => j.id === job!.id)!;
+      for (const other of pool) if (other.id !== claimed.id) await releaseClaim(other.id, workerId);
+      const outcome = await processOutboundJob(claimed, signal);
+      if (i < 2) {
+        expect(outcome?.deferUntil).toBeInstanceOf(Date);
+        await releaseClaim(claimed.id, workerId, undefined, new Date(), claimed);
+      } else await completeJob(claimed.id, workerId, undefined, claimed);
+    }
+    expect(writes).toEqual(['First segment', 'Second segment']);
+    expect(
+      (
+        await sql`SELECT status,provider_message_id,thread_post_ids FROM outbound_actions WHERE id=${out!.id}`
+      )[0],
+    ).toMatchObject({
+      status: 'sent',
+      provider_message_id: '880012',
+      thread_post_ids: ['880012', '880013'],
+    });
+    expect(
+      (
+        await sql`SELECT outbound_actions FROM usage_counters WHERE agent_id=${agentId} AND period='day'`
+      )[0]?.outbound_actions,
+    ).toBe(2);
+  } finally {
+    provider.mockRestore();
+  }
+});
+
+test('watched trends use provider time, expose evidence, and expire with the last observation', async () => {
+  const agentId = await createAgent('Watched hashtags', '#build');
+  const now = new Date();
+  for (const [index, hours] of [4, 5, 6, 0.1, 0.2, 0.4].entries()) {
+    await sql`INSERT INTO source_events(agent_id,provider,provider_event_id,payload,text,provider_created_at)
+      VALUES(${agentId},'x',${String(index + 90000)},${sql.json({ discoveryQueries: ['#build'] })},'Observation',${new Date(now.getTime() - hours * 3600000)})`;
+  }
+  const { observedTrends } = await import('@/lib/runtime/x/trends');
+  expect(await observedTrends(agentId, ['#build'], now)).toEqual([
+    expect.objectContaining({
+      source: 'Watched search',
+      topic: '#build',
+      example: 'https://x.com/i/web/status/90003',
+    }),
+  ]);
+  expect(await observedTrends(agentId, ['#other'], now)).toEqual([]);
+  expect(await observedTrends(agentId, ['#build'], new Date(now.getTime() + 3600000))).toEqual([]);
 });

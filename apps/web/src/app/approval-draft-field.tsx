@@ -1,6 +1,11 @@
 import { Field, FieldLabel } from '@/components/ui/field';
 import { Textarea } from '@/components/ui/textarea';
-import { X_POST_ACTION, xPostLimit, xPostWeight } from '@/lib/runtime/x/publication-input';
+import {
+  parsePublication,
+  X_POST_ACTION,
+  xPostLimit,
+  xPostWeight,
+} from '@/lib/runtime/x/publication-input';
 import { X_REPLY_ACTION, xReplyDraftLength } from '@/lib/runtime/x/reply-input';
 
 export function ApprovalDraftField({
@@ -17,6 +22,7 @@ export function ApprovalDraftField({
   onChange: (value: string) => void;
 }) {
   const isPost = actionType === X_POST_ACTION;
+  const publication = isPost && parsePublication(draft, true);
   const lengthId = id + '-length';
   return (
     <Field>
@@ -32,7 +38,11 @@ export function ApprovalDraftField({
       />
       {isPost && (
         <p id={lengthId} className="muted">
-          {xPostWeight(draft)} / {xPostLimit} weighted characters
+          {publication && publication.format !== 'text'
+            ? publication.format === 'thread'
+              ? publication.segments.length + ' thread segments'
+              : 'Format: ' + publication.format
+            : xPostWeight(draft) + ' / ' + xPostLimit + ' weighted characters'}
         </p>
       )}
     </Field>
