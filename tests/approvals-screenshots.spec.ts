@@ -108,7 +108,7 @@ async function seedApprovals() {
     `;
     await sql`
       INSERT INTO agent_configurations(agent_id, version, config, actor)
-      SELECT ${agent.id}, 1, config, 'local-admin@example.test' FROM templates WHERE id='support'
+      SELECT ${agent.id}, 1, config || jsonb_build_object('name', ${name}::text), 'local-admin@example.test' FROM templates WHERE id='support'
     `;
     agents.push(agent);
   }
@@ -791,7 +791,13 @@ test('X publishing shows account formats and saves a flexible editorial policy',
     .getByLabel('Preferred format mix')
     .fill('Mostly short takes; an occasional sourced link or thread');
   await form.getByRole('button', { name: 'Save X publishing routine' }).click();
-  await expect(page.getByText('Routine saved.')).toBeVisible();
+  await expect
+    .poll(async () => {
+      const [latest] =
+        await sql`SELECT config FROM agent_configurations WHERE agent_id=${agent.id} ORDER BY version DESC LIMIT 1`;
+      return latest?.config?.routines?.['x.publication']?.editorialPolicy?.topics;
+    })
+    .toBe('Open source infrastructure');
   await page.reload();
   await expect(form.getByLabel('Thread', { exact: true })).toBeChecked();
   await expect(form.getByLabel('Topics', { exact: true })).toHaveValue(
