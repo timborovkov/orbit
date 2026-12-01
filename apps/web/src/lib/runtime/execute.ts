@@ -1148,6 +1148,7 @@ ${publicMaterial}`,
             adminChatPrompt,
             dmReplyPrompt: dmReplay ? dmReplyPrompt(config.config) : undefined,
             channelMode,
+            followingReview: following?.daily,
             modelChannel:
               adapter && origin !== 'playground'
                 ? { id: adapter.id, stages: adapter.run.stages }

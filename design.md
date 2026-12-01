@@ -812,3 +812,5 @@ Version history opens on the active, latest, and tagged revisions. Keep tag name
 Browser verification covered creating and removing a tag at 390px, then comparing tagged versions, moving a tag before queuing an eval, and switching the running version at desktop width.
 
 The Following operations tab shows the connected X account, list limits and relationship history. Strategy, cleanup guidance and pinned handles are edited in Routines.
+
+With the X following routine enabled, a daily paginated scan tracks the connected account’s followers. The first complete scan establishes a baseline. Later scans surface up to 12 newly observed followers at a time for the agent to evaluate against its strategy. Follow-back proposals verify the incoming relationship by X account ID and use the usual approval and capacity checks.

@@ -135,6 +135,8 @@ export const xChannel: ChannelAdapter = {
   },
   jobs() {
     return {
+      'x.followers.discover': async (...args) =>
+        (await import('@/lib/runtime/x/following/work')).processFollowing(...args),
       'x.following.review': async (...args) =>
         (await import('@/lib/runtime/x/following/work')).processFollowing(...args),
       [X_OWN_REPLIES_JOB]: async (job, signal) => {

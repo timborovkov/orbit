@@ -2,6 +2,8 @@ import type { Sql } from 'postgres';
 
 const optionalTables = [
   'configuration_tags',
+  'x_followers',
+  'x_follower_sync',
   'x_following_dispatch',
   'x_following_search_usage',
   'x_following',

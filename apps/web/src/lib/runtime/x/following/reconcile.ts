@@ -32,7 +32,10 @@ export async function reconcileFollowing(
     } else {
       await tx.execute(sql`insert into x_following(agent_id,account_id,target_id,username,state,managed,reason,followed_at,generation)
         select ${agent},${account},${hold.target_id},${status.username},${status.state},${hold.action_type === 'x.follow'},${hold.reason},now(),generation from x_following_sync where agent_id=${agent} and account_id=${account}
-        on conflict(agent_id,account_id,target_id) do update set state=excluded.state,username=excluded.username,generation=excluded.generation`);
+        on conflict(agent_id,account_id,target_id) do update set state=excluded.state,username=excluded.username,generation=excluded.generation,
+        managed=x_following.managed or excluded.managed,
+        reason=case when excluded.managed then excluded.reason else x_following.reason end,
+        followed_at=case when excluded.managed then coalesce(x_following.followed_at,excluded.followed_at) else x_following.followed_at end`);
     }
     const achieved =
       hold.action_type === 'x.follow' ? status.state !== 'removed' : status.state === 'removed';

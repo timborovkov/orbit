@@ -2175,6 +2175,7 @@ test('following imports pages, proposes cited accounts and serializes approvals 
   process.env.ORBIT_ENCRYPTION_KEY = 'a'.repeat(64);
   await sql`update controls set paused=false where id=1`;
   const seen: string[] = [];
+  let followerScan = 0;
   let accepted = false;
   const mock = spyOn(globalThis, 'fetch').mockImplementation((async (input, init) => {
     const url = new URL(String(input));
@@ -2186,6 +2187,14 @@ test('following imports pages, proposes cited accounts and serializes approvals 
         ],
         meta: { result_count: 1 },
       });
+    if (url.pathname.endsWith('/followers')) {
+      followerScan++;
+      const users = [
+        { id: '777', username: 'existing' },
+        ...(followerScan > 1 ? [{ id: '778', username: 'newbie' }] : []),
+      ];
+      return Response.json({ data: users, meta: { result_count: users.length } });
+    }
     if (url.pathname === '/2/users/716532/following' && !init?.method)
       return Response.json(
         url.searchParams.has('pagination_token')
@@ -2199,6 +2208,8 @@ test('following imports pages, proposes cited accounts and serializes approvals 
       return Response.json({ data: { id: '716532', public_metrics: { following_count: 1 } } });
     if (url.pathname.includes('/by/username/')) {
       const username = url.pathname.split('/').at(-1);
+      if (username === 'newbie')
+        return Response.json({ data: { id: '778', username, connection_status: ['followed_by'] } });
       return Response.json({
         data: { id: username === 'alice' ? '41' : '42', username, connection_status: ['none'] },
       });
@@ -2228,10 +2239,22 @@ test('following imports pages, proposes cited accounts and serializes approvals 
     expect((await sql`select managed from x_following where agent_id=${agentId}`)[0]?.managed).toBe(
       false,
     );
+    const [followersJob] = await claimJobs({ workerId, types: ['x.followers.discover'], limit: 1 });
+    const followerEvents = () =>
+      sql`select payload from source_events where agent_id=${agentId} and payload ? 'newFollowerIds'`;
+    await processFollowing(followersJob!, signal);
+    expect(await followerEvents()).toHaveLength(0);
+    await processFollowing(followersJob!, signal);
+    expect((await followerEvents()).map((row) => row.payload.newFollowerIds)).toEqual([['778']]);
+    expect(
+      (
+        await sql`select count(*)::int as n from x_followers where agent_id=${agentId} and pending_since is not null`
+      )[0]?.n,
+    ).toBe(0);
     const [run] =
       await sql`insert into simulation_runs(agent_id,configuration_id,input,actor,origin,status,result,expires_at,execution_token)
      select ${agentId},id,'following',${admin},'discovery','running','{"actions":[],"steps":[],"error":null}',now()+interval '2 minutes',${token} from agent_configurations where agent_id=${agentId} returning id`;
-    await sql`update source_events set run_id=${run!.id} where agent_id=${agentId}`;
+    await sql`update source_events set run_id=${run!.id} where agent_id=${agentId} and not (payload ? 'newFollowerIds')`;
     const shared = {
       policy: (await loadPolicyContext(agentId, admin, run!.id))!,
       executionToken: token,
@@ -2315,6 +2338,18 @@ test('following imports pages, proposes cited accounts and serializes approvals 
     expect(
       await sql`select state from x_following where agent_id=${agentId} and managed`,
     ).toHaveLength(0);
+    await sql`update source_events set run_id=null where run_id=${run!.id}`;
+    await sql`update source_events set run_id=${run!.id} where agent_id=${agentId} and payload ? 'newFollowerIds'`;
+    const followBack = await tools.x_follow!.execute!(
+      { username: 'newbie', reason: 'A new follower covering the research topic.' },
+      { ...context, toolCallId: randomUUID() },
+    );
+    expect(followBack).toHaveProperty('status', 'needs-approval');
+    expect(
+      (
+        await sql`select payload->>'evidence' as evidence from action_intents where agent_id=${agentId} and payload->>'targetId'='778'`
+      )[0]?.evidence,
+    ).toBe('Verified new follower');
   } finally {
     mock.mockRestore();
     if (secret === undefined) delete process.env.ORBIT_ENCRYPTION_KEY;

@@ -6,7 +6,8 @@ import { canAcceptBackgroundWork } from '@/lib/lifecycle';
 import { activeJobClaim, enqueueJob } from '@/lib/queue/jobs';
 import type { JobRecord } from '@/lib/queue/types';
 import { enqueueChannelEvent } from '@/lib/runtime/channels/ingest';
-import { followingPage, XFollowingError } from '@/lib/runtime/x/following/provider';
+import { discoverFollowers } from '@/lib/runtime/x/following/followers';
+import { relationshipPage, XFollowingError } from '@/lib/runtime/x/following/provider';
 import { reconcileFollowing } from '@/lib/runtime/x/following/reconcile';
 import { currentFollowing, occupiedSlots } from '@/lib/runtime/x/following/store';
 import { getXUserToken } from '@/lib/runtime/x/oauth';
@@ -25,13 +26,27 @@ export async function scheduleFollowing(tx: Tx, agentId: string, at = new Date()
       from x_reply_credentials c where c.agent_id=f.agent_id and c.user_id=f.account_id and f.agent_id=${agentId}
       and (f.pinned or f.username in (select jsonb_array_elements_text(${pins}::jsonb)))`);
   }
-  const key = [followingJob, agentId, cfg.id, at.toISOString().slice(0, 10)].join(':');
+  for (const type of [followingJob, followerJob])
+    await scheduleRelationshipJob(tx, type, agentId, cfg.id, at);
+}
+const followerJob = 'x.followers.discover';
+async function scheduleRelationshipJob(
+  tx: Tx,
+  type: string,
+  agentId: string,
+  configurationId: string,
+  at: Date,
+) {
+  const key = [type, agentId, configurationId, at.toISOString().slice(0, 10)].join(':');
   const scheduled = await enqueueJob(tx, {
-    type: followingJob,
-    payload: { agentId, configurationId: cfg.id },
+    type,
+    payload: { agentId, configurationId },
     availableAt: at,
     idempotencyKey: key,
   });
+  if (scheduled.status === 'completed' && at.getTime() <= Date.now()) {
+    await scheduleRelationshipJob(tx, type, agentId, configurationId, new Date(Date.now() + day));
+  }
   if (scheduled.status === 'cancelled' || scheduled.status === 'dead') {
     await tx
       .update(jobs)
@@ -47,11 +62,15 @@ export async function processFollowing(job: JobRecord, signal: AbortSignal) {
     const [claim] = await tx
       .select({ id: jobs.id })
       .from(jobs)
-      .where(and(eq(jobs.type, followingJob), activeJobClaim(job.id, job.claimedBy ?? '', job)))
+      .where(and(eq(jobs.type, job.type), activeJobClaim(job.id, job.claimedBy ?? '', job)))
       .for('update');
     if (!claim) return;
     const cfg = await currentFollowing(tx, agentId);
-    if (!cfg || cfg.id !== job.payload.configurationId) return;
+    if (!cfg) return;
+    if (cfg.id !== job.payload.configurationId) {
+      await scheduleFollowing(tx, agentId);
+      return;
+    }
     const credentials = await getXUserToken(tx, agentId);
     if (
       !credentials.token ||
@@ -61,6 +80,20 @@ export async function processFollowing(job: JobRecord, signal: AbortSignal) {
     )
       return { deferUntil: new Date(Date.now() + 3600000) };
     const account = credentials.connection.userId;
+    if (job.type === followerJob) {
+      const result = await discoverFollowers(
+        tx,
+        agentId,
+        account,
+        credentials.connection.connectionId,
+        cfg.id,
+        credentials.token,
+        signal,
+      );
+      if (!result)
+        await scheduleRelationshipJob(tx, followerJob, agentId, cfg.id, new Date(Date.now() + day));
+      return result;
+    }
     await tx.execute(
       sql`insert into x_following_sync(agent_id,account_id) values(${agentId},${account}) on conflict do nothing`,
     );
@@ -76,7 +109,7 @@ export async function processFollowing(job: JobRecord, signal: AbortSignal) {
     try {
       if (await reconcileFollowing(tx, agentId, account, credentials.token, signal))
         return { deferUntil: new Date(Date.now() + 1000) };
-      page = await followingPage(credentials.token, account, sync.cursor, signal);
+      page = await relationshipPage(credentials.token, account, sync.cursor, signal, 'following');
     } catch (e) {
       if (e instanceof XFollowingError && e.status === 429)
         return { deferUntil: e.retryAt ?? new Date(Date.now() + 900000) };
@@ -155,6 +188,6 @@ export async function processFollowing(job: JobRecord, signal: AbortSignal) {
       },
       cfg.id,
     );
-    await scheduleFollowing(tx, agentId, new Date(Date.now() + day));
+    await scheduleRelationshipJob(tx, followingJob, agentId, cfg.id, new Date(Date.now() + day));
   });
 }

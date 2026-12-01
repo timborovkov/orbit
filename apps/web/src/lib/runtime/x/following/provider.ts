@@ -34,11 +34,12 @@ async function request(token: string, path: string, signal: AbortSignal, init?: 
   if (!response.ok) throw new XFollowingError(response.status, xRetryAt(response));
   return response.json() as Promise<unknown>;
 }
-export async function followingPage(
+export async function relationshipPage(
   token: string,
   account: string,
   cursor: string | null,
   signal: AbortSignal,
+  relation: 'following' | 'followers',
 ) {
   const query = new URLSearchParams({ max_results: '1000' });
   if (cursor) query.set('pagination_token', cursor);
@@ -47,7 +48,7 @@ export async function followingPage(
     .parse(
       await request(
         token,
-        '/2/users/' + xId.parse(account) + '/following?' + query.toString(),
+        '/2/users/' + xId.parse(account) + '/' + relation + '?' + query.toString(),
         signal,
       ),
     );

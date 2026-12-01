@@ -89,7 +89,7 @@ export function followingTools(
           : 'Propose an X ' + action + ' for administrator approval.') +
         ' Admin strategy: ' +
         (action === 'follow' ? strategy : cleanup) +
-        ' Supply an observed evidence post ID for discovered accounts. Pinned or predefined accounts can use admin guidance.',
+        ' Supply an observed evidence post ID for discovered accounts. New follower candidates from the routine can use the verified incoming relationship as evidence. Pinned or predefined accounts can use admin guidance.',
       inputSchema: z.object({
         username: handle,
         reason: z.string().trim().min(1).max(1000),
@@ -197,6 +197,13 @@ export function followingTools(
                   ?.includes('@' + username))
             )
               evidence = 'https://x.com/i/status/' + evidenceId;
+            else if (
+              source.payload.kind === 'following' &&
+              Array.isArray(source.payload.newFollowerIds) &&
+              source.payload.newFollowerIds.includes(target.id) &&
+              target.connection_status?.includes('followed_by')
+            )
+              evidence = 'Verified new follower';
             else if (![...cfg.settings.pins, ...cfg.settings.consider].includes(username))
               return {
                 error:
