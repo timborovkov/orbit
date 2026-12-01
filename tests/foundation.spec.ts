@@ -407,7 +407,7 @@ test('agent directory filters and agent tasks can be reopened by URL', async ({ 
   );
 });
 
-test('a new agent can connect a model and enable an automatic inbox from setup', async ({
+test('a new agent can connect a model and enable an automatic inbox during onboarding', async ({
   page,
 }) => {
   await signIn(page);
@@ -415,18 +415,21 @@ test('a new agent can connect a model and enable an automatic inbox from setup',
   await page.getByLabel(/^Name/).fill('Billing assistant');
   await page.getByLabel(/^Mission/).fill('Help customers with invoices.');
   await page.getByRole('button', { name: 'Create shadow agent' }).click();
-  const guide = page.getByRole('region', { name: 'Set up Billing assistant' });
+  const guide = page.getByRole('main');
+  await expect(page.getByRole('heading', { name: 'Connect a model' })).toBeVisible();
   await expect(guide).toBeVisible();
-  await guide.getByLabel('OpenRouter key for setup').fill('local-test-key');
+  await guide.getByLabel('OpenRouter API key').fill('local-test-key');
   await guide.getByRole('button', { name: 'Save agent key' }).click();
   await expect(guide.getByText('Agent key saved')).toBeVisible();
+  await guide.getByRole('link', { name: 'Continue', exact: true }).click();
   await guide.getByRole('button', { name: 'Create agent inbox' }).click();
   const address = guide.getByText(/@inbound\.example\.test$/);
   await expect(address).toBeVisible();
   const registered = await address.textContent();
   await page.reload();
   await expect(address).toHaveText(registered!);
-  await expect(guide.getByText('Shadow mode', { exact: true })).toBeVisible();
-  await guide.getByRole('link', { name: 'Set up X search' }).click();
-  await expect(page.getByRole('heading', { name: 'X search' })).toBeVisible();
+  await guide.getByRole('link', { name: 'Continue', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Try a first run' })).toBeVisible();
+  await guide.getByRole('link', { name: 'Open Playground' }).click();
+  await expect(page).toHaveURL(/tab=playground$/);
 });

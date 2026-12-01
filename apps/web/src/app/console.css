@@ -1007,95 +1007,6 @@ html:has(.console-bar) {
   }
 }
 
-.setup-guide {
-  max-width: 56rem;
-  overflow-wrap: anywhere;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface);
-}
-.setup-guide > header,
-.setup-guide > footer,
-.setup-steps > li {
-  padding: 20px clamp(16px, 3vw, 32px);
-}
-.setup-guide h2 {
-  font-size: 1.4rem;
-  font-weight: 600;
-}
-.setup-guide h3 {
-  font-size: 1rem;
-  font-weight: 600;
-}
-.setup-guide p {
-  color: var(--muted);
-  font-size: 0.875rem;
-  margin-top: 5px;
-  line-height: 1.5;
-}
-.setup-guide a {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  color: var(--workspace-accent);
-  font-size: 0.85rem;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-.setup-steps {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-}
-.setup-steps > li {
-  display: grid;
-  grid-template-columns: 34px minmax(0, 1fr);
-  gap: 14px;
-  border-top: 1px solid var(--border);
-}
-.setup-step-icon {
-  display: grid;
-  width: 34px;
-  height: 34px;
-  place-items: center;
-  border-radius: 8px;
-  background: var(--workspace-selection);
-  color: var(--workspace-accent);
-}
-.setup-steps .workspace-form {
-  max-width: 32rem;
-  margin: 12px 0;
-}
-.setup-steps .workspace-form-footer {
-  margin-top: 10px;
-  justify-content: start;
-}
-.setup-guide .setup-address {
-  color: var(--ink);
-  font-family: 'IBM Plex Mono', monospace;
-  font-size: 0.82rem;
-  user-select: all;
-}
-.setup-saved,
-.setup-links {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.setup-links {
-  flex-wrap: wrap;
-  margin-top: 10px;
-  gap: 8px 20px;
-}
-.setup-guide > footer {
-  border-top: 1px solid var(--border);
-  background: var(--subtle);
-  border-radius: 0 0 10px 10px;
-}
-.setup-guide > footer a {
-  margin-top: 6px;
-}
-
 .run-detail .person-source-link {
   display: inline-flex;
   align-items: center;
@@ -1462,4 +1373,109 @@ html:has(.console-bar) {
   color: var(--workspace-accent);
   text-decoration: underline;
   text-underline-offset: 3px;
+}
+.workspace-main.onboarding {
+  max-width: 52rem;
+  margin-inline: auto;
+  padding-block-start: clamp(28px, 6vh, 72px);
+}
+.onboarding-header,
+.onboarding-footer,
+.onboarding-result,
+.onboarding-progress li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.onboarding-header {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin-bottom: 26px;
+}
+.onboarding-header h1,
+.onboarding-summary dd {
+  overflow-wrap: anywhere;
+}
+.onboarding-progress {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  list-style: none;
+  margin: 0 0 20px;
+  padding: 0;
+}
+.onboarding-progress li {
+  border-block-start: 2px solid var(--border);
+  padding-top: 10px;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.onboarding-progress li[aria-current] {
+  color: var(--workspace-accent);
+  border-color: currentColor;
+  font-weight: 600;
+}
+.onboarding-progress li span {
+  font-family: var(--font-mono);
+}
+.onboarding-panel {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.onboarding-body {
+  padding: clamp(18px, 4vw, 36px);
+}
+.onboarding-icon {
+  box-sizing: content-box;
+  padding: 10px;
+  background: var(--workspace-selection);
+  color: var(--workspace-accent);
+  border-radius: 8px;
+  margin-bottom: 16px;
+}
+.onboarding-body h2 {
+  font-size: 1.4rem;
+  font-weight: 600;
+}
+.onboarding-body > p {
+  margin: 6px 0 18px;
+  color: var(--muted);
+}
+.onboarding-result,
+.onboarding-note,
+.onboarding-summary {
+  padding: 14px;
+  background: var(--subtle);
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+.onboarding-result svg {
+  width: 16px;
+  flex-shrink: 0;
+  color: var(--workspace-accent);
+}
+.onboarding-summary div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+.onboarding-summary div + div {
+  margin-top: 10px;
+}
+.onboarding-summary dt {
+  color: var(--muted);
+}
+.onboarding-footer {
+  justify-content: space-between;
+  padding: 14px clamp(18px, 4vw, 36px);
+  border-top: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+.onboarding-footer > :last-child {
+  margin-inline-start: auto;
+}
+.onboarding-body .workspace-form-footer {
+  justify-content: flex-start;
 }

@@ -274,12 +274,7 @@ draft. While submitting, keep text fields read-only and disable dismissal
 and duplicate submissions. On validation failure, retain entries and focus
 the first invalid field. On success, close after the server action completes.
 
-After creation, open the Setup guide. Let the administrator save an OpenRouter
-key and create an inbound mailbox from the guide. Show inherited keys and
-already-enabled inboxes from saved settings. Offer Discovery as an alternative
-source. Link to the latest channel run and keep Playground available for manual
-tests. Show the operating mode separately so a first background run can happen
-in Shadow. Returning to an agent from the directory opens Configuration.
+After creation, show one onboarding step at a time: connect a model, optionally enable an email inbox, then choose the first run. Read readiness from the saved key source and mailbox. Keep Skip onboarding available throughout. Skip opens Configuration, and finishing with a connected model opens Playground. Replace the onboarding URL on exit so ordinary workspace visits go directly to the agent. Browser checks covered skipping and reloading, moving back a step, deferring email, creating an inbox, and opening Playground with the workspace key. The progress indicator and navigation fit at 320px.
 
 ## Agent workspace
 
@@ -772,13 +767,6 @@ two-default view. It checks accessibility and overflow with the row open.
 The X DM browser regression checks the saved Main call settings in History
 and follows the link back to the private thread.
 
-The setup walkthrough follows a support agent from creation to its first
-email draft. It covers creating an inbox at phone width, reviewing a background
-run in History, saving an optional X search and inspecting the operating mode. Show the incoming subject and body
-above the draft. Keep the full email input in a disclosure for inspection.
-The local walkthrough used a signed test webhook, the queue and worker, and
-fixture email and model responses. It kept the agent in Shadow.
-
 Seeded Chromium verified the settings finder and Back, jumping from email to its reply routine, focusing the reminder subject, opening template tool defaults, and choosing a saved case for comparison. The follow-up, email, template and evaluation views fit at 390px and 1440px.
 
 Chromium checked library filtering, reload, edit focus return, deletion cancellation and agent access links at 390px and 1440px. People profile links reach contact methods directly, and an empty directory page retains the search when paging back. The directory also fit at 320px.
@@ -787,7 +775,7 @@ Chromium checked run search, clearing combined filters and decision history at 3
 
 Chromium verified editing across Identity and Behaviour, heading focus from the save bar, cancelling and confirming discard, and restored values in both agent and template editors at 320px and 1440px. Discovery checks covered restoring polling and a button-added filter rule.
 
-Seeded Chromium checks covered all twelve agent tasks at 320, 390, 1024 and 1440px, the four Configuration and eleven Access sections on desktop, and saving and reloading a routine. The agent, skill, MCP connection and knowledge library creation dialogs opened and closed with Escape in desktop Dark and phone Light.
+Seeded Chromium checks covered the agent tasks at 320, 390, 1024 and 1440px, the four Configuration and eleven Access sections on desktop, and saving and reloading a routine. The agent, skill, MCP connection and knowledge library creation dialogs opened and closed with Escape in desktop Dark and phone Light.
 
 Review the console as an operational tool. Use the task-appropriate
 Impeccable, Emil Design Engineering, Better Interface or focused design

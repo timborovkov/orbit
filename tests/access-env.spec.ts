@@ -30,6 +30,8 @@ test('Access tab shows environment default and agent override without revealing 
   await page.getByRole('button', { name: 'Create shadow agent' }).click();
   await expect(page.getByRole('dialog')).not.toBeVisible();
   await expect(page).toHaveURL(/\/agents\//);
+  await page.getByRole('link', { name: 'Skip onboarding' }).click();
+  await expect(page).not.toHaveURL(/onboarding=/);
   await openWorkspaceTab(page, 'Access');
   await openAccessSection(page, 'OpenRouter');
 

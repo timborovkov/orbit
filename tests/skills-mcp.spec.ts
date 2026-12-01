@@ -98,6 +98,8 @@ test('saved Skills and authenticated MCP grants reach the worker and run history
     await page.getByLabel(/^Name/).fill('Resource fixture agent');
     await page.getByRole('button', { name: 'Create shadow agent' }).click();
     await expect(page).toHaveURL(/\/agents\//);
+    await page.getByRole('link', { name: 'Skip onboarding' }).click();
+    await expect(page).not.toHaveURL(/onboarding=/);
     await openWorkspaceTab(page, 'Access');
     await openAccessSection(page, 'Skills');
     await page.getByRole('checkbox', { name: 'Release check' }).check();
@@ -287,6 +289,8 @@ test('skills and MCP library UI across empty, create, data and themes', async ({
   await page.getByRole('button', { name: 'Create shadow agent' }).click();
   await expect(page.getByRole('dialog')).not.toBeVisible();
   await expect(page).toHaveURL(/\/agents\//);
+  await page.getByRole('link', { name: 'Skip onboarding' }).click();
+  await expect(page).not.toHaveURL(/onboarding=/);
   const agentUrl = page.url();
 
   for (const mode of ['light', 'dark'] as const) {

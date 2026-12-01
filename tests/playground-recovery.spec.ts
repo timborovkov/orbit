@@ -29,6 +29,8 @@ test('Playground recovers a queued simulation and shows its persisted result', a
   await page.getByLabel(/^Mission/).fill('Answer support questions.');
   await page.getByRole('button', { name: 'Create shadow agent' }).click();
   await expect(page).toHaveURL(/\/agents\//);
+  await page.getByRole('link', { name: 'Skip onboarding' }).click();
+  await expect(page).not.toHaveURL(/onboarding=/);
   await openWorkspaceTab(page, 'Playground');
 
   const [configuration] = await sql<{ id: string; agentId: string }[]>`
