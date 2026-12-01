@@ -96,8 +96,7 @@ export async function processXEngagement(job: JobRecord, signal: AbortSignal, fe
         .map((row) => quote.parse(row))
         .sort((a, b) => compareSnowflake(a.id, b.id));
       // Admission reads the previous response, so each quote must see the preceding write.
-      await posts.reduce(async (previous, post) => {
-        await previous;
+      const ingestQuote = async (post: z.infer<typeof quote>) => {
         if (
           post.author_id === work.connection.userId ||
           !post.referenced_tweets.some((ref) => ref.type === 'quoted' && ref.id === request.postId)
@@ -134,7 +133,11 @@ export async function processXEngagement(job: JobRecord, signal: AbortSignal, fe
           },
           work.configurationId,
         );
-      }, Promise.resolve());
+      };
+      await posts.reduce(
+        (previous, post) => previous.then(() => ingestQuote(post)),
+        Promise.resolve(),
+      );
     } else {
       await Promise.all(
         (result.data ?? []).map(async (row) => {
