@@ -25,6 +25,8 @@ function confirmedPublications(tx: Tx, agentId: string, accountId: string) {
       and(
         eq(outboundActions.agentId, agentId),
         eq(outboundActions.actionType, X_POST_ACTION),
+        // A native repost returns the source author's ID. It is never an owned reply target.
+        sql`NOT (coalesce(${actionIntents.payload}->>'richDraft','false')='true' AND ${outboundActions.body} ~ ${'^[[:space:]]*Repost:\n'})`,
         sql`${actionIntents.payload}->>'accountId'=${accountId}`,
         or(
           eq(outboundActions.status, 'sent'),

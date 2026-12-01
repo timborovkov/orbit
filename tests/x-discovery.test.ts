@@ -1828,6 +1828,8 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
 
     await evaluate(lantern, replyInference);
     const quoteId = '50204';
+    await sql`INSERT INTO source_events(agent_id, provider, provider_event_id, text, payload)
+      VALUES (${lantern}, 'x', ${quoteId}, 'What do you think of this source?', '{}'::jsonb)`;
     const observedAt = new Date();
     for (let feed = 0; feed < 2; feed++) {
       const engagement = await take(X_ENGAGEMENT_JOB, lantern);
@@ -1870,7 +1872,8 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
       await completeJob(engagement.id, workerId, undefined, engagement);
     }
     const [quote] =
-      await sql`SELECT id,account_id,payload FROM source_events WHERE agent_id=${lantern} AND provider_event_id=${quoteId}`;
+      await sql`SELECT id,account_id,thread_id,author_id,payload FROM source_events WHERE agent_id=${lantern} AND provider_event_id=${quoteId}`;
+    expect(quote).toMatchObject({ thread_id: quoteId, author_id: '12003' });
     expect(quote?.payload).toMatchObject({
       kind: 'own-post-quote',
       mediaContext: { images: [{ alt: 'Chart' }], destinations: ['https://example.org/evidence'] },

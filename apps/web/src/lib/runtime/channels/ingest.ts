@@ -84,6 +84,9 @@ export async function persistChannelEvent(
       .set({
         payload,
         accountId: existing.accountId ?? event.accountId,
+        threadId: existing.threadId ?? event.threadId,
+        authorId: existing.authorId ?? event.authorId,
+        providerCreatedAt: existing.providerCreatedAt ?? event.providerCreatedAt,
         ...(promote && !existing.runId
           ? { admissionStatus: 'pending' as const, admissionReason: null }
           : {}),
