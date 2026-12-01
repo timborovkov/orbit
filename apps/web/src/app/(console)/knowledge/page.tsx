@@ -1,9 +1,8 @@
-import Link from 'next/link';
-
 import { Library } from 'lucide-react';
 
+import { KnowledgeLibraryList } from '@/app/knowledge/library-list';
 import { NewKnowledgeLibrary } from '@/app/knowledge/new-library';
-import { LibraryEmpty, LibraryPageHeading, LibraryTable } from '@/components/library-table';
+import { LibraryEmpty, LibraryPageHeading } from '@/components/library-table';
 import { listKnowledgeLibraries } from '@/lib/server/knowledge-queries';
 
 export const dynamic = 'force-dynamic';
@@ -18,43 +17,7 @@ export default async function KnowledgePage() {
         action={<NewKnowledgeLibrary />}
       />
       {items.length ? (
-        <>
-          <LibraryTable columns={['Library', 'Documents', 'Agents with access']} hasActions={false}>
-            {items.map((library) => (
-              <tr key={library.id}>
-                <td>
-                  <Link
-                    className="library-primary knowledge-source-link"
-                    href={`/knowledge/${library.id}`}
-                  >
-                    {library.name}
-                  </Link>
-                </td>
-                <td className="library-meta">{library.documentCount}</td>
-                <td className="library-meta">{library.agentCount}</td>
-              </tr>
-            ))}
-          </LibraryTable>
-          <ul className="library-card-list">
-            {items.map((library) => (
-              <li key={library.id} className="library-card">
-                <div className="library-card-copy">
-                  <Link
-                    className="library-primary knowledge-source-link"
-                    href={`/knowledge/${library.id}`}
-                  >
-                    {library.name}
-                  </Link>
-                  <p className="library-meta">
-                    {library.documentCount} {library.documentCount === 1 ? 'document' : 'documents'}
-                    {' · '}
-                    {library.agentCount} {library.agentCount === 1 ? 'agent' : 'agents'} with access
-                  </p>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </>
+        <KnowledgeLibraryList items={items} />
       ) : (
         <LibraryEmpty
           icon={<Library />}

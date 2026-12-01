@@ -632,7 +632,7 @@ use the shared section editor and save bar. Saved defaults apply to future
 agent creation.
 
 Skills and MCP have list-first pages with one New action in the heading, a
-bordered table for saved entries and a concise empty state. Create and edit
+bordered table for saved entries and a concise empty state. Select a record name to edit it. Keep deletion in the row menu on desktop and phone. Skills, MCP and Knowledge combine text search with agent usage filters and retain both in the URL. Create and edit
 open the shared form dialog. Give the skill body the largest editing surface
 and keep the title, slug and usage guidance above it. The slug follows the
 title until edited. The MCP connection form uses a
@@ -784,6 +784,8 @@ The local walkthrough used a signed test webhook, the queue and worker, and
 fixture email and model responses. It kept the agent in Shadow.
 
 Seeded Chromium verified the settings finder and Back, jumping from email to its reply routine, focusing the reminder subject, opening template tool defaults, and choosing a saved case for comparison. The follow-up, email, template and evaluation views fit at 390px and 1440px.
+
+Chromium checked library filtering, reload, edit focus return, deletion cancellation and agent access links at 390px and 1440px. People profile links reach contact methods directly, and an empty directory page retains the search when paging back. The directory also fit at 320px.
 
 Seeded Chromium checks covered all twelve agent tasks at 320, 390, 1024 and 1440px, the four Configuration and eleven Access sections on desktop, and saving and reloading a routine. The agent, skill, MCP connection and knowledge library creation dialogs opened and closed with Escape in desktop Dark and phone Light.
 

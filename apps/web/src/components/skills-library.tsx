@@ -2,9 +2,11 @@
 
 import { useRef, useState, useTransition } from 'react';
 
-import { BookOpen, MoreHorizontal, Pencil, Plus } from 'lucide-react';
+import { BookOpen, Plus } from 'lucide-react';
 
 import { removeSkill } from '@/actions/skills';
+import { LibraryFilter, useLibraryFilter } from '@/components/library-filter';
+import { LibraryRowMenu } from '@/components/library-row-menu';
 import { LibraryEmpty, LibraryPageHeading, LibraryTable } from '@/components/library-table';
 import { type AgentOption, OpenAgentMenu } from '@/components/open-agent-menu';
 import { SkillEditorForm } from '@/components/skill-editor-form';
@@ -27,12 +29,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import { formatShortTimestamp } from '@/lib/format';
 
 export interface SkillListItem {
@@ -53,6 +49,10 @@ export function SkillsLibrary({
   items: SkillListItem[];
   agents: AgentOption[];
 }) {
+  const filter = useLibraryFilter();
+  const visible = items.filter((skill) =>
+    filter.matches(skill.agentCount, [skill.title, skill.name, skill.description]),
+  );
   const [open, setOpen] = useState(false);
   const [editor, setEditor] = useState<SkillEditorState>(emptySkillEditor);
   const [pending, startTransition] = useTransition();
@@ -85,9 +85,8 @@ export function SkillsLibrary({
         title="Skills"
         description={
           <>
-            Shared Markdown skills. Open an agent&apos;s Access → Skills to attach them; agents only
-            see each skill&apos;s name and description until they{' '}
-            <TermHint hint="Runtime tool: load_skill">open the full skill</TermHint>.
+            Agents see the name and description of each assigned skill. They load its instructions
+            when they <TermHint hint="Runtime tool: load_skill">use the skill</TermHint>.
           </>
         }
         action={
@@ -104,11 +103,17 @@ export function SkillsLibrary({
         }
       />
 
-      <OpenAgentMenu
-        agents={agents}
-        section="skills"
-        label="Attach from an agent's Access → Skills:"
-      />
+      <div className="library-tools">
+        {items.length > 0 && (
+          <LibraryFilter
+            filter={filter}
+            label="Search skills"
+            shown={visible.length}
+            total={items.length}
+          />
+        )}
+        <OpenAgentMenu agents={agents} section="skills" />
+      </div>
 
       {!items.length ? (
         <LibraryEmpty
@@ -122,13 +127,25 @@ export function SkillsLibrary({
             </>
           }
         />
+      ) : !visible.length ? (
+        <LibraryEmpty title="No matches" description="Try another search or clear the filters." />
       ) : (
         <>
           <LibraryTable columns={['Skill', 'Agents', 'Updated']}>
-            {items.map((skill) => (
+            {visible.map((skill) => (
               <tr key={skill.id}>
                 <td>
-                  <div className="library-primary">{skill.title}</div>
+                  <button
+                    type="button"
+                    className="library-primary library-edit-title"
+                    aria-label={`Edit ${skill.title}`}
+                    onClick={(event) => {
+                      dialogTrigger.current = event.currentTarget;
+                      openEdit(skill);
+                    }}
+                  >
+                    {skill.title}
+                  </button>
                   <div className="library-secondary">
                     {skill.name} · {skill.description}
                   </div>
@@ -144,79 +161,48 @@ export function SkillsLibrary({
                   </span>
                 </td>
                 <td>
-                  <div className="library-actions">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      aria-label={`Edit ${skill.title}`}
-                      onClick={(event) => {
-                        dialogTrigger.current = event.currentTarget;
-                        openEdit(skill);
-                      }}
-                    >
-                      <Pencil size={16} aria-hidden="true" />
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => {
-                        setDeleting(skill);
-                      }}
-                    >
-                      Delete
-                    </Button>
-                  </div>
+                  <LibraryRowMenu
+                    title={skill.title}
+                    onEdit={(trigger) => {
+                      dialogTrigger.current = trigger;
+                      openEdit(skill);
+                    }}
+                    onDelete={() => setDeleting(skill)}
+                  />
                 </td>
               </tr>
             ))}
           </LibraryTable>
 
           <ul className="library-card-list">
-            {items.map((skill) => (
+            {visible.map((skill) => (
               <li key={skill.id} className="library-card">
                 <div className="library-card-copy">
-                  <div className="library-primary">{skill.title}</div>
+                  <button
+                    type="button"
+                    className="library-primary library-edit-title"
+                    aria-label={`Edit ${skill.title}`}
+                    onClick={(event) => {
+                      dialogTrigger.current = event.currentTarget;
+                      openEdit(skill);
+                    }}
+                  >
+                    {skill.title}
+                  </button>
                   <div className="library-secondary">{skill.description}</div>
                   <div className="library-meta">
                     {skill.name} · v{skill.version} · {skill.agentCount} agent
                     {skill.agentCount === 1 ? '' : 's'} · {formatShortTimestamp(skill.updatedAt)}
                   </div>
                 </div>
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      id={`skill-actions-${skill.id}`}
-                      aria-label={`Actions for ${skill.title}`}
-                    >
-                      <MoreHorizontal size={16} aria-hidden="true" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="library-menu">
-                    <DropdownMenuItem
-                      onSelect={() => {
-                        dialogTrigger.current = document.getElementById(
-                          `skill-actions-${skill.id}`,
-                        );
-                        openEdit(skill);
-                      }}
-                    >
-                      Edit
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      variant="destructive"
-                      onSelect={() => {
-                        setDeleting(skill);
-                      }}
-                    >
-                      Delete
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
+                <LibraryRowMenu
+                  title={skill.title}
+                  onEdit={(trigger) => {
+                    dialogTrigger.current = trigger;
+                    openEdit(skill);
+                  }}
+                  onDelete={() => setDeleting(skill)}
+                />
               </li>
             ))}
           </ul>

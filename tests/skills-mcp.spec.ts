@@ -251,6 +251,13 @@ test('skills and MCP library UI across empty, create, data and themes', async ({
   await preview.click();
   await page.getByRole('button', { name: 'Create skill', exact: true }).click();
   await expect(page.getByText('Research brief').first()).toBeVisible();
+  const searchSkills = page.getByRole('searchbox', { name: 'Search skills' });
+  await searchSkills.pressSequentially('research');
+  await expect(searchSkills).toHaveValue('research');
+  await page.reload();
+  await expect(searchSkills).toHaveValue('research');
+  await page.getByRole('button', { name: 'Clear filters' }).click();
+  await expect(searchSkills).toBeFocused();
   await page.getByRole('button', { name: /Edit Research brief/ }).click();
   await expect(body).toHaveValue(markdown);
   await page.keyboard.press('Escape');
