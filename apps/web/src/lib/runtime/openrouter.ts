@@ -1,5 +1,5 @@
 import { createOpenRouter } from '@openrouter/ai-sdk-provider';
-import { generateText, isStepCount, Output, streamText } from 'ai';
+import { generateText, isStepCount, NoObjectGeneratedError, Output, streamText } from 'ai';
 import { z } from 'zod';
 
 import {
@@ -125,6 +125,13 @@ async function quoteOpenRouter(
   }
 }
 
+function invalidEvaluatorDecision(error: NoObjectGeneratedError) {
+  // Preserve the failure category without forwarding provider text or nested exceptions.
+  return new Error('The evaluator returned an invalid structured decision.', {
+    cause: error.finishReason === 'length' ? 'Output token limit reached' : 'Invalid model output',
+  });
+}
+
 export function openRouterInference(apiKey: string, fetchImpl?: typeof fetch): ModelCall {
   const provider = createOpenRouter({ apiKey, fetch: fetchImpl });
   const call: ModelCall = async (request) => {
@@ -161,6 +168,10 @@ export function openRouterInference(apiKey: string, fetchImpl?: typeof fetch): M
       explicitParameters(profile).length > 0;
     const languageModel = provider(model, {
       usage: { include: true },
+      plugins:
+        request.stage === 'evaluator' && !request.onAnswerPreview
+          ? [{ id: 'response-healing' }]
+          : undefined,
       extraBody: reasoningParameter ? { reasoning: reasoningParameter } : undefined,
       provider: quote
         ? {
@@ -206,6 +217,9 @@ export function openRouterInference(apiKey: string, fetchImpl?: typeof fetch): M
     try {
       response = request.onAnswerPreview ? await streamAdminAnswer() : await generateText(options);
     } catch (error) {
+      if (request.stage === 'evaluator' && NoObjectGeneratedError.isInstance(error)) {
+        throw invalidEvaluatorDecision(error);
+      }
       if (isStructuredOutputWithToolsError(error)) {
         throw new Error(structuredOutputWithToolsErrorMessage, { cause: error });
       }
