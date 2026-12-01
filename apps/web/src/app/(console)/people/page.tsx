@@ -16,10 +16,12 @@ export const dynamic = 'force-dynamic';
 function PeopleResults({
   entries,
   linkSourceId,
+  page,
   query,
 }: {
   entries: Awaited<ReturnType<typeof listPeople>>['people'];
   linkSourceId?: string;
+  page: number;
   query: string;
 }) {
   return entries.length ? (
@@ -88,11 +90,13 @@ function PeopleResults({
     </ul>
   ) : (
     <p className="muted">
-      {query
-        ? 'No people match your search.'
-        : linkSourceId
-          ? 'There are no other people to link.'
-          : 'People appear here after agents receive channel activity.'}
+      {page > 1
+        ? 'No people on this page.'
+        : query
+          ? 'No people match your search.'
+          : linkSourceId
+            ? 'There are no other people to link.'
+            : 'People appear here after agents receive channel activity.'}
     </p>
   );
 }
@@ -124,11 +128,6 @@ export default async function PeoplePage({
           <Link href={personHref(linkSource.personId)}>Cancel linking</Link>
         ) : (
           <nav aria-label="People sections" className="people-tabs">
-            <Button size="sm" asChild>
-              <Link href="/people" aria-current="page">
-                People
-              </Link>
-            </Button>
             <Button variant="outline" size="sm" asChild>
               <Link href="/people/introductions">
                 <UsersRoundIcon aria-hidden="true" />
@@ -164,8 +163,13 @@ export default async function PeoplePage({
           <InternalEmailForm />
         </details>
       )}
-      <PeopleResults entries={directory.people} linkSourceId={linkSource?.id} query={query} />
-      {directory.people.length > 0 && (
+      <PeopleResults
+        page={page}
+        entries={directory.people}
+        linkSourceId={linkSource?.id}
+        query={query}
+      />
+      {(page > 1 || directory.hasOlder) && (
         <nav aria-label="People pages" className="people-control-row people-pagination">
           {page > 1 && (
             <Button variant="outline" asChild>

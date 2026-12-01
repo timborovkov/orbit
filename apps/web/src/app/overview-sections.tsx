@@ -1,6 +1,14 @@
+import Link from 'next/link';
+
 import { Radio } from 'lucide-react';
 
 import { LoadingStatus } from '@/app/loading-status';
+
+const metrics = [
+  { label: 'Total agents', href: '/agents' },
+  { label: 'In shadow', href: '/agents?lifecycle=shadow' },
+  { label: 'Live agents', href: '/agents?lifecycle=live' },
+];
 
 export function OverviewMetrics({ counts }: { counts?: [number, number, number] }) {
   return (
@@ -13,9 +21,9 @@ export function OverviewMetrics({ counts }: { counts?: [number, number, number] 
         <Radio size={16} aria-hidden="true" /> Fleet status
       </h2>
       <dl className="fleet-metrics">
-        {['Total agents', 'In shadow', 'Live agents'].map((label, index) => (
+        {metrics.map(({ label, href }, index) => (
           <div key={label}>
-            <dt>{label}</dt>
+            <dt>{counts ? <Link href={href}>{label}</Link> : label}</dt>
             <dd>{counts ? counts[index] : '—'}</dd>
           </div>
         ))}

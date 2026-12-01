@@ -18,21 +18,18 @@ export interface AgentOption {
 export function OpenAgentMenu({
   agents,
   section,
-  label,
 }: {
   agents: AgentOption[];
   section: 'skills' | 'mcp';
-  label: string;
 }) {
   if (!agents.length) return null;
   return (
     <div className="library-attach">
-      <span className="muted">{label}</span>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button type="button" variant="outline" size="sm">
             <Bot size={16} aria-hidden="true" />
-            Open agent
+            Manage agent access
             <ChevronDown size={14} aria-hidden="true" />
           </Button>
         </DropdownMenuTrigger>

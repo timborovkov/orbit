@@ -110,7 +110,8 @@ test('admins share one indexed handbook and source access follows current grants
     const sharedLibraries = page.getByRole('region', { name: 'Shared libraries' });
     await expect(sharedLibraries.getByRole('link', { name: 'Travel handbook' })).toBeVisible();
     await expect(sharedLibraries.getByText('1 of 1 ready')).toBeVisible();
-    await expect(sharedLibraries.getByText(/Enable knowledge search/)).toBeVisible();
+    await sharedLibraries.getByRole('button', { name: 'Set up Playground retrieval' }).click();
+    await expect(page.getByRole('switch', { name: 'Use knowledge in Playground' })).toBeFocused();
 
     for (const name of ['Sarah', 'John']) {
       const inspector = await inspectHandbook(page, agentIds[name]);

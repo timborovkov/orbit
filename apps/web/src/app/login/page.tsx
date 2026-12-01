@@ -36,8 +36,6 @@ export default async function Login({
             <LockKeyhole size={13} aria-hidden="true" />
             Private workspace
           </p>
-          <h2>Your agent workspace.</h2>
-          <div>Manage your agents, review approvals and follow their activity.</div>
         </div>
       </aside>
       <header className="login-header">
@@ -47,14 +45,13 @@ export default async function Login({
         </Link>
         <ThemeSwitch />
       </header>
-      <main id="login-main" className="login-main">
+      <main id="login-main" tabIndex={-1} className="login-main">
         <section className="login-card" aria-labelledby="login-title">
           <div className="login-heading">
             <span className="login-lock">
               <LockKeyhole size={20} strokeWidth={1.6} aria-hidden="true" />
             </span>
             <h1 id="login-title">Sign in to Orbit</h1>
-            <p className="muted">Enter your administrator credentials to continue.</p>
           </div>
           <form action={login}>
             <FieldGroup className="gap-5">

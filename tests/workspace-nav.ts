@@ -6,7 +6,6 @@ export async function openWorkspaceTab(page: Page, name: string | RegExp) {
   const tab = page.getByRole('tab', { name: pattern });
   const select = page.getByRole('combobox', { name: 'Agent workspace section', exact: true });
 
-  // The desktop tabs can be rendered before React switches to the compact view.
   if (!(await page.evaluate(() => matchMedia('(max-width: 600px)').matches))) {
     await tab.first().click({ timeout: 15000 });
     await expect(tab.first()).toHaveAttribute('aria-selected', 'true');

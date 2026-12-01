@@ -28,9 +28,10 @@ export default async function LinkFounderEmailPage({
 
   return (
     <main className="workspace-main people-workspace space-y-4" id="main" tabIndex={-1}>
-      <Link href={back}>Back to introduction</Link>
+      <nav className="agent-breadcrumb" aria-label="Breadcrumb">
+        <Link href={back}>Back to introduction</Link>
+      </nav>
       <h1>Link email for {introduction.parties[0].name}</h1>
-      <p>Enter the email address the founder used to contact {introduction.agentName}.</p>
       <WorkspaceForm action={linkFounderEmail} label="Link email and return">
         <input type="hidden" name="introductionId" value={introduction.id} />
         <input type="hidden" name="personId" value={id} />
@@ -39,6 +40,7 @@ export default async function LinkFounderEmailPage({
             id="founder-email"
             name="address"
             label="Founder email address"
+            description={`Use the address that sent an email to ${introduction.agentName}.`}
             type="email"
             required
             maxLength={320}
