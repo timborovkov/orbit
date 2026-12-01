@@ -12,7 +12,7 @@ const baseRequest = {
   signal: AbortSignal.timeout(10_000),
 };
 
-function completion(toolCall = false) {
+function completion(toolCall = false, content?: string) {
   const decision = { relevant: false, priority: 0, reason: 'Fixture', actions: [] };
   return Response.json({
     id: 'test-completion',
@@ -33,7 +33,7 @@ function completion(toolCall = false) {
                 },
               ],
             }
-          : { role: 'assistant', content: JSON.stringify(decision) },
+          : { role: 'assistant', content: content ?? JSON.stringify(decision) },
       },
     ],
     usage: { prompt_tokens: 50, completion_tokens: 10, total_tokens: 60, cost: 0 },
@@ -167,4 +167,21 @@ test('a named model variant can be quoted only when OpenRouter reports that exac
     return Response.json({ data: { id: variant, endpoints: [endpoint] } });
   }) as typeof fetch);
   expect(await call.quote?.(variant, baseRequest.signal)).toMatchObject({ endpoint: endpoint.tag });
+});
+
+test('evaluator requests JSON healing and rejects an unrepaired decision without exposing it', async () => {
+  const bodies: Record<string, unknown>[] = [];
+  const call = openRouterInference('test-key', (async (_input, init) => {
+    bodies.push(JSON.parse(String(init?.body)));
+    return completion(false, '{"relevant":true,"reason":"private fixture');
+  }) as typeof fetch);
+  const error = await call({ ...baseRequest, stage: 'evaluator' }).catch((cause: unknown) => cause);
+  expect(error).toBeInstanceOf(Error);
+  expect((error as Error).message).toBe('The evaluator returned an invalid structured decision.');
+  expect(error).not.toHaveProperty('cause');
+  expect(bodies).toHaveLength(1);
+  expect(bodies[0]).toMatchObject({
+    plugins: [{ id: 'response-healing' }],
+    response_format: { type: 'json_schema' },
+  });
 });
