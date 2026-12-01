@@ -178,7 +178,7 @@ test('evaluator requests JSON healing and rejects an unrepaired decision without
   const error = await call({ ...baseRequest, stage: 'evaluator' }).catch((cause: unknown) => cause);
   expect(error).toBeInstanceOf(Error);
   expect((error as Error).message).toBe('The evaluator returned an invalid structured decision.');
-  expect(error).not.toHaveProperty('cause');
+  expect((error as Error).cause).toBe('Invalid model output');
   expect(bodies).toHaveLength(1);
   expect(bodies[0]).toMatchObject({
     plugins: [{ id: 'response-healing' }],

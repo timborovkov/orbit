@@ -125,6 +125,13 @@ async function quoteOpenRouter(
   }
 }
 
+function invalidEvaluatorDecision(error: NoObjectGeneratedError) {
+  // Preserve the failure category without forwarding provider text or nested exceptions.
+  return new Error('The evaluator returned an invalid structured decision.', {
+    cause: error.finishReason === 'length' ? 'Output token limit reached' : 'Invalid model output',
+  });
+}
+
 export function openRouterInference(apiKey: string, fetchImpl?: typeof fetch): ModelCall {
   const provider = createOpenRouter({ apiKey, fetch: fetchImpl });
   const call: ModelCall = async (request) => {
@@ -209,8 +216,7 @@ export function openRouterInference(apiKey: string, fetchImpl?: typeof fetch): M
       response = request.onAnswerPreview ? await streamAdminAnswer() : await generateText(options);
     } catch (error) {
       if (request.stage === 'evaluator' && NoObjectGeneratedError.isInstance(error)) {
-        // The SDK exception and its cause include the raw model response.
-        throw new Error('The evaluator returned an invalid structured decision.');
+        throw invalidEvaluatorDecision(error);
       }
       if (isStructuredOutputWithToolsError(error)) {
         throw new Error(structuredOutputWithToolsErrorMessage, { cause: error });
