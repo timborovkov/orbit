@@ -1,5 +1,8 @@
 import { isBudgetError } from '@/lib/budgets';
 
+/** Messages from this class must be locally authored and safe to display to operators. */
+export class ProviderInferenceError extends Error {}
+
 export class MissingOpenRouterCredentialError extends Error {
   constructor() {
     super('Missing OpenRouter credential');

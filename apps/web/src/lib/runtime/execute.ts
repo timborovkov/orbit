@@ -1372,6 +1372,7 @@ ${publicMaterial}`,
                       hasSpendCap(budgets) || request.images?.length
                         ? await call.quote?.(request.model, request.signal, {
                             requireTools: hasTools,
+                            plannerLoop: request.plannerLoop,
                             imageCount: request.images?.length,
                             profile: request.profile,
                           })

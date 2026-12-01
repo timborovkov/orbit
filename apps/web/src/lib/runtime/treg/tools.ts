@@ -52,6 +52,8 @@ export function tregTools(options: {
         } else {
           try {
             if (key) {
+              if (operation === 'treg.web.search' && typeof input.q === 'string')
+                record.args = { q: input.q.slice(0, 500) };
               const result = await callTreg(
                 operation,
                 input,
