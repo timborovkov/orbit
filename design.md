@@ -514,7 +514,7 @@ Treg and OpenRouter. Use the same groups in the compact Select at 900px and belo
 Keep the selected section in the URL and preserve drafts while switching panels.
 
 - **Lifecycle** shows the current mode and a button for each alternative. Explain that the choice applies immediately.
-- **Budgets** group related values in a two-column desktop grid. Align each No cap Switch with its spend label on wide screens and put it below the label on phones. Keep units next to the input.
+- **Budgets** group related values in a two-column desktop grid. Align each No cap Switch with its spend label on wide screens and put it below the label on phones. Keep units next to the input. Spend totals include reservations and use UTC accounting periods.
 - **Approvals** explains once what enabling an action means, then lists the switches. Group the spend threshold, expiry and rejection behavior below them. Saving these settings creates a configuration version.
 - **Commitments** shows the two independent opt-in grants with their current state and enable or disable controls.
 - **Consent** shows the assigned introduction recipient and confirmed email, with

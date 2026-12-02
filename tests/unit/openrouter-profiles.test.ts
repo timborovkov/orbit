@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 
 import { reasoningEfforts, type ResolvedModelProfile } from '@/lib/runtime/model-profiles';
-import { openRouterInference } from '@/lib/runtime/openrouter';
+import { openRouterInference, settleRateLimit } from '@/lib/runtime/openrouter';
 import { simulationDecisionSchema } from '@/lib/runtime/simulation';
 
 const profile = { modelId: 'example/main', maxOutputTokens: 8000, temperature: 0 } as const;
@@ -13,7 +13,7 @@ const baseRequest = {
   signal: AbortSignal.timeout(10_000),
 };
 
-function completion(toolCall = false, content?: string) {
+function completion(toolCall = false, content?: string, cost = 0) {
   const decision = { relevant: false, priority: 0, reason: 'Fixture', actions: [] };
   return Response.json({
     id: 'test-completion',
@@ -37,7 +37,7 @@ function completion(toolCall = false, content?: string) {
           : { role: 'assistant', content: content ?? JSON.stringify(decision) },
       },
     ],
-    usage: { prompt_tokens: 50, completion_tokens: 10, total_tokens: 60, cost: 0 },
+    usage: { prompt_tokens: 50, completion_tokens: 10, total_tokens: 60, cost },
   });
 }
 
@@ -226,4 +226,30 @@ test('evaluator requests JSON healing and rejects an unrepaired decision without
     plugins: [{ id: 'response-healing' }],
     response_format: { type: 'json_schema' },
   });
+});
+
+test('a rejected generation releases unused tool rounds and retains earlier paid usage', async () => {
+  for (const previousRounds of [0, 1]) {
+    let requests = 0;
+    const call = openRouterInference('fixture', (async (_input: RequestInfo | URL) => {
+      if (requests++ < previousRounds) return completion(true, undefined, 0.003);
+      return Response.json({ error: { message: 'rate limit', code: 429 } }, { status: 429 });
+    }) as typeof fetch);
+    const settlements: number[][] = [];
+    await expect(
+      call({
+        ...baseRequest,
+        signal: AbortSignal.timeout(5000),
+        tools: {
+          lookup: { inputSchema: simulationDecisionSchema({}), execute: async () => 'result' },
+        },
+        maxToolSteps: 10,
+      }).catch((error) =>
+        settleRateLimit(error, async (micros, calls) => {
+          settlements.push([micros, calls]);
+        }),
+      ),
+    ).rejects.toThrow('rate limit');
+    expect(settlements).toEqual([[previousRounds * 3000, previousRounds + 1]]);
+  }
 });
