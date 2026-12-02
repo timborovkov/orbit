@@ -8,6 +8,7 @@ const profile = { modelId: 'example/main', maxOutputTokens: 8000, temperature: 0
 const baseRequest = {
   model: profile.modelId,
   input: 'Fixture input',
+  timeZone: 'Europe/Kyiv',
   system: 'Fixture instructions',
   signal: AbortSignal.timeout(10_000),
 };
@@ -60,6 +61,19 @@ test('OpenRouter forwards all effort values and zero even without a spend cap', 
   }
   for (const [index, effort] of reasoningEfforts.entries()) {
     expect(bodies[index]).toMatchObject({
+      messages: expect.arrayContaining([
+        expect.objectContaining({
+          role: 'system',
+          content: [
+            {
+              type: 'text',
+              text: expect.stringMatching(
+                /Current date and time in Europe\/Kyiv: .+\nFixture instructions/,
+              ),
+            },
+          ],
+        }),
+      ]),
       max_tokens: 8000,
       temperature: 0,
       reasoning: { effort },
