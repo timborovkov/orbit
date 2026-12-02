@@ -243,7 +243,7 @@ export function openRouterInference(apiKey: string, fetchImpl?: typeof fetch): M
       attemptedCalls = stepNumber + 1;
     };
     const options = {
-      onStepFinish: async (step) => {
+      onStepFinish: (step) => {
         completedCalls++;
         priorCostMicros += costMicrosFromSteps([step]) ?? quote?.upperBoundMicros ?? 0;
       },
