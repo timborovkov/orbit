@@ -641,7 +641,7 @@ export async function simulate(
         const tools = { ...configuredTools, ...(canRetrieve ? retrievalTools : {}) };
         const toolInstructions = Object.keys(tools ?? {}).length
           ? tools?.wait_for_reply || tools?.schedule_follow_up
-            ? ` Use authorised tools when needed. A successful commitment tool confirms future work in this conversation. It never sends a message. Choose one commitment for the same purpose. The current UTC time is ${new Date().toISOString()}.`
+            ? ' Use authorised tools when needed. A successful commitment tool confirms future work in this conversation. It never sends a message. Choose one commitment for the same purpose.'
             : ' Use the authorised tools available in this stage when needed.'
           : '';
         const introductionToolInstructions =
