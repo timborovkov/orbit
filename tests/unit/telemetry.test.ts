@@ -285,6 +285,7 @@ describe('disabled observability', () => {
         }),
         {
           model: 'test/model',
+          timeZone: 'UTC',
           system: 'PRIVATE_SYSTEM_PROMPT',
           input: 'PRIVATE_SCENARIO',
           signal: AbortSignal.timeout(2000),
@@ -323,6 +324,7 @@ describe('run spans', () => {
       }),
       {
         model: 'test/model',
+        timeZone: 'UTC',
         system: 'PRIVATE_SYSTEM_PROMPT',
         input: 'PRIVATE_SCENARIO',
         signal: AbortSignal.timeout(2000),
@@ -560,6 +562,7 @@ describe('run spans', () => {
         },
         {
           model: 'test/model',
+          timeZone: 'UTC',
           system: 'PRIVATE_SYSTEM_PROMPT',
           input: 'PRIVATE_SCENARIO',
           signal: AbortSignal.timeout(2000),

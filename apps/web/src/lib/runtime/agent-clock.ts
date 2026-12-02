@@ -2,8 +2,11 @@ import { configuredRoutine, X_PUBLISH_ROUTINE } from '@/lib/runtime/routines/set
 
 const formatters = new Map<string, Intl.DateTimeFormat>();
 
-export function agentClock(config: unknown, now = new Date()) {
-  const timeZone = configuredRoutine(config, X_PUBLISH_ROUTINE).editorialPolicy?.timezone ?? 'UTC';
+export function agentTimeZone(config: unknown) {
+  return configuredRoutine(config, X_PUBLISH_ROUTINE).editorialPolicy?.timezone ?? 'UTC';
+}
+
+export function agentClock(timeZone: string, now = new Date()) {
   let formatter = formatters.get(timeZone);
   if (!formatter) {
     formatter = new Intl.DateTimeFormat('en-GB', {

@@ -11,6 +11,7 @@ import {
 } from 'ai';
 import { z } from 'zod';
 
+import { agentClock } from '@/lib/runtime/agent-clock';
 import { ProviderInferenceError } from '@/lib/runtime/errors';
 import {
   defaultOutputTokens,
@@ -167,7 +168,6 @@ export function openRouterInference(apiKey: string, fetchImpl?: typeof fetch): M
     const {
       model,
       profile = { modelId: model, maxOutputTokens: defaultOutputTokens },
-      system,
       input,
       signal,
       quote,
@@ -176,6 +176,7 @@ export function openRouterInference(apiKey: string, fetchImpl?: typeof fetch): M
       beforeProviderCall,
       telemetry,
     } = request;
+    const system = agentClock(request.timeZone) + '\n' + request.system;
     const hasTools = Boolean(tools && Object.keys(tools).length);
     const toolSteps = maxToolSteps ?? 10;
     const schema = simulationDecisionSchema(request);

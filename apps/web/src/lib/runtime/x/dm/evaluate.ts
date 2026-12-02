@@ -7,7 +7,7 @@ import { canAcceptBackgroundWork } from '@/lib/lifecycle';
 import { authorizeAction, loadPolicyContext, reserveRequestQuota } from '@/lib/policy/gateway';
 import type { JobRecord } from '@/lib/queue/types';
 import { isWebTool } from '@/lib/research';
-import { agentClock } from '@/lib/runtime/agent-clock';
+import { agentTimeZone } from '@/lib/runtime/agent-clock';
 import { xDmChannel } from '@/lib/runtime/channels/x-dm';
 import { configSchema } from '@/lib/runtime/config';
 import { commitmentTools } from '@/lib/runtime/follow-ups/tools';
@@ -309,11 +309,8 @@ export async function processDmEvaluation(
         tools,
         maxToolSteps: budgets.maxToolStepsPerRun,
         actionTypes: [DM_ACTION],
-        system:
-          agentClock(input.config) +
-          '\n' +
-          dmReplyPrompt(input.config) +
-          resources.skillsForStage('main'),
+        timeZone: agentTimeZone(input.config),
+        system: dmReplyPrompt(input.config) + resources.skillsForStage('main'),
         input: input.input,
       },
       settle,

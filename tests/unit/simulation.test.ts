@@ -811,6 +811,7 @@ test('OpenRouter adapter sends credentials only as authorization and parses stru
   try {
     const result = await openRouterInference('test-secret-key')({
       model: 'test/main',
+      timeZone: 'Europe/Kyiv',
       system: 'Instructions',
       input: 'Quoted input',
       signal: AbortSignal.timeout(1000),
@@ -887,6 +888,7 @@ test('Gemini 2.5 with tools omits JSON response_format and still parses the deci
   try {
     const result = await openRouterInference('test-secret-key')({
       model: 'google/gemini-2.5-flash-lite',
+      timeZone: 'Europe/Kyiv',
       system: 'Instructions',
       input: 'Quoted input',
       signal: AbortSignal.timeout(1000),
@@ -925,6 +927,7 @@ test('capable models keep JSON response_format together with tools', async () =>
   try {
     await openRouterInference('test-secret-key')({
       model: 'openai/gpt-4o',
+      timeZone: 'Europe/Kyiv',
       system: 'Instructions',
       input: 'Quoted input',
       signal: AbortSignal.timeout(1000),
@@ -970,6 +973,7 @@ test('retries without JSON response_format when the provider rejects the combina
   try {
     const result = await openRouterInference('test-secret-key')({
       model: 'openai/gpt-4o',
+      timeZone: 'Europe/Kyiv',
       system: 'Instructions',
       input: 'Quoted input',
       signal: AbortSignal.timeout(1000),
@@ -1010,6 +1014,7 @@ test('replaces a leftover JSON+tools provider error with a safe message', async 
     await expect(
       openRouterInference('test-secret-key')({
         model: 'openai/gpt-4o',
+        timeZone: 'Europe/Kyiv',
         system: 'Instructions',
         input: 'Quoted input',
         signal: AbortSignal.timeout(1000),
@@ -1355,6 +1360,7 @@ test.each([true, false])(
     )({
       model: 'test/main',
       input: 'Ukraine only became a country in 1991. Before that it had no history of its own.',
+      timeZone: 'Europe/Kyiv',
       system: 'Decide whether to reply.',
       signal: AbortSignal.timeout(3000),
       requirePublicSearch: required,
