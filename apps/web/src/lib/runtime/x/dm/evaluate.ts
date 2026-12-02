@@ -13,7 +13,7 @@ import { configSchema } from '@/lib/runtime/config';
 import { commitmentTools } from '@/lib/runtime/follow-ups/tools';
 import { hasSearchableMemory } from '@/lib/runtime/memory/recall';
 import { type ModelCallRecord, resolveModelProfile } from '@/lib/runtime/model-profiles';
-import { openRouterInference } from '@/lib/runtime/openrouter';
+import { openRouterInference, settleRateLimit } from '@/lib/runtime/openrouter';
 import { resolveOpenRouterApiKey } from '@/lib/runtime/openrouter-key';
 import { enqueueOutbound } from '@/lib/runtime/outbound/dispatch';
 import { prepareRunTools } from '@/lib/runtime/resources';
@@ -295,7 +295,7 @@ export async function processDmEvaluation(
     };
     const response = await checkpointDmResponse(
       async (request) => {
-        const reply = await call(request);
+        const reply = await call(request).catch((error: unknown) => settleRateLimit(error, settle));
         if (!callRecords.length) await recordCall(0);
         return reply;
       },
@@ -364,7 +364,10 @@ async function checkpointDmResponse(
     draft=${draft ? replyText(draft) : null},status=${draft ? 'Evaluated' : 'No action'}
     WHERE id=${messageId} AND agent_id=${agentId} AND status='Evaluating'`);
   await settle(
-    response.costMicros ?? Number(settle.reservedMicros ?? 0),
+    response.costMicros ??
+      (request.quote && response.providerCalls
+        ? request.quote.upperBoundMicros * response.providerCalls
+        : Number(settle.reservedMicros ?? 0)),
     response.providerCalls ?? 1,
   );
   return response;

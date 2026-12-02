@@ -63,7 +63,7 @@ import {
   memoryCaptureOrigin,
 } from '@/lib/runtime/memory/types';
 import type { ModelCallRecord } from '@/lib/runtime/model-profiles';
-import { openRouterInference } from '@/lib/runtime/openrouter';
+import { openRouterInference, settleRateLimit } from '@/lib/runtime/openrouter';
 import { resolveOpenRouterApiKey } from '@/lib/runtime/openrouter-key';
 import { enqueueOutbound } from '@/lib/runtime/outbound/dispatch';
 import {
@@ -1070,47 +1070,49 @@ ${publicMaterial}`,
               stage,
               profile: request.profile,
             };
-            const response = await modelToolStage.run(stage, () =>
-              telemetry.callModel(call, {
-                ...request,
-                quote,
-                onAnswerPreview: adminChat
-                  ? async (answer) => {
-                      // A lost preview must not fail or redispatch a paid generation.
-                      try {
-                        await db()
-                          .update(runs)
-                          .set({
-                            result: sql`jsonb_set(${runs.result}, '{answerPreview}', to_jsonb(${answer}::text))`,
-                          })
-                          .where(
-                            and(
-                              eq(runs.id, run.id),
-                              eq(runs.status, 'running'),
-                              eq(runs.executionToken, executionToken),
-                            ),
-                          );
-                      } catch {
-                        // The final result uses the normal durable checkpoint and settlement path.
+            const response = await modelToolStage
+              .run(stage, () =>
+                telemetry.callModel(call, {
+                  ...request,
+                  quote,
+                  onAnswerPreview: adminChat
+                    ? async (answer) => {
+                        // A lost preview must not fail or redispatch a paid generation.
+                        try {
+                          await db()
+                            .update(runs)
+                            .set({
+                              result: sql`jsonb_set(${runs.result}, '{answerPreview}', to_jsonb(${answer}::text))`,
+                            })
+                            .where(
+                              and(
+                                eq(runs.id, run.id),
+                                eq(runs.status, 'running'),
+                                eq(runs.executionToken, executionToken),
+                              ),
+                            );
+                        } catch {
+                          // The final result uses the normal durable checkpoint and settlement path.
+                        }
                       }
-                    }
-                  : undefined,
-                beforeProviderCall: async (stepNumber) => {
-                  if (request.signal.aborted) throw new BudgetError('cancelled');
-                  const marked = await retryableStore(() =>
-                    markStageDispatchedIfOwned(
-                      run.id,
-                      executionToken,
-                      stage,
-                      stepNumber + 1,
-                      record,
-                    ),
-                  );
-                  if (!marked.length) throw new BudgetError('cancelled');
-                  dispatch.recorded = true;
-                },
-              }),
-            );
+                    : undefined,
+                  beforeProviderCall: async (stepNumber) => {
+                    if (request.signal.aborted) throw new BudgetError('cancelled');
+                    const marked = await retryableStore(() =>
+                      markStageDispatchedIfOwned(
+                        run.id,
+                        executionToken,
+                        stage,
+                        stepNumber + 1,
+                        record,
+                      ),
+                    );
+                    if (!marked.length) throw new BudgetError('cancelled');
+                    dispatch.recorded = true;
+                  },
+                }),
+              )
+              .catch((error: unknown) => settleRateLimit(error, settle));
             // Persist the dispatch burn before assertOwned / settlement. A Retryable blip after
             // a paid return must not requeue with only a pending reservation (double-spend).
             // Injected inference implementations can omit the per-request hook.
@@ -1142,7 +1144,11 @@ ${publicMaterial}`,
             // Settle spend when priced; always pass actual provider calls so unused
             // request slots from a conservative tool-loop reservation are released.
             try {
-              const billed = response.costMicros ?? Number(settle.reservedMicros ?? 0);
+              const billed =
+                response.costMicros ??
+                (quote && response.providerCalls
+                  ? quote.upperBoundMicros * response.providerCalls
+                  : Number(settle.reservedMicros ?? 0));
               await settle(billed, response.providerCalls ?? 1);
             } catch {
               reportFailure('worker.settlement', failureCorrelation({ stage }));

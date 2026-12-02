@@ -162,6 +162,26 @@ function invalidEvaluatorDecision(error: NoObjectGeneratedError) {
   });
 }
 
+/** Earlier tool steps may have been billed before OpenRouter rejected the next call. */
+class RateLimitedInference extends ProviderInferenceError {
+  constructor(
+    message: string,
+    readonly priorCostMicros: number,
+    readonly attemptedCalls: number,
+  ) {
+    super(message);
+  }
+}
+
+export async function settleRateLimit(
+  error: unknown,
+  settle: (micros: number, calls: number) => Promise<void>,
+): Promise<never> {
+  if (error instanceof RateLimitedInference)
+    await settle(error.priorCostMicros, error.attemptedCalls);
+  throw error;
+}
+
 export function openRouterInference(apiKey: string, fetchImpl?: typeof fetch): ModelCall {
   const provider = createOpenRouter({ apiKey, fetch: fetchImpl });
   const call: ModelCall = async (request) => {
@@ -214,7 +234,19 @@ export function openRouterInference(apiKey: string, fetchImpl?: typeof fetch): M
           ? { require_parameters: true }
           : undefined,
     });
+    let attemptedCalls = 0;
+    let completedCalls = 0;
+    let priorCostMicros = 0;
+    const beforeStep = async (stepNumber: number) => {
+      signal.throwIfAborted();
+      await beforeProviderCall?.(stepNumber);
+      attemptedCalls = stepNumber + 1;
+    };
     const options = {
+      onStepFinish: (step) => {
+        completedCalls++;
+        priorCostMicros += costMicrosFromSteps([step]) ?? quote?.upperBoundMicros ?? 0;
+      },
       model: hasTools
         ? withStructuredOutputToolCompatibility(languageModel, {
             split: splitStructuredOutputFromTools,
@@ -246,8 +278,7 @@ export function openRouterInference(apiKey: string, fetchImpl?: typeof fetch): M
       // Structured output counts as a step; leave room for tool calls when attached.
       stopWhen: hasTools ? isStepCount(toolSteps + 1) : undefined,
       prepareStep: async ({ stepNumber }) => {
-        signal.throwIfAborted();
-        await beforeProviderCall?.(stepNumber);
+        await beforeStep(stepNumber);
         if (request.requirePublicSearch && stepNumber === 0)
           return { toolChoice: { type: 'tool' as const, toolName: 'treg_web_search' } };
         if (hasTools && stepNumber >= toolSteps) return { activeTools: [] };
@@ -285,8 +316,7 @@ export function openRouterInference(apiKey: string, fetchImpl?: typeof fetch): M
           output: undefined,
           toolChoice: 'required',
           prepareStep: async ({ stepNumber }) => {
-            signal.throwIfAborted();
-            await beforeProviderCall?.(stepNumber);
+            await beforeStep(stepNumber);
             if (stepNumber >= toolSteps) return { activeTools: [finish] };
             if (stepNumber === 0 && request.requirePublicSearch)
               return { activeTools: ['treg_web_search'] };
@@ -328,6 +358,13 @@ export function openRouterInference(apiKey: string, fetchImpl?: typeof fetch): M
         const category =
           (status && categories[status]) ||
           (status && status >= 500 ? 'upstream service failure' : 'provider request failed');
+        if (status === 429 && attemptedCalls === completedCalls + 1) {
+          throw new RateLimitedInference(
+            `OpenRouter ${request.stage ?? 'model'}: rate limit (HTTP 429).`,
+            priorCostMicros,
+            attemptedCalls,
+          );
+        }
         throw new ProviderInferenceError(
           `OpenRouter ${request.stage ?? 'model'}: ${category}${status ? ` (HTTP ${status})` : ''}.`,
         );
