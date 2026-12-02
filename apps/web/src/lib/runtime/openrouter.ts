@@ -163,7 +163,7 @@ function invalidEvaluatorDecision(error: NoObjectGeneratedError) {
 }
 
 /** Earlier tool steps may have been billed before OpenRouter rejected the next call. */
-export class RateLimitedInference extends ProviderInferenceError {
+class RateLimitedInference extends ProviderInferenceError {
   constructor(
     message: string,
     readonly priorCostMicros: number,
