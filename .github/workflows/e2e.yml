@@ -6,6 +6,15 @@ on:
   pull_request:
     branches: [production]
   workflow_dispatch:
+    inputs:
+      approvals_only:
+        description: Run the approvals browser suite only
+        type: boolean
+        default: false
+      checkout_ref:
+        description: Commit or branch to test, when capturing a comparison
+        type: string
+        required: false
 
 concurrency:
   group: e2e-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
@@ -35,6 +44,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.checkout_ref }}
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
@@ -69,7 +80,11 @@ jobs:
       - name: Install browser
         run: bunx playwright install --with-deps chromium
       - name: Test persistence, accessibility and interface states
+        if: ${{ !inputs.approvals_only }}
         run: bun run test:e2e
+      - name: Test approval and X reply review flows
+        if: ${{ inputs.approvals_only }}
+        run: bunx playwright test --config playwright.approvals.config.ts
       - name: Upload Playwright report
         if: always()
         uses: actions/upload-artifact@v7
