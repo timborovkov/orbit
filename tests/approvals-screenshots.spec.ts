@@ -807,3 +807,113 @@ test('X publishing shows account formats and saves a flexible editorial policy',
   );
   await form.screenshot({ path: artifactPath('x-editorial-after-configuration.png') });
 });
+
+test('paused X reply review opens the right composer, then confirms wording edited on X', async ({
+  page,
+  context,
+}) => {
+  const agent = await seedApprovals();
+  const agentId: string = agent.id;
+  await sql`update agents set lifecycle='paused' where id=${agentId}`;
+  for (const [accountId, wording] of [
+    ['201', 'Keep the opening and add two facts.'],
+    ['202', 'Try another opening.'],
+  ]) {
+    const [run] = await sql`insert into simulation_runs
+      (agent_id, configuration_id, origin, channel, status, input, actor, expires_at, result)
+      select ${agentId}, id, 'discovery', 'x', 'completed', 'Fixture thread about an audit trail.',
+        'fixture-review', now(), jsonb_build_object('steps', '[]'::jsonb, 'error', null, 'actions', jsonb_build_array(
+          jsonb_build_object('type', 'reply', 'draft', ${wording!}::text,
+            'reason', 'The author asks how to keep an audit trail.', 'policy', 'suppressed')))
+      from agent_configurations where agent_id=${agentId} returning id`;
+    await sql`insert into source_events (agent_id, provider, provider_event_id, account_id, thread_id,
+      payload, text, author_id, author_username, run_id)
+      values (${agentId}, 'x', '555100', ${accountId!}, '555000', '{}', 'Fixture thread about an audit trail.',
+        '555101','fixture-author', ${run!.id})`;
+  }
+
+  await page.goto('/agents/' + agentId + '?tab=access&access=approvals');
+  await page.getByRole('button', { name: 'Enable manual X reply review' }).click();
+  await expect(page.getByText('Manual X reply review is on.')).toBeVisible();
+  await page.getByRole('link', { name: 'Open X Reply Review' }).click();
+
+  const group = page.getByRole('region', { name: 'X post 555100' });
+  await expect(group.getByText('@fixture-author')).toBeVisible();
+  await expect(group.getByRole('link', { name: 'View original thread on X' })).toHaveAttribute(
+    'href',
+    'https://x.com/i/web/status/555000',
+  );
+  await expect(group.getByRole('article')).toHaveCount(2);
+  const draft = group
+    .getByRole('article')
+    .filter({ hasText: 'Keep the opening and add two facts.' });
+  await draft.getByLabel('Reply to open on X').fill('Keep the opening and add one fact.');
+  await draft.getByRole('button', { name: 'Save edit' }).click();
+  await expect(draft.getByText('Edit saved in Orbit')).toBeVisible();
+
+  await context.route('https://x.com/intent/tweet?*', async (route) => {
+    await route.fulfill({
+      contentType: 'text/html',
+      body: `<h1>Fixture X composer</h1><label for="reply">Reply</label><textarea id="reply"></textarea>
+        <button type="button" onclick="document.querySelector('output').textContent='Fixture reply published'">Post reply</button>
+        <output></output><script>document.querySelector('textarea').value=new URL(location.href).searchParams.get('text')</script>`,
+    });
+  });
+  const popupPromise = page.waitForEvent('popup');
+  await draft.getByRole('button', { name: 'Open in X' }).click();
+  const popup = await popupPromise;
+  await expect(popup.getByRole('heading', { name: 'Fixture X composer' })).toBeVisible();
+  const intent = new URL(popup.url());
+  expect(intent.searchParams.get('in_reply_to')).toBe('555100');
+  expect(intent.searchParams.get('text')).toBe('Keep the opening and add one fact.');
+  await popup.close();
+  await expect(draft.getByText('Opened on X · Pending')).toBeVisible();
+  expect(await sql`select * from x_reply_review_outcomes where agent_id=${agentId}`).toHaveLength(
+    0,
+  );
+
+  await page.reload();
+  await expect(draft.getByText('Opened on X · Pending')).toBeVisible();
+  const nextPopupPromise = page.waitForEvent('popup');
+  await draft.getByRole('button', { name: 'Open in X' }).click();
+  const nextPopup = await nextPopupPromise;
+  await nextPopup.getByLabel('Reply', { exact: true }).fill('Keep the opening.');
+  await nextPopup.getByRole('button', { name: 'Post reply' }).click();
+  await expect(nextPopup.getByText('Fixture reply published')).toBeVisible();
+  await nextPopup.close();
+  expect(await sql`select * from x_reply_review_outcomes where agent_id=${agentId}`).toHaveLength(
+    0,
+  );
+  await draft.getByText('Confirm posted', { exact: true }).click();
+  await expect(draft.getByLabel('Final wording on X')).toHaveValue(
+    'Keep the opening and add one fact.',
+  );
+  await draft.getByLabel('Final wording on X').fill('Keep the opening.');
+  await draft
+    .getByLabel('Published reply URL (optional)')
+    .fill('https://x.com/fixture/status/555123');
+  await draft.getByRole('button', { name: 'Record posted reply' }).click();
+
+  const sibling = group.getByRole('article').filter({ hasText: 'Try another opening.' });
+  await expect(sibling.getByText('Reply already posted')).toBeVisible();
+  await expect(sibling.getByRole('button', { name: 'Open in X' })).toBeDisabled();
+  await sibling.getByRole('button', { name: 'Dismiss draft' }).click();
+  await expect(page.getByText('No drafts awaiting review.')).toBeVisible();
+  await page.getByRole('link', { name: 'Review history' }).click();
+  await expect(draft.getByText('Reviewer-confirmed')).toBeVisible();
+  await expect(draft.getByText('Keep the opening and add one fact.')).toBeVisible();
+  await expect(draft.getByText('Keep the opening.', { exact: true })).toBeVisible();
+  await expect(draft.getByRole('link', { name: 'View published reply on X' })).toHaveAttribute(
+    'href',
+    'https://x.com/i/web/status/555123',
+  );
+  await expect(sibling.getByText('Dismissed')).toBeVisible();
+  await group.screenshot({ path: artifactPath('manual-x-reply-review.png') });
+  expect(await sql`select * from outbound_actions where agent_id=${agentId}`).toHaveLength(0);
+  expect((await sql`select lifecycle from agents where id=${agentId}`)[0]?.lifecycle).toBe(
+    'paused',
+  );
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(group).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});

@@ -96,6 +96,7 @@ export interface PolicyContext {
   runChannel?: string;
   hasMemoryEvidence?: boolean;
   lifecycle: LifecycleState;
+  manualXReplyReview?: boolean;
   enabledTools: string[];
   introductionAssignmentId?: string;
   webCrawlScopes?: string[];
@@ -194,6 +195,7 @@ export async function loadPolicyContext(
     runOrigin: runRow?.origin,
     runChannel: runRow && channelForRun(runRow)?.id,
     lifecycle: agent.lifecycle,
+    manualXReplyReview: agent.manualXReplyReview,
     enabledTools: Array.isArray(agent.enabledTools) ? agent.enabledTools : [],
     introductionAssignmentId: row.assignmentId ?? undefined,
     webCrawlScopes: agent.webCrawlScopes,
@@ -321,6 +323,9 @@ export function evaluateCandidate(
     if (!allowed) return { decision: 'deny', reasons: ['Following lookup unavailable.'] };
     followingGrant = grant;
   }
+  if (ctx.manualXReplyReview && action.type === 'x.reply' && !action.readOnly) {
+    return { decision: 'suppressed', reasons: ['This agent uses manual X reply review.'] };
+  }
   if (action.type === 'social.review_feed_post') {
     const permitted =
       ctx.runId &&
@@ -330,7 +335,8 @@ export function evaluateCandidate(
       !['admin_chat', 'playground', 'replay'].includes(ctx.runOrigin) &&
       ['social.feed', 'x.reply'].every(
         (type) =>
-          (ctx.enabledTools.includes(type) || (type === 'x.reply' && ctx.lifecycle === 'shadow')) &&
+          (ctx.enabledTools.includes(type) ||
+            (type === 'x.reply' && (ctx.lifecycle === 'shadow' || ctx.manualXReplyReview))) &&
           !matchingException(ctx.toolExceptions ?? [], type, toolContext),
       );
     return permitted

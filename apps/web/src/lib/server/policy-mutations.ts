@@ -161,6 +161,11 @@ export async function reviewProposedAction(
         .where(and(eq(actionIntents.id, intentId), eq(actionIntents.agentId, agentId)))
         .for('update')
     ).at(0);
+    if (
+      intent &&
+      (intent.movedToManualReview || (intent.actionType === 'x.reply' && agent.manualXReplyReview))
+    )
+      return { error: 'Review this draft in X Reply Review.' };
     if (intent?.reviewStatus !== 'pending') {
       return { error: 'This proposal is no longer awaiting review.' };
     }

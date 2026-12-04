@@ -690,6 +690,20 @@ passed the Access card accessibility scan and keyboard focus check. Checked
 horizontal overflow at 320, 390, 768 and 1024px. Captures are in
 `test-results/approvals-artifacts/` with the `x-` prefix.
 
+### Manual X reply review
+
+Use **X Reply Review** under agent Operations, with the toggle under
+**Access → Approval rules → X account**. Group drafts beneath their source
+post. Keep the text and author visible while editing or recording an outcome.
+Label an opened composer **Opened on X · Pending**. Review history shows the
+agent draft, Orbit edit and reviewer-confirmed final wording. Dismissal removes
+a pending item without recording feedback for the agent. After a sibling
+reply is confirmed, require acknowledgement before handing off another reply.
+
+Chromium verified the composer target and prefill, closing without confirmation,
+recording wording edited on X, and dismissing a sibling draft. The fixture
+checked review history for horizontal overflow at 390px.
+
 ### X direct messages
 
 Keep inbox enablement, DM permission readiness and reply mode in the connected

@@ -23,6 +23,7 @@ import { tregModule } from '@/lib/seed/modules/treg';
 import { usageModule } from '@/lib/seed/modules/usage';
 import { versionTagsModule } from '@/lib/seed/modules/version-tags';
 import { xAccountsModule } from '@/lib/seed/modules/x-accounts';
+import { xReplyReviewsModule } from '@/lib/seed/modules/x-reply-reviews';
 import type { SeedModule } from '@/lib/seed/types';
 
 /**
@@ -47,6 +48,7 @@ export const seedModules: SeedModule[] = [
   emailModule,
   memoryModule,
   discoveryModule,
+  xReplyReviewsModule,
   xAccountsModule,
   routinesModule,
   peopleModule,

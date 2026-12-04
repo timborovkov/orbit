@@ -19,6 +19,11 @@ import { CHANNEL_OUTBOUND_JOB } from '@/lib/runtime/outbound/types';
 import { schedulePublicationMetrics } from '@/lib/runtime/routines/metrics';
 import { recordRoutineResponseSent, routineActionPolicy } from '@/lib/runtime/routines/responses';
 import { unconfirmedDmHoldsBudget } from '@/lib/runtime/x/dm/reconcile';
+import {
+  manualXReplyActive,
+  manualXReplyBlocksDelivery,
+} from '@/lib/runtime/x/manual-reply-review';
+import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 import { reconcileThreadSegment } from '@/lib/runtime/x/thread-recovery';
 import { actionIntents, controls, jobs, outboundActions, policyDecisions } from '@/lib/schema';
 
@@ -73,6 +78,14 @@ async function reserveNonIdempotentDelivery(
       return false;
     }
     if (row.status !== 'queued') return false;
+    if (row.actionType === X_REPLY_ACTION && (await manualXReplyActive(tx, row.agentId))) {
+      await markOutboundStatus(tx, row.id, {
+        status: 'blocked',
+        reason: 'This agent uses manual X reply review.',
+        completedAt: new Date(),
+      });
+      return false;
+    }
     await handler?.refreshCredentials?.(tx, row);
     const blocked = await handler?.reserveDispatch?.(tx, row);
     if (blocked) {
@@ -174,6 +187,10 @@ export async function processOutboundJob(
       intent.decision !== 'allow'
     ) {
       await block('Proposal was not authorized for dispatch.');
+      return null;
+    }
+    if (await manualXReplyBlocksDelivery(tx, intent)) {
+      await block('This reply is assigned to manual X reply review.');
       return null;
     }
     if (!handler || !prepare) {

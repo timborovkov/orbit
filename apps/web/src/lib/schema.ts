@@ -42,6 +42,11 @@ import type {
   RecalledMemory,
 } from '@/lib/runtime/memory/types';
 import type { SimulationResult } from '@/lib/runtime/simulation';
+import type {
+  ReplyRejectionCategory,
+  ReplyReviewOutcome,
+} from '@/lib/runtime/x/manual-reply-input';
+import type { ReplyFeedbackSnapshot } from '@/lib/runtime/x/reply-feedback';
 import {
   emptyToolDefaults,
   type ToolDefaults,
@@ -75,6 +80,7 @@ export const agents = pgTable('agents', {
   pinnedConfigurationId: uuid('pinned_configuration_id'),
   pictureKey: text('picture_key'),
   lifecycle: text('lifecycle').$type<LifecycleState>().notNull().default('shadow'),
+  manualXReplyReview: boolean('manual_x_reply_review').notNull().default(false),
   budgets: jsonb('budgets').$type<AgentBudgets>().notNull(),
   approvalTools: jsonb('approval_tools').$type<string[]>().notNull().default([]),
   consentRequiredTools: jsonb('consent_required_tools')
@@ -538,6 +544,7 @@ export const evaluationComparisons = pgTable('evaluation_comparisons', {
   jobId: uuid('job_id').references(() => jobs.id, { onDelete: 'set null' }),
   error: text('error'),
   memorySnapshot: jsonb('memory_snapshot').$type<RecalledMemory[]>(),
+  xReplyFeedbackSnapshot: jsonb('x_reply_feedback_snapshot').$type<ReplyFeedbackSnapshot>(),
 });
 
 export const actionIntents = pgTable('action_intents', {
@@ -555,6 +562,7 @@ export const actionIntents = pgTable('action_intents', {
   reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
   reviewExpiresAt: timestamp('review_expires_at', { withTimezone: true }),
   reviewNote: text('review_note'),
+  movedToManualReview: boolean('moved_to_manual_review').notNull().default(false),
   payload: jsonb('payload').$type<Record<string, unknown>>().notNull().default({}),
   idempotencyKey: text('idempotency_key').notNull().unique(),
   decision: text('decision').notNull(),
@@ -924,6 +932,95 @@ export const sourceEvents = pgTable(
       .on(table.agentId, table.provider, table.accountId, table.providerEventId)
       .nullsNotDistinct(),
     unique().on(table.agentId, table.id),
+  ],
+);
+
+export const xReplyReviews = pgTable(
+  'x_reply_reviews',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    agentId: uuid('agent_id').notNull(),
+    runId: uuid('run_id').notNull(),
+    sourceEventId: uuid('source_event_id').notNull(),
+    postId: text('post_id').notNull(),
+    originKey: text('origin_key').notNull(),
+    originalDraft: text('original_draft').notNull(),
+    rationale: text('rationale'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    revision: integer('revision').notNull().default(0),
+    openedAt: timestamp('opened_at', { withTimezone: true }),
+    openedBy: text('opened_by'),
+    openedText: text('opened_text'),
+  },
+  (table) => [
+    unique().on(table.agentId, table.originKey),
+    unique().on(table.agentId, table.id),
+    foreignKey({
+      columns: [table.agentId, table.runId],
+      foreignColumns: [runs.agentId, runs.id],
+    }).onDelete('cascade'),
+    foreignKey({
+      columns: [table.agentId, table.sourceEventId],
+      foreignColumns: [sourceEvents.agentId, sourceEvents.id],
+    }).onDelete('cascade'),
+    index('x_reply_reviews_post').on(table.agentId, table.postId, table.createdAt.desc()),
+  ],
+);
+
+export const xReplyReviewEdits = pgTable(
+  'x_reply_review_edits',
+  {
+    reviewId: uuid('review_id')
+      .notNull()
+      .references(() => xReplyReviews.id, { onDelete: 'cascade' }),
+    revision: integer('revision').notNull(),
+    body: text('body').notNull(),
+    actor: text('actor').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.reviewId, table.revision] })],
+);
+
+export const xReplyReviewOutcomes = pgTable(
+  'x_reply_review_outcomes',
+  {
+    reviewId: uuid('review_id').primaryKey(),
+    agentId: uuid('agent_id').notNull(),
+    status: text('status').$type<ReplyReviewOutcome>().notNull(),
+    category: text('category').$type<ReplyRejectionCategory>(),
+    note: text('note'),
+    finalText: text('final_text'),
+    publishedPostId: text('published_post_id'),
+    actor: text('actor').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.agentId, table.reviewId],
+      foreignColumns: [xReplyReviews.agentId, xReplyReviews.id],
+    }).onDelete('cascade'),
+    unique().on(table.agentId, table.publishedPostId),
+    index('x_reply_review_outcomes_recent').on(table.agentId, table.status, table.createdAt.desc()),
+    check(
+      'x_reply_review_outcomes_status_check',
+      sql`${table.status} in ('posted', 'rejected', 'dismissed')`,
+    ),
+    check(
+      'x_reply_review_outcomes_category_check',
+      sql`${table.category} in ('conversation', 'wording')`,
+    ),
+    check(
+      'x_reply_review_outcomes_final_check',
+      sql`(${table.status} = 'posted') = (${table.finalText} is not null)`,
+    ),
+    check(
+      'x_reply_review_outcomes_rejection_check',
+      sql`${table.status} = 'rejected' or (${table.category} is null and ${table.note} is null)`,
+    ),
+    check(
+      'x_reply_review_outcomes_post_id_check',
+      sql`${table.status} = 'posted' or ${table.publishedPostId} is null`,
+    ),
   ],
 );
 

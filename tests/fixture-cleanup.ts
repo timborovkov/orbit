@@ -17,6 +17,9 @@ const optionalTables = [
   'agent_introduction_recipients',
   'routine_responses',
   'publication_metrics',
+  'x_reply_review_edits',
+  'x_reply_review_outcomes',
+  'x_reply_reviews',
 ];
 
 /** Truncate dependent tables together when a fixture runs against either feature schema. */

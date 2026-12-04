@@ -79,6 +79,7 @@ export function AgentWorkspaceTabs({
   followingPage,
   memoryPage,
   dmInbox,
+  replyReview,
   emailPage,
   today,
   focusRunId,
@@ -120,6 +121,7 @@ export function AgentWorkspaceTabs({
   followingPage: number;
   memoryPage: number;
   dmInbox: React.ReactNode;
+  replyReview: React.ReactNode;
   emailPage: number;
   today: string;
   focusRunId?: string;
@@ -285,6 +287,12 @@ export function AgentWorkspaceTabs({
           ),
         },
         followingTab(id, followingPage, xAccount, current),
+        {
+          id: 'x-reply-review',
+          group: 'Operations',
+          label: 'X Reply Review',
+          content: replyReview,
+        },
         {
           id: 'follow-ups',
           group: 'Operations',

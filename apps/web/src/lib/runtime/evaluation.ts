@@ -14,6 +14,7 @@ import { processSimulationRunForOrigin, type SimulationJobClaim } from '@/lib/ru
 import { openRouterInference } from '@/lib/runtime/openrouter';
 import type { ModelCall, SimulationResult } from '@/lib/runtime/simulation';
 import { loadXReplyTarget } from '@/lib/runtime/x/reply';
+import { snapshotReplyFeedback } from '@/lib/runtime/x/reply-feedback';
 import { X_PROVIDER } from '@/lib/runtime/x/types';
 import {
   agents,
@@ -411,6 +412,17 @@ async function runReplaySide(
     const adapter = channelAdapter(channelId);
     if (channelId && !adapter) return { error: 'The source channel is unavailable.' as const };
     const recallQuery = adapter?.run.recallQuery?.(evaluationCase.input) ?? evaluationCase.input;
+    const xReplyFeedback =
+      channelId === X_PROVIDER
+        ? (comparison.xReplyFeedbackSnapshot ??
+          (await snapshotReplyFeedback(tx, agent.id, recallQuery)))
+        : undefined;
+    if (xReplyFeedback && !comparison.xReplyFeedbackSnapshot) {
+      await tx
+        .update(evaluationComparisons)
+        .set({ xReplyFeedbackSnapshot: xReplyFeedback })
+        .where(eq(evaluationComparisons.id, comparison.id));
+    }
     const existingRunId = side === 'left' ? comparison.leftRunId : comparison.rightRunId;
     if (existingRunId) {
       const existing = (
@@ -439,6 +451,7 @@ async function runReplaySide(
           runId: existing.id,
           channel: adapter?.id,
           recallQuery,
+          xReplyFeedback,
           fixtures: evaluationCase.toolFixtures,
           skipProcess: false as const,
         };
@@ -465,6 +478,7 @@ async function runReplaySide(
       ...result,
       channel: adapter?.id,
       recallQuery,
+      xReplyFeedback,
       fixtures: evaluationCase.toolFixtures,
       skipProcess: false as const,
     };
@@ -476,6 +490,7 @@ async function runReplaySide(
     await processSimulationRunForOrigin(admitted.runId, 'replay', inference, signal, ownedClaim, {
       channel: admitted.channel,
       recallQuery: admitted.recallQuery,
+      xReplyFeedback: admitted.xReplyFeedback,
       fixtures: admitted.fixtures,
     });
   }
@@ -572,6 +587,7 @@ export async function processEvaluationReplayJob(
         .set({
           status: 'completed',
           memorySnapshot: null,
+          xReplyFeedbackSnapshot: null,
           finishedAt: new Date(),
           error: null,
           leftRunId: left.runId,
@@ -635,6 +651,7 @@ export async function finalizeCancelledEvaluationComparisons(
     .set({
       status: 'failed',
       memorySnapshot: null,
+      xReplyFeedbackSnapshot: null,
       finishedAt: new Date(),
       error: inspectable,
     })
@@ -702,6 +719,7 @@ export async function finalizeExhaustedEvaluationReplayJob(
       .set({
         status: 'failed',
         memorySnapshot: null,
+        xReplyFeedbackSnapshot: null,
         finishedAt: new Date(),
         error: inspectable,
       })
