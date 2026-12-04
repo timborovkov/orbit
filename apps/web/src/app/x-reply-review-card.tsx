@@ -4,9 +4,20 @@ import { type FormEvent, useState, useTransition } from 'react';
 
 import { useRouter } from 'next/navigation';
 
+import { ArrowUpRight, Check, ChevronDown, Copy } from 'lucide-react';
+
 import { submitXReplyReview } from '@/actions/manual-x-reply-review';
+import { ExternalLink } from '@/components/external-link';
 import { Button } from '@/components/ui/button';
+import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/components/ui/toast';
 import type { getXReplyReviews } from '@/lib/server/manual-x-reply-reviews';
@@ -14,23 +25,55 @@ import type { getXReplyReviews } from '@/lib/server/manual-x-reply-reviews';
 type Draft = Awaited<ReturnType<typeof getXReplyReviews>>['groups'][number]['drafts'][number];
 const stateLabels = { posted: 'Reviewer-confirmed', rejected: 'Rejected', dismissed: 'Dismissed' };
 
-export function XReplyReviewCard({ agentId, draft }: { agentId: string; draft: Draft }) {
+export function XReplyReviewCard({
+  agentId,
+  draft,
+  number,
+  initiallyOpen,
+}: {
+  agentId: string;
+  draft: Draft;
+  number: number;
+  initiallyOpen: boolean;
+}) {
   const pendingLabel = draft.openedAt ? 'Opened on X · Pending' : 'Pending';
   const label = draft.outcome ? stateLabels[draft.outcome.status] : pendingLabel;
   return (
-    <article className="action-proposal space-y-3" id={'x-reply-' + draft.id}>
-      <div className="result-section-heading flex-wrap">
-        <h4>Agent draft</h4>
-        <span className="muted">{label}</span>
-      </div>
-      <blockquote className="preserve-text">{draft.original}</blockquote>
-      {draft.rationale && <p className="muted preserve-text">{draft.rationale}</p>}
-      <a href={'/agents/' + agentId + '?run=' + draft.runId}>View originating run</a>
-      {draft.outcome ? (
-        <ReviewOutcome original={draft.original} edit={draft.edited} outcome={draft.outcome} />
-      ) : (
-        <PendingReplyReview agentId={agentId} draft={draft} />
-      )}
+    <article className="x-review-draft" id={'x-reply-' + draft.id}>
+      <details className="x-review-draft-disclosure" open={initiallyOpen}>
+        <summary>
+          <span className="x-review-draft-title">Draft {number}</span>
+          <span className="x-review-state" data-opened={!!draft.openedAt && !draft.outcome}>
+            {label}
+          </span>
+          <ChevronDown className="x-review-chevron" size={16} aria-hidden="true" />
+          <span className="x-review-draft-preview">{draft.edited ?? draft.original}</span>
+        </summary>
+        <div className="x-review-draft-body">
+          {draft.rationale && (
+            <div className="x-review-rationale">
+              <h4>Why engage</h4>
+              <p className="preserve-text">{draft.rationale}</p>
+            </div>
+          )}
+          {draft.outcome ? (
+            <ReviewOutcome original={draft.original} edit={draft.edited} outcome={draft.outcome} />
+          ) : (
+            <PendingReplyReview agentId={agentId} draft={draft} />
+          )}
+          {draft.outcome ? (
+            <a className="x-review-original" href={'/agents/' + agentId + '?run=' + draft.runId}>
+              View originating run
+            </a>
+          ) : (
+            <details className="x-review-original">
+              <summary>Original draft &amp; run</summary>
+              <p className="preserve-text">{draft.original}</p>
+              <a href={'/agents/' + agentId + '?run=' + draft.runId}>View originating run</a>
+            </details>
+          )}
+        </div>
+      </details>
     </article>
   );
 }
@@ -45,7 +88,11 @@ function ReviewOutcome({
   outcome: NonNullable<Draft['outcome']>;
 }) {
   return (
-    <div className="space-y-2">
+    <div className="x-review-outcome">
+      <div>
+        <h4>Agent draft</h4>
+        <p className="preserve-text">{original}</p>
+      </div>
       {edit && (
         <div>
           <h4>Orbit edit</h4>
@@ -64,13 +111,15 @@ function ReviewOutcome({
         </div>
       )}
       {outcome.publishedPostId && (
-        <a
-          href={'https://x.com/i/web/status/' + outcome.publishedPostId}
-          target="_blank"
-          rel="noreferrer"
-        >
+        <ExternalLink href={'https://x.com/i/web/status/' + outcome.publishedPostId}>
           View published reply on X
-        </a>
+        </ExternalLink>
+      )}
+      {outcome.status === 'posted' && (
+        <p className="muted">Confirmed by a reviewer · Not verified by X</p>
+      )}
+      {outcome.status === 'dismissed' && (
+        <p className="muted">Removed from the queue without feedback for the agent.</p>
       )}
       {outcome.category && (
         <p>{outcome.category === 'conversation' ? 'Wrong conversation' : 'Poor wording'}</p>
@@ -129,7 +178,7 @@ function PendingReplyReview({ agentId, draft }: { agentId: string; draft: Draft 
   return (
     <>
       {draft.siblingsPosted > 0 && (
-        <div className="space-y-2">
+        <div className="x-review-notice">
           <p>
             <strong>Reply already posted</strong>
           </p>
@@ -159,17 +208,28 @@ function PendingReplyReview({ agentId, draft }: { agentId: string; draft: Draft 
         </a>
       )}
       <RecordReplyForm
+        opened={!!draft.openedAt}
         id={prefix}
         initial={draft.openedText ?? body}
         submit={submit}
         disabled={busy || needsAcknowledgement}
       />
-      <RejectReplyForm id={prefix} submit={submit} busy={busy} />
-      <form onSubmit={submit}>
-        <Button name="operation" value="dismissed" type="submit" disabled={busy} variant="ghost">
-          Dismiss draft
-        </Button>
-      </form>
+      <div className="x-review-decisions">
+        <RejectReplyForm id={prefix} submit={submit} busy={busy} />
+        <form onSubmit={submit} className="x-review-dismiss">
+          <Button
+            name="operation"
+            value="dismissed"
+            type="submit"
+            disabled={busy}
+            variant="ghost"
+            aria-describedby={prefix + '-dismiss-help'}
+          >
+            Dismiss draft
+          </Button>
+          <span id={prefix + '-dismiss-help'}>No feedback for the agent</span>
+        </form>
+      </div>
       {error && (
         <p role="alert" className="form-error">
           {error}
@@ -195,17 +255,45 @@ function DraftEditor({
   canOpen: boolean;
 }) {
   const { toast } = useToast();
+  const [text, setText] = useState(initial);
+  const changed = text !== initial;
   return (
-    <form onSubmit={submit} className="space-y-2">
-      <label htmlFor={id}>Reply to open on X</label>
-      {hasEdit && <span className="muted block">Edit saved in Orbit</span>}
-      <Textarea id={id} name="text" required maxLength={280} defaultValue={initial} rows={3} />
-      <div className="flex flex-wrap gap-2">
-        <Button name="operation" value="edit" type="submit" disabled={busy} variant="outline">
-          Save edit
-        </Button>
+    <form onSubmit={submit} className="x-review-editor" aria-busy={busy}>
+      <Field>
+        <FieldLabel htmlFor={id}>Reply to open on X</FieldLabel>
+        <Textarea
+          id={id}
+          name="text"
+          required
+          maxLength={280}
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          rows={4}
+          aria-describedby={id + '-help'}
+        />
+        <div className="x-review-editor-meta">
+          <span id={id + '-help'}>
+            {changed
+              ? 'Unsaved changes'
+              : hasEdit
+                ? 'Edit saved in Orbit'
+                : 'Agent’s draft · Ready to review'}
+          </span>
+          <span>{text.length} / 280</span>
+        </div>
+      </Field>
+      <div className="x-review-editor-actions">
         <Button name="operation" value="open" type="submit" disabled={busy || !canOpen}>
-          Open in X
+          Open in X <ArrowUpRight size={15} aria-hidden="true" />
+        </Button>
+        <Button
+          name="operation"
+          value="edit"
+          type="submit"
+          disabled={busy || !changed}
+          variant="outline"
+        >
+          Save edit
         </Button>
         <Button
           type="button"
@@ -221,14 +309,16 @@ function DraftEditor({
             }
           }}
         >
-          Copy reply
+          <Copy size={14} aria-hidden="true" /> Copy reply
         </Button>
       </div>
+      <p className="x-review-help">Open in X saves your edit. You make the final send on X.</p>
     </form>
   );
 }
 
 function RecordReplyForm({
+  opened,
   id,
   initial,
   submit,
@@ -238,23 +328,45 @@ function RecordReplyForm({
   initial: string;
   submit: ReviewForm;
   disabled: boolean;
+  opened: boolean;
 }) {
   return (
-    <details className="evaluation-detail">
-      <summary>Confirm posted</summary>
-      <form onSubmit={submit} className="space-y-2">
-        <label htmlFor={id + '-final'}>Final wording on X</label>
-        <Textarea
-          id={id + '-final'}
-          key={initial}
-          name="text"
-          required
-          rows={3}
-          maxLength={25000}
-          defaultValue={initial}
-        />
-        <label htmlFor={id + '-link'}>Published reply URL (optional)</label>
-        <Input id={id + '-link'} name="url" type="url" maxLength={400} />
+    <details className="x-review-confirm" data-opened={opened}>
+      <summary>
+        <Check size={16} aria-hidden="true" />
+        <span>Confirm posted</span>
+        <ChevronDown size={16} aria-hidden="true" />
+      </summary>
+      <p className="x-review-help">
+        Only confirm after sending on X. Closing the composer leaves this draft pending.
+      </p>
+      <form onSubmit={submit} className="x-review-form">
+        <Field>
+          <FieldLabel htmlFor={id + '-final'}>Final wording on X</FieldLabel>
+          <Textarea
+            id={id + '-final'}
+            key={initial}
+            name="text"
+            required
+            rows={3}
+            maxLength={25000}
+            defaultValue={initial}
+            aria-describedby={id + '-final-help'}
+          />
+          <FieldDescription id={id + '-final-help'}>
+            Made changes on X? Paste the exact wording you published.
+          </FieldDescription>
+        </Field>
+        <Field>
+          <FieldLabel htmlFor={id + '-link'}>Published reply URL (optional)</FieldLabel>
+          <Input
+            id={id + '-link'}
+            name="url"
+            type="url"
+            maxLength={400}
+            placeholder="https://x.com/…/status/…"
+          />
+        </Field>
         <Button name="operation" value="posted" type="submit" disabled={disabled}>
           Record posted reply
         </Button>
@@ -265,23 +377,37 @@ function RecordReplyForm({
 
 function RejectReplyForm({ id, submit, busy }: { id: string; submit: ReviewForm; busy: boolean }) {
   return (
-    <details className="evaluation-detail">
-      <summary>Reject draft</summary>
-      <form onSubmit={submit} className="space-y-2">
-        <label htmlFor={id + '-category'}>Reason (optional)</label>
-        <select
-          id={id + '-category'}
-          name="category"
-          aria-label="Reason (optional)"
-          className="workspace-input"
+    <details className="x-review-reject">
+      <summary>
+        Reject draft <ChevronDown size={14} aria-hidden="true" />
+      </summary>
+      <form onSubmit={submit} className="x-review-form">
+        <p className="x-review-help">
+          Help the agent choose better conversations or improve its wording.
+        </p>
+        <Field>
+          <FieldLabel htmlFor={id + '-category'}>Reason (optional)</FieldLabel>
+          <Select name="category">
+            <SelectTrigger id={id + '-category'}>
+              <SelectValue placeholder="Choose a reason" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="conversation">Wrong conversation</SelectItem>
+              <SelectItem value="wording">Poor wording</SelectItem>
+            </SelectContent>
+          </Select>
+        </Field>
+        <Field>
+          <FieldLabel htmlFor={id + '-note'}>Review note (optional)</FieldLabel>
+          <Textarea id={id + '-note'} name="note" rows={2} maxLength={2000} />
+        </Field>
+        <Button
+          name="operation"
+          value="rejected"
+          type="submit"
+          disabled={busy}
+          variant="destructive"
         >
-          <option value="">Choose a reason</option>
-          <option value="conversation">Wrong conversation</option>
-          <option value="wording">Poor wording</option>
-        </select>
-        <label htmlFor={id + '-note'}>Review note (optional)</label>
-        <Textarea id={id + '-note'} name="note" rows={2} maxLength={2000} />
-        <Button name="operation" value="rejected" type="submit" disabled={busy} variant="outline">
           Reject draft
         </Button>
       </form>

@@ -816,8 +816,9 @@ test('paused X reply review opens the right composer, then confirms wording edit
   const agentId: string = agent.id;
   await sql`update agents set lifecycle='paused' where id=${agentId}`;
   for (const [accountId, wording] of [
-    ['201', 'Keep the opening and add two facts.'],
+    ['203', 'A reply to an unproductive conversation.'],
     ['202', 'Try another opening.'],
+    ['201', 'Keep the opening and add two facts.'],
   ]) {
     const [run] = await sql`insert into simulation_runs
       (agent_id, configuration_id, origin, channel, status, input, actor, expires_at, result)
@@ -843,11 +844,30 @@ test('paused X reply review opens the right composer, then confirms wording edit
     'href',
     'https://x.com/i/web/status/555000',
   );
-  await expect(group.getByRole('article')).toHaveCount(2);
+  await expect(group.getByRole('article')).toHaveCount(3);
+  await expect(group.locator('.x-review-draft-disclosure[open]')).toHaveCount(1);
+  await page.setViewportSize({ width: 1440, height: 1000 });
   const draft = group
     .getByRole('article')
     .filter({ hasText: 'Keep the opening and add two facts.' });
+  const disclosure = draft.locator('.x-review-draft-disclosure');
+  await group.locator('.x-review-draft-disclosure[open] > summary').click();
+  await disclosure.locator(':scope > summary').focus();
+  await page.keyboard.press('Enter');
+  await expect(draft.getByLabel('Reply to open on X')).toBeVisible();
+  await expect(draft.getByRole('button', { name: 'Save edit' })).toBeDisabled();
+  await group.getByText('@fixture-author', { exact: true }).click();
+  await group.screenshot({
+    path: artifactPath('manual-x-reply-pending-desktop.png'),
+    style: '.toast-viewport { visibility: hidden; }',
+  });
   await draft.getByLabel('Reply to open on X').fill('Keep the opening and add one fact.');
+  await expect(draft.getByText('Unsaved changes')).toBeVisible();
+  await disclosure.locator(':scope > summary').click();
+  await disclosure.locator(':scope > summary').click();
+  await expect(draft.getByLabel('Reply to open on X')).toHaveValue(
+    'Keep the opening and add one fact.',
+  );
   await draft.getByRole('button', { name: 'Save edit' }).click();
   await expect(draft.getByText('Edit saved in Orbit')).toBeVisible();
 
@@ -874,6 +894,8 @@ test('paused X reply review opens the right composer, then confirms wording edit
 
   await page.reload();
   await expect(draft.getByText('Opened on X · Pending')).toBeVisible();
+  if ((await disclosure.getAttribute('open')) === null)
+    await disclosure.locator(':scope > summary').click();
   const nextPopupPromise = page.waitForEvent('popup');
   await draft.getByRole('button', { name: 'Open in X' }).click();
   const nextPopup = await nextPopupPromise;
@@ -889,25 +911,65 @@ test('paused X reply review opens the right composer, then confirms wording edit
     'Keep the opening and add one fact.',
   );
   await draft.getByLabel('Final wording on X').fill('Keep the opening.');
+  await group.getByText('@fixture-author', { exact: true }).click();
+  await group.screenshot({
+    path: artifactPath('manual-x-reply-confirm-desktop.png'),
+    style: '.toast-viewport { visibility: hidden; }',
+  });
+  for (const width of [768, 390, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    await setTheme(page, 'dark');
+    await expect(draft.getByLabel('Final wording on X')).toHaveValue('Keep the opening.');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      width,
+    );
+    await group.screenshot({
+      path: artifactPath('manual-x-reply-confirm-' + width + '.png'),
+      style: '.toast-viewport, .console-topbar { visibility: hidden; }',
+    });
+  }
+  expect(
+    (await new AxeBuilder({ page }).include('.x-review-workbench').analyze()).violations,
+  ).toEqual([]);
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await setTheme(page, 'light');
   await draft
     .getByLabel('Published reply URL (optional)')
     .fill('https://x.com/fixture/status/555123');
   await draft.getByRole('button', { name: 'Record posted reply' }).click();
 
   const sibling = group.getByRole('article').filter({ hasText: 'Try another opening.' });
+  if ((await sibling.locator('.x-review-draft-disclosure').getAttribute('open')) === null)
+    await sibling.locator('.x-review-draft-disclosure > summary').click();
+  await expect(sibling.getByLabel('Reply to open on X')).toBeVisible();
   await expect(sibling.getByText('Reply already posted')).toBeVisible();
   await expect(sibling.getByRole('button', { name: 'Open in X' })).toBeDisabled();
   await sibling.getByRole('button', { name: 'Dismiss draft' }).click();
+  const rejected = group
+    .getByRole('article')
+    .filter({ hasText: 'A reply to an unproductive conversation.' });
+  if ((await rejected.locator('.x-review-draft-disclosure').getAttribute('open')) === null)
+    await rejected.locator('.x-review-draft-disclosure > summary').click();
+  await rejected.locator('.x-review-reject > summary').click();
+  await rejected.getByRole('combobox', { name: 'Reason (optional)' }).click();
+  await page.getByRole('option', { name: 'Wrong conversation' }).click();
+  await rejected.getByLabel('Review note (optional)').fill('This thread is bait.');
+  await rejected.getByRole('button', { name: 'Reject draft', exact: true }).click();
   await expect(page.getByText('No drafts awaiting review.')).toBeVisible();
   await page.getByRole('link', { name: 'Review history' }).click();
   await expect(draft.getByText('Reviewer-confirmed')).toBeVisible();
-  await expect(draft.getByText('Keep the opening and add one fact.')).toBeVisible();
+  await expect(
+    draft.locator('.x-review-outcome').getByText('Keep the opening and add one fact.'),
+  ).toBeVisible();
   await expect(draft.getByText('Keep the opening.', { exact: true })).toBeVisible();
   await expect(draft.getByRole('link', { name: 'View published reply on X' })).toHaveAttribute(
     'href',
     'https://x.com/i/web/status/555123',
   );
-  await expect(sibling.getByText('Dismissed')).toBeVisible();
+  await expect(sibling.getByText('Dismissed', { exact: true })).toBeVisible();
+  await expect(group.getByText('Wrong conversation', { exact: true })).toBeVisible();
+  await expect(group.getByText('This thread is bait.')).toBeVisible();
+  await expect(draft.getByText('Confirmed by a reviewer · Not verified by X')).toBeVisible();
   await group.screenshot({ path: artifactPath('manual-x-reply-review.png') });
   expect(await sql`select * from outbound_actions where agent_id=${agentId}`).toHaveLength(0);
   expect((await sql`select lifecycle from agents where id=${agentId}`)[0]?.lifecycle).toBe(

@@ -694,15 +694,28 @@ horizontal overflow at 320, 390, 768 and 1024px. Captures are in
 
 Use **X Reply Review** under agent Operations, with the toggle under
 **Access → Approval rules → X account**. Group drafts beneath their source
-post. Keep the text and author visible while editing or recording an outcome.
-Label an opened composer **Opened on X · Pending**. Review history shows the
-agent draft, Orbit edit and reviewer-confirmed final wording. Dismissal removes
-a pending item without recording feedback for the agent. After a sibling
-reply is confirmed, require acknowledgement before handing off another reply.
+post. At desktop widths, put the source in a quiet left column beside the
+reply editor; stack source above drafts on smaller screens. Expand the first
+draft and show compact previews of alternatives. Keep unsaved wording when a
+reviewer collapses and reopens a draft. Put the original text and originating
+run in a disclosure, and label the engagement rationale **Why engage**.
 
-Chromium verified the composer target and prefill, closing without confirmation,
-recording wording edited on X, and dismissing a sibling draft. The fixture
-checked review history for horizontal overflow at 390px.
+Lead the editor with **Open in X**, followed by Save edit and Copy reply.
+Show saved or unsaved state and a character count below the writing area.
+Explain that opening X saves the edit but leaves the draft pending. Label
+that state **Opened on X · Pending** and emphasize **Confirm posted** after
+handoff. Confirmation collects the exact wording published on X and an
+optional URL. Keep rejection and dismissal secondary, and state beside
+Dismiss draft that it provides no feedback for the agent. After a sibling
+reply is confirmed, require acknowledgement before handing off another reply.
+Review history labels the original draft, Orbit edit and final wording
+separately, with reviewer confirmation distinguished from X verification.
+
+Chromium verified keyboard disclosures, unsaved draft preservation, the composer
+target and prefill, closing without confirmation, wording edited on X, sibling
+dismissal and rejection feedback. Checks covered desktop Light and 768px, 390px
+and 320px Dark layouts, with no horizontal overflow or automated accessibility
+violations in the review workbench.
 
 ### X direct messages
 

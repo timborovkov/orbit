@@ -1,9 +1,11 @@
 import Link from 'next/link';
 
+import { ArrowUpRight, MessageSquare } from 'lucide-react';
 import { z } from 'zod';
 
 import { XReplyPreferences } from '@/app/x-reply-preferences';
 import { XReplyReviewCard } from '@/app/x-reply-review-card';
+import { ExternalLink } from '@/components/external-link';
 import { xReplyReviewUrl } from '@/lib/runtime/x/manual-reply-input';
 import { xPostId } from '@/lib/runtime/x/reply-input';
 import { getXReplyReviews } from '@/lib/server/manual-x-reply-reviews';
@@ -36,6 +38,7 @@ export async function XReplyReviewTab({
     <XReplyReview
       agentId={agentId}
       enabled={enabled}
+      focusedId={example}
       data={data}
       preferences={preferences && <XReplyPreferences agentId={agentId} data={preferences} />}
     />
@@ -47,34 +50,46 @@ function XReplyReview({
   enabled,
   data,
   preferences,
+  focusedId,
 }: {
   agentId: string;
   enabled: boolean;
   data: Awaited<ReturnType<typeof getXReplyReviews>>;
   preferences?: React.ReactNode;
+  focusedId?: string;
 }) {
   const { history } = data;
   const href = xReplyReviewUrl(agentId);
   const listing = history ? href + '&replyHistory=1' : href;
   return (
-    <section className="access-workbench space-y-4" aria-labelledby="x-reply-review-heading">
+    <section
+      className="access-workbench x-review-workbench"
+      aria-labelledby="x-reply-review-heading"
+    >
       <header className="editor-section-heading">
         <h2 id="x-reply-review-heading">X Reply Review</h2>
-        <p className="muted">Edit drafts here and send them yourself on X.</p>
+        <p className="muted">
+          Choose a conversation, refine the reply, then post it yourself on X.
+        </p>
         {!enabled && (
           <Link href={'/agents/' + agentId + '?tab=access&access=approvals#x-account'}>
             Enable manual X reply review in X account settings
           </Link>
         )}
       </header>
-      <nav className="approval-jumps" aria-label="X reply review">
+      <nav className="x-review-nav" aria-label="X reply review">
         <Link href={href} aria-current={history ? undefined : 'page'}>
-          Pending ({data.pending})
+          Pending <span className="x-review-count">{data.pending}</span>
         </Link>
         <Link href={href + '&replyHistory=1'} aria-current={history ? 'page' : undefined}>
           Review history
         </Link>
       </nav>
+      {!history && data.pending > 0 && (
+        <p className="x-review-help">
+          Opening X keeps a draft pending. Come back to confirm once you’ve posted.
+        </p>
+      )}
       {history && preferences}
       {data.groups.length === 0 && (
         <p className="muted">{history ? 'No completed reviews.' : 'No drafts awaiting review.'}</p>
@@ -83,27 +98,39 @@ function XReplyReview({
         <section
           key={group.postId}
           aria-label={'X post ' + group.postId}
-          className="access-card rounded-lg border p-4 space-y-3"
+          className="x-review-thread"
         >
-          <div className="result-section-heading flex-wrap">
+          <div className="x-review-source">
+            <div className="x-review-eyebrow">
+              <MessageSquare size={15} aria-hidden="true" /> Source post
+            </div>
             <h3>{group.author ?? 'X author'}</h3>
-            <a target="_blank" rel="noreferrer" href={'https://x.com/i/web/status/' + group.postId}>
-              View source post on X
-            </a>
-            {xPostId.safeParse(group.threadId).success && group.threadId !== group.postId && (
-              <a
-                target="_blank"
-                rel="noreferrer"
-                href={'https://x.com/i/web/status/' + group.threadId}
-              >
-                View original thread on X
-              </a>
-            )}
+            <blockquote className="preserve-text">{group.source}</blockquote>
+            <div className="x-review-source-links">
+              <ExternalLink href={'https://x.com/i/web/status/' + group.postId}>
+                View source post on X <ArrowUpRight size={14} aria-hidden="true" />
+              </ExternalLink>
+              {xPostId.safeParse(group.threadId).success && group.threadId !== group.postId && (
+                <ExternalLink href={'https://x.com/i/web/status/' + group.threadId}>
+                  View original thread on X <ArrowUpRight size={14} aria-hidden="true" />
+                </ExternalLink>
+              )}
+            </div>
           </div>
-          <blockquote className="preserve-text">{group.source}</blockquote>
-          {group.drafts.map((draft) => (
-            <XReplyReviewCard key={draft.id} agentId={agentId} draft={draft} />
-          ))}
+          <div className="x-review-drafts">
+            <p className="x-review-eyebrow">
+              {group.drafts.length} {group.drafts.length === 1 ? 'draft' : 'drafts'} for this post
+            </p>
+            {group.drafts.map((draft, index) => (
+              <XReplyReviewCard
+                key={draft.id}
+                agentId={agentId}
+                draft={draft}
+                number={index + 1}
+                initiallyOpen={history || index === 0 || draft.id === focusedId}
+              />
+            ))}
+          </div>
         </section>
       ))}
       {data.pages > 1 && (
