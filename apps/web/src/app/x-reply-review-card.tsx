@@ -137,7 +137,6 @@ function PendingReplyReview({ agentId, draft }: { agentId: string; draft: Draft 
   const [busy, startTransition] = useTransition();
   const [acknowledged, setAcknowledged] = useState(0);
   const [error, setError] = useState<string>();
-  const [composer, setComposer] = useState<string>();
   const body = draft.edited ?? draft.original;
   const needsAcknowledgement = draft.siblingsPosted > acknowledged;
   const prefix = 'draft-' + draft.id;
@@ -146,30 +145,25 @@ function PendingReplyReview({ agentId, draft }: { agentId: string; draft: Draft 
     event.preventDefault();
     if (busy) return;
     const data = new FormData(event.currentTarget, (event.nativeEvent as SubmitEvent).submitter);
-    const tab = data.get('operation') === 'open' ? window.open('about:blank', '_blank') : null;
-    if (tab) tab.opener = null;
     data.set('agentId', agentId);
     data.set('reviewId', draft.id);
     data.set('revision', String(draft.revision));
     data.set('acknowledged', String(acknowledged));
     setError(undefined);
-    setComposer(undefined);
     startTransition(async () => {
       try {
         const result = await submitXReplyReview(data);
         if (result.error) {
-          tab?.close();
           setError(result.error);
           router.refresh();
           return;
         }
         if (result.href) {
-          if (tab && !tab.closed) tab.location.replace(result.href);
-          else setComposer(result.href);
+          window.location.assign(result.href);
+          return;
         }
         if (result.message) toast(result.message, { variant: 'success' });
       } catch {
-        tab?.close();
         setError('Could not confirm the update. Reload the queue to check its state.');
       }
     });
@@ -202,11 +196,6 @@ function PendingReplyReview({ agentId, draft }: { agentId: string; draft: Draft 
         busy={busy}
         canOpen={!needsAcknowledgement}
       />
-      {composer && (
-        <a href={composer} target="_blank" rel="noreferrer">
-          Open X composer in a new tab
-        </a>
-      )}
       <RecordReplyForm
         opened={!!draft.openedAt}
         id={prefix}
@@ -257,6 +246,8 @@ function DraftEditor({
   const { toast } = useToast();
   const [text, setText] = useState(initial);
   const changed = text !== initial;
+  const excess = Math.max(0, text.trim().length - 280);
+  const valid = text.trim().length > 0 && excess === 0;
   return (
     <form onSubmit={submit} className="x-review-editor" aria-busy={busy}>
       <Field>
@@ -265,7 +256,6 @@ function DraftEditor({
           id={id}
           name="text"
           required
-          maxLength={280}
           value={text}
           onChange={(event) => setText(event.target.value)}
           rows={4}
@@ -279,18 +269,19 @@ function DraftEditor({
                 ? 'Edit saved in Orbit'
                 : 'Agent’s draft · Ready to review'}
           </span>
-          <span>{text.length} / 280</span>
+          <span>{text.trim().length} / 280</span>
         </div>
       </Field>
+      {excess > 0 && <p role="status">Shorten this draft by {excess} characters to open it in X.</p>}
       <div className="x-review-editor-actions">
-        <Button name="operation" value="open" type="submit" disabled={busy || !canOpen}>
+        <Button name="operation" value="open" type="submit" disabled={busy || !canOpen || !valid}>
           Open in X <ArrowUpRight size={15} aria-hidden="true" />
         </Button>
         <Button
           name="operation"
           value="edit"
           type="submit"
-          disabled={busy || !changed}
+          disabled={busy || !changed || !valid}
           variant="outline"
         >
           Save edit

@@ -879,14 +879,12 @@ test('paused X reply review opens the right composer, then confirms wording edit
         <output></output><script>document.querySelector('textarea').value=new URL(location.href).searchParams.get('text')</script>`,
     });
   });
-  const popupPromise = page.waitForEvent('popup');
   await draft.getByRole('button', { name: 'Open in X' }).click();
-  const popup = await popupPromise;
-  await expect(popup.getByRole('heading', { name: 'Fixture X composer' })).toBeVisible();
-  const intent = new URL(popup.url());
+  await expect(page.getByRole('heading', { name: 'Fixture X composer' })).toBeVisible();
+  const intent = new URL(page.url());
   expect(intent.searchParams.get('in_reply_to')).toBe('555100');
   expect(intent.searchParams.get('text')).toBe('Keep the opening and add one fact.');
-  await popup.close();
+  await page.goBack();
   await expect(draft.getByText('Opened on X · Pending')).toBeVisible();
   expect(await sql`select * from x_reply_review_outcomes where agent_id=${agentId}`).toHaveLength(
     0,
@@ -896,13 +894,13 @@ test('paused X reply review opens the right composer, then confirms wording edit
   await expect(draft.getByText('Opened on X · Pending')).toBeVisible();
   if ((await disclosure.getAttribute('open')) === null)
     await disclosure.locator(':scope > summary').click();
-  const nextPopupPromise = page.waitForEvent('popup');
   await draft.getByRole('button', { name: 'Open in X' }).click();
-  const nextPopup = await nextPopupPromise;
-  await nextPopup.getByLabel('Reply', { exact: true }).fill('Keep the opening.');
-  await nextPopup.getByRole('button', { name: 'Post reply' }).click();
-  await expect(nextPopup.getByText('Fixture reply published')).toBeVisible();
-  await nextPopup.close();
+  await page.getByLabel('Reply', { exact: true }).fill('Keep the opening.');
+  await page.getByRole('button', { name: 'Post reply' }).click();
+  await expect(page.getByText('Fixture reply published')).toBeVisible();
+  await page.goBack();
+  if ((await disclosure.getAttribute('open')) === null)
+    await disclosure.locator(':scope > summary').click();
   expect(await sql`select * from x_reply_review_outcomes where agent_id=${agentId}`).toHaveLength(
     0,
   );
