@@ -272,7 +272,9 @@ function DraftEditor({
           <span>{text.trim().length} / 280</span>
         </div>
       </Field>
-      {excess > 0 && <p role="status">Shorten this draft by {excess} characters to open it in X.</p>}
+      {excess > 0 && (
+        <p role="status">Shorten this draft by {excess} characters to open it in X.</p>
+      )}
       <div className="x-review-editor-actions">
         <Button name="operation" value="open" type="submit" disabled={busy || !canOpen || !valid}>
           Open in X <ArrowUpRight size={15} aria-hidden="true" />
