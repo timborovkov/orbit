@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { TriangleAlert } from 'lucide-react';
 
 import { savePeopleGrant } from '@/actions/introductions';
+import { changeManualXReplyReview } from '@/actions/manual-x-reply-review';
 import { saveChannelGrant, saveConsent, saveConsentRequirements } from '@/actions/policy';
 import { updateDmSettings } from '@/actions/x-dm';
 import {
@@ -23,6 +24,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import type { ConsentScope } from '@/lib/policy/scopes';
 import { peopleGrants } from '@/lib/runtime/introductions/types';
+import { xReplyReviewUrl } from '@/lib/runtime/x/manual-reply-input';
 import { X_POST_ACTION } from '@/lib/runtime/x/publication-input';
 import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 import type { getIntroductionRecipientSettings } from '@/lib/server/introduction-recipient-queries';
@@ -216,6 +218,22 @@ function DmSettings({
   );
 }
 
+function ManualReplyReviewSetting({ agentId, enabled }: { agentId: string; enabled: boolean }) {
+  return (
+    <WorkspaceForm
+      action={changeManualXReplyReview}
+      variant="outline"
+      label={enabled ? 'Disable manual X reply review' : 'Enable manual X reply review'}
+    >
+      <input type="hidden" name="agentId" value={agentId} />
+      <input type="hidden" name="enabled" value={String(!enabled)} />
+      <p>Manual X reply review is {enabled ? 'on' : 'off'}.</p>
+      <p className="muted">When enabled, unsent drafts move to review and you send replies on X.</p>
+      <Link href={xReplyReviewUrl(agentId)}>Open X Reply Review</Link>
+    </WorkspaceForm>
+  );
+}
+
 function XAccountSettings({
   agentId,
   xAccount,
@@ -240,6 +258,7 @@ function XAccountSettings({
         </CardDescription>
       </CardHeader>
       <CardContent className="access-card-stack">
+        <ManualReplyReviewSetting agentId={agentId} enabled={xAccount.manualXReplyReview} />
         {oauthStatus === 'failed' && (
           <p role="alert" className="form-error">
             X authorization could not be completed. Try connecting again.

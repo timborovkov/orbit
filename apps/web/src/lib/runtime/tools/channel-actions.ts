@@ -14,6 +14,7 @@ import type { ToolCallRecord } from '@/lib/runtime/skills';
 import type { ToolStepGate } from '@/lib/runtime/tool-steps';
 import { discoveryRunBlockReason } from '@/lib/runtime/x/discovery-filters/staleness';
 import { DM_ACTION, replyText } from '@/lib/runtime/x/dm/input';
+import { manualXReplyMessage, routeManualXReply } from '@/lib/runtime/x/manual-reply-review';
 import { parsePublication, X_POST_ACTION } from '@/lib/runtime/x/publication-input';
 import { loadXReplyTarget, resolveXReplyKey } from '@/lib/runtime/x/reply';
 import { X_REPLY_ACTION, xReplyDraft } from '@/lib/runtime/x/reply-input';
@@ -29,6 +30,12 @@ import {
 
 const inputSchema = z.object({
   draft: z.string().trim().min(1).max(8000),
+  reason: z
+    .string()
+    .trim()
+    .max(2000)
+    .optional()
+    .describe('For manual X review, explain why the conversation warrants a reply.'),
   target: z
     .uuid()
     .optional()
@@ -102,7 +109,7 @@ async function bind(
         toolTargetRunId: source,
         recipients: [x.recipient],
         idempotencyKey: await resolveXReplyKey(tx, agentId, x.userId, x.postId),
-        payload: { draft, xUserId: x.userId, connectionId: x.connectionId },
+        payload: { draft, reason: input.reason, xUserId: x.userId, connectionId: x.connectionId },
       },
     };
   }
@@ -210,6 +217,35 @@ export async function channelActionTools(options: {
           return db().transaction(async (tx) => {
             if (!(await lockApprovalAgent(tx, policy.agentId)))
               return { error: 'Agent unavailable.' };
+            if (
+              type === X_REPLY_ACTION &&
+              policy.runId &&
+              policy.runOrigin &&
+              !['replay', 'playground', 'admin_chat'].includes(policy.runOrigin)
+            ) {
+              const manual = await routeManualXReply(tx, {
+                agentId: policy.agentId,
+                runId: policy.runId,
+                targetRunId: input.target ?? policy.runId,
+                executionToken,
+                originKey: 'tool:' + policy.runId + ':' + toolCallId,
+                draft: xReplyDraft.safeParse(input.draft).data ?? null,
+                rationale: input.reason,
+                manualAtStart: policy.manualXReplyReview === true,
+              });
+              if (manual) {
+                const result =
+                  'id' in manual
+                    ? {
+                        status: 'manual-review',
+                        replyReviewId: manual.id,
+                        reason: manualXReplyMessage,
+                      }
+                    : manual;
+                calls.push({ tool: type, args: {}, result, policy: 'suppressed' });
+                return result;
+              }
+            }
             const bound = await bind(tx, policy, type, input, toolCallId);
             if ('error' in bound) {
               calls.push({

@@ -89,9 +89,11 @@ import { agentLookupTools } from '@/lib/runtime/tools/agent-lookups';
 import { nativeTools } from '@/lib/runtime/tools/native';
 import { discoveryRunBlockReason } from '@/lib/runtime/x/discovery-filters/staleness';
 import { dmReplyPrompt } from '@/lib/runtime/x/dm/input';
+import { manualXReplyMessage, routeManualXReply } from '@/lib/runtime/x/manual-reply-review';
 import { storedPostMedia } from '@/lib/runtime/x/post-media';
 import { publicationFormatInstructions } from '@/lib/runtime/x/publication-input';
 import { loadXReplyTarget, resolveXReplyKey } from '@/lib/runtime/x/reply';
+import { loadReplyFeedback, type ReplyFeedbackSnapshot } from '@/lib/runtime/x/reply-feedback';
 import { X_REPLY_ACTION, xReplyDraft } from '@/lib/runtime/x/reply-input';
 import { configuredXQueries } from '@/lib/runtime/x/search-query';
 import { readXThreadContext } from '@/lib/runtime/x/thread-context';
@@ -564,6 +566,7 @@ type ReplayOptions = {
   fixtures?: SimulationResult['toolFixtures'];
   channel?: string | null;
   recallQuery: string;
+  xReplyFeedback?: ReplyFeedbackSnapshot;
 };
 
 async function processSimulationRun(
@@ -910,7 +913,9 @@ async function processSimulationRun(
       !publication &&
       sourceEvent?.payload.kind !== 'following' &&
       xChannel &&
-      (shadowFeedDraft || basePolicy.enabledTools.includes(X_REPLY_ACTION));
+      (agent.manualXReplyReview ||
+        shadowFeedDraft ||
+        basePolicy.enabledTools.includes(X_REPLY_ACTION));
     const xDiscovery = origin !== 'replay' && xChannel;
     const xReplyLive = xDiscovery && xReplyEnabled;
     const source =
@@ -1183,6 +1188,18 @@ ${publicMaterial}`,
             dmReplyPrompt: dmReplay ? dmReplyPrompt(config.config) : undefined,
             channelMode,
             followingReview: following?.daily,
+            replyFeedback:
+              xChannel && !publication && sourceEvent?.payload.kind !== 'following'
+                ? (stage) =>
+                    retryableStore(() =>
+                      loadReplyFeedback(
+                        run.agentId,
+                        stage,
+                        recallQuery,
+                        replay?.xReplyFeedback?.[stage],
+                      ),
+                    )
+                : undefined,
             modelChannel:
               adapter && origin !== 'playground'
                 ? { id: adapter.id, stages: adapter.run.stages }
@@ -1214,7 +1231,7 @@ ${publicMaterial}`,
             replyCommitments,
             actionTypes: publication
               ? [publication.actionType]
-              : shadowFeedDraft
+              : xReplyEnabled
                 ? [X_REPLY_ACTION]
                 : channelProposalTypes(adapter, sourceEvent?.payload.kind, basePolicy.enabledTools),
             memoryCapture: source
@@ -1469,6 +1486,38 @@ ${publicMaterial}`,
                   const xReply =
                     xReplyEnabled && (action.type === X_REPLY_ACTION || action.type === 'reply');
                   const actionType = xReply ? X_REPLY_ACTION : action.type;
+                  const xDraft = xReply ? xReplyDraft.safeParse(action.draft) : null;
+                  const manualInput = {
+                    agentId: run.agentId,
+                    runId: run.id,
+                    targetRunId: run.id,
+                    executionToken,
+                    originKey: 'run:' + run.id + ':' + index,
+                    draft: xReplyDraft.safeParse(action.draft).data ?? null,
+                    rationale: action.reason,
+                    manualAtStart: agent.manualXReplyReview,
+                  };
+                  const manualResult = (
+                    review: NonNullable<Awaited<ReturnType<typeof routeManualXReply>>>,
+                  ) => ({
+                    ...action,
+                    type: X_REPLY_ACTION,
+                    replyReviewId: 'id' in review ? review.id : undefined,
+                    policy: 'id' in review ? ('suppressed' as const) : ('deny' as const),
+                    effect: 'id' in review ? manualXReplyMessage : review.error,
+                  });
+                  if (
+                    xDiscovery &&
+                    !publication &&
+                    stage === 'main' &&
+                    (action.type === X_REPLY_ACTION || action.type === 'reply') &&
+                    (!target || target.restriction || shadowFeedDraft || !xDraft?.success)
+                  ) {
+                    const manual = await retryableStore(() =>
+                      db().transaction((tx) => routeManualXReply(tx, manualInput)),
+                    );
+                    if (manual) return manualResult(manual);
+                  }
                   if (
                     (xReplyEnabled && (!xReply || stage !== 'main')) ||
                     (publication && stage !== 'main')
@@ -1497,7 +1546,6 @@ ${publicMaterial}`,
                       policy: 'deny' as const,
                       effect: target.restriction,
                     };
-                  const xDraft = xReply ? xReplyDraft.safeParse(action.draft) : null;
                   if (xReplyLive && (!target || !xDraft?.success)) {
                     return {
                       ...action,
@@ -1564,8 +1612,8 @@ ${publicMaterial}`,
                         };
                         if (xReplyLive && target) {
                           return db().transaction(async (tx) => {
-                            if (!(await lockApprovalAgent(tx, run.agentId)))
-                              throw new BudgetError('cancelled');
+                            const manual = await routeManualXReply(tx, manualInput);
+                            if (manual) return { manual };
                             const idempotencyKey = await resolveXReplyKey(
                               tx,
                               run.agentId,
@@ -1587,6 +1635,7 @@ ${publicMaterial}`,
                         return authorizeAction(ctx, { ...candidate, idempotencyKey });
                       }),
                   );
+                  if ('manual' in decision) return manualResult(decision.manual);
                   await telemetry.withSpan(
                     'orbit.tool',
                     {

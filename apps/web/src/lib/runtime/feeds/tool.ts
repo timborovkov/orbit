@@ -25,7 +25,9 @@ export function feedTools(options: {
   if (!policy.enabledTools.includes('social.feed')) return {};
   const observed = new Map<string, FeedReplyTarget>();
   const canReview =
-    (policy.lifecycle === 'shadow' || policy.enabledTools.includes('x.reply')) &&
+    (policy.lifecycle === 'shadow' ||
+      policy.manualXReplyReview ||
+      policy.enabledTools.includes('x.reply')) &&
     policy.executionContext !== 'replay' &&
     policy.runOrigin !== 'admin_chat' &&
     policy.runOrigin !== 'playground';

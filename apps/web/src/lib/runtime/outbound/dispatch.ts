@@ -7,6 +7,7 @@ import type { ActionIntent } from '@/lib/runtime/channels/types';
 import { INTRODUCTION_REVIEW } from '@/lib/runtime/introductions/types';
 import { CHANNEL_OUTBOUND_JOB, type OutboundActionStatus } from '@/lib/runtime/outbound/types';
 import { inboundJobPriority, routineActionPolicy } from '@/lib/runtime/routines/responses';
+import { manualXReplyBlocksDelivery } from '@/lib/runtime/x/manual-reply-review';
 import { actionIntents, outboundActions, usageCounters } from '@/lib/schema';
 
 /** Queue a policy-approved intent while holding the agent lock. */
@@ -18,6 +19,7 @@ export async function enqueueOutbound(
   const adapter = channelAction(intent.actionType)?.action;
   if (!adapter || intent.actionType === INTRODUCTION_REVIEW || intent.decision !== 'allow')
     return null;
+  if (await manualXReplyBlocksDelivery(tx, intent)) return null;
   const timing = await routineActionPolicy(tx, {
     agentId: intent.agentId,
     type: intent.actionType,

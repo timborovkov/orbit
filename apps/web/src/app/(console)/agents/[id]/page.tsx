@@ -11,6 +11,7 @@ import { ApprovalPendingNotice } from '@/app/approval-pending-notice';
 import { LoadingStatus } from '@/app/loading-status';
 import { PendingRunRefresh } from '@/app/pending-run-refresh';
 import { DmInbox } from '@/app/x-dm-inbox';
+import { XReplyReviewTab } from '@/app/x-reply-review';
 import { requireAdmin } from '@/lib/auth';
 import { canEnqueueSimulation } from '@/lib/lifecycle';
 import { ACTIVE_CRAWL_STATES, type CrawlStatus } from '@/lib/research';
@@ -46,6 +47,9 @@ interface WorkspaceSearch {
   dmIntent?: string;
   dmPage?: string;
   dmMessagePage?: string;
+  replyPage?: string;
+  replyHistory?: string;
+  replyExample?: string;
 }
 
 function workspaceLocation(search: WorkspaceSearch) {
@@ -238,6 +242,15 @@ export default async function AgentWorkspace({
                 canApprove={lifecycle === 'live' && !globalPaused}
                 page={dmInbox.threadPage}
                 messagesPage={dmInbox.messagePage}
+              />
+            }
+            replyReview={
+              <XReplyReviewTab
+                agentId={id}
+                enabled={agent.manualXReplyReview}
+                page={search.replyPage}
+                history={search.replyHistory}
+                example={search.replyExample}
               />
             }
             inbox={inbox}

@@ -28,7 +28,7 @@ import {
 import type { xPublishingSettings } from '@/lib/runtime/x/publication-input';
 import { identifyXReplyAccount } from '@/lib/runtime/x/reply-provider';
 import { cancelXWork, previewXPublication, scheduleXWork } from '@/lib/runtime/x/work';
-import { audit, configurations, xOAuthAttempts, xReplyCredentials } from '@/lib/schema';
+import { agents, audit, configurations, xOAuthAttempts, xReplyCredentials } from '@/lib/schema';
 import { lockConfiguration, saveNextConfiguration } from '@/lib/server/workspace-mutations';
 
 const hash = (text: string) => createHash('sha256').update(text).digest('base64url');
@@ -65,36 +65,42 @@ export async function getXReplyConnection(
   oauthStatus?: 'connected' | 'cancelled' | 'failed',
 ) {
   await requireAdmin();
-  const [connection] = await db()
-    .select({
-      routineMinVersion: xReplyCredentials.routineMinVersion,
-      dmEnabledAt: xReplyCredentials.dmEnabledAt,
-      dmReplyMode: xReplyCredentials.dmReplyMode,
-      dmPollResult: xReplyCredentials.dmPollResult,
-      dmPolledAt: xReplyCredentials.dmPolledAt,
-      subscriptionType: xReplyCredentials.subscriptionType,
-      trendSnapshot: xReplyCredentials.trendSnapshot,
-      engagementAccess: xReplyCredentials.engagementAccess,
-      publishScope: sql<boolean>`${xReplyCredentials.oauthScopes} @> ARRAY['tweet.write']::text[]`,
-      mediaScope: sql<boolean>`${xReplyCredentials.oauthScopes} @> ARRAY['media.write']::text[]`,
-      followScopes: sql<boolean>`${xReplyCredentials.oauthScopes} @> ARRAY['follows.read','follows.write']::text[]`,
-      dmScopes: sql<boolean>`${xReplyCredentials.oauthScopes} @> ARRAY['dm.read','dm.write']::text[]`,
-      username: xReplyCredentials.username,
-      expiresAt: xReplyCredentials.expiresAt,
-      revokedAt: xReplyCredentials.revokedAt,
-      aiReplyApprovedAt: xReplyCredentials.aiReplyApprovedAt,
-      mentionsEnabled: xReplyCredentials.mentionsEnabled,
-      mentionsPolledAt: xReplyCredentials.mentionsPolledAt,
-      ownRepliesPollResult: xReplyCredentials.ownRepliesPollResult,
-      ownRepliesPolledAt: xReplyCredentials.ownRepliesPolledAt,
-      mentionsPollResult: xReplyCredentials.mentionsPollResult,
-      postAutomatic: xReplyCredentials.postAutomatic,
-      postIntervalHours: xReplyCredentials.postIntervalHours,
-      postPublicMaterial: xReplyCredentials.postPublicMaterial,
-      connectionId: xReplyCredentials.connectionId,
-    })
-    .from(xReplyCredentials)
-    .where(eq(xReplyCredentials.agentId, agentId));
+  const [[agent], [connection]] = await Promise.all([
+    db()
+      .select({ manualXReplyReview: agents.manualXReplyReview })
+      .from(agents)
+      .where(eq(agents.id, agentId)),
+    db()
+      .select({
+        routineMinVersion: xReplyCredentials.routineMinVersion,
+        dmEnabledAt: xReplyCredentials.dmEnabledAt,
+        dmReplyMode: xReplyCredentials.dmReplyMode,
+        dmPollResult: xReplyCredentials.dmPollResult,
+        dmPolledAt: xReplyCredentials.dmPolledAt,
+        subscriptionType: xReplyCredentials.subscriptionType,
+        trendSnapshot: xReplyCredentials.trendSnapshot,
+        engagementAccess: xReplyCredentials.engagementAccess,
+        publishScope: sql<boolean>`${xReplyCredentials.oauthScopes} @> ARRAY['tweet.write']::text[]`,
+        mediaScope: sql<boolean>`${xReplyCredentials.oauthScopes} @> ARRAY['media.write']::text[]`,
+        followScopes: sql<boolean>`${xReplyCredentials.oauthScopes} @> ARRAY['follows.read','follows.write']::text[]`,
+        dmScopes: sql<boolean>`${xReplyCredentials.oauthScopes} @> ARRAY['dm.read','dm.write']::text[]`,
+        username: xReplyCredentials.username,
+        expiresAt: xReplyCredentials.expiresAt,
+        revokedAt: xReplyCredentials.revokedAt,
+        aiReplyApprovedAt: xReplyCredentials.aiReplyApprovedAt,
+        mentionsEnabled: xReplyCredentials.mentionsEnabled,
+        mentionsPolledAt: xReplyCredentials.mentionsPolledAt,
+        ownRepliesPollResult: xReplyCredentials.ownRepliesPollResult,
+        ownRepliesPolledAt: xReplyCredentials.ownRepliesPolledAt,
+        mentionsPollResult: xReplyCredentials.mentionsPollResult,
+        postAutomatic: xReplyCredentials.postAutomatic,
+        postIntervalHours: xReplyCredentials.postIntervalHours,
+        postPublicMaterial: xReplyCredentials.postPublicMaterial,
+        connectionId: xReplyCredentials.connectionId,
+      })
+      .from(xReplyCredentials)
+      .where(eq(xReplyCredentials.agentId, agentId)),
+  ]);
   const connectionHealth = connection?.revokedAt
     ? 'Reconnect required'
     : connection?.expiresAt
@@ -148,6 +154,7 @@ export async function getXReplyConnection(
         }
       : null,
     connectionHealth,
+    manualXReplyReview: agent?.manualXReplyReview ?? false,
     oauthConfigured: Boolean(xOAuthConfig()),
     oauthStatus,
   };
