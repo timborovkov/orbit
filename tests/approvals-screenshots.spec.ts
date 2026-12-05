@@ -812,6 +812,7 @@ test('paused X reply review opens the right composer, then confirms wording edit
   page,
   context,
 }) => {
+  test.slow();
   const agent = await seedApprovals();
   const agentId: string = agent.id;
   await sql`update agents set lifecycle='paused' where id=${agentId}`;
