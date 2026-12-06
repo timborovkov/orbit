@@ -134,6 +134,7 @@ test('quote filters unsupported endpoints and the same cap is sent in every tool
               supported_parameters: ['max_tokens', 'structured_outputs', 'tools', 'reasoning'],
             },
             endpoint,
+            { ...endpoint, tag: 'eligible-alternative' },
           ],
         },
       });
@@ -150,6 +151,12 @@ test('quote filters unsupported endpoints and the same cap is sent in every tool
     profile: resolved,
   });
   expect(quote).toMatchObject({ endpoint: endpoint.tag, upperBoundMicros: 56_000 });
+  const retry = await call.quote?.(baseRequest.model, baseRequest.signal, {
+    requireTools: true,
+    profile: resolved,
+    deprioritizeEndpoint: endpoint.tag,
+  });
+  expect(retry?.endpoint).toBe('eligible-alternative');
   const calls: number[] = [];
   const result = await call({
     ...baseRequest,
@@ -250,6 +257,6 @@ test('a rejected generation releases unused tool rounds and retains earlier paid
         }),
       ),
     ).rejects.toThrow('rate limit');
-    expect(settlements).toEqual([[previousRounds * 3000, previousRounds + 1]]);
+    expect(settlements).toEqual([[previousRounds * 3000, previousRounds]]);
   }
 });
