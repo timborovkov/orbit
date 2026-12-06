@@ -37,18 +37,26 @@ export async function deferDiscoveryEvaluator(
       .for('update');
     if (!agent) throw new BudgetError('cancelled');
     const [job] = await tx
-      .select({ payload: jobs.payload })
+      .select({ id: jobs.id, payload: jobs.payload })
       .from(jobs)
       .where(eq(jobs.id, claim.jobId))
       .for('update');
+    if (!job) throw new BudgetError('cancelled');
     const [run] = await tx
       .select({ result: runs.result })
       .from(runs)
-      .where(and(eq(runs.id, runId), eq(runs.status, 'running'), eq(runs.executionToken, token)))
+      .where(
+        and(
+          eq(runs.jobId, job.id),
+          eq(runs.id, runId),
+          eq(runs.status, 'running'),
+          eq(runs.executionToken, token),
+        ),
+      )
       .for('update');
     const result = run?.result;
     const reservation = result?.quotaReservations?.find((r) => r.stage === 'evaluator');
-    if (!job || !result || !reservation || result.providerDispatches?.evaluator !== 1)
+    if (!result || !reservation || result.providerDispatches?.evaluator !== 1)
       throw new BudgetError('cancelled');
     const failures = Number(job.payload.evaluatorRateLimits ?? 0);
     const retryAt = discoveryRetryAt(error.retryAfter, failures);
