@@ -7,8 +7,8 @@ export type ReplyRejectionCategory = z.infer<typeof replyRejectionCategory>;
 export type ReplyReviewOutcome = 'posted' | 'rejected' | 'dismissed';
 export type ReplyFeedbackKind = 'posted' | 'edited' | ReplyRejectionCategory;
 
-export const manualReplyDraft = z.string().trim().min(1).max(280);
-export const publishedReplyText = z.string().trim().min(1).max(25_000);
+export const manualReplyDraft = z.string().trim().min(1).max(25_000);
+export const publishedReplyText = manualReplyDraft;
 
 export function xReplyComposer(postId: string, text: string) {
   const query = new URLSearchParams({ in_reply_to: xPostId.parse(postId), text });
