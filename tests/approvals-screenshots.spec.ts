@@ -937,6 +937,7 @@ test('paused X reply review opens the right composer, then confirms wording edit
     .fill('https://x.com/fixture/status/555123');
   await draft.getByRole('button', { name: 'Record posted reply' }).click();
 
+  await expect(group.getByRole('article')).toHaveCount(2);
   const sibling = group.getByRole('article').filter({ hasText: 'Try another opening.' });
   if ((await sibling.locator('.x-review-draft-disclosure').getAttribute('open')) === null)
     await sibling.locator('.x-review-draft-disclosure > summary').click();
@@ -944,6 +945,7 @@ test('paused X reply review opens the right composer, then confirms wording edit
   await expect(sibling.getByText('Reply already posted')).toBeVisible();
   await expect(sibling.getByRole('button', { name: 'Open in X' })).toBeDisabled();
   await sibling.getByRole('button', { name: 'Dismiss draft' }).click();
+  await expect(group.getByRole('article')).toHaveCount(1);
   const rejected = group
     .getByRole('article')
     .filter({ hasText: 'A reply to an unproductive conversation.' });
