@@ -862,6 +862,12 @@ test('paused X reply review opens the right composer, then confirms wording edit
     path: artifactPath('manual-x-reply-pending-desktop.png'),
     style: '.toast-viewport { visibility: hidden; }',
   });
+  const longReply = 'A longer reply for manual review. '.repeat(12).trim();
+  await draft.getByLabel('Reply to open on X').fill(longReply);
+  await draft.getByRole('button', { name: 'Save edit' }).click();
+  await expect(draft.getByText('Edit saved in Orbit')).toBeVisible();
+  await expect(draft.getByRole('button', { name: 'Open in X' })).toBeEnabled();
+  await group.screenshot({ path: artifactPath('manual-x-reply-long-draft.png') });
   await draft.getByLabel('Reply to open on X').fill('Keep the opening and add one fact.');
   await expect(draft.getByText('Unsaved changes')).toBeVisible();
   await disclosure.locator(':scope > summary').click();
