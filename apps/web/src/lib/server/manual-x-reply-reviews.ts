@@ -8,7 +8,6 @@ import { db } from '@/lib/db';
 import { lockApprovalAgent } from '@/lib/runtime/approval-work';
 import {
   manualReplyDraft,
-  publishedReplyText,
   replyRejectionCategory,
   xPublishedReplyId,
   xReplyComposer,
@@ -170,7 +169,7 @@ export const reviewXReplyInput = z.discriminatedUnion('operation', [
   }),
   fields.extend({
     operation: z.literal('posted'),
-    text: publishedReplyText,
+    text: manualReplyDraft,
     url: optionalPostId,
     acknowledged: z.coerce.number().int().nonnegative().default(0),
   }),
