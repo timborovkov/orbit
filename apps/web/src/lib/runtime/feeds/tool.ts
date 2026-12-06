@@ -119,3 +119,32 @@ export function feedTools(options: {
     }),
   };
 }
+
+/** Read one policy-checked home page for the account bound to this publication. */
+export async function publishingFeed(
+  options: Parameters<typeof feedTools>[0],
+  accountId: string,
+  connectionId: string,
+) {
+  const pageCache = new Map<string, Awaited<ReturnType<FeedProvider>>>();
+  const reader = feedTools({ ...options, pageCache }).social_feed;
+  await reader?.execute?.(
+    { provider: 'x' },
+    {
+      toolCallId: 'publishing-feed',
+      messages: [],
+      context: undefined,
+      abortSignal: options.signal,
+    },
+  );
+  const page = pageCache.get('');
+  if (!page || page.accountId !== accountId || page.connectionId !== connectionId) return [];
+  return page.posts
+    .filter((post) => post.authorId !== accountId)
+    .map((post) => ({
+      text: post.text.slice(0, 1000),
+      url: post.url,
+      author: post.authorUsername,
+      createdAt: post.createdAt,
+    }));
+}

@@ -19,6 +19,7 @@ import {
   samplingFields,
   samplingKeys,
 } from '@/lib/runtime/model-profiles';
+import { upstreamProvider } from '@/lib/runtime/openrouter-routing';
 import {
   type InferenceQuote,
   type ModelCall,
@@ -75,7 +76,7 @@ async function quoteOpenRouter(
   model: string,
   signal: AbortSignal,
   options?: {
-    deprioritizeEndpoint?: string;
+    throttledProviders?: string[];
     requireTools?: boolean;
     plannerLoop?: boolean;
     imageCount?: number;
@@ -152,8 +153,8 @@ async function quoteOpenRouter(
     });
     return quotes.sort(
       (a, b) =>
-        Number(a.endpoint === options?.deprioritizeEndpoint) -
-          Number(b.endpoint === options?.deprioritizeEndpoint) ||
+        (options?.throttledProviders?.indexOf(upstreamProvider(a.endpoint)) ?? -1) -
+          (options?.throttledProviders?.indexOf(upstreamProvider(b.endpoint)) ?? -1) ||
         a.upperBoundMicros - b.upperBoundMicros,
     )[0];
   } catch {

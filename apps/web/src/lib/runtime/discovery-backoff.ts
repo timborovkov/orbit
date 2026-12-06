@@ -6,6 +6,7 @@ import { recordRequestUsage } from '@/lib/policy/gateway';
 import { releaseClaim } from '@/lib/queue/jobs';
 import type { SimulationJobClaim } from '@/lib/runtime/execute';
 import type { RateLimitedInference } from '@/lib/runtime/openrouter';
+import { throttledProviders } from '@/lib/runtime/openrouter-routing';
 import { agents, jobs, runs } from '@/lib/schema';
 
 function discoveryRetryAt(header: string | undefined, failures: number, now = Date.now()) {
@@ -20,13 +21,14 @@ function discoveryRetryAt(header: string | undefined, failures: number, now = Da
 }
 
 /** Only a confirmed first-generation rejection can be retried without replaying tool effects. */
-export async function deferDiscoveryEvaluator(
+export async function deferDiscoveryStage(
   agentId: string,
   runId: string,
   token: string,
   claim: SimulationJobClaim,
   error: RateLimitedInference,
   deadlineSeconds: number,
+  stage: 'evaluator' | 'main',
   endpoint?: string,
 ) {
   await db().transaction(async (tx) => {
@@ -55,8 +57,8 @@ export async function deferDiscoveryEvaluator(
       )
       .for('update');
     const result = run?.result;
-    const reservation = result?.quotaReservations?.find((r) => r.stage === 'evaluator');
-    if (!result || !reservation || result.providerDispatches?.evaluator !== 1)
+    const reservation = result?.quotaReservations?.find((r) => r.stage === stage);
+    if (!result || !reservation || result.providerDispatches?.[stage] !== 1)
       throw new BudgetError('cancelled');
     const failures = Number(job.payload.evaluatorRateLimits ?? 0);
     const retryAt = discoveryRetryAt(error.retryAfter, failures);
@@ -69,10 +71,10 @@ export async function deferDiscoveryEvaluator(
       -BigInt(reservation.reservedMicros),
       -(reservation.reservedRequests ?? 1),
     );
-    delete result.providerDispatches.evaluator;
-    result.dispatchedStages = result.dispatchedStages?.filter((stage) => stage !== 'evaluator');
-    result.reservedStages = result.reservedStages?.filter((stage) => stage !== 'evaluator');
-    result.quotaReservations = result.quotaReservations?.filter((r) => r.stage !== 'evaluator');
+    delete result.providerDispatches[stage];
+    result.dispatchedStages = result.dispatchedStages?.filter((entry) => entry !== stage);
+    result.reservedStages = result.reservedStages?.filter((entry) => entry !== stage);
+    result.quotaReservations = result.quotaReservations?.filter((r) => r.stage !== stage);
     await tx
       .update(runs)
       .set({
@@ -86,7 +88,12 @@ export async function deferDiscoveryEvaluator(
     await tx
       .update(jobs)
       .set({
-        payload: { ...job.payload, evaluatorRateLimits: failures + 1, throttledEndpoint: endpoint },
+        payload: {
+          ...job.payload,
+          evaluatorRateLimits: failures + 1,
+          throttledProviders: throttledProviders(job.payload),
+          throttledEndpoint: endpoint,
+        },
       })
       .where(eq(jobs.id, claim.jobId));
     await tx

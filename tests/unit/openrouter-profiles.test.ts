@@ -134,6 +134,7 @@ test('quote filters unsupported endpoints and the same cap is sent in every tool
               supported_parameters: ['max_tokens', 'structured_outputs', 'tools', 'reasoning'],
             },
             endpoint,
+            { ...endpoint, tag: endpoint.tag + '/us' },
             { ...endpoint, tag: 'eligible-alternative' },
           ],
         },
@@ -154,7 +155,7 @@ test('quote filters unsupported endpoints and the same cap is sent in every tool
   const retry = await call.quote?.(baseRequest.model, baseRequest.signal, {
     requireTools: true,
     profile: resolved,
-    deprioritizeEndpoint: endpoint.tag,
+    throttledProviders: [endpoint.tag.toLowerCase()],
   });
   expect(retry?.endpoint).toBe('eligible-alternative');
   const calls: number[] = [];
