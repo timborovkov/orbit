@@ -75,6 +75,7 @@ async function quoteOpenRouter(
   model: string,
   signal: AbortSignal,
   options?: {
+    deprioritizeEndpoint?: string;
     requireTools?: boolean;
     plannerLoop?: boolean;
     imageCount?: number;
@@ -149,7 +150,12 @@ async function quoteOpenRouter(
         },
       ];
     });
-    return quotes.sort((a, b) => a.upperBoundMicros - b.upperBoundMicros)[0];
+    return quotes.sort(
+      (a, b) =>
+        Number(a.endpoint === options?.deprioritizeEndpoint) -
+          Number(b.endpoint === options?.deprioritizeEndpoint) ||
+        a.upperBoundMicros - b.upperBoundMicros,
+    )[0];
   } catch {
     return undefined;
   }
@@ -163,11 +169,12 @@ function invalidEvaluatorDecision(error: NoObjectGeneratedError) {
 }
 
 /** Earlier tool steps may have been billed before OpenRouter rejected the next call. */
-class RateLimitedInference extends ProviderInferenceError {
+export class RateLimitedInference extends ProviderInferenceError {
   constructor(
     message: string,
     readonly priorCostMicros: number,
     readonly attemptedCalls: number,
+    readonly retryAfter: string | undefined,
   ) {
     super(message);
   }
@@ -178,7 +185,7 @@ export async function settleRateLimit(
   settle: (micros: number, calls: number) => Promise<void>,
 ): Promise<never> {
   if (error instanceof RateLimitedInference)
-    await settle(error.priorCostMicros, error.attemptedCalls);
+    await settle(error.priorCostMicros, error.attemptedCalls - 1);
   throw error;
 }
 
@@ -363,6 +370,7 @@ export function openRouterInference(apiKey: string, fetchImpl?: typeof fetch): M
             `OpenRouter ${request.stage ?? 'model'}: rate limit (HTTP 429).`,
             priorCostMicros,
             attemptedCalls,
+            error.responseHeaders?.['retry-after'],
           );
         }
         throw new ProviderInferenceError(

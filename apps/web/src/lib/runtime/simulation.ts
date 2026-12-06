@@ -217,6 +217,7 @@ export type ModelCall = ((request: {
     model: string,
     signal: AbortSignal,
     options?: {
+      deprioritizeEndpoint?: string;
       requireTools?: boolean;
       plannerLoop?: boolean;
       imageCount?: number;
