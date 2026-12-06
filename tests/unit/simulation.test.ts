@@ -1393,16 +1393,16 @@ test('Playground surfaces the provider status without the provider response body
   expect(result.error).toBe('OpenRouter evaluator: rate limit (HTTP 429).');
 });
 
-test('an original publication gets one home feed page across evaluation, drafting and retry', async () => {
+test('the publication writer uses the saved feed without inheriting a negative evaluator decision', async () => {
   const posts = [{ text: 'A new exhibit opened today', url: 'https://example.org/exhibit' }];
   let reads = 0;
   const seen: string[] = [];
   const call: ModelCall = async (request) => {
     seen.push(request.stage!);
     expect(JSON.parse(request.input).untrustedHomeFeed).toEqual(posts);
-    expect(request.system).toContain(
-      request.stage === 'evaluator' ? 'needs no incoming message' : 'Write the original post',
-    );
+    expect(request.system).toContain('Write the original post');
+    expect(request.system).not.toContain('no lead');
+    expect(request.requirePublicSearch).toBe(false);
     return {
       decision: {
         ...decision,
@@ -1410,7 +1410,7 @@ test('an original publication gets one home feed page across evaluation, draftin
           {
             type: 'x.post',
             reason: 'Local exhibit',
-            draft: request.stage === 'main' ? 'An original take' : null,
+            draft: 'An original take',
           },
         ],
       },
@@ -1428,12 +1428,31 @@ test('an original publication gets one home feed page across evaluation, draftin
   };
   const result = await simulate(config, 'Consider publishing.', call, async () => {}, options);
   expect(result.error).toBeNull();
-  expect(seen).toEqual(['evaluator', 'main']);
-  await simulate(config, 'Consider publishing.', call, async () => {}, {
+  expect(seen).toEqual(['main']);
+  const retried = await simulate(config, 'Consider publishing.', call, async () => {}, {
     ...options,
-    initial: result,
+    initial: {
+      ...result,
+      reservedStages: ['evaluator'],
+      dispatchedStages: ['evaluator'],
+      steps: [
+        {
+          ...result.steps[0],
+          stage: 'evaluator',
+          decision: {
+            ...decision,
+            relevant: false,
+            reason: 'no lead',
+            actions: [],
+            needsPublicSearch: true,
+          },
+        },
+      ],
+    },
   });
   expect(reads).toBe(1);
+  expect(seen).toEqual(['main', 'main']);
+  expect(retried.steps.at(-1)?.decision.actions[0]?.draft).toBe('An original take');
 });
 
 test('publishing turns search results into a standalone structured draft', async () => {
@@ -1444,7 +1463,10 @@ test('publishing turns search results into a standalone structured draft', async
     async (_url: string | URL | Request, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body));
       const search = calls++ === 0;
-      if (search) expect(body.tool_choice.function.name).toBe('treg_web_search');
+      if (search)
+        expect(body.tools.map((t: { function: { name: string } }) => t.function.name)).toContain(
+          'treg_web_search',
+        );
       else {
         expect(body.response_format.type).toBe('json_schema');
         expect(JSON.stringify(body.messages)).toContain('Exhibit verified');
@@ -1487,12 +1509,7 @@ test('publishing turns search results into a standalone structured draft', async
     config,
     'Consider publishing.',
     async (request) => {
-      if (request.stage === 'evaluator')
-        return {
-          decision: { ...decision, actions: [{ ...post, draft: null }], needsPublicSearch: true },
-          inputTokens: 1,
-          outputTokens: 1,
-        };
+      expect(request.stage).toBe('main');
       expect(request.maxToolSteps).toBe(2);
       return infer(request);
     },

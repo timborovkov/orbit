@@ -1279,9 +1279,9 @@ ${publicMaterial}`,
               sourceEvent?.accountId &&
               typeof sourceEvent.payload.connectionId === 'string' &&
               agent.enabledTools.includes('social.feed') &&
-              allowsEvidence('evaluator', 'social.feed')
+              allowsEvidence('main', 'social.feed')
                 ? () =>
-                    modelToolStage.run('evaluator', () =>
+                    modelToolStage.run('main', () =>
                       publishingFeed(
                         {
                           policy: basePolicy,
@@ -1407,6 +1407,7 @@ ${publicMaterial}`,
             retrieveKnowledge:
               !adminChat &&
               !dmReplay &&
+              !publication &&
               knowledgeEnabled &&
               allowsEvidence('main', KNOWLEDGE_SEARCH_TOOL)
                 ? async (requestSignal) => {
