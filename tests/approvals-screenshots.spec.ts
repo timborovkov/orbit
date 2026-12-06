@@ -886,12 +886,15 @@ test('paused X reply review opens the right composer, then confirms wording edit
         <output></output><script>document.querySelector('textarea').value=new URL(location.href).searchParams.get('text')</script>`,
     });
   });
-  await draft.getByRole('button', { name: 'Open in X' }).click();
-  await expect(page.getByRole('heading', { name: 'Fixture X composer' })).toBeVisible();
-  const intent = new URL(page.url());
+  const [composer] = await Promise.all([
+    page.waitForEvent('popup'),
+    draft.getByRole('button', { name: 'Open in X' }).click(),
+  ]);
+  await expect(composer.getByRole('heading', { name: 'Fixture X composer' })).toBeVisible();
+  const intent = new URL(composer.url());
   expect(intent.searchParams.get('in_reply_to')).toBe('555100');
   expect(intent.searchParams.get('text')).toBe('Keep the opening and add one fact.');
-  await page.goBack();
+  await composer.close();
   await expect(draft.getByText('Opened on X · Pending')).toBeVisible();
   expect(await sql`select * from x_reply_review_outcomes where agent_id=${agentId}`).toHaveLength(
     0,
@@ -901,11 +904,14 @@ test('paused X reply review opens the right composer, then confirms wording edit
   await expect(draft.getByText('Opened on X · Pending')).toBeVisible();
   if ((await disclosure.getAttribute('open')) === null)
     await disclosure.locator(':scope > summary').click();
-  await draft.getByRole('button', { name: 'Open in X' }).click();
-  await page.getByLabel('Reply', { exact: true }).fill('Keep the opening.');
-  await page.getByRole('button', { name: 'Post reply' }).click();
-  await expect(page.getByText('Fixture reply published')).toBeVisible();
-  await page.goBack();
+  const [reopened] = await Promise.all([
+    page.waitForEvent('popup'),
+    draft.getByRole('button', { name: 'Open in X' }).click(),
+  ]);
+  await reopened.getByLabel('Reply', { exact: true }).fill('Keep the opening.');
+  await reopened.getByRole('button', { name: 'Post reply' }).click();
+  await expect(reopened.getByText('Fixture reply published')).toBeVisible();
+  await reopened.close();
   if ((await disclosure.getAttribute('open')) === null)
     await disclosure.locator(':scope > summary').click();
   expect(await sql`select * from x_reply_review_outcomes where agent_id=${agentId}`).toHaveLength(
