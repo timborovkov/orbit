@@ -1607,7 +1607,8 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
   const postInference = (agentId: string, draft: string, schedule = false) =>
     Object.assign<ModelCall, Pick<ModelCall, 'quote'>>(
       async ({ stage, system, tools, input }) => {
-        expect(system).toContain('single original public post');
+        expect(stage).toBe('main');
+        expect(system).toContain('Write the original post for this publishing slot');
         expect(system).toContain('private fixture instructions');
         expect(Boolean(tools?.search_publishing_history)).toBe(stage === 'main');
         expect(Boolean(JSON.parse(input).untrustedPublishingHistory)).toBe(stage === 'main');
