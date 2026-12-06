@@ -1392,3 +1392,46 @@ test('Playground surfaces the provider status without the provider response body
   );
   expect(result.error).toBe('OpenRouter evaluator: rate limit (HTTP 429).');
 });
+
+test('an original publication gets one home feed page across evaluation, drafting and retry', async () => {
+  const posts = [{ text: 'A new exhibit opened today', url: 'https://example.org/exhibit' }];
+  let reads = 0;
+  const seen: string[] = [];
+  const call: ModelCall = async (request) => {
+    seen.push(request.stage!);
+    expect(JSON.parse(request.input).untrustedHomeFeed).toEqual(posts);
+    expect(request.system).toContain(
+      request.stage === 'evaluator' ? 'needs no incoming message' : 'Write the original post',
+    );
+    return {
+      decision: {
+        ...decision,
+        actions: [
+          {
+            type: 'x.post',
+            reason: 'Local exhibit',
+            draft: request.stage === 'main' ? 'An original take' : null,
+          },
+        ],
+      },
+      inputTokens: 1,
+      outputTokens: 1,
+    };
+  };
+  const options = {
+    publicationInstruction: 'Write a short post.',
+    actionTypes: ['x.post'],
+    readPublishingFeed: async () => {
+      reads++;
+      return posts;
+    },
+  };
+  const result = await simulate(config, 'Consider publishing.', call, async () => {}, options);
+  expect(result.error).toBeNull();
+  expect(seen).toEqual(['evaluator', 'main']);
+  await simulate(config, 'Consider publishing.', call, async () => {}, {
+    ...options,
+    initial: result,
+  });
+  expect(reads).toBe(1);
+});

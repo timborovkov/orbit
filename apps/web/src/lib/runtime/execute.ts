@@ -41,7 +41,7 @@ import {
   channelRunJobTypes,
 } from '@/lib/runtime/channels/registry';
 import { loadChannelThread } from '@/lib/runtime/channels/thread';
-import { deferDiscoveryEvaluator } from '@/lib/runtime/discovery-backoff';
+import { deferDiscoveryStage } from '@/lib/runtime/discovery-backoff';
 import {
   isRetryableInfrastructureError,
   isUnrecoverablePaidStepFinalizationError,
@@ -52,6 +52,7 @@ import {
   retryableStore,
   UnrecoverablePaidStepFinalizationError,
 } from '@/lib/runtime/errors';
+import { publishingFeed } from '@/lib/runtime/feeds/tool';
 import { finalizeCommitmentDraft } from '@/lib/runtime/follow-ups/process';
 import { commitmentTools } from '@/lib/runtime/follow-ups/tools';
 import {
@@ -76,6 +77,7 @@ import {
   settleRateLimit,
 } from '@/lib/runtime/openrouter';
 import { resolveOpenRouterApiKey } from '@/lib/runtime/openrouter-key';
+import { throttledProviders } from '@/lib/runtime/openrouter-routing';
 import { enqueueOutbound } from '@/lib/runtime/outbound/dispatch';
 import {
   loadRelationshipContext,
@@ -605,7 +607,7 @@ async function processSimulationRun(
 
     // When invoked from the queue worker, prove this claim still owns the job before
     // rotating the execution token. Lock order: agent → job → run (matches pause/stop).
-    let throttledEndpoint: string | undefined;
+    let limitedProviders: string[] = [];
     if (claim) {
       if (peek.jobId && peek.jobId !== claim.jobId) {
         return { skip: true as const, run: peek };
@@ -624,8 +626,7 @@ async function processSimulationRun(
           .for('update')
       ).at(0);
       if (!jobRow) return { skip: true as const, run: peek };
-      if (typeof jobRow.payload.throttledEndpoint === 'string')
-        throttledEndpoint = jobRow.payload.throttledEndpoint;
+      limitedProviders = throttledProviders(jobRow.payload);
     }
 
     const run = (await tx.select().from(runs).where(eq(runs.id, runId)).for('update')).at(0);
@@ -706,7 +707,7 @@ async function processSimulationRun(
       .where(eq(runs.id, run.id));
     return {
       skip: false as const,
-      throttledEndpoint,
+      limitedProviders,
       run: { ...run, status: 'running' as const, expiresAt },
       agent,
       config,
@@ -1165,17 +1166,17 @@ ${publicMaterial}`,
                 if (
                   error instanceof RateLimitedInference &&
                   error.attemptedCalls === 1 &&
-                  stage === 'evaluator' &&
                   origin === 'discovery' &&
                   claim
                 ) {
-                  await deferDiscoveryEvaluator(
+                  await deferDiscoveryStage(
                     run.agentId,
                     run.id,
                     executionToken,
                     claim,
                     error,
                     budgets.runDeadlineSeconds,
+                    stage,
                     quote?.endpoint,
                   );
                   throw deferred;
@@ -1271,6 +1272,29 @@ ${publicMaterial}`,
             publicationInstruction: editorial?.formats?.length
               ? publicationFormatInstructions(editorial.formats)
               : publication?.instruction,
+            readPublishingFeed:
+              publication &&
+              xChannel &&
+              origin === 'discovery' &&
+              sourceEvent?.accountId &&
+              typeof sourceEvent.payload.connectionId === 'string' &&
+              agent.enabledTools.includes('social.feed') &&
+              allowsEvidence('evaluator', 'social.feed')
+                ? () =>
+                    modelToolStage.run('evaluator', () =>
+                      publishingFeed(
+                        {
+                          policy: basePolicy,
+                          executionToken,
+                          signal,
+                          gate: resources.toolSteps,
+                          calls: resources.toolCalls,
+                        },
+                        sourceEvent.accountId!,
+                        String(sourceEvent.payload.connectionId),
+                      ),
+                    )
+                : undefined,
             publicationBriefing: briefing,
             publishingGuidance: publication
               ? [
@@ -1467,8 +1491,7 @@ ${publicMaterial}`,
                     quote =
                       hasSpendCap(budgets) || request.images?.length
                         ? await call.quote?.(request.model, request.signal, {
-                            deprioritizeEndpoint:
-                              stage === 'evaluator' ? claimed.throttledEndpoint : undefined,
+                            throttledProviders: claimed.limitedProviders,
                             requireTools: hasTools,
                             plannerLoop: request.plannerLoop,
                             imageCount: request.images?.length,
