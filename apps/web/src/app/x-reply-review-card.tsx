@@ -138,6 +138,7 @@ function PendingReplyReview({ agentId, draft }: { agentId: string; draft: Draft 
   const [busy, startTransition] = useTransition();
   const [acknowledged, setAcknowledged] = useState(0);
   const [error, setError] = useState<string>();
+  const [composerLink, setComposerLink] = useState<string>();
   const body = draft.edited ?? draft.original;
   const needsAcknowledgement = draft.siblingsPosted > acknowledged;
   const prefix = 'draft-' + draft.id;
@@ -151,20 +152,27 @@ function PendingReplyReview({ agentId, draft }: { agentId: string; draft: Draft 
     data.set('revision', String(draft.revision));
     data.set('acknowledged', String(acknowledged));
     setError(undefined);
+    setComposerLink(undefined);
+    const composer = data.get('operation') === 'open' ? window.open('', '_blank') : null;
+    if (composer) composer.opener = null;
     startTransition(async () => {
       try {
         const result = await submitXReplyReview(data);
         if (result.error) {
+          composer?.close();
           setError(result.error);
           router.refresh();
           return;
         }
         if (result.href) {
-          window.location.assign(result.href);
+          if (composer && !composer.closed) composer.location.replace(result.href);
+          else setComposerLink(result.href);
+          router.refresh();
           return;
         }
         if (result.message) toast(result.message, { variant: 'success' });
       } catch {
+        composer?.close();
         setError('Could not confirm the update. Reload the queue to check its state.');
       }
     });
@@ -220,6 +228,9 @@ function PendingReplyReview({ agentId, draft }: { agentId: string; draft: Draft 
           <span id={prefix + '-dismiss-help'}>No feedback for the agent</span>
         </form>
       </div>
+      {composerLink && (
+        <ExternalLink href={composerLink}>Continue to saved reply on X</ExternalLink>
+      )}
       {error && (
         <p role="alert" className="form-error">
           {error}

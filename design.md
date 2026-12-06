@@ -836,4 +836,4 @@ With the X following routine enabled, a daily paginated scan tracks the connecte
 
 The X publishing routine groups editorial preferences with their local timezone and posting windows. Explicit daily limits, minimum spacing and quiet hours apply at dispatch. The format controls depend on the connected account, and Publishing activity links each confirmed segment of a partial thread.
 
-The manual editor displays the raw character count. X’s composer handles account-specific posting limits. Open in X saves the draft before navigating the current tab directly to the composer. Browser Back returns to the queue.
+The manual editor displays the raw character count. X’s composer handles account-specific posting limits. Open in X keeps the review queue in place and loads the saved draft in a separate tab. When the browser blocks the popup, the queue offers a link to the saved reply.
