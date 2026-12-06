@@ -8,7 +8,7 @@ import type { SimulationJobClaim } from '@/lib/runtime/execute';
 import type { RateLimitedInference } from '@/lib/runtime/openrouter';
 import { agents, jobs, runs } from '@/lib/schema';
 
-export function discoveryRetryAt(header: string | undefined, failures: number, now = Date.now()) {
+function discoveryRetryAt(header: string | undefined, failures: number, now = Date.now()) {
   const hint = header && (/^\d+$/.test(header) ? now + Number(header) * 1000 : Date.parse(header));
   const delay = Math.min(3600, 60 * 2 ** Math.min(failures, 6)) * 1000;
   return new Date(
