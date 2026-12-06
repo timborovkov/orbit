@@ -20,6 +20,7 @@ import {
 } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/components/ui/toast';
+import { manualReplyDraft } from '@/lib/runtime/x/manual-reply-input';
 import type { getXReplyReviews } from '@/lib/server/manual-x-reply-reviews';
 
 type Draft = Awaited<ReturnType<typeof getXReplyReviews>>['groups'][number]['drafts'][number];
@@ -246,8 +247,7 @@ function DraftEditor({
   const { toast } = useToast();
   const [text, setText] = useState(initial);
   const changed = text !== initial;
-  const excess = Math.max(0, text.trim().length - 280);
-  const valid = text.trim().length > 0 && excess === 0;
+  const valid = manualReplyDraft.safeParse(text).success;
   return (
     <form onSubmit={submit} className="x-review-editor" aria-busy={busy}>
       <Field>
@@ -269,11 +269,11 @@ function DraftEditor({
                 ? 'Edit saved in Orbit'
                 : 'Agent’s draft · Ready to review'}
           </span>
-          <span>{text.trim().length} / 280</span>
+          <span>{text.trim().length} characters</span>
         </div>
       </Field>
-      {excess > 0 && (
-        <p role="status">Shorten this draft by {excess} characters to open it in X.</p>
+      {!valid && text.trim() && (
+        <p role="status">Orbit supports manual drafts up to 25,000 characters.</p>
       )}
       <div className="x-review-editor-actions">
         <Button name="operation" value="open" type="submit" disabled={busy || !canOpen || !valid}>
