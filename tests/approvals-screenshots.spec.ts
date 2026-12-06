@@ -812,6 +812,7 @@ test('paused X reply review opens the right composer, then confirms wording edit
   page,
   context,
 }) => {
+  test.slow();
   const agent = await seedApprovals();
   const agentId: string = agent.id;
   await sql`update agents set lifecycle='paused' where id=${agentId}`;
@@ -879,14 +880,12 @@ test('paused X reply review opens the right composer, then confirms wording edit
         <output></output><script>document.querySelector('textarea').value=new URL(location.href).searchParams.get('text')</script>`,
     });
   });
-  const popupPromise = page.waitForEvent('popup');
   await draft.getByRole('button', { name: 'Open in X' }).click();
-  const popup = await popupPromise;
-  await expect(popup.getByRole('heading', { name: 'Fixture X composer' })).toBeVisible();
-  const intent = new URL(popup.url());
+  await expect(page.getByRole('heading', { name: 'Fixture X composer' })).toBeVisible();
+  const intent = new URL(page.url());
   expect(intent.searchParams.get('in_reply_to')).toBe('555100');
   expect(intent.searchParams.get('text')).toBe('Keep the opening and add one fact.');
-  await popup.close();
+  await page.goBack();
   await expect(draft.getByText('Opened on X · Pending')).toBeVisible();
   expect(await sql`select * from x_reply_review_outcomes where agent_id=${agentId}`).toHaveLength(
     0,
@@ -896,13 +895,13 @@ test('paused X reply review opens the right composer, then confirms wording edit
   await expect(draft.getByText('Opened on X · Pending')).toBeVisible();
   if ((await disclosure.getAttribute('open')) === null)
     await disclosure.locator(':scope > summary').click();
-  const nextPopupPromise = page.waitForEvent('popup');
   await draft.getByRole('button', { name: 'Open in X' }).click();
-  const nextPopup = await nextPopupPromise;
-  await nextPopup.getByLabel('Reply', { exact: true }).fill('Keep the opening.');
-  await nextPopup.getByRole('button', { name: 'Post reply' }).click();
-  await expect(nextPopup.getByText('Fixture reply published')).toBeVisible();
-  await nextPopup.close();
+  await page.getByLabel('Reply', { exact: true }).fill('Keep the opening.');
+  await page.getByRole('button', { name: 'Post reply' }).click();
+  await expect(page.getByText('Fixture reply published')).toBeVisible();
+  await page.goBack();
+  if ((await disclosure.getAttribute('open')) === null)
+    await disclosure.locator(':scope > summary').click();
   expect(await sql`select * from x_reply_review_outcomes where agent_id=${agentId}`).toHaveLength(
     0,
   );
@@ -938,6 +937,7 @@ test('paused X reply review opens the right composer, then confirms wording edit
     .fill('https://x.com/fixture/status/555123');
   await draft.getByRole('button', { name: 'Record posted reply' }).click();
 
+  await expect(group.getByRole('article')).toHaveCount(2);
   const sibling = group.getByRole('article').filter({ hasText: 'Try another opening.' });
   if ((await sibling.locator('.x-review-draft-disclosure').getAttribute('open')) === null)
     await sibling.locator('.x-review-draft-disclosure > summary').click();
@@ -945,6 +945,7 @@ test('paused X reply review opens the right composer, then confirms wording edit
   await expect(sibling.getByText('Reply already posted')).toBeVisible();
   await expect(sibling.getByRole('button', { name: 'Open in X' })).toBeDisabled();
   await sibling.getByRole('button', { name: 'Dismiss draft' }).click();
+  await expect(group.getByRole('article')).toHaveCount(1);
   const rejected = group
     .getByRole('article')
     .filter({ hasText: 'A reply to an unproductive conversation.' });

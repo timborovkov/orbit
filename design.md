@@ -835,3 +835,5 @@ The Following operations tab shows the connected X account, list limits and rela
 With the X following routine enabled, a daily paginated scan tracks the connected account’s followers. The first complete scan establishes a baseline. Later scans surface up to 12 newly observed followers at a time for the agent to evaluate against its strategy. Follow-back proposals verify the incoming relationship by X account ID and use the usual approval and capacity checks.
 
 The X publishing routine groups editorial preferences with their local timezone and posting windows. Explicit daily limits, minimum spacing and quiet hours apply at dispatch. The format controls depend on the connected account, and Publishing activity links each confirmed segment of a partial thread.
+
+Imported reply drafts over Orbit’s editor limit show how many characters to remove beside the editor. Open in X saves the draft before navigating the current tab directly to the composer. Browser Back returns to the queue.
