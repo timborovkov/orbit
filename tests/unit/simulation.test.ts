@@ -1435,3 +1435,81 @@ test('an original publication gets one home feed page across evaluation, draftin
   });
   expect(reads).toBe(1);
 });
+
+test('publishing turns search results into a standalone structured draft', async () => {
+  const { openRouterInference } = await import('@/lib/runtime/openrouter');
+  const post = { type: 'x.post', reason: 'Exhibit opening', draft: 'A new exhibit opens today.' };
+  let calls = 0;
+  const transport = Object.assign(
+    async (_url: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      const search = calls++ === 0;
+      if (search) expect(body.tool_choice.function.name).toBe('treg_web_search');
+      else {
+        expect(body.response_format.type).toBe('json_schema');
+        expect(JSON.stringify(body.messages)).toContain('Exhibit verified');
+      }
+      const message = search
+        ? {
+            role: 'assistant',
+            content: null,
+            tool_calls: [
+              {
+                id: 's1',
+                type: 'function',
+                function: { name: 'treg_web_search', arguments: '{"q":"exhibit"}' },
+              },
+            ],
+          }
+        : {
+            role: 'assistant',
+            content: JSON.stringify({
+              ...decision,
+              actions: [post],
+              answer: null,
+              citations: [],
+              memoryCitations: [],
+            }),
+          };
+      return Response.json({
+        id: 'fixture',
+        model: 'test/main',
+        created: 1,
+        object: 'chat.completion',
+        choices: [{ index: 0, message, finish_reason: search ? 'tool_calls' : 'stop' }],
+        usage: { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 },
+      });
+    },
+    { preconnect: fetch.preconnect },
+  );
+  const infer = openRouterInference('test-key', transport);
+  const result = await simulate(
+    config,
+    'Consider publishing.',
+    async (request) => {
+      if (request.stage === 'evaluator')
+        return {
+          decision: { ...decision, actions: [{ ...post, draft: null }], needsPublicSearch: true },
+          inputTokens: 1,
+          outputTokens: 1,
+        };
+      expect(request.maxToolSteps).toBe(2);
+      return infer(request);
+    },
+    async () => {},
+    {
+      channelMode: 'evaluate',
+      publicationInstruction: 'Write an original post.',
+      actionTypes: ['x.post'],
+      retrievalTools: () => ({
+        treg_web_search: {
+          ...(pingTool as object),
+          execute: async () => ({ excerpt: 'Exhibit verified' }),
+        } as never,
+      }),
+    },
+  );
+  expect(result.error).toBeNull();
+  expect(result.steps.at(-1)?.decision.actions).toEqual([post]);
+  expect(calls).toBe(2);
+});
