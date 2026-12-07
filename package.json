@@ -31,13 +31,13 @@
     "test:knowledge": "bun test tests/knowledge-integration.test.ts"
   },
   "dependencies": {
-    "postgres": "^4.1.1"
+    "postgres": "^4.2.0"
   },
   "devDependencies": {
-    "@axe-core/playwright": "^4.14.0",
-    "@playwright/test": "^1.65.1",
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.65.2",
     "@types/bun": "1.4.5",
-    "knip": "6.47.0",
+    "knip": "6.51.1",
     "react-doctor": "0.9.23",
     "typescript": "7.0.2"
   }
