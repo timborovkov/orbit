@@ -46,6 +46,7 @@ export async function publishingHistory(
       draft: actionIntents.payload,
       result: runs.result,
       sentAt: outboundActions.completedAt,
+      threadPostIds: outboundActions.threadPostIds,
       status: outboundActions.status,
       body: outboundActions.body,
       outboundId: outboundActions.id,
@@ -64,7 +65,12 @@ export async function publishingHistory(
         options.excludeRun
           ? or(ne(actionIntents.runId, options.excludeRun), isNull(actionIntents.runId))
           : undefined,
-        options.sentOnly ? eq(outboundActions.status, 'sent') : undefined,
+        options.sentOnly
+          ? or(
+              eq(outboundActions.status, 'sent'),
+              sql`cardinality(${outboundActions.threadPostIds})>0`,
+            )
+          : undefined,
         query
           ? or(
               ilike(outboundActions.body, query),

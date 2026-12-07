@@ -1,32 +1,36 @@
 import { randomUUID } from 'node:crypto';
 
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { db, type Tx } from '@/lib/db';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
 import { activeJobClaim, enqueueJob, releaseClaim } from '@/lib/queue/jobs';
 import type { JobRecord } from '@/lib/queue/types';
+import { activeConfigurationId } from '@/lib/runtime/active-configuration';
 import { lockApprovalAgent, recordApprovalReviews } from '@/lib/runtime/approval-work';
 import { enqueueChannelEvent } from '@/lib/runtime/channels/ingest';
 import { configureRoutineJob } from '@/lib/runtime/routines/jobs';
 import { latestRoutineSetting } from '@/lib/runtime/routines/responses';
 import { X_PUBLISH_ROUTINE, X_REPLY_ROUTINE } from '@/lib/runtime/routines/settings';
 import { DM_ACTION, DM_EVALUATE, DM_POLL } from '@/lib/runtime/x/dm/input';
+import { nextEditorialOpportunity } from '@/lib/runtime/x/editorial-policy';
 import { compareSnowflake } from '@/lib/runtime/x/fixture';
 import { loadConfirmedXParents } from '@/lib/runtime/x/mention-context';
 import { getXUserToken } from '@/lib/runtime/x/oauth';
+import { postMedia } from '@/lib/runtime/x/post-media';
 import { X_POST_ACTION, xPublishingSettings } from '@/lib/runtime/x/publication-input';
 import { X_REPLY_ACTION, xPostId } from '@/lib/runtime/x/reply-input';
 import { xRetryAt } from '@/lib/runtime/x/reply-provider';
-import { xThreadPost } from '@/lib/runtime/x/thread-context';
+import { quotedOriginalContext, xThreadPost } from '@/lib/runtime/x/thread-context';
 import {
+  X_ENGAGEMENT_JOB,
   X_MENTIONS_JOB,
   X_OWN_REPLIES_JOB,
   X_PROVIDER,
   X_PUBLICATION_JOB,
 } from '@/lib/runtime/x/types';
-import { actionIntents, agents, configurations, jobs, runs, xReplyCredentials } from '@/lib/schema';
+import { actionIntents, agents, jobs, runs, xReplyCredentials } from '@/lib/schema';
 
 const mentionInterval = 15 * 60_000;
 type Connection = typeof xReplyCredentials.$inferSelect;
@@ -37,16 +41,6 @@ async function loadConnection(tx: Tx, agentId: string) {
     .from(xReplyCredentials)
     .where(eq(xReplyCredentials.agentId, agentId));
   return connection;
-}
-
-async function currentConfiguration(tx: Tx, agentId: string) {
-  const [config] = await tx
-    .select({ id: configurations.id })
-    .from(configurations)
-    .where(eq(configurations.agentId, agentId))
-    .orderBy(desc(configurations.version))
-    .limit(1);
-  return config?.id;
 }
 
 export async function scheduleXWork(tx: Tx, agentId: string, reset = false, only?: string) {
@@ -62,10 +56,7 @@ export async function scheduleXWork(tx: Tx, agentId: string, reset = false, only
     [DM_POLL, connection.dmEnabledAt ? 0 : null],
     [X_MENTIONS_JOB, checkReplies ? 0 : null],
     [X_OWN_REPLIES_JOB, checkReplies ? 0 : null],
-    [
-      X_PUBLICATION_JOB,
-      publishing.enabled && publishing.intervalHours ? publishing.intervalHours * 3600_000 : null,
-    ],
+    [X_PUBLICATION_JOB, publicationDelay(publishing)],
   ] as const;
   await Promise.all(
     schedules.map(async ([type, delay]) => {
@@ -96,8 +87,17 @@ export async function xPublicationSettings(tx: Tx, connection: Connection) {
     enabled: settings.enabled !== false && mode !== 'disabled',
     mode,
     intervalHours,
+    editorialPolicy: settings.editorialPolicy,
     explicitlyEnabled: settings.enabled === true,
   };
+}
+
+function publicationDelay(settings: Awaited<ReturnType<typeof xPublicationSettings>>) {
+  if (!settings.enabled) return null;
+  if (settings.intervalHours) return settings.intervalHours * 3600000;
+  if (!settings.explicitlyEnabled || !settings.editorialPolicy) return null;
+  const now = new Date();
+  return nextEditorialOpportunity(settings.editorialPolicy, now).getTime() - now.getTime();
 }
 
 async function enqueueXPublication(
@@ -114,7 +114,7 @@ async function enqueueXPublication(
       channel: X_PROVIDER,
       accountId: connection.userId,
       externalId: `publication:${opportunity}`,
-      text: 'Consider publishing one useful original text post that advances your mission.',
+      text: 'Consider publishing one useful publication that advances your mission.',
       payload: {
         kind: 'publication',
         connectionId: connection.connectionId,
@@ -137,7 +137,7 @@ export async function previewXPublication(tx: Tx, agentId: string, connectionId:
     return { error: 'An active agent with the X post grant is required.' };
   const [connection, config] = await Promise.all([
     loadConnection(tx, agentId),
-    currentConfiguration(tx, agentId),
+    activeConfigurationId(tx, agentId),
   ]);
   if (!connection || connection.revokedAt || !config)
     return { error: 'Connect an X account first.' };
@@ -165,7 +165,7 @@ export async function lockXWork(tx: Tx, job: JobRecord) {
   if (!claim) return;
   const [connection, configurationId] = await Promise.all([
     loadConnection(tx, agentId),
-    currentConfiguration(tx, agentId),
+    activeConfigurationId(tx, agentId),
   ]);
   if (!connection || connection.connectionId !== connectionId || !configurationId) return;
   return { agent, connection, configurationId };
@@ -219,12 +219,13 @@ export async function processXPublication(job: JobRecord) {
   return db().transaction(async (tx) => {
     const work = await lockXWork(tx, job);
     if (!work) return;
-    const { enabled, intervalHours } = await xPublicationSettings(tx, work.connection);
+    const settings = await xPublicationSettings(tx, work.connection);
+    const delay = publicationDelay(settings);
     const { oneOff } = workPayload.parse(job.payload);
-    if (!enabled || (!oneOff && !intervalHours)) return;
-    if (!oneOff && intervalHours) {
+    if (!settings.enabled || (!oneOff && delay === null)) return;
+    if (!oneOff && delay !== null) {
       // Advance the recurrence in the same transaction as the event.
-      const next = new Date(Date.now() + intervalHours * 3600_000);
+      const next = new Date(Date.now() + delay);
       if (!(await releaseClaim(job.id, job.claimedBy ?? '', tx, next, job))) return;
     }
 
@@ -253,10 +254,14 @@ const mentionPage = z.object({
         author_id: xPostId,
         conversation_id: xPostId,
         created_at: z.iso.datetime({ offset: true }),
+        attachments: z.object({ media_keys: z.array(z.string()).optional() }).optional(),
         in_reply_to_user_id: xPostId.optional(),
         referenced_tweets: z.array(z.object({ id: xPostId, type: z.string() })).optional(),
         entities: z
-          .object({ mentions: z.array(z.object({ id: xPostId.optional() })).optional() })
+          .object({
+            urls: z.array(z.unknown()).optional(),
+            mentions: z.array(z.object({ id: xPostId.optional() })).optional(),
+          })
           .optional(),
       }),
     )
@@ -264,6 +269,7 @@ const mentionPage = z.object({
     .default([]),
   includes: z
     .object({
+      media: z.array(z.unknown()).optional(),
       tweets: z.array(xThreadPost).optional(),
       users: z.array(
         z.object({
@@ -350,8 +356,10 @@ export async function processXMentions(job: JobRecord, signal: AbortSignal, fetc
   url.search = new URLSearchParams({
     max_results: '10',
     'tweet.fields':
-      'author_id,conversation_id,created_at,entities,in_reply_to_user_id,referenced_tweets',
-    expansions: 'author_id,referenced_tweets.id,referenced_tweets.id.author_id',
+      'author_id,conversation_id,created_at,entities,in_reply_to_user_id,referenced_tweets,attachments',
+    'media.fields': 'type,url,alt_text',
+    expansions:
+      'author_id,referenced_tweets.id,referenced_tweets.id.author_id,attachments.media_keys',
     'user.fields': 'protected',
     ...(connection.mentionsSinceId ? { since_id: connection.mentionsSinceId } : {}),
     ...(connection.mentionsPageToken ? { pagination_token: connection.mentionsPageToken } : {}),
@@ -431,6 +439,19 @@ export async function processXMentions(job: JobRecord, signal: AbortSignal, fetc
         continue;
       const replyTo = post.referenced_tweets?.find(({ type }) => type === 'replied_to')?.id;
       const parent = mentionParent(page, post, confirmedTexts, current.username, replyTo);
+      const quote = quotedOriginalContext(
+        post.referenced_tweets,
+        page.includes?.tweets?.filter((item) =>
+          page.includes?.users.some((user) => user.id === item.author_id && !user.protected),
+        ),
+      );
+      if (quote && parent)
+        quote.posts.push({
+          id: parent.id,
+          role: 'Parent',
+          author: parent.author,
+          text: parent.text,
+        });
       const previous = threadWork.get(post.conversation_id) ?? Promise.resolve();
       threadWork.set(
         post.conversation_id,
@@ -453,6 +474,8 @@ export async function processXMentions(job: JobRecord, signal: AbortSignal, fetc
               recipients: [`x:${post.author_id}`],
               payload: {
                 kind: 'mention',
+                mediaContext: postMedia(post, page.includes?.media),
+                ...(quote ? { discoveryThread: quote } : {}),
                 connectionId: current.connectionId,
                 ...(parent ? { threadParent: parent } : {}),
               },
@@ -532,6 +555,7 @@ export async function cancelXWork(tx: Tx, agentId: string, agentName: string, ac
     .where(
       and(
         inArray(jobs.type, [
+          X_ENGAGEMENT_JOB,
           X_MENTIONS_JOB,
           X_OWN_REPLIES_JOB,
           X_PUBLICATION_JOB,

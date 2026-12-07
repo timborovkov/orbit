@@ -1,6 +1,7 @@
 import { and, desc, eq } from 'drizzle-orm';
 
 import type { Tx } from '@/lib/db';
+import { activeConfiguration } from '@/lib/runtime/active-configuration';
 import { loadRecentlyEngagedAuthorIds } from '@/lib/runtime/x/discovery-filters/engagement';
 import { formatFilterSkipReason, postAgeExpiryAt } from '@/lib/runtime/x/discovery-filters/engine';
 import { normalizeDiscoveryFilters } from '@/lib/runtime/x/discovery-filters/schema';
@@ -38,7 +39,7 @@ async function latestFilters(tx: Tx, agentId: string) {
     await tx
       .select({ config: configurations.config })
       .from(configurations)
-      .where(eq(configurations.agentId, agentId))
+      .where(activeConfiguration(agentId))
       .orderBy(desc(configurations.version))
       .limit(1)
   ).at(0);
@@ -71,7 +72,11 @@ export async function discoveryRunBlockReason(
   const event = await loadDiscoverySourceEvent(tx, agentId, runId);
   if (!event) return 'X discovery post is unavailable.';
 
-  if (event.accountId && event.payload.kind === 'mention') return null;
+  if (
+    event.accountId &&
+    (event.payload.kind === 'mention' || event.payload.kind === 'own-post-quote')
+  )
+    return null;
   const { filters, queries } = await latestFilters(tx, agentId);
   const snapshot = snapshotFromSourceEvent(event);
   if (filters.skipRecentlyEngagedAuthors && event.authorId) {
@@ -166,7 +171,12 @@ export async function listStaleDiscoveryApprovals(
       page.map(async (intent) => {
         if (!intent.runId) return null;
         const event = await loadDiscoverySourceEvent(tx, intent.agentId, intent.runId);
-        if (!event || (event.accountId && event.payload.kind === 'mention')) return null;
+        if (
+          !event ||
+          (event.accountId &&
+            (event.payload.kind === 'mention' || event.payload.kind === 'own-post-quote'))
+        )
+          return null;
         const { filters, queries } = await filtersFor(intent.agentId);
         const decision = evaluateXQueryMatch(
           snapshotFromSourceEvent(event),

@@ -4,12 +4,14 @@ import { notFound } from 'next/navigation';
 
 import { z } from 'zod';
 
+import { AgentOnboarding } from '@/app/agent-onboarding';
 import { AgentWorkspaceHeader } from '@/app/agent-workspace-header';
 import { AgentWorkspaceTabs } from '@/app/agent-workspace-tabs';
 import { ApprovalPendingNotice } from '@/app/approval-pending-notice';
 import { LoadingStatus } from '@/app/loading-status';
 import { PendingRunRefresh } from '@/app/pending-run-refresh';
 import { DmInbox } from '@/app/x-dm-inbox';
+import { XReplyReviewTab } from '@/app/x-reply-review';
 import { requireAdmin } from '@/lib/auth';
 import { canEnqueueSimulation } from '@/lib/lifecycle';
 import { ACTIVE_CRAWL_STATES, type CrawlStatus } from '@/lib/research';
@@ -27,22 +29,27 @@ import { listAgentMemories } from '@/lib/server/memory-queries';
 import { getModelEditorOptions } from '@/lib/server/model-catalog';
 import { getWebResearchAccess, getWebResearchActivity } from '@/lib/server/research-queries';
 import { listSkillSummaries } from '@/lib/server/skills-queries';
-import { getAgentWorkspace } from '@/lib/server/workspace-queries';
+import { getAgentOnboarding, getAgentWorkspace } from '@/lib/server/workspace-queries';
 import { getDmInbox } from '@/lib/server/x-dm';
 import { getXReplyConnection } from '@/lib/server/x-reply-connection';
 
 interface WorkspaceSearch {
+  onboarding?: string;
   run?: string;
   emailThread?: string;
   emailMessage?: string;
   emailPage?: string;
   messagePage?: string;
+  followingPage?: string;
   memoryPage?: string;
   xConnection?: string;
   dmThread?: string;
   dmIntent?: string;
   dmPage?: string;
   dmMessagePage?: string;
+  replyPage?: string;
+  replyHistory?: string;
+  replyExample?: string;
 }
 
 function workspaceLocation(search: WorkspaceSearch) {
@@ -71,6 +78,12 @@ export default async function AgentWorkspace({
   const { id } = await params;
   if (!z.uuid().safeParse(id).success) notFound();
   const search = await searchParams;
+  const step = z.enum(['model', 'inbox', 'finish']).safeParse(search.onboarding);
+  if (step.success) {
+    const details = await getAgentOnboarding(id);
+    if (!details) notFound();
+    return <AgentOnboarding agentId={id} step={step.data} {...details} />;
+  }
   const { focusRunId, selectedThread, focusMessageId, emailPage, messagePage, memoryPage } =
     workspaceLocation(search);
   const page = z.coerce.number().int().min(1).max(100000);
@@ -176,6 +189,7 @@ export default async function AgentWorkspace({
           role={current.config.role}
           lifecycle={lifecycle}
           version={current.version}
+          runningVersion={versions.find((v) => v.id === agent.pinnedConfigurationId)?.version}
           keyLabel={openRouterConnectionLabel(keySource)}
         />
         <PendingRunRefresh
@@ -230,11 +244,21 @@ export default async function AgentWorkspace({
                 messagesPage={dmInbox.messagePage}
               />
             }
+            replyReview={
+              <XReplyReviewTab
+                agentId={id}
+                enabled={agent.manualXReplyReview}
+                page={search.replyPage}
+                history={search.replyHistory}
+                example={search.replyExample}
+              />
+            }
             inbox={inbox}
             followUps={followUps}
             activityEvents={activityEvents}
             xAccount={xReplyConnection}
             memory={memory}
+            followingPage={page.safeParse(search.followingPage).data ?? 1}
             memoryPage={memoryPage}
             emailPage={emailPage}
             today={today}

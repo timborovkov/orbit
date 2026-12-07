@@ -1,6 +1,13 @@
 import type { Sql } from 'postgres';
 
 const optionalTables = [
+  'configuration_tags',
+  'x_followers',
+  'x_follower_sync',
+  'x_following_dispatch',
+  'x_following_search_usage',
+  'x_following',
+  'x_following_sync',
   'agent_treg_credentials',
   'treg_usage',
   'x_dm_messages',
@@ -10,6 +17,9 @@ const optionalTables = [
   'agent_introduction_recipients',
   'routine_responses',
   'publication_metrics',
+  'x_reply_review_edits',
+  'x_reply_review_outcomes',
+  'x_reply_reviews',
 ];
 
 /** Truncate dependent tables together when a fixture runs against either feature schema. */

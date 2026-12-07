@@ -5,15 +5,17 @@ import {
   X_REPLY_ROUTINE,
 } from '@/lib/runtime/routines/settings';
 import { xEvaluateActionTypes } from '@/lib/runtime/x/evaluate-actions';
+import { followingAction } from '@/lib/runtime/x/following/delivery';
 import {
+  parsePublication,
   X_POST_ACTION,
   X_PUBLICATION_MINIMUM_HOURS,
-  xOriginalPost,
 } from '@/lib/runtime/x/publication-input';
 import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 import {
   X_DISCOVERY_POLL_INTERVAL_MS,
   X_DISCOVERY_POLL_JOB,
+  X_ENGAGEMENT_JOB,
   X_MENTIONS_JOB,
   X_OWN_REPLIES_JOB,
   X_PROVIDER,
@@ -23,6 +25,7 @@ import {
 export const xChannel: ChannelAdapter = {
   id: X_PROVIDER,
   routines: [
+    { id: 'x.following', label: 'X following', trigger: 'schedule' },
     {
       id: X_DISCOVERY_ROUTINE,
       label: 'X discovery',
@@ -44,7 +47,7 @@ export const xChannel: ChannelAdapter = {
       label: 'X public replies and mentions',
       trigger: 'inbound',
       action: X_REPLY_ACTION,
-      eventKinds: ['mention', 'own-post-reply'],
+      eventKinds: ['mention', 'own-post-reply', 'own-post-quote'],
     },
   ],
   label: 'X',
@@ -67,10 +70,12 @@ export const xChannel: ChannelAdapter = {
       const { readXPublicationMetrics } = await import('@/lib/runtime/x/metrics');
       return readXPublicationMetrics(...args);
     },
-    validateDraft: (draft) => xOriginalPost.safeParse(draft).success,
+    validateDraft: (draft) => Boolean(parsePublication(draft, true)),
     instruction: 'Write at most 280 characters. Use plain text without @mentions.',
   },
   actions: [
+    followingAction('x.follow'),
+    followingAction('x.unfollow'),
     {
       type: X_POST_ACTION,
       label: 'X post',
@@ -121,6 +126,8 @@ export const xChannel: ChannelAdapter = {
   ],
   async schedule(tx, agentId, config) {
     const { scheduleXWork } = await import('@/lib/runtime/x/work');
+    if (config.routines?.['x.following']?.enabled)
+      await (await import('@/lib/runtime/x/following/work')).scheduleFollowing(tx, agentId);
     await scheduleXWork(tx, agentId);
     const { discoveryQueries } = await import('@/lib/runtime/config');
     if (!discoveryQueries(config).length || config.xDiscoveryPaused) return;
@@ -129,6 +136,14 @@ export const xChannel: ChannelAdapter = {
   },
   jobs() {
     return {
+      [X_ENGAGEMENT_JOB]: async (job, signal) => {
+        const { processXEngagement } = await import('@/lib/runtime/x/engagement');
+        return processXEngagement(job, signal);
+      },
+      'x.followers.discover': async (...args) =>
+        (await import('@/lib/runtime/x/following/work')).processFollowing(...args),
+      'x.following.review': async (...args) =>
+        (await import('@/lib/runtime/x/following/work')).processFollowing(...args),
       [X_OWN_REPLIES_JOB]: async (job, signal) => {
         const { processXOwnReplies } = await import('@/lib/runtime/x/own-replies');
         return processXOwnReplies(job, signal);

@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull } from 'drizzle-orm';
+import { and, desc, eq, isNull, or } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { db, type Tx } from '@/lib/db';
@@ -6,6 +6,7 @@ import { canAcceptBackgroundWork } from '@/lib/lifecycle';
 import { recipientId } from '@/lib/policy/scopes';
 import { activeJobClaim, enqueueJob } from '@/lib/queue/jobs';
 import type { JobRecord } from '@/lib/queue/types';
+import { activeConfiguration } from '@/lib/runtime/active-configuration';
 import { channelAdapter } from '@/lib/runtime/channels/registry';
 import { admitRun } from '@/lib/runtime/execute';
 import { linkReplyCommitments, resolveConversationReply } from '@/lib/runtime/follow-ups/replies';
@@ -48,20 +49,63 @@ export async function persistChannelEvent(
   event: typeof sourceEvents.$inferInsert,
   options: { isReply?: boolean } = {},
 ) {
+  const publicPost = event.provider === 'x' && /^\d+$/.test(event.providerEventId);
   const [existing] = await tx
-    .select({ id: sourceEvents.id })
+    .select()
     .from(sourceEvents)
     .where(
       and(
         eq(sourceEvents.agentId, event.agentId),
         eq(sourceEvents.provider, event.provider),
         eq(sourceEvents.providerEventId, event.providerEventId),
-        event.accountId
-          ? eq(sourceEvents.accountId, event.accountId)
-          : isNull(sourceEvents.accountId),
+        publicPost
+          ? event.accountId
+            ? or(eq(sourceEvents.accountId, event.accountId), isNull(sourceEvents.accountId))
+            : undefined
+          : event.accountId
+            ? eq(sourceEvents.accountId, event.accountId)
+            : isNull(sourceEvents.accountId),
       ),
-    );
-  if (existing) return;
+    )
+    .orderBy(sourceEvents.accountId)
+    .limit(1);
+  if (existing) {
+    if (!publicPost || event.payload?.kind === 'feed-post') return;
+    const payload =
+      event.accountId && !existing.accountId
+        ? { ...existing.payload, ...event.payload }
+        : { ...event.payload, ...existing.payload };
+    if (event.payload?.kind === 'own-post-quote' && event.payload.discoveryThread)
+      payload.discoveryThread = event.payload.discoveryThread;
+    // A directly addressed post can qualify even if discovery filtered it out.
+    const promote = Boolean(event.accountId && !existing.accountId);
+    const [updated] = await tx
+      .update(sourceEvents)
+      .set({
+        payload,
+        accountId: existing.accountId ?? event.accountId,
+        threadId: existing.threadId ?? event.threadId,
+        authorId: existing.authorId ?? event.authorId,
+        providerCreatedAt: existing.providerCreatedAt ?? event.providerCreatedAt,
+        ...(promote && !existing.runId
+          ? { admissionStatus: 'pending' as const, admissionReason: null }
+          : {}),
+      })
+      .where(eq(sourceEvents.id, existing.id))
+      .returning();
+    if (promote && updated.threadId && options.isReply)
+      await resolveConversationReply(
+        tx,
+        {
+          agentId: updated.agentId,
+          channel: updated.provider,
+          accountId: updated.accountId,
+          conversationId: updated.threadId,
+        },
+        { kind: 'event', id: updated.id, occurredAt: updated.providerCreatedAt },
+      );
+    return promote ? updated : undefined;
+  }
   const [source] = await tx.insert(sourceEvents).values(event).onConflictDoNothing().returning();
   if (source?.threadId && options.isReply) {
     await resolveConversationReply(
@@ -96,7 +140,7 @@ export async function ingestChannelEvent(input: z.input<typeof eventInput>) {
     const [config] = await tx
       .select({ id: configurations.id })
       .from(configurations)
-      .where(eq(configurations.agentId, event.agentId))
+      .where(activeConfiguration(event.agentId))
       .orderBy(desc(configurations.version))
       .limit(1);
     if (!config) return null;
@@ -144,6 +188,14 @@ export async function enqueueChannelEvent(
         event.responseBranch ?? '',
       ],
     });
+    if (source.runId) {
+      await bindRoutineResponse(
+        tx,
+        { agentId: source.agentId, routineId: routine.id, sourceId: source.id },
+        source.runId,
+      );
+      return null;
+    }
     if (reason) {
       await tx
         .update(sourceEvents)
@@ -262,7 +314,7 @@ export async function admitChannelEvent(
     toolFlow:
       source.providerEventId.startsWith('publication:') && source.payload.kind === 'publication'
         ? 'publication'
-        : discovery
+        : discovery || (source.provider === 'x' && source.payload.kind === 'following')
           ? 'discovery'
           : 'replies',
     introductionWork: Boolean(assigned) && source.payload.kind !== 'publication',

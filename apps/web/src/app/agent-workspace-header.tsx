@@ -1,7 +1,9 @@
 import Link from 'next/link';
 
+import { History, MessageSquare } from 'lucide-react';
+
 import { AgentAvatar } from '@/app/agent-avatar';
-import { TermHint } from '@/components/term-hint';
+import { AgentSettingsFinder } from '@/app/agent-settings-finder';
 import { lifecycleLabels, type LifecycleState } from '@/lib/lifecycle';
 
 export function AgentWorkspaceHeader({
@@ -11,6 +13,7 @@ export function AgentWorkspaceHeader({
   role,
   lifecycle,
   version,
+  runningVersion,
   keyLabel,
 }: {
   id: string;
@@ -19,6 +22,7 @@ export function AgentWorkspaceHeader({
   role: string;
   lifecycle: LifecycleState;
   version: number;
+  runningVersion?: number;
   keyLabel: string;
 }) {
   return (
@@ -46,10 +50,27 @@ export function AgentWorkspaceHeader({
           </div>
         </div>
         <div className="agent-version">
-          <TermHint hint={`Configuration v${version}`}>Version {version}</TermHint>
-          <span className="muted">{keyLabel}</span>
-          <Link className="person-source-link" href={`/agents/${id}/chat`}>
+          <AgentSettingsFinder />
+          <Link
+            className="button button-ghost button-small"
+            title="Browse and compare versions"
+            href={`/agents/${id}/versions`}
+          >
+            <History aria-hidden="true" />
+            {runningVersion
+              ? `Editing v${version} · Running v${runningVersion}`
+              : `Version ${version}`}
+          </Link>
+          <Link className="button button-outline button-small" href={`/agents/${id}/chat`}>
+            <MessageSquare aria-hidden="true" />
             Admin chat
+          </Link>
+          <Link
+            className="muted"
+            href={`/agents/${id}?tab=access&access=openrouter`}
+            title="Manage the model connection"
+          >
+            {keyLabel}
           </Link>
         </div>
       </div>

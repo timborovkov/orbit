@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useMemo, useState, useTransition } from 'react';
+import { useId, useMemo, useRef, useState, useTransition } from 'react';
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -10,6 +10,8 @@ import { Inbox, Pencil } from 'lucide-react';
 import { reviewProposal, reviewProposalsBulk } from '@/actions/policy';
 import { ApprovalDraftField } from '@/app/approval-draft-field';
 import { type ApprovalPost, ApprovalSourcePost } from '@/app/approval-source-post';
+import { FollowingProposal } from '@/app/following-proposal';
+import { PublicationPreview } from '@/app/publication-preview';
 import { TregWritePreview } from '@/app/treg-write-preview';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -21,6 +23,7 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from '@/components/ui/empty';
+import { Input } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { approvalBlockReason, clarifyApprovalError } from '@/lib/approvals/block-reason';
@@ -29,7 +32,7 @@ import { formatAge, formatUtcTimestamp } from '@/lib/format';
 import { INTRODUCTION_REVIEW } from '@/lib/runtime/introductions/types';
 import { EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
 import { dmReviewHref } from '@/lib/runtime/x/dm/input';
-import { X_POST_ACTION, xOriginalPost } from '@/lib/runtime/x/publication-input';
+import { parsePublication, X_POST_ACTION } from '@/lib/runtime/x/publication-input';
 import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 import type { TregWriteReview } from '@/lib/treg';
 import { cn } from '@/lib/utils';
@@ -51,6 +54,7 @@ const actionLabels = {
 } as Record<string, string>;
 
 export interface ApprovalItem {
+  richDraft?: boolean;
   id: string;
   tregWriteReview?: TregWriteReview | null;
   dmThreadId?: string | null;
@@ -64,6 +68,8 @@ export interface ApprovalItem {
   sourcePost: ApprovalPost | null;
   draft: string | null;
   subject?: string | null;
+  followingAccount?: string | null;
+  followingEvidence?: string | null;
   reason: string | null;
   blockedReason?: string;
   status: 'pending' | 'approved' | 'rejected' | 'expired' | null;
@@ -154,6 +160,7 @@ function PendingDraftBlock({
   onSaveApprove: () => void;
   onStartEdit: () => void;
 }) {
+  if (['x.follow', 'x.unfollow'].includes(item.actionType)) return null;
   if (item.tregWriteReview) return <TregWritePreview review={item.tregWriteReview} />;
   if (editing) {
     const isPost = item.actionType === X_POST_ACTION;
@@ -162,6 +169,7 @@ function PendingDraftBlock({
         <ApprovalDraftField
           id={draftId}
           actionType={item.actionType}
+          richDraft={item.richDraft}
           draft={draft}
           readOnly={pendingUi}
           onChange={onChangeDraft}
@@ -176,7 +184,7 @@ function PendingDraftBlock({
             disabled={
               pendingUi ||
               Boolean(approveBlockedReason) ||
-              (isPost && !xOriginalPost.safeParse(draft).success)
+              (isPost && !parsePublication(draft, item.richDraft === true))
             }
             title={approveBlockedReason ?? undefined}
             onClick={onSaveApprove}
@@ -189,9 +197,13 @@ function PendingDraftBlock({
   }
   return (
     <div className="approvals-draft-block">
-      <blockquote className="approvals-preview">
-        {(item.draft ?? '').trim() || 'No draft text.'}
-      </blockquote>
+      {item.richDraft && item.draft ? (
+        <PublicationPreview draft={item.draft} />
+      ) : (
+        <blockquote className="approvals-preview">
+          {(item.draft ?? '').trim() || 'No draft text.'}
+        </blockquote>
+      )}
       {item.actionType !== INTRODUCTION_REVIEW && item.actionType !== EMAIL_INTRODUCTION_ACTION && (
         <Button
           type="button"
@@ -291,6 +303,11 @@ function PendingCard({
           </div>
         </div>
         <ProposalContext item={item} />
+        <FollowingProposal
+          account={item.followingAccount}
+          evidence={item.followingEvidence}
+          recipients={item.recipients}
+        />
         <ApprovalSourcePost post={item.sourcePost} />
         {approveBlockedReason ? (
           <p role="status" className="form-error">
@@ -348,6 +365,11 @@ function HistoryCard({ item, renderedAt }: { item: ApprovalItem; renderedAt: str
           ) : null}
         </div>
         <ProposalContext item={item} />
+        <FollowingProposal
+          account={item.followingAccount}
+          evidence={item.followingEvidence}
+          recipients={item.recipients}
+        />
         <ApprovalSourcePost post={item.sourcePost} />
         {item.draft ? <blockquote className="approvals-preview">{item.draft}</blockquote> : null}
       </div>
@@ -510,16 +532,76 @@ function PendingList({
 }
 
 function ResolvedList({ resolved, renderedAt }: { resolved: ApprovalItem[]; renderedAt: string }) {
+  const searchRef = useRef<HTMLInputElement>(null);
+  const [outcome, setOutcome] = useState('all');
+  const [query, setQuery] = useState('');
+  const words = query.trim().toLowerCase().split(/\s+/);
+  const matches = resolved.filter((item) => {
+    const status = item.reviewNote === 'expired' ? 'expired' : item.status;
+    if (outcome !== 'all' && status !== outcome) return false;
+    const text = [
+      item.agentName,
+      actionLabels[item.actionType],
+      item.actionType,
+      item.subject,
+      item.reviewedBy,
+      item.runId,
+      ...item.recipients,
+    ]
+      .join(' ')
+      .toLowerCase();
+    return words.every((word) => text.includes(word));
+  });
   return (
     <section className="surface" aria-labelledby="approval-history-title">
       <div className="section-heading">
         <div className="section-label">
           <h2 id="approval-history-title">History</h2>
-          <span className="count">{resolved.length}</span>
+          <span className="count" aria-live="polite">
+            {matches.length} of {resolved.length}
+          </span>
         </div>
       </div>
+      <div className="decision-filters" role="group" aria-label="Filter decision history">
+        <Input
+          type="search"
+          ref={searchRef}
+          aria-label="Search decisions"
+          placeholder="Search agent, action or reviewer"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        <select
+          aria-label="Decision outcome"
+          value={outcome}
+          onChange={(e) => setOutcome(e.target.value)}
+        >
+          <option value="all">All outcomes</option>
+          <option value="approved">Approved</option>
+          <option value="rejected">Rejected</option>
+          <option value="expired">Expired</option>
+        </select>
+        {(query || outcome !== 'all') && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              setQuery('');
+              setOutcome('all');
+              searchRef.current?.focus();
+            }}
+          >
+            Clear filters
+          </Button>
+        )}
+      </div>
+      {!matches.length && (
+        <p className="field-hint" role="status">
+          No decisions match these filters.
+        </p>
+      )}
       <ul className="approvals-card-list" aria-label="Resolved approvals">
-        {resolved.map((item) => (
+        {matches.map((item) => (
           <HistoryCard key={item.id} item={item} renderedAt={renderedAt} />
         ))}
       </ul>
@@ -672,7 +754,7 @@ export function ApprovalsInbox({
             }}
             onToggle={(key, checked) => {
               setSelected((current) => {
-                const next = new Set(current);
+                const next = new Set([...current].filter((value) => pendingKeySet.has(value)));
                 if (!checked) next.delete(key);
                 else if (next.size < selectionLimit) next.add(key);
                 return next;

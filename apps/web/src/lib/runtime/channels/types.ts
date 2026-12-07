@@ -19,7 +19,7 @@ type CompletedChannelRun = {
 };
 
 type DeliveryOutcome =
-  | { ok: true; id: string; raw: Record<string, unknown> }
+  | { ok: true; id: string; threadSegment?: { last: boolean }; raw: Record<string, unknown> }
   | { ok: false; retryable: boolean; retryAt?: Date; error: string; raw?: Record<string, unknown> };
 
 export type OutboundRow = typeof outboundActions.$inferSelect;

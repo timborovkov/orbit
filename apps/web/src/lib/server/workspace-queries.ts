@@ -22,6 +22,7 @@ import {
   configurations,
   controls,
   credentials,
+  emailMailboxes,
   introductionProposals,
   jobs,
   personIdentities,
@@ -35,8 +36,10 @@ import {
   usageCounters,
   webCrawls,
 } from '@/lib/schema';
+import { inboundEmailConfigured } from '@/lib/server/email-mutations';
 import { startingToolLibrary } from '@/lib/server/starting-tools';
 import { assignedCatalog, recentTregActivity } from '@/lib/server/treg-catalog';
+import { versionSummaries } from '@/lib/server/version-refs';
 import type { TregKeySource, TregWriteReview } from '@/lib/treg';
 
 const tregWriteReview = sql<TregWriteReview | null>`(
@@ -185,8 +188,15 @@ export async function getApprovalsInbox(filterAgentId?: string, filterRunId?: st
         payload: actionIntents.payload,
         actionType: actionIntents.actionType,
         tregWriteReview,
+        richDraft: sql<boolean>`coalesce(${actionIntents.payload}->>'richDraft','false')='true'`,
         draft: sql<string | null>`${actionIntents.payload}->>'draft'`,
         subject: sql<string | null>`${actionIntents.payload}->>'subject'`,
+        followingAccount: sql<
+          string | null
+        >`case when ${actionIntents.actionType} in ('x.follow','x.unfollow') then ${actionIntents.payload}->>'username' end`,
+        followingEvidence: sql<
+          string | null
+        >`case when ${actionIntents.actionType} in ('x.follow','x.unfollow') then ${actionIntents.payload}->>'evidence' end`,
         reason: sql<string | null>`${actionIntents.payload}->>'reason'`,
         recipients: actionIntents.recipients,
         sourcePost: approvalPostSelection,
@@ -222,7 +232,7 @@ export async function getApprovalsInbox(filterAgentId?: string, filterRunId?: st
           item.actionType === 'x_dm.reply' && typeof payload.threadId === 'string'
             ? payload.threadId
             : null,
-        sourcePost: describeApprovalPost(sourcePost),
+        sourcePost: item.followingAccount ? null : describeApprovalPost(sourcePost),
         blockedReason:
           assignedIntroduction &&
           item.status === 'pending' &&
@@ -257,6 +267,27 @@ export async function getAgentPictureKey(id: string) {
       ?.key ?? null
   );
 }
+export async function getAgentOnboarding(id: string) {
+  await requireAdmin();
+  const [row] = await db()
+    .select({
+      name: agents.name,
+      credentialId: credentials.agentId,
+      mailbox: { enabled: emailMailboxes.enabled, address: emailMailboxes.address },
+    })
+    .from(agents)
+    .leftJoin(credentials, eq(credentials.agentId, agents.id))
+    .leftJoin(emailMailboxes, eq(emailMailboxes.agentId, agents.id))
+    .where(eq(agents.id, id));
+  if (!row) return null;
+  return {
+    name: row.name,
+    keySource: openRouterKeySource(Boolean(row.credentialId)),
+    mailbox: row.mailbox,
+    emailConfigured: inboundEmailConfigured(),
+  };
+}
+
 export async function getAgentWorkspace(id: string, focusRunId?: string) {
   await requireAdmin();
   const agent = (await db().select().from(agents).where(eq(agents.id, id))).at(0);
@@ -275,6 +306,7 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
     .orderBy(desc(activeCrawl), desc(webCrawls.finishedAt))
     .limit(1);
   const [
+    [current],
     versions,
     keys,
     tregKeys,
@@ -292,7 +324,9 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
       .select()
       .from(configurations)
       .where(eq(configurations.agentId, id))
-      .orderBy(desc(configurations.version)),
+      .orderBy(desc(configurations.version))
+      .limit(1),
+    versionSummaries(id),
     db()
       .select({ agentId: credentials.agentId })
       .from(credentials)
@@ -345,8 +379,15 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
         dmThreadId: sql<string | null>`${actionIntents.payload}->>'threadId'`,
         actionType: actionIntents.actionType,
         tregWriteReview,
+        richDraft: sql<boolean>`coalesce(${actionIntents.payload}->>'richDraft','false')='true'`,
         draft: sql<string | null>`${actionIntents.payload}->>'draft'`,
         subject: sql<string | null>`${actionIntents.payload}->>'subject'`,
+        followingAccount: sql<
+          string | null
+        >`case when ${actionIntents.actionType} in ('x.follow','x.unfollow') then ${actionIntents.payload}->>'username' end`,
+        followingEvidence: sql<
+          string | null
+        >`case when ${actionIntents.actionType} in ('x.follow','x.unfollow') then ${actionIntents.payload}->>'evidence' end`,
         reason: sql<string | null>`${actionIntents.payload}->>'reason'`,
         recipients: actionIntents.recipients,
         sourcePost: approvalPostSelection,
@@ -393,7 +434,7 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
       .where(eq(agentMcpConnections.agentId, id)),
     db().select({ paused: controls.paused }).from(controls).where(eq(controls.id, 1)).limit(1),
   ]);
-  const current = versions.at(0);
+
   if (!current) return null;
   const jobIds = history.map(({ run }) => run.jobId).filter((jobId): jobId is string => !!jobId);
   const linkedJobs = jobIds.length
@@ -493,7 +534,7 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
         : undefined),
     reviews: reviews.map(({ sourcePost, ...review }) => ({
       ...review,
-      sourcePost: describeApprovalPost(sourcePost),
+      sourcePost: review.followingAccount ? null : describeApprovalPost(sourcePost),
     })),
     pendingApprovalCount: pendingApprovals,
     globalPaused: controlRows[0]?.paused ?? true,

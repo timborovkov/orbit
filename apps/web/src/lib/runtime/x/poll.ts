@@ -1,9 +1,10 @@
-import { and, asc, desc, eq, isNull, ne, or } from 'drizzle-orm';
+import { and, asc, desc, eq, isNull, ne, or, sql } from 'drizzle-orm';
 
 import { db, type Tx } from '@/lib/db';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
 import { enqueueJob } from '@/lib/queue/jobs';
 import type { JobRecord } from '@/lib/queue/types';
+import { activeConfiguration } from '@/lib/runtime/active-configuration';
 import { admitChannelEvent, persistChannelEvent } from '@/lib/runtime/channels/ingest';
 import { type AgentConfig, configSchema, discoveryQueries } from '@/lib/runtime/config';
 import {
@@ -41,6 +42,7 @@ import {
   type XSearchQuery,
 } from '@/lib/runtime/x/search-query';
 import { mergeSearchWindow } from '@/lib/runtime/x/search-window';
+import { readXThreadContext } from '@/lib/runtime/x/thread-context';
 import {
   X_DISCOVERY_ACTOR,
   X_DISCOVERY_POLL_INTERVAL_MS,
@@ -201,10 +203,17 @@ async function enrichDiscoveryReplies(
   if (!replies.length) return;
   await Promise.all(
     replies.slice(0, 4).map(async (post) => {
-      post.raw.discoveryThread = (await adapter.threadContext?.(post, signal)) ?? {
+      const quote = readXThreadContext(post.raw.discoveryThread);
+      const thread = (await adapter.threadContext?.(post, signal)) ?? {
         notes: ['Thread context unavailable.'],
         posts: [],
       };
+      post.raw.discoveryThread = quote
+        ? {
+            posts: [...quote.posts, ...thread.posts].slice(0, 6),
+            notes: [...quote.notes, ...thread.notes].slice(0, 4),
+          }
+        : thread;
     }),
   );
   return enrichDiscoveryReplies(replies.slice(4), adapter, signal);
@@ -369,6 +378,8 @@ async function listUnevaluatedEvents(tx: Tx, agentId: string) {
         eq(sourceEvents.agentId, agentId),
         eq(sourceEvents.provider, X_PROVIDER),
         isNull(sourceEvents.accountId),
+        // Feed selections share the post deduplication key, but their channel job owns admission.
+        sql`${sourceEvents.payload}->>'kind' IS DISTINCT FROM 'feed-post'`,
         isNull(sourceEvents.runId),
         or(isNull(sourceEvents.admissionStatus), ne(sourceEvents.admissionStatus, 'rejected')),
       ),
@@ -397,7 +408,7 @@ async function resolvePollContinuation(
     await tx
       .select()
       .from(configurations)
-      .where(eq(configurations.agentId, agentId))
+      .where(activeConfiguration(agentId))
       .orderBy(desc(configurations.version))
       .limit(1)
   ).at(0);
@@ -481,7 +492,7 @@ export async function processDiscoveryPoll(
       await tx
         .select()
         .from(configurations)
-        .where(eq(configurations.agentId, agentId))
+        .where(activeConfiguration(agentId))
         .orderBy(desc(configurations.version))
         .limit(1)
     ).at(0);
@@ -679,7 +690,7 @@ export async function processDiscoveryPoll(
       tx
         .select({ id: configurations.id })
         .from(configurations)
-        .where(eq(configurations.agentId, agentId))
+        .where(activeConfiguration(agentId))
         .orderBy(desc(configurations.version))
         .limit(1),
     ]);

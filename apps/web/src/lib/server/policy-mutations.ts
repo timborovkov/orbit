@@ -100,6 +100,10 @@ export async function persistChannelGrant(
   return persistAgentToolGrant(actor, agentId, type, enabled, 'Channel permission saved.');
 }
 
+export function persistFeedGrant(actor: string, agentId: string, enabled: boolean) {
+  return persistAgentToolGrant(actor, agentId, 'social.feed', enabled, 'Feed permission saved.');
+}
+
 export async function persistCommitmentGrant(
   actor: string,
   agentId: string,
@@ -157,6 +161,11 @@ export async function reviewProposedAction(
         .where(and(eq(actionIntents.id, intentId), eq(actionIntents.agentId, agentId)))
         .for('update')
     ).at(0);
+    if (
+      intent &&
+      (intent.movedToManualReview || (intent.actionType === 'x.reply' && agent.manualXReplyReview))
+    )
+      return { error: 'Review this draft in X Reply Review.' };
     if (intent?.reviewStatus !== 'pending') {
       return { error: 'This proposal is no longer awaiting review.' };
     }
@@ -192,6 +201,8 @@ export async function reviewProposedAction(
       const stale = await discoveryApprovalBlockReason(tx, intent, now);
       if (stale) return { error: stale };
     }
+    if (approved && options.editedPayload && ['x.follow', 'x.unfollow'].includes(intent.actionType))
+      return { error: 'A relationship change must be approved as proposed.' };
     if (approved && intent.actionType === EMAIL_INTRODUCTION_ACTION && options.editedPayload) {
       return { error: 'Changing the email requires a new introduction and fresh consent.' };
     }

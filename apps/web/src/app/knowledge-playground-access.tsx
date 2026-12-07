@@ -25,16 +25,13 @@ export function KnowledgePlaygroundAccess({
       <div className="editor-section-heading">
         <h2 id="knowledge-playground-title">Playground retrieval</h2>
         <p className="muted">
-          When enabled, Playground runs can call knowledge.search against ready private documents
-          and granted libraries.
+          Search ready documents from this agent and its shared libraries during a test run.
         </p>
       </div>
       <Field orientation="horizontal" className="items-center justify-between gap-4">
         <div className="space-y-1">
           <FieldLabel htmlFor="knowledge-playground-toggle">Use knowledge in Playground</FieldLabel>
-          <FieldDescription>
-            Policy still gates each search under this agent’s budgets.
-          </FieldDescription>
+          <FieldDescription>The agent’s search permissions and budget apply.</FieldDescription>
         </div>
         <Switch
           id="knowledge-playground-toggle"

@@ -19,6 +19,12 @@ import { CHANNEL_OUTBOUND_JOB } from '@/lib/runtime/outbound/types';
 import { schedulePublicationMetrics } from '@/lib/runtime/routines/metrics';
 import { recordRoutineResponseSent, routineActionPolicy } from '@/lib/runtime/routines/responses';
 import { unconfirmedDmHoldsBudget } from '@/lib/runtime/x/dm/reconcile';
+import {
+  manualXReplyActive,
+  manualXReplyBlocksDelivery,
+} from '@/lib/runtime/x/manual-reply-review';
+import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
+import { reconcileThreadSegment } from '@/lib/runtime/x/thread-recovery';
 import { actionIntents, controls, jobs, outboundActions, policyDecisions } from '@/lib/schema';
 
 const uncertainDelivery =
@@ -41,6 +47,7 @@ async function lockOwnedJob(tx: Tx, job: JobRecord, outboundId: string) {
 async function reserveNonIdempotentDelivery(
   job: JobRecord,
   outbound: typeof outboundActions.$inferSelect,
+  signal: AbortSignal,
   handler?: ChannelAction,
 ) {
   return db().transaction(async (tx) => {
@@ -54,7 +61,14 @@ async function reserveNonIdempotentDelivery(
       .for('update');
     if (!row || row.jobId !== job.id) return false;
     if (row.status === 'sending' && !row.providerMessageId) {
-      if (row.dispatchAttempt !== job.attempts) {
+      if (
+        row.dispatchAttempt !== job.attempts ||
+        row.providerResult?.outcome === 'uncertain-thread'
+      ) {
+        if (row.actionType === 'x.post') {
+          const reconciled = await reconcileThreadSegment(tx, row, signal);
+          if (reconciled) return 'deferUntil' in reconciled ? reconciled : false;
+        }
         await markOutboundStatus(tx, row.id, {
           status: 'failed',
           reason: uncertainDelivery,
@@ -64,6 +78,14 @@ async function reserveNonIdempotentDelivery(
       return false;
     }
     if (row.status !== 'queued') return false;
+    if (row.actionType === X_REPLY_ACTION && (await manualXReplyActive(tx, row.agentId))) {
+      await markOutboundStatus(tx, row.id, {
+        status: 'blocked',
+        reason: 'This agent uses manual X reply review.',
+        completedAt: new Date(),
+      });
+      return false;
+    }
     await handler?.refreshCredentials?.(tx, row);
     const blocked = await handler?.reserveDispatch?.(tx, row);
     if (blocked) {
@@ -102,11 +124,17 @@ export async function processOutboundJob(
   const prepare = override?.prepareDelivery ?? handler?.prepareDelivery;
   const nonIdempotent = handler?.requiresDispatchMarker;
   // Commit before attempting a provider call whose outcome can be ambiguous.
-  if (
-    nonIdempotent &&
-    !(await reserveNonIdempotentDelivery(job, outbound, override ? undefined : handler))
-  )
-    return;
+  if (nonIdempotent) {
+    const reserved = await reserveNonIdempotentDelivery(
+      job,
+      outbound,
+      signal,
+      override ? undefined : handler,
+    );
+    if (!reserved) return;
+    if (typeof reserved === 'object' && reserved.deferUntil)
+      return { deferUntil: reserved.deferUntil };
+  }
 
   // Agent and controls locks serialize the final policy check with pause/stop.
   const dispatch = await db().transaction(async (tx) => {
@@ -159,6 +187,10 @@ export async function processOutboundJob(
       intent.decision !== 'allow'
     ) {
       await block('Proposal was not authorized for dispatch.');
+      return null;
+    }
+    if (await manualXReplyBlocksDelivery(tx, intent)) {
+      await block('This reply is assigned to manual X reply review.');
       return null;
     }
     if (!handler || !prepare) {
@@ -287,6 +319,19 @@ export async function processOutboundJob(
     const provider = delivery.provider ?? handler.provider;
     const outcome = await delivery.send(signal).catch(async (error: unknown) => {
       if (!nonIdempotent) throw error;
+      if (
+        row.actionType === 'x.post' &&
+        intent.payload.richDraft === true &&
+        row.body.startsWith('Thread:\n')
+      ) {
+        await markOutboundStatus(tx, row.id, {
+          status: 'sending',
+          provider,
+          reason: 'Checking X for the last thread segment.',
+          providerResult: { outcome: 'uncertain-thread' },
+        });
+        return { reconcile: true } as const;
+      }
       await markOutboundStatus(tx, row.id, {
         status: 'failed',
         reason: uncertainDelivery,
@@ -297,16 +342,41 @@ export async function processOutboundJob(
       return null;
     });
     if (!outcome) return null;
+    if ('reconcile' in outcome) return { deferUntil: new Date(Date.now() + 30000) };
     if (outcome.ok) {
       const sentAt = new Date();
+      const segments = outcome.threadSegment ? [...row.threadPostIds, outcome.id] : [];
+      if (segments.length) {
+        await tx
+          .update(outboundActions)
+          .set({ threadPostIds: segments, threadStartedAt: row.threadStartedAt ?? sentAt })
+          .where(eq(outboundActions.id, row.id));
+        if (!outcome.threadSegment?.last) {
+          await recordOutboundUsage(tx, row.agentId);
+          await markOutboundStatus(tx, row.id, {
+            status: 'queued',
+            dispatchAttempt: null,
+            dispatchedAt: null,
+            provider,
+            reason: 'Thread in progress.',
+          });
+          return { deferUntil: sentAt };
+        }
+      }
       if (timing.response) await recordRoutineResponseSent(tx, timing.response, sentAt);
       await schedulePublicationMetrics(tx, row, intent, sentAt);
       await markOutboundStatus(tx, row.id, {
         status: 'sent',
         reason: null,
         provider,
-        providerMessageId: outcome.id,
-        providerResult: outcome.raw,
+        providerMessageId: segments[0] ?? outcome.id,
+        providerResult: segments.length
+          ? {
+              ...outcome.raw,
+              url: 'https://x.com/i/web/status/' + segments[0],
+              threadPostIds: segments,
+            }
+          : outcome.raw,
         completedAt: new Date(),
       });
       await recordOutboundUsage(

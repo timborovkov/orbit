@@ -1,3 +1,4 @@
+import { activeConfiguration } from '@/lib/runtime/active-configuration';
 import 'server-only';
 
 import { and, desc, eq, isNull } from 'drizzle-orm';
@@ -55,7 +56,7 @@ export async function persistLifecycle(actor: string, agentId: string, next: Lif
         await tx
           .select()
           .from(configurations)
-          .where(eq(configurations.agentId, agentId))
+          .where(activeConfiguration(agentId))
           .orderBy(desc(configurations.version))
           .limit(1)
       ).at(0);
@@ -134,7 +135,8 @@ export async function persistApprovalTools(
       approvalSettings: settings,
       actor,
     });
-    await tx.update(agents).set(settings).where(eq(agents.id, agentId));
+    if (!agent.pinnedConfigurationId)
+      await tx.update(agents).set(settings).where(eq(agents.id, agentId));
     await tx.insert(audit).values({
       actor,
       action: `Changed approval requirements for ${agent.name} in configuration v${version + 1}`,

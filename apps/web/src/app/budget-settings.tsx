@@ -33,12 +33,12 @@ function usageLine(
   switch (field) {
     case 'dailySpendCents':
       return budgets.dailySpendCents === null
-        ? `Used ${formatSpendDollars(usage.day.spendMicros)} today · no cap`
-        : `Used ${formatSpendDollars(usage.day.spendMicros)} / ${formatCapDollars(budgets.dailySpendCents)} today`;
+        ? `Counted ${formatSpendDollars(usage.day.spendMicros)} today · no cap`
+        : `Counted ${formatSpendDollars(usage.day.spendMicros)} / ${formatCapDollars(budgets.dailySpendCents)} today`;
     case 'monthlySpendCents':
       return budgets.monthlySpendCents === null
-        ? `Used ${formatSpendDollars(usage.month.spendMicros)} this month · no cap`
-        : `Used ${formatSpendDollars(usage.month.spendMicros)} / ${formatCapDollars(budgets.monthlySpendCents)} this month`;
+        ? `Counted ${formatSpendDollars(usage.month.spendMicros)} this month · no cap`
+        : `Counted ${formatSpendDollars(usage.month.spendMicros)} / ${formatCapDollars(budgets.monthlySpendCents)} this month`;
     case 'dailyRequests':
       return `Used ${usage.day.requests} / ${budgets.dailyRequests} today`;
     case 'monthlyRequests':
@@ -58,7 +58,8 @@ const groups = [
   {
     id: 'spend',
     title: 'Spend caps',
-    description: 'OpenRouter spend limits in dollars. Turn on No cap to leave a period uncapped.',
+    description:
+      'Totals include reported model costs and reservations for calls awaiting a confirmed cost. Budget periods use UTC.',
     keys: ['dailySpendCents', 'monthlySpendCents'] as const,
   },
   {

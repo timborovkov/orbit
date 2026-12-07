@@ -22,9 +22,9 @@ export function IntroductionRecipientSettings({
         </p>
         {selected && (
           <div className="wrap-break-word">
-            <Link className="underline" href={`/people/${selected.personId}`}>
+            <a className="underline" href={`/people/${selected.personId}#person-identities`}>
               {selected.name ?? 'Assigned person'}
-            </Link>
+            </a>
             <p>{selected.address}</p>
             {!selected.valid && (
               <p className="form-error">
@@ -60,7 +60,11 @@ export function IntroductionRecipientSettings({
         </p>
       )}
       {selected && (
-        <WorkspaceForm action={saveIntroductionRecipient} label="Remove recipient">
+        <WorkspaceForm
+          action={saveIntroductionRecipient}
+          variant="destructive"
+          label="Remove recipient"
+        >
           <input type="hidden" name="agentId" value={agentId} />
           <input type="hidden" name="recipient" value="remove" />
         </WorkspaceForm>

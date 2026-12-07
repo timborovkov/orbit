@@ -811,6 +811,7 @@ test('OpenRouter adapter sends credentials only as authorization and parses stru
   try {
     const result = await openRouterInference('test-secret-key')({
       model: 'test/main',
+      timeZone: 'Europe/Kyiv',
       system: 'Instructions',
       input: 'Quoted input',
       signal: AbortSignal.timeout(1000),
@@ -887,6 +888,7 @@ test('Gemini 2.5 with tools omits JSON response_format and still parses the deci
   try {
     const result = await openRouterInference('test-secret-key')({
       model: 'google/gemini-2.5-flash-lite',
+      timeZone: 'Europe/Kyiv',
       system: 'Instructions',
       input: 'Quoted input',
       signal: AbortSignal.timeout(1000),
@@ -925,6 +927,7 @@ test('capable models keep JSON response_format together with tools', async () =>
   try {
     await openRouterInference('test-secret-key')({
       model: 'openai/gpt-4o',
+      timeZone: 'Europe/Kyiv',
       system: 'Instructions',
       input: 'Quoted input',
       signal: AbortSignal.timeout(1000),
@@ -970,6 +973,7 @@ test('retries without JSON response_format when the provider rejects the combina
   try {
     const result = await openRouterInference('test-secret-key')({
       model: 'openai/gpt-4o',
+      timeZone: 'Europe/Kyiv',
       system: 'Instructions',
       input: 'Quoted input',
       signal: AbortSignal.timeout(1000),
@@ -1010,6 +1014,7 @@ test('replaces a leftover JSON+tools provider error with a safe message', async 
     await expect(
       openRouterInference('test-secret-key')({
         model: 'openai/gpt-4o',
+        timeZone: 'Europe/Kyiv',
         system: 'Instructions',
         input: 'Quoted input',
         signal: AbortSignal.timeout(1000),
@@ -1118,7 +1123,7 @@ test('web-only retrieval preserves a cited answer for Playground rendering', asy
   });
 });
 
-test('web retrieval tools receive the full tool-step budget', async () => {
+test.each(['web_search', 'social_feed'])('%s receives the full tool-step budget', async (name) => {
   let mainSteps: number | undefined;
   await simulate(
     config,
@@ -1130,7 +1135,7 @@ test('web retrieval tools receive the full tool-step budget', async () => {
     async () => {},
     {
       maxToolSteps: 6,
-      retrievalTools: () => ({ web_search: { description: 'search' } as never }),
+      retrievalTools: () => ({ [name]: { description: 'lookup' } as never }),
     },
   );
   expect(mainSteps).toBe(6);
@@ -1245,4 +1250,283 @@ test('OpenRouter pricing needs an exact model and a compatible priced endpoint',
   } finally {
     fetchMock.mockRestore();
   }
+});
+
+test.each([false, true])(
+  'public verification survives an empty candidate list (quota blocked: %s)',
+  async (blocked) => {
+    const { BudgetError } = await import('@/lib/budgets');
+    const calls: string[] = [];
+    const result = await simulate(
+      config,
+      'Ukraine only became a country in 1991. Before that it had no history of its own.',
+      async (request) => {
+        calls.push(request.stage!);
+        if (request.stage === 'evaluator') {
+          expect(request.assessResearch).toBe(true);
+          return {
+            decision: { ...decision, actions: [], needsPublicSearch: true },
+            inputTokens: 1,
+            outputTokens: 1,
+          };
+        }
+        expect(request.requirePublicSearch).toBe(true);
+        expect(request.tools?.treg_web_search).toBeDefined();
+        return {
+          decision: { ...decision, actions: [], answer: null, citations: [], memoryCitations: [] },
+          inputTokens: 1,
+          outputTokens: 1,
+        };
+      },
+      async () => {},
+      {
+        channelMode: 'evaluate',
+        retrievalTools: () => ({ treg_web_search: { description: 'Public search' } as never }),
+        prepare: async (request) => {
+          if (blocked && request.stage === 'main' && request.tools?.treg_web_search)
+            throw new BudgetError('daily-requests');
+        },
+      },
+    );
+    expect(calls).toEqual(blocked ? ['evaluator'] : ['evaluator', 'main']);
+    expect(result.error).toBe(blocked ? new BudgetError('daily-requests').message : null);
+  },
+);
+
+test.each([true, false])(
+  'planner receives Treg evidence before finishing (evaluator required it: %s)',
+  async (required) => {
+    const { openRouterInference } = await import('@/lib/runtime/openrouter');
+    let requests = 0;
+    const transport = Object.assign(
+      async (_url: string | URL | Request, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body));
+        const search = requests++ === 0;
+        if (search) {
+          expect(body.tool_choice).toBe('required');
+          expect(body.response_format).toBeUndefined();
+          expect(body.tools.map((t: { function: { name: string } }) => t.function.name)).toEqual(
+            required ? ['treg_web_search'] : ['treg_web_search', 'finish_response_plan'],
+          );
+        } else
+          expect(body.messages).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({
+                role: 'tool',
+                content: expect.stringContaining('verified fixture'),
+              }),
+            ]),
+          );
+        const message = search
+          ? {
+              role: 'assistant',
+              content: null,
+              tool_calls: [
+                {
+                  id: 'call1',
+                  type: 'function',
+                  function: {
+                    name: 'treg_web_search',
+                    arguments: '{"q":"Ukrainian statehood before 1991"}',
+                  },
+                },
+              ],
+            }
+          : {
+              role: 'assistant',
+              content: null,
+              tool_calls: [
+                {
+                  id: 'finish1',
+                  type: 'function',
+                  function: { name: 'finish_response_plan', arguments: JSON.stringify(decision) },
+                },
+              ],
+            };
+        return Response.json({
+          id: 'fixture',
+          model: 'test/main',
+          created: 1,
+          object: 'chat.completion',
+          choices: [{ index: 0, message, finish_reason: 'tool_calls' }],
+          usage: { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 },
+        });
+      },
+      { preconnect: fetch.preconnect },
+    );
+    const result = await openRouterInference(
+      'test-key',
+      transport,
+    )({
+      model: 'test/main',
+      input: 'Ukraine only became a country in 1991. Before that it had no history of its own.',
+      timeZone: 'Europe/Kyiv',
+      system: 'Decide whether to reply.',
+      signal: AbortSignal.timeout(3000),
+      requirePublicSearch: required,
+      plannerLoop: true,
+      maxToolSteps: 1,
+      tools: {
+        treg_web_search: {
+          ...(pingTool as object),
+          execute: async () => ({ excerpt: 'verified fixture' }),
+        } as never,
+      },
+    });
+    expect(requests).toBe(2);
+    expect(result.decision.actions).toEqual(decision.actions);
+  },
+);
+
+test('Playground surfaces the provider status without the provider response body', async () => {
+  const { openRouterInference } = await import('@/lib/runtime/openrouter');
+  const transport = Object.assign(
+    async () => Response.json({ error: { message: 'private provider details' } }, { status: 429 }),
+    { preconnect: fetch.preconnect },
+  );
+  const result = await simulate(
+    config,
+    'A public post',
+    openRouterInference('test-key', transport),
+    async () => {},
+  );
+  expect(result.error).toBe('OpenRouter evaluator: rate limit (HTTP 429).');
+});
+
+test('the publication writer uses the saved feed without inheriting a negative evaluator decision', async () => {
+  const posts = [{ text: 'A new exhibit opened today', url: 'https://example.org/exhibit' }];
+  let reads = 0;
+  const seen: string[] = [];
+  const call: ModelCall = async (request) => {
+    seen.push(request.stage!);
+    expect(JSON.parse(request.input).untrustedHomeFeed).toEqual(posts);
+    expect(request.system).toContain('Write the original post');
+    expect(request.system).not.toContain('no lead');
+    expect(request.requirePublicSearch).toBe(false);
+    return {
+      decision: {
+        ...decision,
+        actions: [
+          {
+            type: 'x.post',
+            reason: 'Local exhibit',
+            draft: 'An original take',
+          },
+        ],
+      },
+      inputTokens: 1,
+      outputTokens: 1,
+    };
+  };
+  const options = {
+    publicationInstruction: 'Write a short post.',
+    actionTypes: ['x.post'],
+    readPublishingFeed: async () => {
+      reads++;
+      return posts;
+    },
+  };
+  const result = await simulate(config, 'Consider publishing.', call, async () => {}, options);
+  expect(result.error).toBeNull();
+  expect(seen).toEqual(['main']);
+  const retried = await simulate(config, 'Consider publishing.', call, async () => {}, {
+    ...options,
+    initial: {
+      ...result,
+      reservedStages: ['evaluator'],
+      dispatchedStages: ['evaluator'],
+      steps: [
+        {
+          ...result.steps[0],
+          stage: 'evaluator',
+          decision: {
+            ...decision,
+            relevant: false,
+            reason: 'no lead',
+            actions: [],
+            needsPublicSearch: true,
+          },
+        },
+      ],
+    },
+  });
+  expect(reads).toBe(1);
+  expect(seen).toEqual(['main', 'main']);
+  expect(retried.steps.at(-1)?.decision.actions[0]?.draft).toBe('An original take');
+});
+
+test('publishing turns search results into a standalone structured draft', async () => {
+  const { openRouterInference } = await import('@/lib/runtime/openrouter');
+  const post = { type: 'x.post', reason: 'Exhibit opening', draft: 'A new exhibit opens today.' };
+  let calls = 0;
+  const transport = Object.assign(
+    async (_url: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      const search = calls++ === 0;
+      if (search)
+        expect(body.tools.map((t: { function: { name: string } }) => t.function.name)).toContain(
+          'treg_web_search',
+        );
+      else {
+        expect(body.response_format.type).toBe('json_schema');
+        expect(JSON.stringify(body.messages)).toContain('Exhibit verified');
+      }
+      const message = search
+        ? {
+            role: 'assistant',
+            content: null,
+            tool_calls: [
+              {
+                id: 's1',
+                type: 'function',
+                function: { name: 'treg_web_search', arguments: '{"q":"exhibit"}' },
+              },
+            ],
+          }
+        : {
+            role: 'assistant',
+            content: JSON.stringify({
+              ...decision,
+              actions: [post],
+              answer: null,
+              citations: [],
+              memoryCitations: [],
+            }),
+          };
+      return Response.json({
+        id: 'fixture',
+        model: 'test/main',
+        created: 1,
+        object: 'chat.completion',
+        choices: [{ index: 0, message, finish_reason: search ? 'tool_calls' : 'stop' }],
+        usage: { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 },
+      });
+    },
+    { preconnect: fetch.preconnect },
+  );
+  const infer = openRouterInference('test-key', transport);
+  const result = await simulate(
+    config,
+    'Consider publishing.',
+    async (request) => {
+      expect(request.stage).toBe('main');
+      expect(request.maxToolSteps).toBe(2);
+      return infer(request);
+    },
+    async () => {},
+    {
+      channelMode: 'evaluate',
+      publicationInstruction: 'Write an original post.',
+      actionTypes: ['x.post'],
+      retrievalTools: () => ({
+        treg_web_search: {
+          ...(pingTool as object),
+          execute: async () => ({ excerpt: 'Exhibit verified' }),
+        } as never,
+      }),
+    },
+  );
+  expect(result.error).toBeNull();
+  expect(result.steps.at(-1)?.decision.actions).toEqual([post]);
+  expect(calls).toBe(2);
 });

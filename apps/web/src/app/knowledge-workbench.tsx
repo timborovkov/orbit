@@ -41,7 +41,6 @@ export function KnowledgeWorkbench({
   searchEnabled: boolean;
 }) {
   const [active, setActive] = useState<(typeof sections)[number]['id']>('documents');
-  const [compact, setCompact] = useState(false);
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
@@ -57,23 +56,11 @@ export function KnowledgeWorkbench({
   ]);
 
   useEffect(() => {
-    const media = window.matchMedia('(max-width: 900px)');
-    const sync = () => {
-      setCompact(media.matches);
-    };
-    sync();
-    media.addEventListener('change', sync);
-    return () => {
-      media.removeEventListener('change', sync);
-    };
-  }, []);
-
-  useEffect(() => {
-    if (compact) return;
+    if (window.matchMedia('(max-width: 900px)').matches) return;
     document
       .querySelector<HTMLButtonElement>(`.knowledge-sections button[aria-pressed='true']`)
       ?.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: 'smooth' });
-  }, [active, compact]);
+  }, [active]);
 
   function inspect() {
     const form = new FormData();
@@ -107,7 +94,18 @@ export function KnowledgeWorkbench({
           <div className="editor-section-heading">
             <h2 id="agent-shared-libraries-title">Shared libraries</h2>
             {!searchEnabled && sharedLibraries.length > 0 && (
-              <p className="muted">Enable knowledge search in Playground to use these libraries.</p>
+              <button
+                type="button"
+                className="knowledge-source-link"
+                onClick={() => {
+                  setActive('playground');
+                  requestAnimationFrame(() =>
+                    document.getElementById('knowledge-playground-toggle')?.focus(),
+                  );
+                }}
+              >
+                Set up Playground retrieval
+              </button>
             )}
           </div>
           {sharedLibraries.length ? (
@@ -145,53 +143,51 @@ export function KnowledgeWorkbench({
 
   return (
     <div className="access-editor knowledge-editor">
-      {compact ? (
-        <div className="access-sections-compact">
-          <label className="sr-only" htmlFor="knowledge-section-compact">
-            Knowledge section
-          </label>
-          <Select
-            value={active}
-            onValueChange={(value) => {
-              setActive(value as (typeof sections)[number]['id']);
-            }}
+      <div className="access-sections-compact">
+        <label className="sr-only" htmlFor="knowledge-section-compact">
+          Knowledge section
+        </label>
+        <Select
+          value={active}
+          onValueChange={(value) => {
+            setActive(value as (typeof sections)[number]['id']);
+          }}
+        >
+          <SelectTrigger
+            id="knowledge-section-compact"
+            className="w-full"
+            aria-label="Knowledge section"
           >
-            <SelectTrigger
-              id="knowledge-section-compact"
-              className="w-full"
-              aria-label="Knowledge section"
-            >
-              <SelectValue placeholder="Section" />
-            </SelectTrigger>
-            <SelectContent>
-              {sections.map((section) => (
-                <SelectItem key={section.id} value={section.id}>
-                  {section.title}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-      ) : (
-        <div className="access-sections-shell">
-          <nav className="access-sections knowledge-sections" aria-label="Knowledge sections">
+            <SelectValue>{sections.find((section) => section.id === active)?.title}</SelectValue>
+          </SelectTrigger>
+          <SelectContent>
             {sections.map((section) => (
-              <button
-                key={section.id}
-                type="button"
-                aria-pressed={active === section.id}
-                className={cn(active === section.id && 'is-active')}
-                onClick={() => {
-                  setActive(section.id);
-                }}
-              >
-                <section.icon size={16} aria-hidden="true" />
+              <SelectItem key={section.id} value={section.id}>
                 {section.title}
-              </button>
+              </SelectItem>
             ))}
-          </nav>
-        </div>
-      )}
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="access-sections-shell">
+        <nav className="access-sections knowledge-sections" aria-label="Knowledge sections">
+          {sections.map((section) => (
+            <button
+              key={section.id}
+              type="button"
+              aria-pressed={active === section.id}
+              className={cn(active === section.id && 'is-active')}
+              onClick={() => {
+                setActive(section.id);
+              }}
+            >
+              <section.icon size={16} aria-hidden="true" />
+              {section.title}
+            </button>
+          ))}
+        </nav>
+      </div>
+
       <div className="access-fields-body">
         {sections.map((section) => (
           <div

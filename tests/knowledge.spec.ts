@@ -23,6 +23,8 @@ test('an admin can index, inspect and enable an agent’s knowledge library', as
   await page.getByLabel(/^Mission/).fill('Answer questions using the library.');
   await page.getByRole('button', { name: 'Create shadow agent' }).click();
   await expect(page).toHaveURL(/\/agents\//);
+  await page.getByRole('link', { name: 'Skip onboarding' }).click();
+  await expect(page).not.toHaveURL(/onboarding=/);
 
   await openWorkspaceTab(page, 'Knowledge');
   const section = page.getByLabel('Knowledge section', { exact: true });

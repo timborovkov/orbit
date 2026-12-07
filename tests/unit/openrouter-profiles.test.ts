@@ -1,18 +1,19 @@
 import { expect, test } from 'bun:test';
 
 import { reasoningEfforts, type ResolvedModelProfile } from '@/lib/runtime/model-profiles';
-import { openRouterInference } from '@/lib/runtime/openrouter';
+import { openRouterInference, settleRateLimit } from '@/lib/runtime/openrouter';
 import { simulationDecisionSchema } from '@/lib/runtime/simulation';
 
 const profile = { modelId: 'example/main', maxOutputTokens: 8000, temperature: 0 } as const;
 const baseRequest = {
   model: profile.modelId,
   input: 'Fixture input',
+  timeZone: 'Europe/Kyiv',
   system: 'Fixture instructions',
   signal: AbortSignal.timeout(10_000),
 };
 
-function completion(toolCall = false) {
+function completion(toolCall = false, content?: string, cost = 0) {
   const decision = { relevant: false, priority: 0, reason: 'Fixture', actions: [] };
   return Response.json({
     id: 'test-completion',
@@ -33,10 +34,10 @@ function completion(toolCall = false) {
                 },
               ],
             }
-          : { role: 'assistant', content: JSON.stringify(decision) },
+          : { role: 'assistant', content: content ?? JSON.stringify(decision) },
       },
     ],
-    usage: { prompt_tokens: 50, completion_tokens: 10, total_tokens: 60, cost: 0 },
+    usage: { prompt_tokens: 50, completion_tokens: 10, total_tokens: 60, cost },
   });
 }
 
@@ -60,6 +61,19 @@ test('OpenRouter forwards all effort values and zero even without a spend cap', 
   }
   for (const [index, effort] of reasoningEfforts.entries()) {
     expect(bodies[index]).toMatchObject({
+      messages: expect.arrayContaining([
+        expect.objectContaining({
+          role: 'system',
+          content: [
+            {
+              type: 'text',
+              text: expect.stringMatching(
+                /Current date and time in Europe\/Kyiv: .+\nFixture instructions/,
+              ),
+            },
+          ],
+        }),
+      ]),
       max_tokens: 8000,
       temperature: 0,
       reasoning: { effort },
@@ -120,6 +134,8 @@ test('quote filters unsupported endpoints and the same cap is sent in every tool
               supported_parameters: ['max_tokens', 'structured_outputs', 'tools', 'reasoning'],
             },
             endpoint,
+            { ...endpoint, tag: endpoint.tag + '/us' },
+            { ...endpoint, tag: 'eligible-alternative' },
           ],
         },
       });
@@ -136,6 +152,12 @@ test('quote filters unsupported endpoints and the same cap is sent in every tool
     profile: resolved,
   });
   expect(quote).toMatchObject({ endpoint: endpoint.tag, upperBoundMicros: 56_000 });
+  const retry = await call.quote?.(baseRequest.model, baseRequest.signal, {
+    requireTools: true,
+    profile: resolved,
+    throttledProviders: [endpoint.tag.toLowerCase()],
+  });
+  expect(retry?.endpoint).toBe('eligible-alternative');
   const calls: number[] = [];
   const result = await call({
     ...baseRequest,
@@ -167,4 +189,75 @@ test('a named model variant can be quoted only when OpenRouter reports that exac
     return Response.json({ data: { id: variant, endpoints: [endpoint] } });
   }) as typeof fetch);
   expect(await call.quote?.(variant, baseRequest.signal)).toMatchObject({ endpoint: endpoint.tag });
+});
+
+test('vision posts send the attached image only when the quoted model supports image input', async () => {
+  const image = 'https://pbs.twimg.com/media/fixture.png';
+  let imageInput = true;
+  const messages: unknown[] = [];
+  const call = openRouterInference('fixture', (async (input, init) => {
+    if (String(input).endsWith('/endpoints'))
+      return Response.json({
+        data: {
+          architecture: { input_modalities: imageInput ? ['text', 'image'] : ['text'] },
+          endpoints: [{ ...endpoint, pricing: { ...prices, image: '0.001' } }],
+        },
+      });
+    messages.push(JSON.parse(String(init?.body)).messages);
+    return completion();
+  }) as typeof fetch);
+  for (const supported of [true, false]) {
+    imageInput = supported;
+    const quote = await call.quote?.(profile.modelId, baseRequest.signal, {
+      imageCount: 1,
+      profile,
+    });
+    expect(quote?.supportsImages).toBe(supported);
+    await call({ ...baseRequest, profile, quote, images: [image] });
+  }
+  expect(JSON.stringify(messages[0])).toContain(image);
+  expect(JSON.stringify(messages[1])).not.toContain(image);
+});
+
+test('evaluator requests JSON healing and rejects an unrepaired decision without exposing it', async () => {
+  const bodies: Record<string, unknown>[] = [];
+  const call = openRouterInference('test-key', (async (_input, init) => {
+    bodies.push(JSON.parse(String(init?.body)));
+    return completion(false, '{"relevant":true,"reason":"private fixture');
+  }) as typeof fetch);
+  const error = await call({ ...baseRequest, stage: 'evaluator' }).catch((cause: unknown) => cause);
+  expect(error).toBeInstanceOf(Error);
+  expect((error as Error).message).toBe('The evaluator returned an invalid structured decision.');
+  expect((error as Error).cause).toBe('Invalid model output');
+  expect(bodies).toHaveLength(1);
+  expect(bodies[0]).toMatchObject({
+    plugins: [{ id: 'response-healing' }],
+    response_format: { type: 'json_schema' },
+  });
+});
+
+test('a rejected generation releases unused tool rounds and retains earlier paid usage', async () => {
+  for (const previousRounds of [0, 1]) {
+    let requests = 0;
+    const call = openRouterInference('fixture', (async (_input: RequestInfo | URL) => {
+      if (requests++ < previousRounds) return completion(true, undefined, 0.003);
+      return Response.json({ error: { message: 'rate limit', code: 429 } }, { status: 429 });
+    }) as typeof fetch);
+    const settlements: number[][] = [];
+    await expect(
+      call({
+        ...baseRequest,
+        signal: AbortSignal.timeout(5000),
+        tools: {
+          lookup: { inputSchema: simulationDecisionSchema({}), execute: async () => 'result' },
+        },
+        maxToolSteps: 10,
+      }).catch((error) =>
+        settleRateLimit(error, async (micros, calls) => {
+          settlements.push([micros, calls]);
+        }),
+      ),
+    ).rejects.toThrow('rate limit');
+    expect(settlements).toEqual([[previousRounds * 3000, previousRounds]]);
+  }
 });

@@ -1,3 +1,4 @@
+import { activeConfiguration } from '@/lib/runtime/active-configuration';
 import 'server-only';
 
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -12,6 +13,7 @@ import { env } from '@/lib/env';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
 import { lockApprovalAgent } from '@/lib/runtime/approval-work';
 import {
+  activeRoutineSetting,
   configuredRoutine,
   X_PUBLISH_ROUTINE,
   X_REPLY_ROUTINE,
@@ -26,7 +28,7 @@ import {
 import type { xPublishingSettings } from '@/lib/runtime/x/publication-input';
 import { identifyXReplyAccount } from '@/lib/runtime/x/reply-provider';
 import { cancelXWork, previewXPublication, scheduleXWork } from '@/lib/runtime/x/work';
-import { audit, configurations, xOAuthAttempts, xReplyCredentials } from '@/lib/schema';
+import { agents, audit, configurations, xOAuthAttempts, xReplyCredentials } from '@/lib/schema';
 import { lockConfiguration, saveNextConfiguration } from '@/lib/server/workspace-mutations';
 
 const hash = (text: string) => createHash('sha256').update(text).digest('base64url');
@@ -63,29 +65,42 @@ export async function getXReplyConnection(
   oauthStatus?: 'connected' | 'cancelled' | 'failed',
 ) {
   await requireAdmin();
-  const [connection] = await db()
-    .select({
-      dmEnabledAt: xReplyCredentials.dmEnabledAt,
-      dmReplyMode: xReplyCredentials.dmReplyMode,
-      dmPollResult: xReplyCredentials.dmPollResult,
-      dmPolledAt: xReplyCredentials.dmPolledAt,
-      dmScopes: sql<boolean>`${xReplyCredentials.oauthScopes} @> ARRAY['dm.read','dm.write']::text[]`,
-      username: xReplyCredentials.username,
-      expiresAt: xReplyCredentials.expiresAt,
-      revokedAt: xReplyCredentials.revokedAt,
-      aiReplyApprovedAt: xReplyCredentials.aiReplyApprovedAt,
-      mentionsEnabled: xReplyCredentials.mentionsEnabled,
-      mentionsPolledAt: xReplyCredentials.mentionsPolledAt,
-      ownRepliesPollResult: xReplyCredentials.ownRepliesPollResult,
-      ownRepliesPolledAt: xReplyCredentials.ownRepliesPolledAt,
-      mentionsPollResult: xReplyCredentials.mentionsPollResult,
-      postAutomatic: xReplyCredentials.postAutomatic,
-      postIntervalHours: xReplyCredentials.postIntervalHours,
-      postPublicMaterial: xReplyCredentials.postPublicMaterial,
-      connectionId: xReplyCredentials.connectionId,
-    })
-    .from(xReplyCredentials)
-    .where(eq(xReplyCredentials.agentId, agentId));
+  const [[agent], [connection]] = await Promise.all([
+    db()
+      .select({ manualXReplyReview: agents.manualXReplyReview })
+      .from(agents)
+      .where(eq(agents.id, agentId)),
+    db()
+      .select({
+        routineMinVersion: xReplyCredentials.routineMinVersion,
+        dmEnabledAt: xReplyCredentials.dmEnabledAt,
+        dmReplyMode: xReplyCredentials.dmReplyMode,
+        dmPollResult: xReplyCredentials.dmPollResult,
+        dmPolledAt: xReplyCredentials.dmPolledAt,
+        subscriptionType: xReplyCredentials.subscriptionType,
+        trendSnapshot: xReplyCredentials.trendSnapshot,
+        engagementAccess: xReplyCredentials.engagementAccess,
+        publishScope: sql<boolean>`${xReplyCredentials.oauthScopes} @> ARRAY['tweet.write']::text[]`,
+        mediaScope: sql<boolean>`${xReplyCredentials.oauthScopes} @> ARRAY['media.write']::text[]`,
+        followScopes: sql<boolean>`${xReplyCredentials.oauthScopes} @> ARRAY['follows.read','follows.write']::text[]`,
+        dmScopes: sql<boolean>`${xReplyCredentials.oauthScopes} @> ARRAY['dm.read','dm.write']::text[]`,
+        username: xReplyCredentials.username,
+        expiresAt: xReplyCredentials.expiresAt,
+        revokedAt: xReplyCredentials.revokedAt,
+        aiReplyApprovedAt: xReplyCredentials.aiReplyApprovedAt,
+        mentionsEnabled: xReplyCredentials.mentionsEnabled,
+        mentionsPolledAt: xReplyCredentials.mentionsPolledAt,
+        ownRepliesPollResult: xReplyCredentials.ownRepliesPollResult,
+        ownRepliesPolledAt: xReplyCredentials.ownRepliesPolledAt,
+        mentionsPollResult: xReplyCredentials.mentionsPollResult,
+        postAutomatic: xReplyCredentials.postAutomatic,
+        postIntervalHours: xReplyCredentials.postIntervalHours,
+        postPublicMaterial: xReplyCredentials.postPublicMaterial,
+        connectionId: xReplyCredentials.connectionId,
+      })
+      .from(xReplyCredentials)
+      .where(eq(xReplyCredentials.agentId, agentId)),
+  ]);
   const connectionHealth = connection?.revokedAt
     ? 'Reconnect required'
     : connection?.expiresAt
@@ -95,18 +110,37 @@ export async function getXReplyConnection(
       : 'User token connected';
   const [latest] = connection
     ? await db()
-        .select({ config: configurations.config })
+        .select({ config: configurations.config, version: configurations.version })
         .from(configurations)
-        .where(eq(configurations.agentId, agentId))
+        .where(activeConfiguration(agentId))
         .orderBy(desc(configurations.version))
         .limit(1)
     : [];
-  const publishing = configuredRoutine(latest?.config, X_PUBLISH_ROUTINE);
-  const replies = configuredRoutine(latest?.config, X_REPLY_ROUTINE);
+  const publishing = activeRoutineSetting(
+    latest?.config,
+    X_PUBLISH_ROUTINE,
+    latest?.version ?? 0,
+    connection?.routineMinVersion ?? 1,
+  );
+  const replies = activeRoutineSetting(
+    latest?.config,
+    X_REPLY_ROUTINE,
+    latest?.version ?? 0,
+    connection?.routineMinVersion ?? 1,
+  );
   return {
     connection: connection
       ? {
           ...connection,
+          trendSnapshot: connection.trendSnapshot
+            ? {
+                ...connection.trendSnapshot,
+                signals: connection.trendSnapshot.signals.filter(
+                  (s) => Date.parse(s.expiresAt) > Date.now(),
+                ),
+              }
+            : null,
+          following: configuredRoutine(latest?.config, 'x.following'),
           mentionsEnabled:
             (replies.enabled ?? connection.mentionsEnabled) && replies.mode !== 'disabled',
           postAutomatic:
@@ -120,6 +154,7 @@ export async function getXReplyConnection(
         }
       : null,
     connectionHealth,
+    manualXReplyReview: agent?.manualXReplyReview ?? false,
     oauthConfigured: Boolean(xOAuthConfig()),
     oauthStatus,
   };
@@ -130,7 +165,7 @@ async function saveConnection(
   agentId: string,
   name: string,
   actor: string,
-  account: { id: string; username: string },
+  account: { id: string; username: string; subscription_type?: string },
   credentials: ReturnType<typeof xTokenValues>,
 ) {
   const [current] = await tx
@@ -145,6 +180,8 @@ async function saveConnection(
     ...(sameAccount
       ? {}
       : {
+          trendSnapshot: null,
+          engagementAccess: {},
           dmEnabledAt: null,
           dmAutomaticSince: null,
           dmReplyMode: 'disabled' as const,
@@ -169,6 +206,7 @@ async function saveConnection(
           postAutomatic: false,
           postPublicMaterial: '',
         }),
+    subscriptionType: account.subscription_type ?? null,
     userId: account.id,
     username: account.username,
     aiReplyApprovedAt: sameAccount ? current.aiReplyApprovedAt : null,
@@ -180,6 +218,12 @@ async function saveConnection(
     .onConflictDoUpdate({ target: xReplyCredentials.agentId, set: values });
   if (!sameAccount) {
     const current = await lockConfiguration(tx, agentId);
+    // A pin can outlive the account that authorized its publishing routines.
+    if (current)
+      await tx
+        .update(xReplyCredentials)
+        .set({ routineMinVersion: current.version + 1 })
+        .where(eq(xReplyCredentials.agentId, agentId));
     const settings = current?.config.routines;
     const publishing = settings?.[X_PUBLISH_ROUTINE];
     const replies = settings?.[X_REPLY_ROUTINE];
@@ -265,11 +309,24 @@ export async function startXOAuth(
     if (!(await lockApprovalAgent(tx, agentId))) return { error: 'Agent not found.' };
     if (!(await matchesXConnection(tx, agentId, expectedConnectionId)))
       return { error: xConnectionChanged };
-    const [connection] = await tx
-      .select({ enabled: xReplyCredentials.dmEnabledAt })
-      .from(xReplyCredentials)
-      .where(eq(xReplyCredentials.agentId, agentId));
-    const url = xAuthorizationUrl(state, hash(verifier), Boolean(connection?.enabled));
+    const [[connection], [latest]] = await Promise.all([
+      tx
+        .select({ enabled: xReplyCredentials.dmEnabledAt })
+        .from(xReplyCredentials)
+        .where(eq(xReplyCredentials.agentId, agentId)),
+      tx
+        .select({ config: configurations.config })
+        .from(configurations)
+        .where(activeConfiguration(agentId))
+        .orderBy(desc(configurations.version))
+        .limit(1),
+    ]);
+    const url = xAuthorizationUrl(
+      state,
+      hash(verifier),
+      Boolean(connection?.enabled),
+      configuredRoutine(latest?.config, 'x.following').enabled,
+    );
     if (!url) return { error: 'X OAuth is unavailable.' };
     await tx
       .insert(xOAuthAttempts)

@@ -8,6 +8,7 @@ import { previewXDiscoveryQuery } from '@/actions/discovery';
 import { DiscoveryFilterFields } from '@/app/discovery-filter-fields';
 import { DiscoveryPreviewList } from '@/app/discovery-preview-list';
 import { DiscoveryQueryEditor } from '@/app/discovery-query-editor';
+import { SerializedConfigField } from '@/app/serialized-config-field';
 import { ExternalLink } from '@/components/external-link';
 import { Button } from '@/components/ui/button';
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
@@ -102,8 +103,8 @@ export function XSearchFields({
           />
         </div>
       </div>
-      <input type="hidden" name="xDiscoveryPaused" value={paused ? 'true' : 'false'} />
-      <input type="hidden" name="xSearchQuerySettings" value={JSON.stringify(filledQueries)} />
+      <SerializedConfigField name="xDiscoveryPaused" value={paused ? 'true' : 'false'} />
+      <SerializedConfigField name="xSearchQuerySettings" value={JSON.stringify(filledQueries)} />
 
       <section className="discovery-queries" aria-label="Search queries">
         <div className="discovery-section-heading">

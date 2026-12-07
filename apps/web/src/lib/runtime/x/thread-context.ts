@@ -17,7 +17,7 @@ const contextSchema = z.object({
     .array(
       z.object({
         id: xPostId,
-        role: z.enum(['Root and parent', 'Root', 'Parent', 'Conversation']),
+        role: z.enum(['Root and parent', 'Root', 'Parent', 'Conversation', 'Quoted original']),
         author: z.string().max(40),
         text: z.string().max(1000),
       }),
@@ -29,6 +29,30 @@ export type XThreadContext = z.infer<typeof contextSchema>;
 export function readXThreadContext(raw: unknown) {
   const parsed = contextSchema.safeParse(raw);
   return parsed.success ? parsed.data : undefined;
+}
+
+export function quotedOriginalContext(
+  references: { type?: string; id?: string }[] | undefined,
+  expanded: unknown[] | undefined,
+): XThreadContext | undefined {
+  const id = references?.find((ref) => ref.type === 'quoted')?.id;
+  if (!id || !xPostId.safeParse(id).success) return;
+  for (const raw of expanded ?? []) {
+    const original = xThreadPost.safeParse(raw).data;
+    if (original?.id === id)
+      return {
+        posts: [
+          {
+            id,
+            role: 'Quoted original',
+            author: original.author_id,
+            text: original.text.slice(0, 1000),
+          },
+        ],
+        notes: [],
+      };
+  }
+  return { posts: [], notes: ['Quoted original unavailable (post ' + id + ').'] };
 }
 
 const pageSchema = z.object({

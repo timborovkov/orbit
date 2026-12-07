@@ -16,6 +16,7 @@ import { WebCitations } from '@/app/web-citations';
 import { formatUtcTimestamp } from '@/lib/format';
 import { emailMessageText } from '@/lib/runtime/email/input';
 import { draftAnswerFromResult, groundedAnswerFromResult } from '@/lib/runtime/simulation';
+import { xReplyReviewUrl } from '@/lib/runtime/x/manual-reply-input';
 import type { runs } from '@/lib/schema';
 
 function PolicyLabel({ policy }: { policy: string | undefined }) {
@@ -162,6 +163,36 @@ export function RunContent({
               </li>
             ))}
           </ul>
+          {!!step.replyFeedback?.length && (
+            <div className="space-y-1">
+              <h4>Reviewed X examples</h4>
+              <ul>
+                {step.replyFeedback.map(({ id, kind, cited }) => (
+                  <li key={id}>
+                    <a
+                      href={
+                        xReplyReviewUrl(run.agentId) +
+                        '&replyHistory=1&replyExample=' +
+                        id +
+                        '#x-reply-' +
+                        id
+                      }
+                    >
+                      {
+                        {
+                          posted: 'Posted as drafted',
+                          edited: 'Edited and posted',
+                          conversation: 'Wrong conversation',
+                          wording: 'Poor wording',
+                        }[kind]
+                      }
+                    </a>
+                    {' · ' + (cited ? 'Cited by agent' : 'Supplied to agent')}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           <p className="run-usage">
             {step.model} · {step.inputTokens} input / {step.outputTokens} output tokens ·{' '}
             {step.costMicros === undefined
@@ -210,6 +241,19 @@ function ProposedActions({ run, pending }: { run: typeof runs.$inferSelect; pend
           <p>{action.reason}</p>
           {action.draft && <blockquote className="preserve-text">{action.draft}</blockquote>}
           <p className="muted">{action.effect}</p>
+          {action.replyReviewId && (
+            <a
+              href={
+                xReplyReviewUrl(run.agentId) +
+                '&replyExample=' +
+                action.replyReviewId +
+                '#x-reply-' +
+                action.replyReviewId
+              }
+            >
+              View draft review
+            </a>
+          )}
         </article>
       ))}
     </section>

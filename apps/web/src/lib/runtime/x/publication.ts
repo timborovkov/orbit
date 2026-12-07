@@ -1,11 +1,13 @@
 import { and, desc, eq, isNotNull, ne, or, sql } from 'drizzle-orm';
 
 import type { Tx } from '@/lib/db';
+import { activeConfiguration } from '@/lib/runtime/active-configuration';
 import type { ActionIntent, ChannelAction, OutboundRow } from '@/lib/runtime/channels/types';
 import { configuredRoutine, X_PUBLISH_ROUTINE } from '@/lib/runtime/routines/settings';
+import { editorialRestriction } from '@/lib/runtime/x/editorial-policy';
 import { getXUserToken, markXTokenRevoked } from '@/lib/runtime/x/oauth';
-import { X_POST_ACTION, xOriginalPost } from '@/lib/runtime/x/publication-input';
-import { createXPost } from '@/lib/runtime/x/reply-provider';
+import { parsePublication, X_POST_ACTION } from '@/lib/runtime/x/publication-input';
+import { sendPublication } from '@/lib/runtime/x/rich-publication';
 import { X_PROVIDER } from '@/lib/runtime/x/types';
 import { xPublicationSettings } from '@/lib/runtime/x/work';
 import {
@@ -129,7 +131,7 @@ async function guidanceChanged(tx: Tx, intent: ActionIntent) {
     tx
       .select({ config: configurations.config })
       .from(configurations)
-      .where(eq(configurations.agentId, intent.agentId))
+      .where(activeConfiguration(intent.agentId))
       .orderBy(desc(configurations.version))
       .limit(1),
   ]);
@@ -140,13 +142,31 @@ async function guidanceChanged(tx: Tx, intent: ActionIntent) {
   return Boolean(draft && current && effective(draft.config) !== effective(current.config));
 }
 
+function unavailableFormat(
+  format: NonNullable<ReturnType<typeof parsePublication>>['format'],
+  settings: Awaited<ReturnType<typeof xPublicationSettings>>,
+  connection: typeof xReplyCredentials.$inferSelect,
+) {
+  if (format === 'text') return;
+  if (
+    !settings.editorialPolicy?.formats?.includes(format) ||
+    !connection.oauthScopes.includes('tweet.write') ||
+    (format === 'long' &&
+      !['Premium', 'PremiumPlus'].includes(connection.subscriptionType ?? '')) ||
+    (format === 'image' && !connection.oauthScopes.includes('media.write'))
+  )
+    return 'This format is disabled or the connected account lacks the required access.';
+}
+
 export async function validateXPublication(tx: Tx, intent: ActionIntent) {
-  if (!xOriginalPost.safeParse(intent.payload.draft).success)
-    return 'Enter an original post of up to 280 weighted characters without mentions.';
+  const draft = parsePublication(intent.payload.draft, intent.payload.richDraft === true);
+  if (!draft) return 'Enter a valid X draft within the selected format’s length limit.';
   const target = await publicationConnection(tx, intent);
   if (!target) return 'This post needs the X connection that was active when it was drafted.';
-  if (!(await xPublicationSettings(tx, target.connection)).enabled)
-    return 'The X publishing routine is disabled.';
+  const settings = await xPublicationSettings(tx, target.connection);
+  if (!settings.enabled) return 'The X publishing routine is disabled.';
+  const formatError = unavailableFormat(draft.format, settings, target.connection);
+  if (formatError) return formatError;
   if (target.source.payload.publicMaterial !== target.connection.postPublicMaterial)
     return publicMaterialChanged;
   if (await guidanceChanged(tx, intent)) return publishingInstructionsChanged;
@@ -172,9 +192,46 @@ export const prepareXPublication: ChannelAction['prepareDelivery'] = async (
   ) {
     return { error: 'Automatic X posting is disabled or this post requires review.' };
   }
-  const draft = xOriginalPost.safeParse(outbound.body);
-  if (!draft.success) return { error: 'The saved X post is invalid.' };
-  if (await hasPriorXPublication(tx, outbound, target.connection.userId, draft.data))
+  if (settings.editorialPolicy) {
+    const activityAt =
+      sql<Date>`coalesce(${outboundActions.threadStartedAt}, ${outboundActions.dispatchedAt})`.mapWith(
+        outboundActions.dispatchedAt,
+      );
+    const recent = await tx
+      .select({ at: activityAt })
+      .from(outboundActions)
+      .innerJoin(actionIntents, eq(actionIntents.id, outboundActions.intentId))
+      .where(
+        and(
+          eq(outboundActions.agentId, outbound.agentId),
+          eq(outboundActions.actionType, X_POST_ACTION),
+          ne(outboundActions.id, outbound.id),
+          sql`${actionIntents.payload}->>'accountId' = ${target.connection.userId}`,
+          sql`${activityAt} >= now() - interval '8 days'`,
+          or(
+            isNotNull(outboundActions.threadStartedAt),
+            eq(outboundActions.status, 'sent'),
+            eq(outboundActions.status, 'sending'),
+            and(
+              eq(outboundActions.status, 'failed'),
+              isNotNull(outboundActions.dispatchAttempt),
+              sql`${outboundActions.providerResult}->>'status' IS NULL`,
+            ),
+          ),
+        ),
+      );
+    const reason = editorialRestriction(
+      settings.editorialPolicy,
+      recent.flatMap(({ at }) => (at ? [at] : [])),
+      new Date(),
+    );
+    if (reason) return { error: reason, deferUntil: new Date(Date.now() + 15 * 60000) };
+  }
+  const draft = parsePublication(outbound.body, intent.payload.richDraft === true);
+  if (!draft) return { error: 'The saved X post is invalid.' };
+  const formatError = unavailableFormat(draft.format, settings, target.connection);
+  if (formatError) return { error: formatError };
+  if (await hasPriorXPublication(tx, outbound, target.connection.userId, outbound.body))
     return {
       error: 'Identical text was already submitted or is awaiting confirmation on this X account.',
     };
@@ -184,7 +241,13 @@ export const prepareXPublication: ChannelAction['prepareDelivery'] = async (
   return {
     recipients: [],
     send: async (signal) => {
-      const result = await createXPost(token, draft.data, signal);
+      const result = await sendPublication(
+        draft,
+        token,
+        target.connection.userId,
+        outbound.threadPostIds,
+        signal,
+      );
       if (result.raw.status === 401) await markXTokenRevoked(tx, outbound.agentId);
       return result;
     },

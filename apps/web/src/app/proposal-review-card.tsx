@@ -16,11 +16,11 @@ import type { LifecycleState } from '@/lib/lifecycle';
 import { INTRODUCTION_REVIEW } from '@/lib/runtime/introductions/types';
 import { EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
 import { dmReviewHref } from '@/lib/runtime/x/dm/input';
-import { X_POST_ACTION, xOriginalPost } from '@/lib/runtime/x/publication-input';
+import { parsePublication, X_POST_ACTION } from '@/lib/runtime/x/publication-input';
 import type { TregWriteReview } from '@/lib/treg';
 
 function invalidOriginalDraft(actionType: string, draft: string) {
-  return actionType === X_POST_ACTION && !xOriginalPost.safeParse(draft).success;
+  return actionType === X_POST_ACTION && !parsePublication(draft, true);
 }
 
 export function ProposalReviewCard({
@@ -35,6 +35,7 @@ export function ProposalReviewCard({
     tregWriteReview?: TregWriteReview | null;
     dmThreadId?: string | null;
     actionType: string;
+    richDraft?: boolean;
     draft: string | null;
     status: string | null;
   };
@@ -43,8 +44,9 @@ export function ProposalReviewCard({
 }) {
   const readOnly =
     Boolean(proposal.tregWriteReview) ||
-    proposal.actionType === INTRODUCTION_REVIEW ||
-    proposal.actionType === EMAIL_INTRODUCTION_ACTION;
+    ['x.follow', 'x.unfollow', INTRODUCTION_REVIEW, EMAIL_INTRODUCTION_ACTION].includes(
+      proposal.actionType,
+    );
   const draftId = useId();
   const router = useRouter();
   const { toast } = useToast();
@@ -116,11 +118,12 @@ export function ProposalReviewCard({
       {proposal.tregWriteReview ? (
         <TregWritePreview review={proposal.tregWriteReview} />
       ) : readOnly ? (
-        <blockquote className="approvals-preview">{proposal.draft}</blockquote>
+        proposal.draft && <blockquote className="approvals-preview">{proposal.draft}</blockquote>
       ) : (
         <ApprovalDraftField
           id={draftId}
           actionType={proposal.actionType}
+          richDraft={proposal.richDraft}
           draft={draft}
           readOnly={pending}
           onChange={setDraft}

@@ -36,6 +36,9 @@ export async function loadXReplyTarget(store: Db | Tx, agentId: string, runId: s
     );
   if (
     !event?.authorId ||
+    (event.sourcePayload.kind === 'feed-post' &&
+      (event.sourcePayload.accountId !== event.userId ||
+        event.sourcePayload.connectionId !== event.connectionId)) ||
     (event.sourceAccount &&
       (event.sourceAccount !== event.userId ||
         event.sourcePayload.connectionId !== event.connectionId)) ||
@@ -111,12 +114,6 @@ export const prepareXReplyDelivery: ChannelAction['prepareDelivery'] = async (
   outbound,
   intent,
 ) => {
-  const error = await validateXReplyApproval(tx, intent);
-  if (error) return { error };
-  const target =
-    intent.runId &&
-    (await loadXReplyTarget(tx, intent.agentId, intent.toolTargetRunId ?? intent.runId));
-  if (!target) return { error: 'X source post is unavailable.' };
   const [connection] = await tx
     .select()
     .from(xReplyCredentials)
@@ -129,6 +126,12 @@ export const prepareXReplyDelivery: ChannelAction['prepareDelivery'] = async (
   ) {
     return { error: 'This proposal belongs to a different X connection.' };
   }
+  const error = await validateXReplyApproval(tx, intent);
+  if (error) return { error };
+  const target =
+    intent.runId &&
+    (await loadXReplyTarget(tx, intent.agentId, intent.toolTargetRunId ?? intent.runId));
+  if (!target) return { error: 'X source post is unavailable.' };
   const draft = xReplyDraft.safeParse(outbound.body);
   if (!draft.success) return { error: 'The saved X reply draft is invalid.' };
   if (!connection.aiReplyApprovedAt || !connection.aiReplyApprovedBy) {

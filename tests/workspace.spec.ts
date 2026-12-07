@@ -48,6 +48,18 @@ test('template copies, independent versions, encrypted keys and durable manual r
   await formatting.click();
   await expect(page.getByLabel('Mission', { exact: true })).toBeEditable();
   await openConfigurationSection(page, 'Discovery');
+  const polling = page.getByRole('switch', { name: 'X discovery polling' });
+  const savedPolling = await polling.isChecked();
+  await polling.click();
+  const discard = page.getByRole('button', { name: 'Discard changes', exact: true });
+  await discard.click();
+  await page.getByRole('button', { name: 'Keep editing' }).click();
+  await expect(discard).toBeFocused();
+  await expect(polling).toBeChecked({ checked: !savedPolling });
+  await discard.click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Discard changes' }).click();
+  await expect(polling).toBeChecked({ checked: savedPolling });
+  await expect(page.getByRole('button', { name: 'Save configuration' })).toBeFocused();
   const limits = page.getByText('Polling limits', { exact: true });
   await limits.click();
   const cap = page.getByLabel('Posts per poll');

@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { TriangleAlert } from 'lucide-react';
 
 import { savePeopleGrant } from '@/actions/introductions';
+import { changeManualXReplyReview } from '@/actions/manual-x-reply-review';
 import { saveChannelGrant, saveConsent, saveConsentRequirements } from '@/actions/policy';
 import { updateDmSettings } from '@/actions/x-dm';
 import {
@@ -23,6 +24,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import type { ConsentScope } from '@/lib/policy/scopes';
 import { peopleGrants } from '@/lib/runtime/introductions/types';
+import { xReplyReviewUrl } from '@/lib/runtime/x/manual-reply-input';
 import { X_POST_ACTION } from '@/lib/runtime/x/publication-input';
 import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 import type { getIntroductionRecipientSettings } from '@/lib/server/introduction-recipient-queries';
@@ -74,18 +76,25 @@ export function ReviewSettings({
         <h2>Approval rules</h2>
         <p className="muted">Actions that must wait for an administrator before continuing.</p>
       </div>
-      <ApprovalToolsForm
-        agentId={agentId}
-        configurationVersion={configurationVersion}
-        approvalTools={approvalTools}
-        approvalExpiresAfterHours={approvalExpiresAfterHours}
-        approvalOnReject={approvalOnReject}
-        approvalSpendCents={approvalSpendCents}
-        channelActions={[
-          ...channelActions.filter((action) => !action.alwaysRequiresApproval),
-          ...tregWrites,
-        ]}
-      />
+      <nav className="approval-jumps" aria-label="Approval settings">
+        <a href="#approval-review-settings">Review policy</a>
+        {channelActions.length > 0 && <a href="#channel-grants">Channel permissions</a>}
+        <a href="#x-account">X account</a>
+      </nav>
+      <div id="approval-review-settings">
+        <ApprovalToolsForm
+          agentId={agentId}
+          configurationVersion={configurationVersion}
+          approvalTools={approvalTools}
+          approvalExpiresAfterHours={approvalExpiresAfterHours}
+          approvalOnReject={approvalOnReject}
+          approvalSpendCents={approvalSpendCents}
+          channelActions={[
+            ...channelActions.filter((action) => !action.alwaysRequiresApproval),
+            ...tregWrites,
+          ]}
+        />
+      </div>
       <section
         className="live-sending"
         data-testid="live-sending"
@@ -103,7 +112,7 @@ export function ReviewSettings({
         </div>
         <div className="access-card-stack">
           {channelActions.length > 0 && (
-            <Card className="access-card shadow-none">
+            <Card id="channel-grants" className="access-card shadow-none">
               <CardHeader className="pb-3">
                 <CardTitle className="text-base" role="heading" aria-level={4}>
                   Channel permissions
@@ -112,7 +121,7 @@ export function ReviewSettings({
                   Allow specific outbound actions on connected channels.
                 </CardDescription>
               </CardHeader>
-              <CardContent className="access-card-stack">
+              <CardContent className="channel-grants-list">
                 {channelActions.map((action) => (
                   <WorkspaceForm
                     key={action.type}
@@ -209,6 +218,22 @@ function DmSettings({
   );
 }
 
+function ManualReplyReviewSetting({ agentId, enabled }: { agentId: string; enabled: boolean }) {
+  return (
+    <WorkspaceForm
+      action={changeManualXReplyReview}
+      variant="outline"
+      label={enabled ? 'Disable manual X reply review' : 'Enable manual X reply review'}
+    >
+      <input type="hidden" name="agentId" value={agentId} />
+      <input type="hidden" name="enabled" value={String(!enabled)} />
+      <p>Manual X reply review is {enabled ? 'on' : 'off'}.</p>
+      <p className="muted">When enabled, unsent drafts move to review and you send replies on X.</p>
+      <Link href={xReplyReviewUrl(agentId)}>Open X Reply Review</Link>
+    </WorkspaceForm>
+  );
+}
+
 function XAccountSettings({
   agentId,
   xAccount,
@@ -221,7 +246,7 @@ function XAccountSettings({
   const { connection, connectionHealth, oauthConfigured, oauthStatus } = xAccount;
   const connectionId = connection?.connectionId ?? '';
   return (
-    <Card className="access-card shadow-none">
+    <Card id="x-account" className="access-card shadow-none">
       <CardHeader className="pb-3">
         <CardTitle className="text-base" role="heading" aria-level={4}>
           X account
@@ -233,6 +258,7 @@ function XAccountSettings({
         </CardDescription>
       </CardHeader>
       <CardContent className="access-card-stack">
+        <ManualReplyReviewSetting agentId={agentId} enabled={xAccount.manualXReplyReview} />
         {oauthStatus === 'failed' && (
           <p role="alert" className="form-error">
             X authorization could not be completed. Try connecting again.
@@ -366,7 +392,11 @@ function XAccountSettings({
           </>
         )}
         {connection && (
-          <WorkspaceForm action={saveXReplyConnection} label="Disconnect X account">
+          <WorkspaceForm
+            action={saveXReplyConnection}
+            variant="destructive"
+            label="Disconnect X account"
+          >
             <input type="hidden" name="agentId" value={agentId} />
             <input type="hidden" name="connectionId" value={connection.connectionId} />
             <input type="hidden" name="disconnect" value="true" />

@@ -1,23 +1,13 @@
 'use client';
 
-import { type ReactNode, useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
 
+import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 
-import {
-  BookOpen,
-  CalendarClock,
-  Globe,
-  KeyRound,
-  PauseCircle,
-  Plug,
-  Scale,
-  ShieldCheck,
-  WalletCards,
-} from 'lucide-react';
-
-import { saveCommitmentGrant } from '@/actions/policy';
+import { saveCommitmentGrant, saveFeedGrant } from '@/actions/policy';
 import { AccessPanel } from '@/app/access-panel';
+import { accessSections as sections } from '@/app/agent-settings-sections';
 import { BudgetSettings, type BudgetUsageView } from '@/app/budget-settings';
 import { LifecycleControls } from '@/app/lifecycle-controls';
 import { ConsentSettings, ReviewSettings } from '@/app/policy-settings';
@@ -49,20 +39,6 @@ import { startingTools } from '@/lib/starting-tools';
 import { cn } from '@/lib/utils';
 
 type Workspace = NonNullable<Awaited<ReturnType<typeof getAgentWorkspace>>>;
-
-const sections = [
-  { id: 'lifecycle', category: 'Operation', title: 'Lifecycle', icon: PauseCircle },
-  { id: 'budgets', category: 'Operation', title: 'Budgets', icon: WalletCards },
-  { id: 'approvals', category: 'Permissions', title: 'Approval rules', icon: Scale },
-  { id: 'commitments', category: 'Permissions', title: 'Commitments', icon: CalendarClock },
-  { id: 'consent', category: 'Permissions', title: 'Consent', icon: ShieldCheck },
-  { id: 'availability', category: 'Permissions', title: 'Tool availability', icon: ShieldCheck },
-  { id: 'skills', category: 'Tools and connections', title: 'Skills', icon: BookOpen },
-  { id: 'mcp', category: 'Tools and connections', title: 'MCP', icon: Plug },
-  { id: 'research', category: 'Tools and connections', title: 'Web research', icon: Globe },
-  { id: 'treg', category: 'Tools and connections', title: 'Treg', icon: Plug },
-  { id: 'openrouter', category: 'Tools and connections', title: 'OpenRouter', icon: KeyRound },
-] as const;
 
 const sectionGroups = ['Operation', 'Permissions', 'Tools and connections'].map((title) => ({
   title,
@@ -146,20 +122,6 @@ export function AccessWorkbench({
     window.history.pushState(null, '', url);
   }
 
-  const [compact, setCompact] = useState(false);
-
-  useEffect(() => {
-    const media = window.matchMedia('(max-width: 900px)');
-    const sync = () => {
-      setCompact(media.matches);
-    };
-    sync();
-    media.addEventListener('change', sync);
-    return () => {
-      media.removeEventListener('change', sync);
-    };
-  }, []);
-
   const commitmentToolSet = new Set(enabledCommitmentTools);
   const panels: Record<(typeof sections)[number]['id'], ReactNode> = {
     lifecycle: <LifecycleControls agentId={agentId} lifecycle={lifecycle} />,
@@ -224,6 +186,13 @@ export function AccessWorkbench({
         selections={mcpSelections}
       />
     ),
+    feeds: active === 'feeds' && (
+      <FeedAccess
+        agentId={agentId}
+        xAccount={xAccount}
+        feedEnabled={enabledTools.includes('social.feed')}
+      />
+    ),
     research: <ResearchAccess key={agentId} agentId={agentId} {...research} />,
     availability: (
       <ToolExceptions
@@ -276,63 +245,57 @@ export function AccessWorkbench({
 
   return (
     <div className="access-editor">
-      {compact ? (
-        <div className="access-sections-compact">
-          <label className="field-hint" htmlFor="access-section-compact">
-            Access settings
-          </label>
-          <Select
-            value={active}
-            onValueChange={(value) => {
-              selectSection(value);
-            }}
-          >
-            <SelectTrigger
-              id="access-section-compact"
-              className="w-full"
-              aria-label="Access section"
-            >
-              <SelectValue placeholder="Section" />
-            </SelectTrigger>
-            <SelectContent>
-              {sectionGroups.map((group) => (
-                <SelectGroup key={group.title}>
-                  <SelectLabel className="task-group-label">{group.title}</SelectLabel>
-                  {group.entries.map((section) => (
-                    <SelectItem key={section.id} value={section.id}>
-                      {section.title}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-      ) : (
-        <div className="access-sections-shell">
-          <nav className="access-sections" aria-label="Access sections">
+      <div className="access-sections-compact">
+        <label className="field-hint" htmlFor="access-section-compact">
+          Access settings
+        </label>
+        <Select
+          value={active}
+          onValueChange={(value) => {
+            selectSection(value);
+          }}
+        >
+          <SelectTrigger id="access-section-compact" className="w-full" aria-label="Access section">
+            <SelectValue>{sections.find((section) => section.id === active)?.title}</SelectValue>
+          </SelectTrigger>
+          <SelectContent>
             {sectionGroups.map((group) => (
-              <div className="access-nav-group" key={group.title}>
-                <p className="task-group-label">{group.title}</p>
+              <SelectGroup key={group.title}>
+                <SelectLabel className="task-group-label">{group.title}</SelectLabel>
                 {group.entries.map((section) => (
-                  <button
-                    key={section.id}
-                    type="button"
-                    aria-pressed={active === section.id}
-                    className={cn(active === section.id && 'is-active')}
-                    onClick={() => {
-                      selectSection(section.id);
-                    }}
-                  >
-                    <section.icon size={16} aria-hidden="true" />
+                  <SelectItem key={section.id} value={section.id}>
                     {section.title}
-                  </button>
+                  </SelectItem>
                 ))}
-              </div>
+              </SelectGroup>
             ))}
-          </nav>
-        </div>
-      )}
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="access-sections-shell">
+        <nav className="access-sections" aria-label="Access sections">
+          {sectionGroups.map((group) => (
+            <div className="access-nav-group" key={group.title}>
+              <p className="task-group-label">{group.title}</p>
+              {group.entries.map((section) => (
+                <button
+                  key={section.id}
+                  type="button"
+                  aria-pressed={active === section.id}
+                  className={cn(active === section.id && 'is-active')}
+                  onClick={() => {
+                    selectSection(section.id);
+                  }}
+                >
+                  <section.icon size={16} aria-hidden="true" />
+                  {section.title}
+                </button>
+              ))}
+            </div>
+          ))}
+        </nav>
+      </div>
+
       <div className="access-fields-body">
         {sections.map((section) => (
           <div
@@ -345,5 +308,45 @@ export function AccessWorkbench({
         ))}
       </div>
     </div>
+  );
+}
+
+function FeedAccess({
+  agentId,
+  xAccount,
+  feedEnabled,
+}: {
+  agentId: string;
+  xAccount: Awaited<ReturnType<typeof getXReplyConnection>>;
+  feedEnabled: boolean;
+}) {
+  return (
+    <section className="access-workbench space-y-4" aria-labelledby="social-feeds-heading">
+      <div className="editor-section-heading">
+        <h2 id="social-feeds-heading">Social feeds</h2>
+        <p className="muted">Let this agent read posts from its connected X home timeline.</p>
+      </div>
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <span>
+          {xAccount.connection
+            ? `@${xAccount.connection.username} · ${xAccount.connectionHealth}`
+            : 'No X account connected.'}
+        </span>
+        <Link
+          className="person-source-link"
+          href={`/agents/${agentId}?tab=access&access=approvals#x-account`}
+        >
+          Manage X account
+        </Link>
+      </div>
+      <WorkspaceForm
+        action={saveFeedGrant}
+        label={feedEnabled ? 'Disable feed access' : 'Enable feed access'}
+      >
+        <input type="hidden" name="agentId" value={agentId} />
+        <input type="hidden" name="enabled" value={String(!feedEnabled)} />
+        <p>Feed access · {feedEnabled ? 'Enabled' : 'Disabled'}</p>
+      </WorkspaceForm>
+    </section>
   );
 }

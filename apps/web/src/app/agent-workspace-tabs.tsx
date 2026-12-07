@@ -2,7 +2,6 @@ import { Suspense } from 'react';
 
 import { saveConfiguration } from '@/actions/workspace';
 import { AccessWorkbench } from '@/app/access-workbench';
-import { AgentSetupGuide } from '@/app/agent-setup-guide';
 import type { BudgetUsageView } from '@/app/budget-settings';
 import { ConfigFields } from '@/app/config-fields';
 import { EmailInbox } from '@/app/email-inbox';
@@ -19,12 +18,13 @@ import { PublicationActivity } from '@/app/publication-activity';
 import { RoutinesWorkbench } from '@/app/routines-workbench';
 import { WorkspaceForm } from '@/app/workspace-form';
 import { WorkspaceTabs } from '@/app/workspace-tabs';
+import { FollowingList } from '@/app/x-following';
 import { KNOWLEDGE_SEARCH_TOOL } from '@/lib/knowledge/types';
 import type { LifecycleState } from '@/lib/lifecycle';
-import { channelForRun, channelGrantOptions } from '@/lib/runtime/channels/registry';
+import { channelGrantOptions } from '@/lib/runtime/channels/registry';
 import { isCommitmentTool } from '@/lib/runtime/follow-ups/types';
 import type { OpenRouterKeySource } from '@/lib/runtime/openrouter-key';
-import { configuredXQueries } from '@/lib/runtime/x/search-query';
+import { configuredRoutine } from '@/lib/runtime/routines/settings';
 import type { getEmailInbox } from '@/lib/server/email-queries';
 import type {
   listActivityEventsForAgent,
@@ -76,8 +76,10 @@ export function AgentWorkspaceTabs({
   activityEvents,
   xAccount,
   memory,
+  followingPage,
   memoryPage,
   dmInbox,
+  replyReview,
   emailPage,
   today,
   focusRunId,
@@ -116,8 +118,10 @@ export function AgentWorkspaceTabs({
   activityEvents: Awaited<ReturnType<typeof listActivityEventsForAgent>>;
   xAccount: Awaited<ReturnType<typeof getXReplyConnection>>;
   memory: Awaited<ReturnType<typeof listAgentMemories>>;
+  followingPage: number;
   memoryPage: number;
   dmInbox: React.ReactNode;
+  replyReview: React.ReactNode;
   emailPage: number;
   today: string;
   focusRunId?: string;
@@ -126,7 +130,6 @@ export function AgentWorkspaceTabs({
   knowledgeDocumentCount: number;
   renderedAt: string;
 }) {
-  const latestChannelRun = history.find((run) => channelForRun(run));
   const approvalSettings = current.approvalSettings ?? agent;
   const versionFor = (configurationId: string) =>
     versions.find((version) => version.id === configurationId)?.version ?? '—';
@@ -160,7 +163,7 @@ export function AgentWorkspaceTabs({
               canSimulate={canSimulate}
               lifecycle={lifecycle}
               versions={versions}
-              currentConfigurationId={current.id}
+              currentConfigurationId={agent.pinnedConfigurationId ?? current.id}
               history={history}
               latestRun={latestPlaygroundRun}
               versionFor={versionFor}
@@ -230,31 +233,6 @@ export function AgentWorkspaceTabs({
           approvalSettings.approvalTools,
         ),
         {
-          id: 'setup',
-          group: 'Setup',
-          label: 'Setup guide',
-          content: (
-            <AgentSetupGuide
-              agentId={id}
-              agentName={agent.name}
-              keySource={keySource}
-              emailConfigured={inbox.configured}
-              mailbox={inbox.mailbox}
-              queryCount={configuredXQueries(current.config).length}
-              pollingPaused={current.config.xDiscoveryPaused}
-              lifecycle={lifecycle}
-              globalPaused={globalPaused}
-              latestRun={
-                latestChannelRun && {
-                  id: latestChannelRun.id,
-                  title: latestChannelRun.sourceTitle,
-                  status: latestChannelRun.displayStatus,
-                }
-              }
-            />
-          ),
-        },
-        {
           id: 'knowledge',
           group: 'Resources',
           label: 'Knowledge',
@@ -308,6 +286,13 @@ export function AgentWorkspaceTabs({
             />
           ),
         },
+        followingTab(id, followingPage, xAccount, current),
+        {
+          id: 'x-reply-review',
+          group: 'Operations',
+          label: 'X Reply Review',
+          content: replyReview,
+        },
         {
           id: 'follow-ups',
           group: 'Operations',
@@ -333,6 +318,29 @@ export function AgentWorkspaceTabs({
       ]}
     />
   );
+}
+
+function followingTab(
+  id: string,
+  followingPage: number,
+  xAccount: Awaited<ReturnType<typeof getXReplyConnection>>,
+  current: Workspace['current'],
+) {
+  return {
+    id: 'following',
+    group: 'Operations' as const,
+    label: 'Following',
+    content: (
+      <FollowingList
+        agentId={id}
+        page={followingPage}
+        username={xAccount.connection?.username}
+        settings={
+          xAccount.connection?.following ?? configuredRoutine(current.config, 'x.following')
+        }
+      />
+    ),
+  };
 }
 
 function routinesTab(
@@ -418,6 +426,7 @@ function ConfigurationPanel({
         revision={current.id}
         action={saveConfiguration}
         label="Save configuration"
+        configurationDraft
         saveHint={`Saving creates version ${current.version + 1} for ${agent.name}.`}
         saveState
       >

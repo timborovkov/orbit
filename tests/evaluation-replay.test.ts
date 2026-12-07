@@ -8,6 +8,7 @@ import { closeDb, db } from '@/lib/db';
 import { cancelWorkForLifecycle } from '@/lib/lifecycle-work';
 import { authorizeAction, loadPolicyContext } from '@/lib/policy/gateway';
 import { authorizeOutboundDispatch } from '@/lib/policy/outbound';
+import { activeConfigurationId } from '@/lib/runtime/active-configuration';
 import { emailKnowledgeQuery } from '@/lib/runtime/email/input';
 import {
   EVALUATION_REPLAY_JOB,
@@ -27,6 +28,8 @@ import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 import { X_PROVIDER } from '@/lib/runtime/x/types';
 import { DEMO_SARAH_EMAIL_CASE_INPUT } from '@/lib/seed/modules/evaluations';
 import { recordConsent } from '@/lib/server/policy-mutations';
+import { changeRef } from '@/lib/server/version-refs';
+import { persistConfiguration } from '@/lib/server/workspace-mutations';
 
 const databaseUrl =
   process.env.TEST_DATABASE_URL ??
@@ -1090,4 +1093,77 @@ test('saved DM cases compare one private reply per configuration with locally ci
   const deliveries =
     await sql`select id from jobs where type=${CHANNEL_OUTBOUND_JOB} and payload->>'agentId'=${id}`;
   expect(deliveries).toHaveLength(0);
+});
+
+test('tag moves preserve reviewed eval IDs and pinned runtime configuration across saves', async () => {
+  const { id, v1, v2 } = await seedAgent();
+  const other = await seedAgent();
+  const change = (
+    op: Parameters<typeof changeRef>[2],
+    target: string,
+    expected: string | null = null,
+  ) => changeRef(admin, id, op, target, expected, 'baseline');
+  expect(await change('create', other.v1.id)).toBe('Version unavailable.');
+  expect(await change('create', v1.id)).toBeNull();
+  expect(await change('create', v2.id)).toBe('This tag already exists.');
+  expect(await change('pin', v1.id)).toBeNull();
+  const moves = await Promise.all([change('move', v2.id, v1.id), change('move', v2.id, v1.id)]);
+  expect(moves.filter((value) => value === null)).toHaveLength(1);
+  const saved = await saveEvaluationCase({
+    actor: admin,
+    agentId: id,
+    title: 'Pinned eval',
+    sourceKind: 'playground',
+    caseInput: 'Hello',
+    recipients: [],
+  });
+  if (!('caseId' in saved)) throw new Error(saved.error);
+  const comparison = await startEvaluationComparison({
+    actor: admin,
+    agentId: id,
+    caseId: saved.caseId,
+    leftConfigurationId: v1.id,
+    rightConfigurationId: v2.id,
+    leftTag: 'baseline',
+  });
+  if (!('comparisonId' in comparison)) throw new Error(comparison.error);
+  expect(await change('remove', v2.id, v2.id)).toBeNull();
+  const [record] =
+    await sql`select left_tag, left_configuration_id from evaluation_comparisons where id = ${comparison.comparisonId}`;
+  expect(record.left_tag).toBe('baseline');
+  expect(record.left_configuration_id).toBe(v1.id);
+  const [latest] = await sql`select config from agent_configurations where id=${v2.id}`;
+  expect(
+    await persistConfiguration(admin, id, 2, { ...latest.config, mission: 'Revised mission' }),
+  ).toBe(true);
+  const active = () => activeConfigurationId(db(), id);
+  expect(await active()).toBe(v1.id);
+  expect(await change('follow', v2.id, v1.id)).toContain('Selection changed');
+  const [v3] = await sql`select id from agent_configurations where agent_id=${id} and version=3`;
+  expect(await change('follow', v3.id, v1.id)).toBeNull();
+  expect(await active()).toBe(v3.id);
+});
+
+test('pin and follow latest reschedule publication only when the interval changes', async () => {
+  const { id, v1, v2 } = await seedAgent();
+  await sql`insert into x_reply_credentials(agent_id,user_id,username,encrypted_token) values(${id},${id},'fixture','unused')`;
+  for (const [version, hours] of [
+    [v1, 168],
+    [v2, 6],
+  ] as const) {
+    await sql`update agent_configurations set config=config || ${sql.json({ routines: { 'x.publication': { enabled: true, intervalHours: hours } } })}::jsonb where id=${version.id}`;
+  }
+  const due = async () =>
+    (
+      await sql`select id, extract(epoch from available_at-now())/3600 as hours from jobs where payload->>'agentId'=${id} and type='x.publication.opportunity' and status='pending'`
+    )[0];
+  expect(await changeRef(admin, id, 'pin', v2.id, null, '')).toBeNull();
+  const original = await due();
+  expect(Number(original.hours)).toBeCloseTo(6, 1);
+  expect(await changeRef(admin, id, 'follow', v2.id, v2.id, '')).toBeNull();
+  expect((await due()).id).toBe(original.id);
+  expect(await changeRef(admin, id, 'pin', v1.id, null, '')).toBeNull();
+  expect(Number((await due()).hours)).toBeCloseTo(168, 1);
+  expect(await changeRef(admin, id, 'follow', v2.id, v1.id, '')).toBeNull();
+  expect(Number((await due()).hours)).toBeCloseTo(6, 1);
 });

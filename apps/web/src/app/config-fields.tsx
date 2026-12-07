@@ -5,8 +5,7 @@ import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 
-import { Cpu, Fingerprint, Radar, SlidersHorizontal } from 'lucide-react';
-
+import { configurationSections as groups } from '@/app/agent-settings-sections';
 import { XSearchFields } from '@/app/discovery-fields';
 import { type ModelEditorOptions, ModelProfilesEditor } from '@/app/model-profiles-editor';
 import { WorkspaceField } from '@/app/workspace-field';
@@ -20,41 +19,6 @@ const definitions = new Map<string, (typeof configFields)[number]>(
   configFields.map((field) => [field[0], field]),
 );
 
-const groups = [
-  {
-    id: 'identity',
-    title: 'Identity',
-    icon: Fingerprint,
-    summary: 'Profile and purpose',
-    description: 'Give the agent a name and a goal it can work towards.',
-    fields: ['name', 'role', 'mission', 'personality'],
-  },
-  {
-    id: 'behaviour',
-    title: 'Behaviour',
-    icon: SlidersHorizontal,
-    summary: 'Decisions and replies',
-    description: 'Explain how the agent should act and which conversations deserve a response.',
-    fields: ['instructions', 'engagementCriteria'],
-  },
-  {
-    id: 'discovery',
-    title: 'Discovery',
-    icon: Radar,
-    summary: 'Find posts on X',
-    description:
-      'Choose what to search for on X. Leave the queries empty to keep automatic searches off.',
-    fields: [] as string[],
-  },
-  {
-    id: 'models',
-    title: 'Models',
-    icon: Cpu,
-    summary: 'Screen and respond',
-    description: 'Set agent defaults and override them for individual channels.',
-    fields: [] as string[],
-  },
-];
 const fieldGuidance: Partial<Record<(typeof configFields)[number][0], string>> = {
   name: 'The name shown in the agent directory.',
   role: 'Give the agent a job title, such as customer support specialist.',
@@ -160,12 +124,15 @@ export function ConfigFields({
             key={group.id}
             id={`${prefix}-${group.id}-panel`}
             data-config-section={group.id}
+            data-config-title={group.title}
             className="config-field-panel"
             hidden={active !== group.id}
             aria-labelledby={`${prefix}-${group.id}-title`}
           >
             <div className="editor-section-heading">
-              <h2 id={`${prefix}-${group.id}-title`}>{group.title}</h2>
+              <h2 tabIndex={-1} id={`${prefix}-${group.id}-title`}>
+                {group.title}
+              </h2>
               <p className="muted">
                 {template && group.id === 'identity'
                   ? 'Set the role, mission and voice for new agents using this template.'

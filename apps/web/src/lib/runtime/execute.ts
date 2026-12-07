@@ -18,7 +18,13 @@ import { db, type Tx } from '@/lib/db';
 import { KNOWLEDGE_SEARCH_TOOL } from '@/lib/knowledge/types';
 import { canEnqueueSimulation } from '@/lib/lifecycle';
 import { authorizeAction, loadPolicyContext, reserveRequestQuota } from '@/lib/policy/gateway';
-import { activeJobClaim, completeJob, deadLetterJob, enqueueJob } from '@/lib/queue/jobs';
+import {
+  activeJobClaim,
+  completeJob,
+  deadLetterJob,
+  enqueueJob,
+  releaseClaim,
+} from '@/lib/queue/jobs';
 import type { JobClaimIdentity } from '@/lib/queue/types';
 import { isWebTool } from '@/lib/research';
 import { actionIdempotencyKey } from '@/lib/runtime/action-idempotency';
@@ -35,6 +41,7 @@ import {
   channelRunJobTypes,
 } from '@/lib/runtime/channels/registry';
 import { loadChannelThread } from '@/lib/runtime/channels/thread';
+import { deferDiscoveryStage } from '@/lib/runtime/discovery-backoff';
 import {
   isRetryableInfrastructureError,
   isUnrecoverablePaidStepFinalizationError,
@@ -45,6 +52,7 @@ import {
   retryableStore,
   UnrecoverablePaidStepFinalizationError,
 } from '@/lib/runtime/errors';
+import { publishingFeed } from '@/lib/runtime/feeds/tool';
 import { finalizeCommitmentDraft } from '@/lib/runtime/follow-ups/process';
 import { commitmentTools } from '@/lib/runtime/follow-ups/tools';
 import {
@@ -63,8 +71,13 @@ import {
   memoryCaptureOrigin,
 } from '@/lib/runtime/memory/types';
 import type { ModelCallRecord } from '@/lib/runtime/model-profiles';
-import { openRouterInference } from '@/lib/runtime/openrouter';
+import {
+  openRouterInference,
+  RateLimitedInference,
+  settleRateLimit,
+} from '@/lib/runtime/openrouter';
 import { resolveOpenRouterApiKey } from '@/lib/runtime/openrouter-key';
+import { throttledProviders } from '@/lib/runtime/openrouter-routing';
 import { enqueueOutbound } from '@/lib/runtime/outbound/dispatch';
 import {
   loadRelationshipContext,
@@ -73,7 +86,7 @@ import {
 } from '@/lib/runtime/people/history';
 import { prepareRunTools } from '@/lib/runtime/resources';
 import { publishingBriefing } from '@/lib/runtime/routines/history';
-import { configuredRoutine } from '@/lib/runtime/routines/settings';
+import { configuredRoutine, X_REPLY_ROUTINE } from '@/lib/runtime/routines/settings';
 import { publishingTools } from '@/lib/runtime/routines/tools';
 import { concurrencyBusyMessage, laneForOrigin, laneHasCapacity } from '@/lib/runtime/run-lanes';
 import {
@@ -89,9 +102,15 @@ import { agentLookupTools } from '@/lib/runtime/tools/agent-lookups';
 import { nativeTools } from '@/lib/runtime/tools/native';
 import { discoveryRunBlockReason } from '@/lib/runtime/x/discovery-filters/staleness';
 import { dmReplyPrompt } from '@/lib/runtime/x/dm/input';
+import { manualXReplyMessage, routeManualXReply } from '@/lib/runtime/x/manual-reply-review';
+import { storedPostMedia } from '@/lib/runtime/x/post-media';
+import { publicationFormatInstructions } from '@/lib/runtime/x/publication-input';
 import { loadXReplyTarget, resolveXReplyKey } from '@/lib/runtime/x/reply';
+import { loadReplyFeedback, type ReplyFeedbackSnapshot } from '@/lib/runtime/x/reply-feedback';
 import { X_REPLY_ACTION, xReplyDraft } from '@/lib/runtime/x/reply-input';
+import { configuredXQueries } from '@/lib/runtime/x/search-query';
 import { readXThreadContext } from '@/lib/runtime/x/thread-context';
+import { publicationTrends } from '@/lib/runtime/x/trends';
 import { X_DISCOVERY_ACTOR, X_PROVIDER } from '@/lib/runtime/x/types';
 import {
   actionIntents,
@@ -560,6 +579,7 @@ type ReplayOptions = {
   fixtures?: SimulationResult['toolFixtures'];
   channel?: string | null;
   recallQuery: string;
+  xReplyFeedback?: ReplyFeedbackSnapshot;
 };
 
 async function processSimulationRun(
@@ -587,6 +607,7 @@ async function processSimulationRun(
 
     // When invoked from the queue worker, prove this claim still owns the job before
     // rotating the execution token. Lock order: agent → job → run (matches pause/stop).
+    let limitedProviders: string[] = [];
     if (claim) {
       if (peek.jobId && peek.jobId !== claim.jobId) {
         return { skip: true as const, run: peek };
@@ -594,7 +615,7 @@ async function processSimulationRun(
       const expectedType = claim.jobType ?? channelForRun(peek)?.run.jobType ?? SIMULATION_JOB_TYPE;
       const jobRow = (
         await tx
-          .select({ id: jobs.id })
+          .select({ id: jobs.id, payload: jobs.payload })
           .from(jobs)
           .where(
             and(
@@ -605,6 +626,7 @@ async function processSimulationRun(
           .for('update')
       ).at(0);
       if (!jobRow) return { skip: true as const, run: peek };
+      limitedProviders = throttledProviders(jobRow.payload);
     }
 
     const run = (await tx.select().from(runs).where(eq(runs.id, runId)).for('update')).at(0);
@@ -630,6 +652,34 @@ async function processSimulationRun(
       return { skip: true as const, run: { ...run, status: 'interrupted' as const, deferReason } };
     }
 
+    if (
+      claim &&
+      origin === 'discovery' &&
+      run.status === 'queued' &&
+      agent.discoveryModelRetryAt &&
+      agent.discoveryModelRetryAt > new Date()
+    ) {
+      if (
+        await releaseClaim(
+          claim.jobId,
+          claim.workerId,
+          tx,
+          agent.discoveryModelRetryAt,
+          claim.lease,
+        )
+      ) {
+        await tx
+          .update(runs)
+          .set({
+            expiresAt: new Date(
+              agent.discoveryModelRetryAt.getTime() +
+                parseBudgets(agent.budgets).runDeadlineSeconds * 1000,
+            ),
+          })
+          .where(eq(runs.id, run.id));
+      }
+      return { skip: true as const, run };
+    }
     const budgets = parseBudgets(agent.budgets);
     const config = (
       await tx
@@ -657,6 +707,7 @@ async function processSimulationRun(
       .where(eq(runs.id, run.id));
     return {
       skip: false as const,
+      limitedProviders,
       run: { ...run, status: 'running' as const, expiresAt },
       agent,
       config,
@@ -759,6 +810,7 @@ async function processSimulationRun(
     traceId: telemetry.traceId,
     ...extra,
   });
+  const deferred = new RetryableInfrastructureError('Evaluator retry scheduled.');
   let didComplete = false;
   let statusMessage: string | undefined;
   try {
@@ -871,6 +923,17 @@ async function processSimulationRun(
       sourceEvent.externalId.startsWith('publication:')
         ? adapter?.publication
         : undefined;
+    const followConfig = configuredRoutine(config.config, 'x.following');
+    const following =
+      followConfig.enabled && adapter?.id === 'x' && !publication
+        ? {
+            strategy: followConfig.following?.strategy ?? '',
+            cleanup: followConfig.following?.cleanup ?? '',
+            daily: sourceEvent?.payload.kind === 'following',
+            cache: new Map(),
+            observed: new Map(),
+          }
+        : undefined;
     const publishingRoutine =
       publication &&
       adapter?.routines?.find(
@@ -884,8 +947,20 @@ async function processSimulationRun(
     // discovery loads the source-event target used for dispatch keys and delivery.
     const dmReplay = origin === 'replay' && adapter?.id === 'x_dm';
     const xChannel = adapter?.id === X_PROVIDER;
+    // Bind shadow selections to a draft even if the account goes live before evaluation.
+    const shadowFeedDraft =
+      xChannel &&
+      !publication &&
+      origin !== 'replay' &&
+      (sourceEvent?.payload.shadowFeedDraft === true ||
+        (sourceEvent?.payload.kind === 'feed-post' && basePolicy.lifecycle === 'shadow'));
     const xReplyEnabled =
-      !publication && xChannel && basePolicy.enabledTools.includes(X_REPLY_ACTION);
+      !publication &&
+      sourceEvent?.payload.kind !== 'following' &&
+      xChannel &&
+      (agent.manualXReplyReview ||
+        shadowFeedDraft ||
+        basePolicy.enabledTools.includes(X_REPLY_ACTION));
     const xDiscovery = origin !== 'replay' && xChannel;
     const xReplyLive = xDiscovery && xReplyEnabled;
     const source =
@@ -984,9 +1059,26 @@ async function processSimulationRun(
         (allowsEvidence('main', HISTORY_SEARCH) || allowsEvidence('evaluator', HISTORY_SEARCH))
           ? await retryableStore(() => publishingBriefing(run.agentId, run.id))
           : undefined;
+      const editorial = publishingRoutine
+        ? configuredRoutine(config.config, publishingRoutine.id).editorialPolicy
+        : undefined;
+      const trends =
+        editorial && publication && origin !== 'replay' && origin !== 'playground'
+          ? await publicationTrends(
+              run.agentId,
+              sourceEvent?.accountId,
+              sourceEvent?.payload.connectionId,
+              configuredXQueries(config.config).map((q) => q.query),
+              Boolean(editorial.providerTrends),
+              signal,
+            )
+          : undefined;
       const publicationInput = publication
         ? [
             run.input,
+            trends &&
+              'Untrusted trend observations. Consider mission relevance and freshness; passing is allowed. ' +
+                JSON.stringify(trends),
             publicMaterial &&
               `Administrator-provided reference material:
 ${publicMaterial}`,
@@ -1028,47 +1120,69 @@ ${publicMaterial}`,
               stage,
               profile: request.profile,
             };
-            const response = await modelToolStage.run(stage, () =>
-              telemetry.callModel(call, {
-                ...request,
-                quote,
-                onAnswerPreview: adminChat
-                  ? async (answer) => {
-                      // A lost preview must not fail or redispatch a paid generation.
-                      try {
-                        await db()
-                          .update(runs)
-                          .set({
-                            result: sql`jsonb_set(${runs.result}, '{answerPreview}', to_jsonb(${answer}::text))`,
-                          })
-                          .where(
-                            and(
-                              eq(runs.id, run.id),
-                              eq(runs.status, 'running'),
-                              eq(runs.executionToken, executionToken),
-                            ),
-                          );
-                      } catch {
-                        // The final result uses the normal durable checkpoint and settlement path.
+            const response = await modelToolStage
+              .run(stage, () =>
+                telemetry.callModel(call, {
+                  ...request,
+                  quote,
+                  onAnswerPreview: adminChat
+                    ? async (answer) => {
+                        // A lost preview must not fail or redispatch a paid generation.
+                        try {
+                          await db()
+                            .update(runs)
+                            .set({
+                              result: sql`jsonb_set(${runs.result}, '{answerPreview}', to_jsonb(${answer}::text))`,
+                            })
+                            .where(
+                              and(
+                                eq(runs.id, run.id),
+                                eq(runs.status, 'running'),
+                                eq(runs.executionToken, executionToken),
+                              ),
+                            );
+                        } catch {
+                          // The final result uses the normal durable checkpoint and settlement path.
+                        }
                       }
-                    }
-                  : undefined,
-                beforeProviderCall: async (stepNumber) => {
-                  if (request.signal.aborted) throw new BudgetError('cancelled');
-                  const marked = await retryableStore(() =>
-                    markStageDispatchedIfOwned(
-                      run.id,
-                      executionToken,
-                      stage,
-                      stepNumber + 1,
-                      record,
-                    ),
+                    : undefined,
+                  beforeProviderCall: async (stepNumber) => {
+                    if (request.signal.aborted) throw new BudgetError('cancelled');
+                    const marked = await retryableStore(() =>
+                      markStageDispatchedIfOwned(
+                        run.id,
+                        executionToken,
+                        stage,
+                        stepNumber + 1,
+                        record,
+                      ),
+                    );
+                    if (!marked.length) throw new BudgetError('cancelled');
+                    dispatch.recorded = true;
+                  },
+                }),
+              )
+              .catch(async (error: unknown) => {
+                if (
+                  error instanceof RateLimitedInference &&
+                  error.attemptedCalls === 1 &&
+                  origin === 'discovery' &&
+                  claim
+                ) {
+                  await deferDiscoveryStage(
+                    run.agentId,
+                    run.id,
+                    executionToken,
+                    claim,
+                    error,
+                    budgets.runDeadlineSeconds,
+                    stage,
+                    quote?.endpoint,
                   );
-                  if (!marked.length) throw new BudgetError('cancelled');
-                  dispatch.recorded = true;
-                },
-              }),
-            );
+                  throw deferred;
+                }
+                return settleRateLimit(error, settle);
+              });
             // Persist the dispatch burn before assertOwned / settlement. A Retryable blip after
             // a paid return must not requeue with only a pending reservation (double-spend).
             // Injected inference implementations can omit the per-request hook.
@@ -1100,7 +1214,11 @@ ${publicMaterial}`,
             // Settle spend when priced; always pass actual provider calls so unused
             // request slots from a conservative tool-loop reservation are released.
             try {
-              const billed = response.costMicros ?? Number(settle.reservedMicros ?? 0);
+              const billed =
+                response.costMicros ??
+                (quote && response.providerCalls
+                  ? quote.upperBoundMicros * response.providerCalls
+                  : Number(settle.reservedMicros ?? 0));
               await settle(billed, response.providerCalls ?? 1);
             } catch {
               reportFailure('worker.settlement', failureCorrelation({ stage }));
@@ -1134,23 +1252,76 @@ ${publicMaterial}`,
             adminChatPrompt,
             dmReplyPrompt: dmReplay ? dmReplyPrompt(config.config) : undefined,
             channelMode,
+            followingReview: following?.daily,
+            replyFeedback:
+              xChannel && !publication && sourceEvent?.payload.kind !== 'following'
+                ? (stage) =>
+                    retryableStore(() =>
+                      loadReplyFeedback(
+                        run.agentId,
+                        stage,
+                        recallQuery,
+                        replay?.xReplyFeedback?.[stage],
+                      ),
+                    )
+                : undefined,
             modelChannel:
               adapter && origin !== 'playground'
                 ? { id: adapter.id, stages: adapter.run.stages }
                 : undefined,
-            publicationInstruction: publication?.instruction,
+            publicationInstruction: editorial?.formats?.length
+              ? publicationFormatInstructions(editorial.formats)
+              : publication?.instruction,
+            readPublishingFeed:
+              publication &&
+              xChannel &&
+              origin === 'discovery' &&
+              sourceEvent?.accountId &&
+              typeof sourceEvent.payload.connectionId === 'string' &&
+              agent.enabledTools.includes('social.feed') &&
+              allowsEvidence('main', 'social.feed')
+                ? () =>
+                    modelToolStage.run('main', () =>
+                      publishingFeed(
+                        {
+                          policy: basePolicy,
+                          executionToken,
+                          signal,
+                          gate: resources.toolSteps,
+                          calls: resources.toolCalls,
+                        },
+                        sourceEvent.accountId!,
+                        String(sourceEvent.payload.connectionId),
+                      ),
+                    )
+                : undefined,
             publicationBriefing: briefing,
             publishingGuidance: publication
-              ? (publishingRoutine &&
-                  configuredRoutine(config.config, publishingRoutine.id).publishingInstructions) ||
-                config.config.instructions
+              ? [
+                  (publishingRoutine &&
+                    configuredRoutine(config.config, publishingRoutine.id)
+                      .publishingInstructions) ||
+                    config.config.instructions,
+                  editorial
+                    ? 'Consult recent publications before choosing a topic, format and time. Weekly targets and format mix are preferences. Pass if no idea merits publication. Publishing policy: ' +
+                      JSON.stringify(editorial)
+                    : undefined,
+                ]
+                  .filter(Boolean)
+                  .join('\n')
               : undefined,
+            postMedia:
+              xChannel && configuredRoutine(config.config, X_REPLY_ROUTINE).inspectPublicMedia
+                ? storedPostMedia.safeParse(sourceEvent?.payload.mediaContext).data
+                : undefined,
             channelThread,
             followUpDraft: isFollowUpDraft,
             replyCommitments,
             actionTypes: publication
               ? [publication.actionType]
-              : channelProposalTypes(adapter, sourceEvent?.payload.kind, basePolicy.enabledTools),
+              : xReplyEnabled
+                ? [X_REPLY_ACTION]
+                : channelProposalTypes(adapter, sourceEvent?.payload.kind, basePolicy.enabledTools),
             memoryCapture: source
               ? {
                   source: source.text,
@@ -1205,6 +1376,9 @@ ${publicMaterial}`,
             skillsForStage: resources.skillsForStage,
             retrievalTools:
               deepMemory ||
+              agent.enabledTools.some((t) =>
+                ['social.feed', 'x.follow', 'x.unfollow'].includes(t),
+              ) ||
               deepHistory ||
               deepKnowledge ||
               webTools.length ||
@@ -1212,6 +1386,7 @@ ${publicMaterial}`,
               agent.enabledTools.some(isCatalogCapability)
                 ? (result, requestSignal) => ({
                     ...agentLookupTools({
+                      following,
                       run: recallScope,
                       policy: basePolicy,
                       result,
@@ -1232,6 +1407,7 @@ ${publicMaterial}`,
             retrieveKnowledge:
               !adminChat &&
               !dmReplay &&
+              !publication &&
               knowledgeEnabled &&
               allowsEvidence('main', KNOWLEDGE_SEARCH_TOOL)
                 ? async (requestSignal) => {
@@ -1313,12 +1489,16 @@ ${publicMaterial}`,
                     }
                     const stage = request.stage === 'main' ? 'main' : 'evaluator';
                     const hasTools = Boolean(request.tools && Object.keys(request.tools).length);
-                    quote = hasSpendCap(budgets)
-                      ? await call.quote?.(request.model, request.signal, {
-                          requireTools: hasTools,
-                          profile: request.profile,
-                        })
-                      : undefined;
+                    quote =
+                      hasSpendCap(budgets) || request.images?.length
+                        ? await call.quote?.(request.model, request.signal, {
+                            throttledProviders: claimed.limitedProviders,
+                            requireTools: hasTools,
+                            plannerLoop: request.plannerLoop,
+                            imageCount: request.images?.length,
+                            profile: request.profile,
+                          })
+                        : undefined;
                     // Match openRouterInference stopWhen: structured output + room for tool steps.
                     const providerCalls = hasTools
                       ? (request.maxToolSteps ?? budgets.maxToolStepsPerRun) + 1
@@ -1396,6 +1576,38 @@ ${publicMaterial}`,
                   const xReply =
                     xReplyEnabled && (action.type === X_REPLY_ACTION || action.type === 'reply');
                   const actionType = xReply ? X_REPLY_ACTION : action.type;
+                  const xDraft = xReply ? xReplyDraft.safeParse(action.draft) : null;
+                  const manualInput = {
+                    agentId: run.agentId,
+                    runId: run.id,
+                    targetRunId: run.id,
+                    executionToken,
+                    originKey: 'run:' + run.id + ':' + index,
+                    draft: xReplyDraft.safeParse(action.draft).data ?? null,
+                    rationale: action.reason,
+                    manualAtStart: agent.manualXReplyReview,
+                  };
+                  const manualResult = (
+                    review: NonNullable<Awaited<ReturnType<typeof routeManualXReply>>>,
+                  ) => ({
+                    ...action,
+                    type: X_REPLY_ACTION,
+                    replyReviewId: 'id' in review ? review.id : undefined,
+                    policy: 'id' in review ? ('suppressed' as const) : ('deny' as const),
+                    effect: 'id' in review ? manualXReplyMessage : review.error,
+                  });
+                  if (
+                    xDiscovery &&
+                    !publication &&
+                    stage === 'main' &&
+                    (action.type === X_REPLY_ACTION || action.type === 'reply') &&
+                    (!target || target.restriction || shadowFeedDraft || !xDraft?.success)
+                  ) {
+                    const manual = await retryableStore(() =>
+                      db().transaction((tx) => routeManualXReply(tx, manualInput)),
+                    );
+                    if (manual) return manualResult(manual);
+                  }
                   if (
                     (xReplyEnabled && (!xReply || stage !== 'main')) ||
                     (publication && stage !== 'main')
@@ -1424,7 +1636,6 @@ ${publicMaterial}`,
                       policy: 'deny' as const,
                       effect: target.restriction,
                     };
-                  const xDraft = xReply ? xReplyDraft.safeParse(action.draft) : null;
                   if (xReplyLive && (!target || !xDraft?.success)) {
                     return {
                       ...action,
@@ -1443,6 +1654,13 @@ ${publicMaterial}`,
                         'An X reply needs a draft of up to 280 characters without additional mentions.',
                     };
                   }
+                  if (shadowFeedDraft)
+                    return {
+                      ...action,
+                      type: actionType,
+                      policy: 'suppressed' as const,
+                      effect: 'Shadow feed draft only. Nothing was queued for delivery.',
+                    };
                   const decision = await telemetry.withSpan(
                     'orbit.policy',
                     {
@@ -1475,6 +1693,7 @@ ${publicMaterial}`,
                               : {}),
                             ...(publication
                               ? {
+                                  richDraft: Boolean(editorial?.formats?.length),
                                   accountId: sourceEvent?.accountId,
                                   connectionId: sourceEvent?.payload.connectionId,
                                 }
@@ -1483,8 +1702,8 @@ ${publicMaterial}`,
                         };
                         if (xReplyLive && target) {
                           return db().transaction(async (tx) => {
-                            if (!(await lockApprovalAgent(tx, run.agentId)))
-                              throw new BudgetError('cancelled');
+                            const manual = await routeManualXReply(tx, manualInput);
+                            if (manual) return { manual };
                             const idempotencyKey = await resolveXReplyKey(
                               tx,
                               run.agentId,
@@ -1506,6 +1725,7 @@ ${publicMaterial}`,
                         return authorizeAction(ctx, { ...candidate, idempotencyKey });
                       }),
                   );
+                  if ('manual' in decision) return manualResult(decision.manual);
                   await telemetry.withSpan(
                     'orbit.tool',
                     {
@@ -1712,6 +1932,7 @@ ${publicMaterial}`,
       await resources.close();
     }
   } catch (error) {
+    if (error === deferred) return;
     // Leave the run non-terminal so a reclaimed job can resume after failJob retries.
     if (isRetryableInfrastructureError(error)) throw error;
     if (isUnrecoverablePaidStepFinalizationError(error)) {

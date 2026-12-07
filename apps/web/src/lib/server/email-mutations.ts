@@ -1,3 +1,4 @@
+import { activeConfiguration } from '@/lib/runtime/active-configuration';
 import 'server-only';
 
 import { randomUUID } from 'node:crypto';
@@ -141,7 +142,7 @@ async function persistAgentEmail(
     await tx
       .select({ id: configurations.id })
       .from(configurations)
-      .where(eq(configurations.agentId, agentId))
+      .where(activeConfiguration(agentId))
       .orderBy(desc(configurations.version))
       .limit(1)
   ).at(0);
