@@ -1392,3 +1392,141 @@ test('Playground surfaces the provider status without the provider response body
   );
   expect(result.error).toBe('OpenRouter evaluator: rate limit (HTTP 429).');
 });
+
+test('the publication writer uses the saved feed without inheriting a negative evaluator decision', async () => {
+  const posts = [{ text: 'A new exhibit opened today', url: 'https://example.org/exhibit' }];
+  let reads = 0;
+  const seen: string[] = [];
+  const call: ModelCall = async (request) => {
+    seen.push(request.stage!);
+    expect(JSON.parse(request.input).untrustedHomeFeed).toEqual(posts);
+    expect(request.system).toContain('Write the original post');
+    expect(request.system).not.toContain('no lead');
+    expect(request.requirePublicSearch).toBe(false);
+    return {
+      decision: {
+        ...decision,
+        actions: [
+          {
+            type: 'x.post',
+            reason: 'Local exhibit',
+            draft: 'An original take',
+          },
+        ],
+      },
+      inputTokens: 1,
+      outputTokens: 1,
+    };
+  };
+  const options = {
+    publicationInstruction: 'Write a short post.',
+    actionTypes: ['x.post'],
+    readPublishingFeed: async () => {
+      reads++;
+      return posts;
+    },
+  };
+  const result = await simulate(config, 'Consider publishing.', call, async () => {}, options);
+  expect(result.error).toBeNull();
+  expect(seen).toEqual(['main']);
+  const retried = await simulate(config, 'Consider publishing.', call, async () => {}, {
+    ...options,
+    initial: {
+      ...result,
+      reservedStages: ['evaluator'],
+      dispatchedStages: ['evaluator'],
+      steps: [
+        {
+          ...result.steps[0],
+          stage: 'evaluator',
+          decision: {
+            ...decision,
+            relevant: false,
+            reason: 'no lead',
+            actions: [],
+            needsPublicSearch: true,
+          },
+        },
+      ],
+    },
+  });
+  expect(reads).toBe(1);
+  expect(seen).toEqual(['main', 'main']);
+  expect(retried.steps.at(-1)?.decision.actions[0]?.draft).toBe('An original take');
+});
+
+test('publishing turns search results into a standalone structured draft', async () => {
+  const { openRouterInference } = await import('@/lib/runtime/openrouter');
+  const post = { type: 'x.post', reason: 'Exhibit opening', draft: 'A new exhibit opens today.' };
+  let calls = 0;
+  const transport = Object.assign(
+    async (_url: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      const search = calls++ === 0;
+      if (search)
+        expect(body.tools.map((t: { function: { name: string } }) => t.function.name)).toContain(
+          'treg_web_search',
+        );
+      else {
+        expect(body.response_format.type).toBe('json_schema');
+        expect(JSON.stringify(body.messages)).toContain('Exhibit verified');
+      }
+      const message = search
+        ? {
+            role: 'assistant',
+            content: null,
+            tool_calls: [
+              {
+                id: 's1',
+                type: 'function',
+                function: { name: 'treg_web_search', arguments: '{"q":"exhibit"}' },
+              },
+            ],
+          }
+        : {
+            role: 'assistant',
+            content: JSON.stringify({
+              ...decision,
+              actions: [post],
+              answer: null,
+              citations: [],
+              memoryCitations: [],
+            }),
+          };
+      return Response.json({
+        id: 'fixture',
+        model: 'test/main',
+        created: 1,
+        object: 'chat.completion',
+        choices: [{ index: 0, message, finish_reason: search ? 'tool_calls' : 'stop' }],
+        usage: { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 },
+      });
+    },
+    { preconnect: fetch.preconnect },
+  );
+  const infer = openRouterInference('test-key', transport);
+  const result = await simulate(
+    config,
+    'Consider publishing.',
+    async (request) => {
+      expect(request.stage).toBe('main');
+      expect(request.maxToolSteps).toBe(2);
+      return infer(request);
+    },
+    async () => {},
+    {
+      channelMode: 'evaluate',
+      publicationInstruction: 'Write an original post.',
+      actionTypes: ['x.post'],
+      retrievalTools: () => ({
+        treg_web_search: {
+          ...(pingTool as object),
+          execute: async () => ({ excerpt: 'Exhibit verified' }),
+        } as never,
+      }),
+    },
+  );
+  expect(result.error).toBeNull();
+  expect(result.steps.at(-1)?.decision.actions).toEqual([post]);
+  expect(calls).toBe(2);
+});

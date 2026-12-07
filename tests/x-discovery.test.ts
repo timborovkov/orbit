@@ -19,6 +19,7 @@ import { isRetryableInfrastructureError, RetryableInfrastructureError } from '@/
 import { processSimulationJob, processSimulationRunForOrigin } from '@/lib/runtime/execute';
 import { feedTools } from '@/lib/runtime/feeds/tool';
 import { HISTORY_SEARCH } from '@/lib/runtime/memory/types';
+import { RateLimitedInference } from '@/lib/runtime/openrouter';
 import { processOutboundJob } from '@/lib/runtime/outbound/process';
 import { CHANNEL_OUTBOUND_JOB } from '@/lib/runtime/outbound/types';
 import { publishingHistory } from '@/lib/runtime/routines/history';
@@ -1606,7 +1607,8 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
   const postInference = (agentId: string, draft: string, schedule = false) =>
     Object.assign<ModelCall, Pick<ModelCall, 'quote'>>(
       async ({ stage, system, tools, input }) => {
-        expect(system).toContain('single original public post');
+        expect(stage).toBe('main');
+        expect(system).toContain('Write the original post for this publishing slot');
         expect(system).toContain('private fixture instructions');
         expect(Boolean(tools?.search_publishing_history)).toBe(stage === 'main');
         expect(Boolean(JSON.parse(input).untrustedPublishingHistory)).toBe(stage === 'main');
@@ -2664,4 +2666,62 @@ test('following imports pages, proposes cited accounts and serializes approvals 
     else process.env.ORBIT_ENCRYPTION_KEY = secret;
     await sql`update controls set paused=${initialControls!.paused} where id=1`;
   }
+});
+
+test('discovery defers a throttled evaluator, refunds the reservation and retries the same run', async () => {
+  process.env.OPENROUTER_API_KEY = 'fixture';
+  const agentId = await createAgent('Throttled discovery', '*');
+  await processDiscoveryPoll({ payload: { agentId } }, signal, {
+    adapter: createFixtureXSearchAdapter([FIXTURE_X_REPLY_POST]),
+    evaluate: true,
+  });
+  const [run] = await sql`SELECT id, job_id FROM simulation_runs WHERE agent_id=${agentId}`;
+  const claim = async () => {
+    const [job] =
+      await sql`UPDATE jobs SET status='claimed',claimed_by=${workerId},attempts=attempts+1,
+      claimed_at=now(),claim_expires_at=now()+interval '2 minutes' WHERE id=${run!.job_id} AND status='pending' RETURNING claimed_at,attempts`;
+    return {
+      jobId: run!.job_id,
+      workerId,
+      lease: { attempts: job!.attempts, claimedAt: job!.claimed_at },
+    };
+  };
+  let calls = 0;
+  const inference: ModelCall = async (request) => {
+    calls++;
+    await request.beforeProviderCall?.(0);
+    if (calls === 1)
+      throw new RateLimitedInference('OpenRouter evaluator: rate limit (HTTP 429).', 0, 1, '180');
+    return {
+      decision: { relevant: false, priority: 0, reason: 'No reply needed.', actions: [] },
+      inputTokens: 1,
+      outputTokens: 1,
+      costMicros: 1,
+    };
+  };
+  inference.quote = replyInference.quote;
+  const processRun = async () =>
+    processSimulationJob({ runId: run!.id }, () => inference, signal, await claim());
+  await processRun();
+  const [deferred] =
+    await sql`SELECT r.status,j.status as job_status,j.available_at>now()+interval '170 seconds' as delayed,
+    r.expires_at>j.available_at as fresh, j.payload->>'throttledEndpoint' as endpoint FROM simulation_runs r join jobs j on j.id=r.job_id where r.id=${run!.id}`;
+  expect(deferred).toMatchObject({
+    status: 'queued',
+    job_status: 'pending',
+    delayed: true,
+    fresh: true,
+    endpoint: 'fixture',
+  });
+  const [usage] =
+    await sql`select requests,spend_micros from usage_counters where agent_id=${agentId} and period='day'`;
+  expect(Number(usage!.spend_micros)).toBe(0);
+  await processRun();
+  expect(calls).toBe(1);
+  await sql`update agents set discovery_model_retry_at=now() where id=${agentId}`;
+  await processRun();
+  expect(calls).toBe(2);
+  expect((await sql`select status from simulation_runs where id=${run!.id}`)[0]?.status).toBe(
+    'completed',
+  );
 });

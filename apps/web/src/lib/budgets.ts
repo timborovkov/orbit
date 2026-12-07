@@ -4,7 +4,7 @@ import { z } from 'zod';
 export const budgetDefaults = {
   dailySpendCents: 500,
   monthlySpendCents: 5000,
-  dailyRequests: 1000,
+  dailyRequests: 10000,
   monthlyRequests: 30000,
   dailyOutboundActions: 50,
   monthlyOutboundActions: 1000,

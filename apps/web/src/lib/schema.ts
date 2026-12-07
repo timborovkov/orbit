@@ -80,6 +80,7 @@ export const agents = pgTable('agents', {
   pinnedConfigurationId: uuid('pinned_configuration_id'),
   pictureKey: text('picture_key'),
   lifecycle: text('lifecycle').$type<LifecycleState>().notNull().default('shadow'),
+  discoveryModelRetryAt: timestamp('discovery_model_retry_at', { withTimezone: true }),
   manualXReplyReview: boolean('manual_x_reply_review').notNull().default(false),
   budgets: jsonb('budgets').$type<AgentBudgets>().notNull(),
   approvalTools: jsonb('approval_tools').$type<string[]>().notNull().default([]),

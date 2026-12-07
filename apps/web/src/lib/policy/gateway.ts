@@ -1142,7 +1142,7 @@ export async function reserveRequestQuota(
       const requestAdjustment =
         actualProviderCalls === undefined
           ? 0
-          : Math.max(1, actualProviderCalls) - outcome.reservedRequests;
+          : Math.max(0, actualProviderCalls) - outcome.reservedRequests;
       if (spendAdjustment !== BigInt(0) || requestAdjustment !== 0) {
         await db().transaction((tx) =>
           recordRequestUsage(tx, agentId, outcome.today, spendAdjustment, requestAdjustment),

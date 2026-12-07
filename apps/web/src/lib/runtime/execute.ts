@@ -18,7 +18,13 @@ import { db, type Tx } from '@/lib/db';
 import { KNOWLEDGE_SEARCH_TOOL } from '@/lib/knowledge/types';
 import { canEnqueueSimulation } from '@/lib/lifecycle';
 import { authorizeAction, loadPolicyContext, reserveRequestQuota } from '@/lib/policy/gateway';
-import { activeJobClaim, completeJob, deadLetterJob, enqueueJob } from '@/lib/queue/jobs';
+import {
+  activeJobClaim,
+  completeJob,
+  deadLetterJob,
+  enqueueJob,
+  releaseClaim,
+} from '@/lib/queue/jobs';
 import type { JobClaimIdentity } from '@/lib/queue/types';
 import { isWebTool } from '@/lib/research';
 import { actionIdempotencyKey } from '@/lib/runtime/action-idempotency';
@@ -35,6 +41,7 @@ import {
   channelRunJobTypes,
 } from '@/lib/runtime/channels/registry';
 import { loadChannelThread } from '@/lib/runtime/channels/thread';
+import { deferDiscoveryStage } from '@/lib/runtime/discovery-backoff';
 import {
   isRetryableInfrastructureError,
   isUnrecoverablePaidStepFinalizationError,
@@ -45,6 +52,7 @@ import {
   retryableStore,
   UnrecoverablePaidStepFinalizationError,
 } from '@/lib/runtime/errors';
+import { publishingFeed } from '@/lib/runtime/feeds/tool';
 import { finalizeCommitmentDraft } from '@/lib/runtime/follow-ups/process';
 import { commitmentTools } from '@/lib/runtime/follow-ups/tools';
 import {
@@ -63,8 +71,13 @@ import {
   memoryCaptureOrigin,
 } from '@/lib/runtime/memory/types';
 import type { ModelCallRecord } from '@/lib/runtime/model-profiles';
-import { openRouterInference, settleRateLimit } from '@/lib/runtime/openrouter';
+import {
+  openRouterInference,
+  RateLimitedInference,
+  settleRateLimit,
+} from '@/lib/runtime/openrouter';
 import { resolveOpenRouterApiKey } from '@/lib/runtime/openrouter-key';
+import { throttledProviders } from '@/lib/runtime/openrouter-routing';
 import { enqueueOutbound } from '@/lib/runtime/outbound/dispatch';
 import {
   loadRelationshipContext,
@@ -594,6 +607,7 @@ async function processSimulationRun(
 
     // When invoked from the queue worker, prove this claim still owns the job before
     // rotating the execution token. Lock order: agent → job → run (matches pause/stop).
+    let limitedProviders: string[] = [];
     if (claim) {
       if (peek.jobId && peek.jobId !== claim.jobId) {
         return { skip: true as const, run: peek };
@@ -601,7 +615,7 @@ async function processSimulationRun(
       const expectedType = claim.jobType ?? channelForRun(peek)?.run.jobType ?? SIMULATION_JOB_TYPE;
       const jobRow = (
         await tx
-          .select({ id: jobs.id })
+          .select({ id: jobs.id, payload: jobs.payload })
           .from(jobs)
           .where(
             and(
@@ -612,6 +626,7 @@ async function processSimulationRun(
           .for('update')
       ).at(0);
       if (!jobRow) return { skip: true as const, run: peek };
+      limitedProviders = throttledProviders(jobRow.payload);
     }
 
     const run = (await tx.select().from(runs).where(eq(runs.id, runId)).for('update')).at(0);
@@ -637,6 +652,34 @@ async function processSimulationRun(
       return { skip: true as const, run: { ...run, status: 'interrupted' as const, deferReason } };
     }
 
+    if (
+      claim &&
+      origin === 'discovery' &&
+      run.status === 'queued' &&
+      agent.discoveryModelRetryAt &&
+      agent.discoveryModelRetryAt > new Date()
+    ) {
+      if (
+        await releaseClaim(
+          claim.jobId,
+          claim.workerId,
+          tx,
+          agent.discoveryModelRetryAt,
+          claim.lease,
+        )
+      ) {
+        await tx
+          .update(runs)
+          .set({
+            expiresAt: new Date(
+              agent.discoveryModelRetryAt.getTime() +
+                parseBudgets(agent.budgets).runDeadlineSeconds * 1000,
+            ),
+          })
+          .where(eq(runs.id, run.id));
+      }
+      return { skip: true as const, run };
+    }
     const budgets = parseBudgets(agent.budgets);
     const config = (
       await tx
@@ -664,6 +707,7 @@ async function processSimulationRun(
       .where(eq(runs.id, run.id));
     return {
       skip: false as const,
+      limitedProviders,
       run: { ...run, status: 'running' as const, expiresAt },
       agent,
       config,
@@ -766,6 +810,7 @@ async function processSimulationRun(
     traceId: telemetry.traceId,
     ...extra,
   });
+  const deferred = new RetryableInfrastructureError('Evaluator retry scheduled.');
   let didComplete = false;
   let statusMessage: string | undefined;
   try {
@@ -1117,7 +1162,27 @@ ${publicMaterial}`,
                   },
                 }),
               )
-              .catch((error: unknown) => settleRateLimit(error, settle));
+              .catch(async (error: unknown) => {
+                if (
+                  error instanceof RateLimitedInference &&
+                  error.attemptedCalls === 1 &&
+                  origin === 'discovery' &&
+                  claim
+                ) {
+                  await deferDiscoveryStage(
+                    run.agentId,
+                    run.id,
+                    executionToken,
+                    claim,
+                    error,
+                    budgets.runDeadlineSeconds,
+                    stage,
+                    quote?.endpoint,
+                  );
+                  throw deferred;
+                }
+                return settleRateLimit(error, settle);
+              });
             // Persist the dispatch burn before assertOwned / settlement. A Retryable blip after
             // a paid return must not requeue with only a pending reservation (double-spend).
             // Injected inference implementations can omit the per-request hook.
@@ -1207,6 +1272,29 @@ ${publicMaterial}`,
             publicationInstruction: editorial?.formats?.length
               ? publicationFormatInstructions(editorial.formats)
               : publication?.instruction,
+            readPublishingFeed:
+              publication &&
+              xChannel &&
+              origin === 'discovery' &&
+              sourceEvent?.accountId &&
+              typeof sourceEvent.payload.connectionId === 'string' &&
+              agent.enabledTools.includes('social.feed') &&
+              allowsEvidence('main', 'social.feed')
+                ? () =>
+                    modelToolStage.run('main', () =>
+                      publishingFeed(
+                        {
+                          policy: basePolicy,
+                          executionToken,
+                          signal,
+                          gate: resources.toolSteps,
+                          calls: resources.toolCalls,
+                        },
+                        sourceEvent.accountId!,
+                        String(sourceEvent.payload.connectionId),
+                      ),
+                    )
+                : undefined,
             publicationBriefing: briefing,
             publishingGuidance: publication
               ? [
@@ -1319,6 +1407,7 @@ ${publicMaterial}`,
             retrieveKnowledge:
               !adminChat &&
               !dmReplay &&
+              !publication &&
               knowledgeEnabled &&
               allowsEvidence('main', KNOWLEDGE_SEARCH_TOOL)
                 ? async (requestSignal) => {
@@ -1403,6 +1492,7 @@ ${publicMaterial}`,
                     quote =
                       hasSpendCap(budgets) || request.images?.length
                         ? await call.quote?.(request.model, request.signal, {
+                            throttledProviders: claimed.limitedProviders,
                             requireTools: hasTools,
                             plannerLoop: request.plannerLoop,
                             imageCount: request.images?.length,
@@ -1842,6 +1932,7 @@ ${publicMaterial}`,
       await resources.close();
     }
   } catch (error) {
+    if (error === deferred) return;
     // Leave the run non-terminal so a reclaimed job can resume after failJob retries.
     if (isRetryableInfrastructureError(error)) throw error;
     if (isUnrecoverablePaidStepFinalizationError(error)) {
