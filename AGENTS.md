@@ -74,7 +74,7 @@ Run `git remote get-url origin` before the first forge command and use that host
 
 Branch names are `<owner>/<type>/<description>`. Use the GitHub username of the human developer who owns the work as `<owner>`. When a developer directs a coding agent, that developer remains responsible for the changes and their review. Titles are `<type>: <clear outcome>` in plain language, for example `fix: new threads no longer spike CPU`.
 
-The body states the problem in a sentence or two, then how it was fixed. When an agent did the work, end with the model and harness. Use the pull request template for verification. Before marking ready, review the current diff against its target branch, resolve actionable findings, rerun affected checks, and review new commits again. Record the reviewed commit and result. Do not treat an incomplete review as a pass.
+The body states the problem in a sentence or two, then how it was fixed. When an agent did the work, end with the model and harness. Use the pull request template for verification. Before marking ready, review the current diff against its target branch, resolve actionable findings, rerun affected checks, and review new commits again. Record the reviewed commit and result. Do not treat an incomplete review as a pass. CodeRabbit reviews every PR and each new commit automatically; do not tag `@coderabbitai` or `@codex`. Fix its actionable findings yourself after verifying them, reply with evidence when you disagree, and never trigger CodeRabbit's fix commands or Finishing Touches.
 
 UI changes need before/after images. Motion or timing changes need a short video. Upload that evidence on the pull request. Do not commit screenshots or other assets that exist only for review.
 
