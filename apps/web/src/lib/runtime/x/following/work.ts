@@ -14,7 +14,7 @@ import { getXUserToken } from '@/lib/runtime/x/oauth';
 import { agents, jobs } from '@/lib/schema';
 
 const day = 86400000;
-export const followingJob = 'x.following.review';
+const followingJob = 'x.following.review';
 export async function scheduleFollowing(tx: Tx, agentId: string, at = new Date()) {
   const cfg = await currentFollowing(tx, agentId);
   if (!cfg) return;
