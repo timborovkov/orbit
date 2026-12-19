@@ -1,5 +1,5 @@
 [test]
-preload = ["./tests/shim-server-only.ts"]
+preload = ["./tests/isolate-telemetry.ts", "./tests/shim-server-only.ts"]
 
 [fmt.sortImports]
 groups = [
