@@ -677,6 +677,60 @@ test('poll during an active run advances since_id without dropping unevaluated e
   expect(retry.sinceId).toBe('1001');
 });
 
+test('capacity retries drain the backlog without repeating the paid search', async () => {
+  const agentId = await createAgent('Capacity Cost', '*');
+  const fixture = createFixtureXSearchAdapter();
+  let searches = 0;
+  const adapter: typeof fixture = {
+    ...fixture,
+    searchRecent: (request) => {
+      searches++;
+      return fixture.searchRecent(request);
+    },
+  };
+  const start = Date.now();
+  const interval = 60 * 60_000;
+  const poll = (elapsed: number) =>
+    processDiscoveryPoll({ payload: { agentId } }, signal, {
+      adapter,
+      pollIntervalMs: interval,
+      now: new Date(start + elapsed),
+    });
+  const freeSlot = () =>
+    sql`UPDATE simulation_runs SET status='completed', finished_at=now() WHERE agent_id=${agentId}`;
+
+  expect(await poll(0)).toMatchObject({ status: 'waiting_capacity', evaluated: 1, pending: 2 });
+  for (const elapsed of [5_000, 10_000, 15_000]) {
+    expect(await poll(elapsed)).toMatchObject({
+      status: 'waiting_capacity',
+      evaluated: 0,
+      pending: 2,
+      deferUntil: new Date(start + elapsed + 5_000),
+    });
+  }
+  // A backlog that outlasts the interval still holds the next search back.
+  expect(await poll(interval)).toMatchObject({ status: 'waiting_capacity', pending: 2 });
+  expect(searches).toBe(1);
+
+  await freeSlot();
+  expect(await poll(20_000)).toMatchObject({ evaluated: 1, pending: 1 });
+  await freeSlot();
+  expect(await poll(25_000)).toMatchObject({
+    status: 'ok',
+    evaluated: 1,
+    pending: 0,
+    deferUntil: new Date(start + interval),
+  });
+  expect(searches).toBe(1);
+
+  await freeSlot();
+  expect(await poll(interval)).toMatchObject({
+    status: 'ok',
+    deferUntil: new Date(start + 2 * interval),
+  });
+  expect(searches).toBe(2);
+});
+
 test('pause while poll is claimed then resume keeps a discovery poller', async () => {
   const agentId = await createAgent('Claim Race Scout', 'work-history');
   const claimed = await ensureDiscoveryPollJob(agentId);
@@ -2266,6 +2320,7 @@ test('overlapping queries drain capped pages across restarts and persist only ma
     await sql`SELECT since_id,high_water_id,until_id FROM discovery_cursors WHERE agent_id=${agentId}`;
   expect(cursor).toMatchObject({ since_id: null, high_water_id: '2012', until_id: '2010' });
   const failed = await processDiscoveryPoll({ payload: { agentId } }, signal, {
+    evaluate: false,
     adapter: {
       ...adapter,
       searchRecent: async () => {
