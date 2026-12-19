@@ -225,7 +225,7 @@ All templates are editable database-backed presets with personality, mission, in
 
 | Template | Example mission |
 | --- | --- |
-| Sales and GTM — John | Represent The Timeline, discover potential customers, conduct relevant outreach, build relationships and arrange demos with a human. |
+| Sales and GTM — John | Represent Acme Worklog, discover potential customers, conduct relevant outreach, build relationships and arrange demos with a human. |
 | Customer support — Sarah | Answer product questions from RAG, investigate with approved MCP tools and escalate to human support when needed. |
 | Superconnector | Learn consenting participants' needs and offers, identify useful matches, seek double opt-in and arrange introductions. |
 | Community manager | Welcome members, participate in authorised communities, answer questions and facilitate discussions. |
