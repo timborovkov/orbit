@@ -60,6 +60,9 @@ import {
   sourceEvents,
 } from '@/lib/schema';
 
+/** Cursor status while saved events wait for a run slot; `lastPolledAt` stays at the last search. */
+const WAITING_CAPACITY = 'waiting_capacity';
+
 export interface DiscoveryPollOptions {
   adapter?: XSearchAdapter;
   pollIntervalMs?: number;
@@ -432,7 +435,9 @@ async function resolvePollContinuation(
 /**
  * Poll one agent's configured X search query in shadow mode.
  * Persists and deduplicates source events before any evaluation.
- * Unevaluated events (`run_id IS NULL`) are retried on later polls when capacity opens.
+ * Unevaluated events (`run_id IS NULL`) are retried when capacity opens. Those
+ * retries never search: X bills every returned post, so searches keep the
+ * configured interval however often the backlog is retried.
  */
 export async function processDiscoveryPoll(
   job: Pick<JobRecord, 'payload'> & { id?: string },
@@ -586,8 +591,34 @@ export async function processDiscoveryPoll(
     }
 
     const cursor = await readCursor(tx, agentId);
+    const backlog = evaluate
+      ? await admitPendingEvents(tx, agent, version.id, config, options.now ?? new Date())
+      : emptyAdmission;
+    const searchDue = new Date(
+      (cursor?.lastPolledAt?.getTime() ?? 0) + (nextPoll.getTime() - now.getTime()),
+    );
+    // A capacity retry that clears the backlog early still waits for the next search.
+    const early = cursor?.lastStatus === WAITING_CAPACITY && now < searchDue;
+    if (backlog.waitingForCapacity || early) {
+      return {
+        kind: 'done' as const,
+        result: await resolvePollContinuation(
+          tx,
+          agentId,
+          {
+            ...emptyResult(backlog.waitingForCapacity ? WAITING_CAPACITY : 'ok', cursor?.sinceId),
+            evaluated: backlog.evaluated,
+            pending: backlog.remaining,
+            deferUntil: backlog.waitingForCapacity ? capacityRetry : searchDue,
+          },
+          nextPoll,
+          jobId,
+        ),
+      };
+    }
     return {
       kind: 'search' as const,
+      drained: backlog.evaluated,
       agent,
       version,
       config,
@@ -735,30 +766,55 @@ export async function processDiscoveryPoll(
       );
     }
     // Admit every unevaluated event (new + prior capacity rejects), not just this poll.
-    const pendingEvents = evaluate
-      ? await rejectPendingEventsByFilters(
-          tx,
-          agentId,
-          await listUnevaluatedEvents(tx, agentId),
-          filters,
-          querySettings,
-          options.now ?? new Date(),
-        )
-      : [];
     const admission = evaluate
-      ? await admitDiscoveryEvents(tx, agent, prep.version.id, pendingEvents)
-      : { evaluated: 0, waitingForCapacity: false, remaining: 0 };
+      ? await admitPendingEvents(tx, agent, prep.version.id, prep.config, options.now ?? new Date())
+      : emptyAdmission;
+    if (admission.waitingForCapacity) {
+      await tx
+        .update(discoveryCursors)
+        .set({ lastStatus: WAITING_CAPACITY })
+        .where(
+          and(eq(discoveryCursors.agentId, agentId), eq(discoveryCursors.provider, X_PROVIDER)),
+        );
+    }
 
     const result: DiscoveryPollResult = {
-      status: admission.waitingForCapacity ? 'waiting_capacity' : 'ok',
+      status: admission.waitingForCapacity ? WAITING_CAPACITY : 'ok',
       inserted: inserted.length,
-      evaluated: admission.evaluated,
+      evaluated: prep.drained + admission.evaluated,
       pending: admission.remaining,
       sinceId,
       deferUntil: admission.waitingForCapacity ? capacityRetry : nextPoll,
     };
     return resolvePollContinuation(tx, agentId, result, nextPoll, jobId);
   });
+}
+
+interface Admission {
+  evaluated: number;
+  waitingForCapacity: boolean;
+  remaining: number;
+}
+
+const emptyAdmission: Admission = { evaluated: 0, waitingForCapacity: false, remaining: 0 };
+
+/** Re-filter and admit every saved event that has no run yet. */
+async function admitPendingEvents(
+  tx: Tx,
+  agent: typeof agents.$inferSelect,
+  configurationId: string,
+  config: AgentConfig,
+  now: Date,
+): Promise<Admission> {
+  const events = await rejectPendingEventsByFilters(
+    tx,
+    agent.id,
+    await listUnevaluatedEvents(tx, agent.id),
+    normalizeDiscoveryFilters(config.xDiscoveryFilters),
+    configuredXQueries(config),
+    now,
+  );
+  return admitDiscoveryEvents(tx, agent, configurationId, events);
 }
 
 /** Admit shadow evaluation runs one at a time (shared agent lock / budget counters). */
@@ -769,7 +825,7 @@ async function admitDiscoveryEvents(
   events: (typeof sourceEvents.$inferSelect)[],
   index = 0,
   evaluated = 0,
-): Promise<{ evaluated: number; waitingForCapacity: boolean; remaining: number }> {
+): Promise<Admission> {
   if (index >= events.length) {
     return { evaluated, waitingForCapacity: false, remaining: 0 };
   }
