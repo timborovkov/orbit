@@ -4,9 +4,9 @@ import { BudgetError } from '@/lib/budgets';
 import { db } from '@/lib/db';
 import { recordRequestUsage } from '@/lib/policy/gateway';
 import { releaseClaim } from '@/lib/queue/jobs';
-import type { SimulationJobClaim } from '@/lib/runtime/execute';
 import type { RateLimitedInference } from '@/lib/runtime/openrouter';
 import { throttledProviders } from '@/lib/runtime/openrouter-routing';
+import type { SimulationJobClaim } from '@/lib/runtime/run/claim';
 import { agents, jobs, runs } from '@/lib/schema';
 
 function discoveryRetryAt(header: string | undefined, failures: number, now = Date.now()) {

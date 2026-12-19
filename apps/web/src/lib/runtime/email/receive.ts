@@ -7,7 +7,6 @@ import type { JobRecord } from '@/lib/queue/types';
 import { extractEmailAddress, receivedEmailSender } from '@/lib/runtime/email/headers';
 import type { fetchReceivedEmail } from '@/lib/runtime/email/provider';
 import { EMAIL_ACTOR, EMAIL_RECEIVE_JOB } from '@/lib/runtime/email/settings';
-import { admitRun } from '@/lib/runtime/execute';
 import {
   hasReplyCommitment,
   linkReplyCommitments,
@@ -22,6 +21,7 @@ import {
   registerRoutineResponse,
 } from '@/lib/runtime/routines/responses';
 import { EMAIL_REPLY_ROUTINE } from '@/lib/runtime/routines/settings';
+import { admitRun } from '@/lib/runtime/run-admission';
 import {
   agents,
   emailMailboxes,

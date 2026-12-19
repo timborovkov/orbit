@@ -10,7 +10,7 @@ import { type AgentBudgets, budgetDefaults } from '@/lib/budgets';
 import { closeDb } from '@/lib/db';
 import { KNOWLEDGE_SEARCH_TOOL } from '@/lib/knowledge/types';
 import { createPlaygroundStreamProgress, playgroundChunksFromResult } from '@/lib/runtime/chat-ui';
-import { enqueueSimulation, processSimulationJob } from '@/lib/runtime/execute';
+import { processSimulationJob } from '@/lib/runtime/execute';
 import {
   knowledgeEmbeddingModelId,
   openRouterEmbedders,
@@ -21,6 +21,7 @@ import {
   processKnowledgeDocument,
 } from '@/lib/runtime/knowledge/process';
 import { searchKnowledge } from '@/lib/runtime/knowledge/search';
+import { enqueueSimulation } from '@/lib/runtime/run-admission';
 import { groundedAnswerFromResult, type SimulationResult } from '@/lib/runtime/simulation';
 import { executeKnowledgeSearchTool } from '@/lib/runtime/tools/knowledge-search';
 import { deleteObject, putObject } from '@/lib/storage/objects';

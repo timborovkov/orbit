@@ -6,7 +6,7 @@ import { db, type Tx } from '@/lib/db';
 import { canEnqueueSimulation } from '@/lib/lifecycle';
 import { adminChatThread } from '@/lib/runtime/admin-chat';
 import { reviewableChatConfig } from '@/lib/runtime/chat-config-proposal';
-import { admitRun } from '@/lib/runtime/execute';
+import { admitRun } from '@/lib/runtime/run-admission';
 import { isExpiredSimulationRun } from '@/lib/runtime/simulation-watch';
 import { agents, configurations, runs } from '@/lib/schema';
 import {

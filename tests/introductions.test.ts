@@ -16,7 +16,7 @@ import {
   prepareIntroductionDelivery,
 } from '@/lib/runtime/email/introduction';
 import { createStubEmailTransport, type EmailTransport } from '@/lib/runtime/email/transport';
-import { enqueueSimulation, processSimulationJob } from '@/lib/runtime/execute';
+import { processSimulationJob } from '@/lib/runtime/execute';
 import { introductionDisclosureFailure } from '@/lib/runtime/introductions/disclosure';
 import {
   INTRODUCTION_REVIEW,
@@ -28,6 +28,7 @@ import { enqueueOutbound } from '@/lib/runtime/outbound/dispatch';
 import { processOutboundJob } from '@/lib/runtime/outbound/process';
 import { CHANNEL_OUTBOUND_JOB, EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
 import { getPersonContextForAgent } from '@/lib/runtime/people/history';
+import { enqueueSimulation } from '@/lib/runtime/run-admission';
 import type { ModelCall } from '@/lib/runtime/simulation';
 import { type actionIntents, introductionProposals, sourceEvents } from '@/lib/schema';
 import {
