@@ -150,7 +150,7 @@ function baseConfig(
 }
 
 const johnPersonality =
-  'Warm, concise and consultative. Speaks plainly about The Timeline without hype.';
+  'Warm, concise and consultative. Speaks plainly about Acme Worklog without hype.';
 const sarahPersonality = 'Patient, empathetic and precise. Explains steps clearly.';
 const mayaPersonality = 'Thoughtful, curious and generous. Focuses on mutual benefit.';
 
@@ -161,7 +161,7 @@ export function demoAgents(): DemoAgentSpec[] {
       key: 'john',
       name: 'John',
       mission:
-        'Represent The Timeline, discover potential customers, and arrange demos with a human.',
+        'Represent Acme Worklog, discover potential customers, and arrange demos with a human.',
       templateId: 'sales',
       lifecycle: 'shadow',
       budgets: {
@@ -217,7 +217,7 @@ export function demoConfigurations(): DemoConfigSpec[] {
     role: 'Sales representative',
     personality: johnPersonality,
     mission:
-      'Represent The Timeline, discover potential customers, and arrange demos with a human.',
+      'Represent Acme Worklog, discover potential customers, and arrange demos with a human.',
     instructions:
       'Ask useful discovery questions. Offer a demo only when interest is expressed. Never invent features, prices or customer claims.',
     engagementCriteria:
@@ -813,7 +813,7 @@ export function demoKnowledgeDocuments(): DemoKnowledgeDocumentSpec[] {
   const sarahFaq1 =
     'Escalate account-specific billing, credential or data-deletion requests. Never ask for passwords or paste secrets into chat.';
   const john0 =
-    'The Timeline is a work-history product for teams who need a clearer picture of what changed and why.';
+    'Acme Worklog is a work-history product for teams who need a clearer picture of what changed and why.';
   const john1 =
     'John books demos with a human closer. He never invents pricing, SLAs or customer logos.';
   return [

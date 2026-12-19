@@ -49,9 +49,9 @@ export const discoveryModule: SeedModule = {
       const eventId = invited ? DEMO_SOURCE_EVENTS.johnPost1001 : DEMO_SOURCE_EVENTS.johnPost1002;
       const reply = {
         type: X_REPLY_ACTION,
-        reason: 'Explain how The Timeline records delivery changes.',
+        reason: 'Explain how Acme Worklog records delivery changes.',
         draft:
-          'The Timeline shows what changed and why across delivery work. I can walk you through an example.',
+          'Acme Worklog shows what changed and why across delivery work. I can walk you through an example.',
       };
       await tx
         .insert(runs)

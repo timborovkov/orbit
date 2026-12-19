@@ -346,7 +346,7 @@ test('X discovery evaluation cases preserve the author binding for suppressed re
           {
             type: X_REPLY_ACTION,
             reason: 'Answer the discovery post',
-            draft: stage === 'main' ? 'Happy to walk through The Timeline.' : null,
+            draft: stage === 'main' ? 'Happy to walk through Acme Worklog.' : null,
           },
         ],
       },
