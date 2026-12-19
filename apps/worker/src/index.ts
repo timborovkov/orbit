@@ -26,11 +26,7 @@ import {
   processEvaluationReplayJob,
   reconcileDeadEvaluationReplayJobs,
 } from '@/lib/runtime/evaluation';
-import {
-  finalizeExhaustedSimulationJob,
-  processSimulationJob,
-  reconcileOrphanedSimulationRuns,
-} from '@/lib/runtime/execute';
+import { processSimulationJob } from '@/lib/runtime/execute';
 import {
   finalizeFailedKnowledgeJob,
   processKnowledgeDocument,
@@ -54,6 +50,10 @@ import {
 } from '@/lib/runtime/outbound/process';
 import { pendingWork } from '@/lib/runtime/pending-work';
 import { processPublicationMetrics, PUBLICATION_METRICS_JOB } from '@/lib/runtime/routines/metrics';
+import {
+  finalizeExhaustedSimulationJob,
+  reconcileOrphanedSimulationRuns,
+} from '@/lib/runtime/run/reconcile';
 import { SIMULATION_JOB_TYPE } from '@/lib/runtime/simulation';
 import { ensureTelemetryContext, reportFailure, shutdownTelemetry } from '@/lib/runtime/telemetry';
 import { workerEnvConfig } from '@/lib/worker-env';
