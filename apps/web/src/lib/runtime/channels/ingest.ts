@@ -8,7 +8,6 @@ import { activeJobClaim, enqueueJob } from '@/lib/queue/jobs';
 import type { JobRecord } from '@/lib/queue/types';
 import { activeConfiguration } from '@/lib/runtime/active-configuration';
 import { channelAdapter } from '@/lib/runtime/channels/registry';
-import { admitRun } from '@/lib/runtime/execute';
 import { linkReplyCommitments, resolveConversationReply } from '@/lib/runtime/follow-ups/replies';
 import {
   bindRoutineResponse,
@@ -16,6 +15,7 @@ import {
   registerRoutineResponse,
   routineResponseStatus,
 } from '@/lib/runtime/routines/responses';
+import { admitRun } from '@/lib/runtime/run-admission';
 import {
   agentIntroductionRecipients,
   agents,

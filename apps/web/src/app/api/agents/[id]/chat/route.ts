@@ -10,7 +10,7 @@ import {
   playgroundChunksFromResult,
   type PlaygroundUIMessage,
 } from '@/lib/runtime/chat-ui';
-import { enqueueSimulation } from '@/lib/runtime/execute';
+import { enqueueSimulation } from '@/lib/runtime/run-admission';
 import { isTerminalSimulationStatus } from '@/lib/runtime/simulation-watch';
 import { watchSimulationRun } from '@/lib/server/playground-queries';
 

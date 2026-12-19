@@ -1,5 +1,5 @@
 import { closeDb, sqlClient } from '@/lib/db';
-import { enqueueSimulation } from '@/lib/runtime/execute';
+import { enqueueSimulation } from '@/lib/runtime/run-admission';
 
 const sql = sqlClient();
 try {

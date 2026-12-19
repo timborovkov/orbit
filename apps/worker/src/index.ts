@@ -30,7 +30,6 @@ import {
   finalizeExhaustedSimulationJob,
   processSimulationJob,
   reconcileOrphanedSimulationRuns,
-  SIMULATION_JOB_TYPE,
 } from '@/lib/runtime/execute';
 import {
   finalizeFailedKnowledgeJob,
@@ -55,6 +54,7 @@ import {
 } from '@/lib/runtime/outbound/process';
 import { pendingWork } from '@/lib/runtime/pending-work';
 import { processPublicationMetrics, PUBLICATION_METRICS_JOB } from '@/lib/runtime/routines/metrics';
+import { SIMULATION_JOB_TYPE } from '@/lib/runtime/simulation';
 import { ensureTelemetryContext, reportFailure, shutdownTelemetry } from '@/lib/runtime/telemetry';
 import { workerEnvConfig } from '@/lib/worker-env';
 

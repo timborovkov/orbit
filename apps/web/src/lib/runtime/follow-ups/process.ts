@@ -19,6 +19,7 @@ import {
   followUpJobPayloadSchema,
   pendingFollowUpStatuses,
 } from '@/lib/runtime/follow-ups/types';
+import { admitRun } from '@/lib/runtime/run-admission';
 import { draftAnswerFromResult, type SimulationResult } from '@/lib/runtime/simulation';
 import { followUps, jobs, runs } from '@/lib/schema';
 
@@ -163,7 +164,6 @@ export async function finalizeFollowUpExecution(
       return { recorded: true, status: 'failed' };
     }
 
-    const { admitRun } = await import('@/lib/runtime/execute');
     const admitted = await admitRun(tx, agent, {
       actor: 'system:follow-up',
       toolFlow: 'follow_up',
