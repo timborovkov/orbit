@@ -288,7 +288,7 @@ test('feed tool reads the owning account and checks the current grant on every p
         expect.objectContaining({
           type: X_REPLY_ACTION,
           policy: 'suppressed',
-          draft: 'I can show you how The Timeline works.',
+          draft: 'I can show you how Acme Worklog works.',
         }),
       );
       expect(
@@ -829,7 +829,7 @@ const replyInference: ModelCall = Object.assign<ModelCall, Pick<ModelCall, 'quot
         {
           type: X_REPLY_ACTION,
           reason: 'Answer the author’s question.',
-          draft: stage === 'main' ? 'I can show you how The Timeline works.' : null,
+          draft: stage === 'main' ? 'I can show you how Acme Worklog works.' : null,
         },
       ],
     },
@@ -962,7 +962,7 @@ test('Live X grant queues the reply once and replay adds no write or approval', 
   const fixture = fixtureXDelivery();
   await processOutboundJob(job, signal, fixture.override);
   await completeJob(job.id, workerId);
-  expect(fixture.sent).toEqual(['I can show you how The Timeline works.']);
+  expect(fixture.sent).toEqual(['I can show you how Acme Worklog works.']);
   const [row] = await sql`SELECT count(*)::int AS count FROM action_intents
     WHERE agent_id=${agentId} AND review_status='pending'`;
   expect(row?.count).toBe(0);
@@ -2082,7 +2082,7 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
       await sql`SELECT id,payload FROM action_intents WHERE run_id=${replyRun} AND action_type=${X_REPLY_ACTION}`;
     expect(reply?.payload).toMatchObject({
       xUserId: '50102',
-      draft: 'I can show you how The Timeline works.',
+      draft: 'I can show you how Acme Worklog works.',
     });
     expect(await dispatch(compass, reply!.id)).toMatchObject({
       status: 'blocked',

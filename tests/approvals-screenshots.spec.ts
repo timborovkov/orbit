@@ -184,7 +184,7 @@ test('John reviews a discovered X reply and sees its fixture delivery in History
   process.env.DATABASE_URL = databaseUrl;
   const agentUrl = `/agents/${DEMO_AGENTS.john}`;
   const approvalsUrl = `/approvals?agent=${DEMO_AGENTS.john}`;
-  const draft = 'The Timeline shows what changed and why. I can walk you through an example.';
+  const draft = 'Acme Worklog shows what changed and why. I can walk you through an example.';
   try {
     await runDemoSeed({ releaseGlobalPause: false });
     await page.setViewportSize({ width: 1440, height: 900 });
