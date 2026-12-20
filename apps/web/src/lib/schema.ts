@@ -79,6 +79,7 @@ export const agents = pgTable('agents', {
   name: text('name').notNull(),
   mission: text('mission').notNull(),
   pinnedConfigurationId: uuid('pinned_configuration_id'),
+  draftHold: boolean('draft_hold').notNull().default(false),
   pictureKey: text('picture_key'),
   lifecycle: text('lifecycle').$type<LifecycleState>().notNull().default('shadow'),
   discoveryModelRetryAt: timestamp('discovery_model_retry_at', { withTimezone: true }),

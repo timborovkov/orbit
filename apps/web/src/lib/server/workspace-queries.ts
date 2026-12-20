@@ -87,17 +87,55 @@ function describeApprovalPost(
   };
 }
 
-async function countPendingApprovals() {
+/** Pending reviews across the workspace, or for one agent. */
+async function countPendingApprovals(agentId?: string) {
   const [pending] = await db()
     .select({ count: sql<number>`count(*)::int` })
     .from(actionIntents)
-    .where(eq(actionIntents.reviewStatus, 'pending'));
+    .where(
+      and(
+        eq(actionIntents.reviewStatus, 'pending'),
+        agentId === undefined ? undefined : eq(actionIntents.agentId, agentId),
+      ),
+    );
   return pending.count;
 }
 
-export async function getPendingApprovalCount() {
+export async function getPendingApprovalCount(agentId?: string) {
   await requireAdmin();
-  return countPendingApprovals();
+  return countPendingApprovals(agentId);
+}
+
+export async function getGlobalPause() {
+  await requireAdmin();
+  const [row] = await db()
+    .select({ paused: controls.paused })
+    .from(controls)
+    .where(eq(controls.id, 1))
+    .limit(1);
+  return { paused: row?.paused ?? true };
+}
+
+/** One run of an agent, for external management clients that poll a queued simulation. */
+export async function getAgentRun(agentId: string, runId: string) {
+  await requireAdmin();
+  const [run] = await db()
+    .select({
+      id: runs.id,
+      origin: runs.origin,
+      channel: runs.channel,
+      status: runs.status,
+      input: runs.input,
+      result: runs.result,
+      configurationId: runs.configurationId,
+      deferReason: runs.deferReason,
+      createdAt: runs.createdAt,
+      finishedAt: runs.finishedAt,
+      expiresAt: runs.expiresAt,
+    })
+    .from(runs)
+    .where(and(eq(runs.agentId, agentId), eq(runs.id, runId), ne(runs.origin, 'admin_chat')));
+  return run ?? null;
 }
 
 export async function getConsoleHeader() {
