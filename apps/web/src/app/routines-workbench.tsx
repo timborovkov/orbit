@@ -82,6 +82,14 @@ export function RoutinesWorkbench({
                   />
                   <FieldLabel htmlFor={`${prefix}-enabled`}>Enable routine</FieldLabel>
                 </Field>
+                {routine.id === EMAIL_REPLY_ROUTINE && (
+                  <p className="muted">
+                    {emailEnabled ? 'Inbound email is on.' : 'Inbound email is off.'}{' '}
+                    <Link className="person-source-link" href={`/agents/${agentId}?tab=email`}>
+                      {emailEnabled ? 'Open Email' : 'Set up email'}
+                    </Link>
+                  </p>
+                )}
                 {routine.id === X_REPLY_ROUTINE && (
                   <Field orientation="horizontal">
                     <input

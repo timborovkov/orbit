@@ -32,8 +32,16 @@ test('the admin can enable Sarah’s inbox and inspect a draft on mobile', async
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
 
+    // Email stays out of the Inbox until it is set up; the Overview links to it.
     await page.goto(`/agents/${agentId}`);
-    await openWorkspaceTab(page, 'Email');
+    await openWorkspaceTab(page, 'Approvals');
+    await expect(page.getByRole('tab', { name: /^Email/ })).toHaveCount(0);
+    await openWorkspaceTab(page, 'Overview');
+    await page.getByRole('link', { name: 'Set up email' }).click();
+    await expect(page.getByRole('tab', { name: /^Email/ })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
     await expect(page.getByText('No email received yet.')).toBeVisible();
     await page.getByRole('button', { name: 'Enable email' }).click();
     const address = page.locator('.email-address');

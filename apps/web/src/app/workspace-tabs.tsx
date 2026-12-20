@@ -27,6 +27,8 @@ interface WorkspaceTabItem {
   ownNavigation?: boolean;
   /** Panels stay mounted to keep drafts. A read-only summary can leave the page instead. */
   unmountWhenHidden?: boolean;
+  /** A channel that is switched off leaves the navigation. Its panel still opens from a link. */
+  unlisted?: boolean;
   content: React.ReactNode;
 }
 
@@ -41,10 +43,6 @@ function nextIndex(event: KeyboardEvent, index: number, length: number) {
 export function WorkspaceTabs({ items }: { items: WorkspaceTabItem[] }) {
   const prefix = useId();
   const hydrated = useHydrated();
-  const areas = [...new Set(items.map((item) => item.area))].map((label) => ({
-    label,
-    tasks: items.filter((item) => item.area === label),
-  }));
   // Such an area has no row of views: one task, or panels that list their own sections.
   const direct = (area: (typeof areas)[number]) =>
     area.tasks.length === 1 || area.tasks.every((task) => task.ownNavigation);
@@ -60,6 +58,12 @@ export function WorkspaceTabs({ items }: { items: WorkspaceTabItem[] }) {
       // Configuration section links predate the area navigation and carry no task.
       (search.has('config') ? items.find((item) => item.id === 'configure')?.id : undefined) ??
       items[0]?.id);
+
+  const listed = items.filter((item) => !item.unlisted || item.id === selected);
+  const areas = [...new Set(listed.map((item) => item.area))].map((label) => ({
+    label,
+    tasks: listed.filter((item) => item.area === label),
+  }));
 
   const selectedItem = items.find((item) => item.id === selected);
   const selectedArea = areas.find((area) => area.label === selectedItem?.area);

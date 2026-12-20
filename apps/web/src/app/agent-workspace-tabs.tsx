@@ -81,6 +81,7 @@ export function AgentWorkspaceTabs({
   followingPage,
   memoryPage,
   dmInbox,
+  hasDmThreads,
   replyReview,
   emailPage,
   today,
@@ -123,6 +124,7 @@ export function AgentWorkspaceTabs({
   followingPage: number;
   memoryPage: number;
   dmInbox: React.ReactNode;
+  hasDmThreads: boolean;
   replyReview: React.ReactNode;
   emailPage: number;
   today: string;
@@ -178,12 +180,14 @@ export function AgentWorkspaceTabs({
           id: 'x-reply-review',
           area: 'Inbox',
           label: 'X Reply Review',
+          unlisted: !agent.manualXReplyReview,
           content: replyReview,
         },
         {
           id: 'email',
           area: 'Inbox',
           label: 'Email',
+          unlisted: !inbox.mailbox?.enabled && inbox.threads.length === 0,
           content: (
             <EmailInbox
               agentId={id}
@@ -197,6 +201,7 @@ export function AgentWorkspaceTabs({
           id: 'x-dms',
           area: 'Inbox',
           label: 'X DMs',
+          unlisted: !xAccount.connection?.dmEnabledAt && !hasDmThreads,
           content: dmInbox,
         },
         {

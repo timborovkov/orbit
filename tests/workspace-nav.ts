@@ -29,6 +29,8 @@ async function openSettingsEntry(page: Page, name: string) {
 
   await select.click();
   await page.getByRole('option', { name, exact: true }).click();
+  // The next step must not start before the chosen editor is showing.
+  await expect(select).toHaveText(name);
 }
 
 /** Open a workspace task tab, using the compact Select on narrow viewports. */

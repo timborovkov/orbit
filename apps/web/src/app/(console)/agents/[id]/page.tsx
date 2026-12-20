@@ -229,6 +229,7 @@ export default async function AgentWorkspace({
             sharedLibraries={sharedLibraries}
             librarySkills={librarySkills}
             libraryMcp={libraryMcp}
+            hasDmThreads={dmInbox.threads.length > 0}
             dmInbox={
               <DmInbox
                 agentId={id}

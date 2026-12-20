@@ -286,10 +286,12 @@ function ChannelsPanel({
         <div>
           <dt>Email</dt>
           <dd>
-            {mailbox ? (
-              mailbox.address + (mailbox.enabled ? '' : ' · disabled')
+            {mailbox?.enabled ? (
+              mailbox.address
             ) : (
-              <Link href={`${base}?tab=email`}>No inbox yet</Link>
+              <Link href={`${base}?tab=email`}>
+                {mailbox ? `${mailbox.address} · disabled` : 'Set up email'}
+              </Link>
             )}
           </dd>
         </div>

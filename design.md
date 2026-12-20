@@ -297,7 +297,10 @@ the mission sit beside it, and each panel links to the place that edits it.
 Navigate in two levels. The first row holds seven areas: Overview, Inbox,
 Activity, Knowledge, Memory, Playground and Settings. An area with several
 views shows them in a second row. Inbox holds Approvals, X Reply Review,
-Email, X DMs and Follow-ups. Activity holds History and Following. Badge an
+Email, X DMs and Follow-ups. Leave a channel view out of the navigation while
+that channel is off and holds nothing to review; links still open it, and it
+shows in the row while open. Email is set up from its own view, so the Overview
+and the Email reply routine link there. Activity holds History and Following. Badge an
 area only with counts that wait on the administrator. Returning to an area reopens the view last used
 there. Save evaluation cases from History or Email and open comparisons from
 global Evaluations.
