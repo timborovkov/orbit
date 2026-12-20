@@ -81,7 +81,8 @@ export function AgentWorkspaceTabs({
   followingPage,
   memoryPage,
   dmInbox,
-  hasDmThreads,
+  inboxPresence,
+  recentFailures,
   replyReview,
   emailPage,
   today,
@@ -124,7 +125,9 @@ export function AgentWorkspaceTabs({
   followingPage: number;
   memoryPage: number;
   dmInbox: React.ReactNode;
-  hasDmThreads: boolean;
+  /** Whether each channel holds anything to review on any page. */
+  inboxPresence: { email: boolean; dms: boolean; replyReviews: boolean };
+  recentFailures: number;
   replyReview: React.ReactNode;
   emailPage: number;
   today: string;
@@ -146,6 +149,7 @@ export function AgentWorkspaceTabs({
       items={[
         overviewTab({
           id,
+          recentFailures,
           agent,
           current,
           versions,
@@ -176,34 +180,16 @@ export function AgentWorkspaceTabs({
             />
           ),
         },
-        {
-          id: 'x-reply-review',
-          area: 'Inbox',
-          label: 'X Reply Review',
-          unlisted: !agent.manualXReplyReview,
-          content: replyReview,
-        },
-        {
-          id: 'email',
-          area: 'Inbox',
-          label: 'Email',
-          unlisted: !inbox.mailbox?.enabled && inbox.threads.length === 0,
-          content: (
-            <EmailInbox
-              agentId={id}
-              inbox={inbox}
-              page={emailPage}
-              messagePage={inbox.messagePage}
-            />
-          ),
-        },
-        {
-          id: 'x-dms',
-          area: 'Inbox',
-          label: 'X DMs',
-          unlisted: !xAccount.connection?.dmEnabledAt && !hasDmThreads,
-          content: dmInbox,
-        },
+        ...channelTabs({
+          id,
+          manualXReplyReview: agent.manualXReplyReview,
+          dmEnabled: Boolean(xAccount.connection?.dmEnabledAt),
+          inbox,
+          inboxPresence,
+          emailPage,
+          replyReview,
+          dmInbox,
+        }),
         {
           id: 'follow-ups',
           area: 'Inbox',
@@ -354,6 +340,7 @@ function overviewTab({
   current,
   versions,
   history,
+  recentFailures,
   pendingApprovals,
   usage,
   keySource,
@@ -370,6 +357,7 @@ function overviewTab({
   current: Workspace['current'];
   versions: Workspace['versions'];
   history: Workspace['history'];
+  recentFailures: number;
   pendingApprovals: number;
   usage: BudgetUsageView;
   keySource: OpenRouterKeySource;
@@ -398,6 +386,7 @@ function overviewTab({
           versions.find((version) => version.id === agent.pinnedConfigurationId)?.version
         }
         history={history}
+        recentFailures={recentFailures}
         pendingApprovals={pendingApprovals}
         usage={usage}
         budgets={agent.budgets}
@@ -548,4 +537,51 @@ function ConfigurationPanel({
       </WorkspaceForm>
     </section>
   );
+}
+
+/** Channel views leave the navigation while their channel is off and holds nothing to review. */
+function channelTabs({
+  id,
+  manualXReplyReview,
+  dmEnabled,
+  inbox,
+  inboxPresence,
+  emailPage,
+  replyReview,
+  dmInbox,
+}: {
+  id: string;
+  manualXReplyReview: boolean;
+  dmEnabled: boolean;
+  inbox: Awaited<ReturnType<typeof getEmailInbox>>;
+  inboxPresence: { email: boolean; dms: boolean; replyReviews: boolean };
+  emailPage: number;
+  replyReview: React.ReactNode;
+  dmInbox: React.ReactNode;
+}) {
+  return [
+    {
+      id: 'x-reply-review',
+      area: 'Inbox',
+      label: 'X Reply Review',
+      unlisted: !manualXReplyReview && !inboxPresence.replyReviews,
+      content: replyReview,
+    },
+    {
+      id: 'email',
+      area: 'Inbox',
+      label: 'Email',
+      unlisted: !inbox.mailbox?.enabled && !inboxPresence.email,
+      content: (
+        <EmailInbox agentId={id} inbox={inbox} page={emailPage} messagePage={inbox.messagePage} />
+      ),
+    },
+    {
+      id: 'x-dms',
+      area: 'Inbox',
+      label: 'X DMs',
+      unlisted: !dmEnabled && !inboxPresence.dms,
+      content: dmInbox,
+    },
+  ];
 }

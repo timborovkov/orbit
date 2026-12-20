@@ -176,12 +176,8 @@ export function WorkspaceTabs({ items }: { items: WorkspaceTabItem[] }) {
                 role="tab"
                 disabled={!hydrated}
                 id={`${prefix}-area-${index}`}
-                // An area with a row of views controls that row; otherwise it controls the panel.
-                aria-controls={
-                  direct(area)
-                    ? `${prefix}-${current ? selected : area.tasks[0].id}`
-                    : `${prefix}-views`
-                }
+                // Every panel stays in the page, so an area always controls a real tabpanel.
+                aria-controls={`${prefix}-${current ? selected : area.tasks[0].id}`}
                 aria-selected={current}
                 tabIndex={current ? 0 : -1}
                 onClick={() => {
@@ -202,12 +198,7 @@ export function WorkspaceTabs({ items }: { items: WorkspaceTabItem[] }) {
           })}
         </div>
         {selectedArea && !direct(selectedArea) && (
-          <div
-            className="agent-views"
-            id={`${prefix}-views`}
-            role="tablist"
-            aria-label={`${selectedArea.label} views`}
-          >
+          <div className="agent-views" role="tablist" aria-label={`${selectedArea.label} views`}>
             {selectedArea.tasks.map((item, index) => (
               <button
                 key={item.id}

@@ -52,7 +52,8 @@ export function AgentRoster({ agents }: { agents: AgentSummary[] }) {
               )}
               {agent.recentFailures > 0 && (
                 <Link href={`/agents/${agent.id}?tab=history`} data-tone="danger">
-                  {agent.recentFailures} failed {agent.recentFailures === 1 ? 'run' : 'runs'} today
+                  {agent.recentFailures} failed {agent.recentFailures === 1 ? 'run' : 'runs'} in the
+                  last 24 hours
                 </Link>
               )}
               <span>{agent.lastRun ? `Last run ${agent.lastRun}` : 'No runs yet'}</span>

@@ -153,6 +153,13 @@ export async function getOverview() {
   return { pendingApprovalCount: countPendingApprovals(), data: loadOverviewData() };
 }
 
+/**
+ * A run that failed in the last day and that History lists. A failed run with a defer
+ * reason was postponed, not broken, and History leaves out admin chat and replays.
+ */
+const recentFailure = (since: Date) =>
+  sql`${runs.status} in ('failed', 'interrupted') and ${runs.deferReason} is null and ${runs.origin} not in ('admin_chat', 'replay') and ${runs.createdAt} > ${since.toISOString()}`;
+
 async function loadAgentDirectory() {
   const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
   const [team, presets, approvals, runStats] = await Promise.all([
@@ -176,8 +183,7 @@ async function loadAgentDirectory() {
       .select({
         agentId: runs.agentId,
         lastRunAt: sql<string | null>`max(${runs.createdAt})`,
-        // A failed run with a defer reason was postponed, not broken.
-        recentFailures: sql<number>`count(*) filter (where ${runs.status} in ('failed', 'interrupted') and ${runs.deferReason} is null and ${runs.createdAt} > ${dayAgo.toISOString()})::int`,
+        recentFailures: sql<number>`count(*) filter (where ${recentFailure(dayAgo)})::int`,
       })
       .from(runs)
       .groupBy(runs.agentId),
@@ -202,6 +208,24 @@ async function loadAgentDirectory() {
       personality: config.personality,
       instructions: config.instructions,
     })),
+  };
+}
+
+/** Whether each channel holds anything to review, across every page of its inbox. */
+export async function getInboxPresence(agentId: string) {
+  await requireAdmin();
+  const [row] = await db().execute<{ email: boolean; dms: boolean; reply_reviews: boolean }>(sql`
+    SELECT
+      EXISTS (SELECT 1 FROM email_messages WHERE agent_id = ${agentId}) AS email,
+      EXISTS (SELECT 1 FROM x_dm_threads t JOIN x_reply_credentials c
+        ON c.agent_id = t.agent_id AND c.user_id = t.account_id WHERE t.agent_id = ${agentId}) AS dms,
+      EXISTS (SELECT 1 FROM x_reply_reviews r LEFT JOIN x_reply_review_outcomes o
+        ON o.review_id = r.id AND o.agent_id = r.agent_id
+        WHERE r.agent_id = ${agentId} AND o.review_id IS NULL) AS reply_reviews`);
+  return {
+    email: Boolean(row?.email),
+    dms: Boolean(row?.dms),
+    replyReviews: Boolean(row?.reply_reviews),
   };
 }
 
@@ -479,10 +503,16 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
     db().select().from(usageCounters).where(eq(usageCounters.agentId, id)),
     countPendingApprovals(),
     db()
-      .select({ count: sql<number>`count(*)::int` })
+      .select({
+        count: sql<number>`count(*) filter (where ${inArray(runs.status, ['queued', 'running', 'awaiting_approval'])})::int`,
+        recentFailures: sql<number>`count(*) filter (where ${recentFailure(new Date(Date.now() - 86_400_000))})::int`,
+      })
       .from(runs)
       .where(
-        and(eq(runs.agentId, id), inArray(runs.status, ['queued', 'running', 'awaiting_approval'])),
+        and(
+          eq(runs.agentId, id),
+          inArray(runs.status, ['queued', 'running', 'awaiting_approval', 'failed', 'interrupted']),
+        ),
       ),
     db()
       .select({ skillId: agentSkills.skillId })
@@ -621,5 +651,6 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
       },
       activeRuns: activeRuns[0]?.count ?? 0,
     },
+    recentFailures: activeRuns[0]?.recentFailures ?? 0,
   };
 }

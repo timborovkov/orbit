@@ -29,7 +29,11 @@ import { listAgentMemories } from '@/lib/server/memory-queries';
 import { getModelEditorOptions } from '@/lib/server/model-catalog';
 import { getWebResearchAccess, getWebResearchActivity } from '@/lib/server/research-queries';
 import { listSkillSummaries } from '@/lib/server/skills-queries';
-import { getAgentOnboarding, getAgentWorkspace } from '@/lib/server/workspace-queries';
+import {
+  getAgentOnboarding,
+  getAgentWorkspace,
+  getInboxPresence,
+} from '@/lib/server/workspace-queries';
 import { getDmInbox } from '@/lib/server/x-dm';
 import { getXReplyConnection } from '@/lib/server/x-reply-connection';
 
@@ -121,6 +125,7 @@ export default async function AgentWorkspace({
     recipientSettings,
     modelOptions,
     dmInbox,
+    inboxPresence,
   ] = await Promise.all([
     listKnowledgeDocuments(id),
     listGrantedKnowledgeLibraries(id),
@@ -148,6 +153,7 @@ export default async function AgentWorkspace({
       dmMessagePage,
       z.uuid().safeParse(search.dmIntent).data,
     ),
+    getInboxPresence(id),
   ]);
   const lifecycle = agent.lifecycle;
   const canSimulate = canEnqueueSimulation(lifecycle);
@@ -238,7 +244,8 @@ export default async function AgentWorkspace({
             sharedLibraries={sharedLibraries}
             librarySkills={librarySkills}
             libraryMcp={libraryMcp}
-            hasDmThreads={dmInbox.threads.length > 0}
+            inboxPresence={inboxPresence}
+            recentFailures={workspace.recentFailures}
             dmInbox={
               <DmInbox
                 agentId={id}

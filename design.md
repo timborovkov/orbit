@@ -293,6 +293,9 @@ that must be reconnected, recent failed runs and failed knowledge documents,
 each with a link to where it is resolved. Say so plainly when nothing is
 waiting. Recent runs, channels and routine states, usage against budgets and
 the mission sit beside it, and each panel links to the place that edits it.
+Count attention items and runs in progress over all runs, not the History
+preview. When the agent runs an older version than the one being edited, say
+that routine states describe the saved version.
 
 Navigate in two levels. The first row holds seven areas: Overview, Inbox,
 Activity, Knowledge, Memory, Playground and Settings. An area with several

@@ -52,9 +52,6 @@ const lifecycleMoves: Record<LifecycleState, { to: LifecycleState; label: string
   stopped: [{ to: 'shadow', label: 'Restart in Shadow' }],
 };
 
-const failedStates = new Set(['failed', 'interrupted']);
-const DAY_MS = 86_400_000;
-
 function plural(count: number, one: string, many: string) {
   return `${count} ${count === 1 ? one : many}`;
 }
@@ -255,12 +252,16 @@ function RecentRunsPanel({
 function ChannelsPanel({
   base,
   config,
+  version,
+  runningVersion,
   xAccount,
   mailbox,
   approvalTools,
 }: {
   base: string;
   config: StoredAgentConfig;
+  version: number;
+  runningVersion?: number;
   xAccount: XAccount;
   mailbox: Mailbox;
   approvalTools: string[];
@@ -306,6 +307,12 @@ function ChannelsPanel({
           </dd>
         </div>
       </dl>
+      {runningVersion && runningVersion !== version && (
+        // Routine states come from the saved settings, which the agent picks up on activation.
+        <p className="muted">
+          Routines as saved in version {version}. The agent runs version {runningVersion}.
+        </p>
+      )}
       <ul className="overview-routines" role="list">
         {routines.map((routine) => (
           <li key={routine.id} data-enabled={routine.enabled}>
@@ -327,13 +334,11 @@ function UsagePanel({
   base,
   usage,
   budgets,
-  activeRuns,
   scheduledFollowUps,
 }: {
   base: string;
   usage: BudgetUsageView;
   budgets: AgentBudgets;
-  activeRuns: number;
   scheduledFollowUps: number;
 }) {
   const facts = [
@@ -343,7 +348,7 @@ function UsagePanel({
     ['Sent today', `${usage.day.outboundActions} of ${budgets.dailyOutboundActions}`],
     [
       'In progress',
-      plural(activeRuns, 'run', 'runs') +
+      plural(usage.activeRuns, 'run', 'runs') +
         (scheduledFollowUps > 0
           ? ` · ${plural(scheduledFollowUps, 'follow-up', 'follow-ups')} scheduled`
           : ''),
@@ -415,6 +420,7 @@ export function AgentOverview({
   version,
   runningVersion,
   history,
+  recentFailures,
   pendingApprovals,
   usage,
   budgets,
@@ -434,6 +440,8 @@ export function AgentOverview({
   version: number;
   runningVersion?: number;
   history: Workspace['history'];
+  /** Failed runs in the last day, counted past the History preview's limit. */
+  recentFailures: number;
   pendingApprovals: number;
   usage: BudgetUsageView;
   budgets: AgentBudgets;
@@ -448,13 +456,6 @@ export function AgentOverview({
   const base = `/agents/${id}`;
   const now = new Date(renderedAt);
   const runs = sortHistoryRunsNewestFirst(history);
-  const recentFailures = runs.filter(
-    (run) =>
-      failedStates.has(run.displayStatus) && now.getTime() - run.createdAt.getTime() < DAY_MS,
-  ).length;
-  const activeRuns = runs.filter(
-    (run) => run.displayStatus === 'queued' || run.displayStatus === 'running',
-  ).length;
   return (
     <div className="agent-overview">
       <StatusPanel id={id} name={name} lifecycle={lifecycle} globalPaused={globalPaused} />
@@ -476,6 +477,8 @@ export function AgentOverview({
           <ChannelsPanel
             base={base}
             config={config}
+            version={version}
+            runningVersion={runningVersion}
             xAccount={xAccount}
             mailbox={mailbox}
             approvalTools={approvalTools}
@@ -484,7 +487,6 @@ export function AgentOverview({
             base={base}
             usage={usage}
             budgets={budgets}
-            activeRuns={activeRuns}
             scheduledFollowUps={scheduledFollowUps}
           />
           <BriefPanel

@@ -49,15 +49,27 @@ export function ChoiceSelect({
   const selected = options.find((option) => option.value === current);
   const field = React.useRef<HTMLInputElement>(null);
   const initial = defaultValue ?? options[0]?.value ?? '';
+  // Radix restores its first value on form reset and reports it as a change. A reset is
+  // not an edit: it must not mark the form dirty or overwrite a controlled value.
+  const resetting = React.useRef(false);
   React.useEffect(() => {
     const form = field.current?.form;
     if (!form) return;
     const reset = () => {
+      resetting.current = true;
       setDraft(initial);
     };
-    form.addEventListener('reset', reset);
+    const settled = () => {
+      resetting.current = false;
+    };
+    // Capture runs before the listener Radix adds to the form; the document hears the
+    // event after every listener on the form has run.
+    const page = form.ownerDocument;
+    form.addEventListener('reset', reset, { capture: true });
+    page.addEventListener('reset', settled);
     return () => {
-      form.removeEventListener('reset', reset);
+      form.removeEventListener('reset', reset, { capture: true });
+      page.removeEventListener('reset', settled);
     };
   }, [initial]);
   return (
@@ -67,6 +79,7 @@ export function ChoiceSelect({
         disabled={disabled}
         value={selected ? current || EMPTY : ''}
         onValueChange={(next) => {
+          if (resetting.current) return;
           const chosen = next === EMPTY ? '' : next;
           setDraft(chosen);
           onValueChange?.(chosen);
