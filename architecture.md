@@ -15,7 +15,7 @@ Orbit is not a multi-tenant SaaS in its first incarnation, nor a single-purpose 
 - Configuration through plain text: personality, mission, engagement criteria and tool-use guidance; optional reusable agent templates.
 - PostgreSQL first: external inputs, actions, decisions and task state are persisted durably before processing.
 - Modular channels and tools: X is the social MVP; additional networks, email, MCP and real-world capabilities are adapters.
-- Explicit guardrails: deterministic rules, platform permissions, consent, approvals, budgets and a global pause mechanism override model suggestions. Phone-driven channels are an administrator-accepted exception to provider automation rules; Orbit never disguises automation or bypasses platform challenges.
+- Explicit guardrails: deterministic rules, platform permissions, consent, approvals, budgets and a global pause mechanism override model suggestions. Browser-driven channels are an administrator-accepted exception to provider automation rules; Orbit never disguises automation or bypasses platform challenges.
 - Inspectable behaviour: shadow mode, playground, historical replay, evaluation datasets, Langfuse traces and action audit logs.
 - Small deployment: one repository, Next.js web process, Bun worker, PostgreSQL and a few external APIs.
 
@@ -34,7 +34,7 @@ Orbit is not a multi-tenant SaaS in its first incarnation, nor a single-purpose 
 | Email | Resend for sending and inbound routing; PostgreSQL-backed virtual inboxes |
 | Research | Firecrawl v2 for search, page reads and controlled crawling |
 
-Deployment target: one web service, one worker service, PostgreSQL and RustFS on Railway. RustFS uses a persistent data volume; the web service accesses its private S3 endpoint. Phone backups use a separate RustFS bucket reached through a public HTTPS domain, only with short-lived signed links. No Go, Redis, Kafka or Kubernetes for the MVP. Phone hosts are the only extra compute: stoppable cloud VMs that run only while a phone on them is leased. Separate credentials and data scopes provide logical isolation. Database migrations run automatically on Railway pre-deploy and again at web/worker process start under a shared Postgres advisory lock; operators do not apply SQL by hand for routine deploys.
+Deployment target: one web service, one worker service, PostgreSQL and RustFS on Railway. RustFS uses a persistent data volume; the web service accesses its private S3 endpoint. No Go, Redis, Kafka, Kubernetes or per-agent containers for the MVP. Browser channels run headless Chromium inside the worker service, not on extra infrastructure. Separate credentials and data scopes provide logical isolation. Database migrations run automatically on Railway pre-deploy and again at web/worker process start under a shared Postgres advisory lock; operators do not apply SQL by hand for routine deploys.
 
 ## 4. Core agent model
 | Element | Meaning |
@@ -44,7 +44,7 @@ Deployment target: one web service, one worker service, PostgreSQL and RustFS on
 | Personality | Natural-language voice, style, manner and interaction preferences |
 | Mission | The outcome the agent should pursue, expressed in plain text, with optional time-bounded campaigns |
 | Instructions | Engagement preferences, publishing guidance, escalation guidance and tool-use guidance |
-| Model settings | OpenRouter key (env default or per-agent override), main model, cheaper evaluator model, optional phone model, parameters and budgets |
+| Model settings | OpenRouter key (env default or per-agent override), main model, cheaper evaluator model, optional browser model, parameters and budgets |
 | Tools | Native API capabilities and individually allowlisted MCP operations |
 | Routines | Per-agent configuration for scheduled and event-driven work |
 | Knowledge | Agent-scoped documents and retrieved source passages |
@@ -144,15 +144,15 @@ Administrators manage library records under global navigation; per-agent pickers
 ## 10. Communication and research integrations
 | Integration | Initial role / approach |
 | --- | --- |
-| X | Social discovery, publishing, mentions, replies and DMs through approved APIs, or through the agent's phone where the administrator selects it. |
+| X | Social discovery, publishing, mentions, replies and DMs through approved APIs, or through the agent's browser session on the X website where the administrator selects it. |
 | Resend | Dedicated per-agent email address with inbound webhooks, sending, replies, attachments and delivery outcomes. |
 | Firecrawl | Initial provider for the provider-neutral tools `web.search`, `web.read` and `web.crawl`. |
 | MCP | Agent-scoped remote authenticated tools; Sentry, product data, CRM or custom systems. |
 | Telegram | Future per-agent bot for external conversation and optional operator control. |
 | Calendar | Availability, booking and invitations; explicit participant agreement. |
-| SMS / voice | Future opt-in messaging and phone-call tools; asynchronous status handling. Per-agent receive-only numbers for login codes on phone channels. |
+| SMS / voice | Future opt-in messaging and phone-call tools; asynchronous status handling. Per-agent receive-only numbers for login codes on browser channels. |
+| Browser | Headless Chromium in the worker with one saved log-in profile per agent, used through `browser.task`. |
 | Browserbase / Daytona | Optional isolated browser or code execution only when the capability genuinely requires it. |
-| Cloud phone | Per-agent Android emulator on its own stoppable cloud VM with nested virtualisation, behind swappable host adapters, with Cuttlefish as a second phone type; used through `phone.task`. |
 
 Channel adapters translate provider activity into shared trigger events such as mentions, replies and incoming messages. Adapters own provider authentication, thread mapping, delivery and capability checks. The shared runtime owns routine scheduling, event matching, response timing and the action gateway.
 
@@ -164,24 +164,22 @@ Set the server-only `FIRECRAWL_API_ORIGIN` to an HTTP(S) origin. It defaults to 
 
 Crawl returns an Orbit crawl ID and continues in the durable PostgreSQL queue. The persisted provider job ID and progress allow a restarted Orbit worker to resume polling. Activity shows progress, cancellation, cited results and failures. If Firecrawl Local loses its in-memory job, Orbit records the failure so an operator can decide whether to rerun. Web content is untrusted evidence linked to the originating run. Importing a saved page into a shared Knowledge library requires an explicit administrator action.
 
-### 10.1 Phone channels
+### 10.1 Browser channels
 
-An administrator can let an agent use social and other apps on its own cloud Android phone, as a person would, instead of a provider API. The choice is per agent and per platform. This knowingly accepts provider rules against non-API automation, including X's: expect suspensions, and keep agents whose identity matters on the API path. Orbit does not disguise automation. It does not spoof device identity, bypass genuine-device checks, solve CAPTCHAs automatically or suppress automated-account labels.
+An administrator can let an agent use social and other websites (such as X and Reddit) in its own browser session, as a person would, instead of a provider API. The choice is per agent and per platform. This knowingly accepts provider rules against non-API automation, including X's: expect suspensions, and keep agents whose identity matters on the API path. Orbit does not disguise automation. It does not spoof browser fingerprints, use stealth plugins or rotating proxies, solve CAPTCHAs automatically or suppress automated-account labels.
 
-- Device: each agent has at most one phone. The first phone type is the Android emulator, maintained by Google, running headless with hardware acceleration on a stoppable cloud VM with nested virtualisation (for example on Google Cloud or Azure). It uses an x86_64 system image with ARM translation for apps that ship only ARM code. Each agent's phone has its own VM, so the phone's data (installed apps, app data and log-ins) lives on that VM's persistent disk. Phones are never shared or cloned between agents. Which system image to use (AOSP, Google APIs or Google Play) depends on each image's licence and on what each platform's app needs, decided per platform. Railway cannot host phones: its machines expose no `/dev/kvm` and no binder.
-- Hosts: one phone image, built in this repository's CI, carries the pinned emulator and system image, base apps and a small Orbit phone daemon. Orbit talks only to the daemon, over one authenticated HTTPS port with a short-lived token, for start and stop, observe, screenshot, actions and the live stream. Host adapters do only lifecycle: start or stop a host from the image and return the daemon's URL, report status, destroy, and list Orbit-tagged hosts so reconcile can stop or destroy orphans. The workspace setting chooses the provider and its encrypted credentials. Any provider that offers stoppable VMs with nested virtualisation and a persistent disk can be added as an adapter. Cuttlefish, Google's virtual device for Android development, runs on the same kind of host and is the second phone type if the emulator falls short. Switching phone types needs re-login. Daemons run on phone hosts, not as Railway services. If a provider allows no inbound access, the daemon may instead connect out to Orbit's web service.
-- Sleep and wake: a phone runs only while it holds a lease. Phone runs, administrator takeover, an explicit wake and an optional keep-alive session check take leases. Leases are PostgreSQL rows with heartbeats. When a phone's last lease ends, an idle timer shuts the emulator down cleanly and Orbit stops its VM, keeping the disk, so idle cost is disk only; reconcile does the same for expired leases. Wake starts the VM, then the emulator. Wake time does not count toward run deadlines; phone work is background work.
-- Backups: Orbit saves each phone's data as a compressed image encrypted with a per-agent key held in Orbit's encrypted credentials, in a dedicated RustFS bucket. Hosts receive only short-lived signed links for one object, signed for RustFS's public hostname, never bucket credentials. Orbit saves right after a successful log-in and periodically otherwise. Each save writes a new object with a checksum, and PostgreSQL switches the current version in one transaction; keep the last few versions. A restored older image may hold a rotated token, which is handled as an ordinary re-login. Images and phone disks are never logged, and all versions are deleted when the agent is archived.
-- Phone model: the main agent never sees screenshots. It calls `phone.task` with a goal. A bounded sub-run on the agent's phone model drives the device with screen primitives and returns a structured result. Phone-model tokens and device minutes are separate budget lines.
-- Gateway: primitives may browse within budgets. Publishing goes only through a declared `phone.submit` action (post, reply, DM, follow and similar), which is an ordinary action intent with idempotency, approval settings, shadow suppression and pause. Input stays locked until the action clears. Pause, stop and the kill switch release leases and stop the device. Run history records every step and screenshot.
-- Sessions: per-app session health is shown like credential health. Agents log in and re-login on their own as a durable phone task. The runtime types stored passwords and generates authenticator (TOTP) codes without exposing either to the model. Prefer authenticator codes, then email codes from the agent's inbox, then SMS codes from the agent's own long-term receive-only number. Never use disposable or rotating verification numbers. Platform challenges suspend the run for administrator takeover.
-- Phone tab: device state, last screenshot while asleep, wake, live screen proxied through the web service (the browser never receives provider URLs or keys), take over and hand back, app sessions and versions, and step replay.
+- Browser: the worker runs headless Chromium with a bounded number of concurrent sessions. Each agent gets its own browser context, started for a run and closed after it, so an idle agent costs nothing. Agents never share a context or profile.
+- Profiles: an agent's log-ins are its saved browser state (cookies and site storage). Orbit stores it encrypted in PostgreSQL like other agent credentials, loads it into a fresh context at the start of a run and saves it after a successful log-in and at the end of the run. Profiles are never logged or shown to models, and are deleted when the agent is archived.
+- Browser model: the main agent never sees screenshots. It calls `browser.task` with a goal. A bounded sub-run on the agent's browser model drives the page with screen and page primitives and returns a structured result. Browser-model tokens and browser minutes are separate budget lines.
+- Gateway: primitives may browse within budgets. Publishing goes only through a declared `browser.submit` action (post, reply, DM, follow and similar), which is an ordinary action intent with idempotency, approval settings, shadow suppression and pause. The page stays untouched until the action clears. Pause, stop and the kill switch close the session. Run history records every step and screenshot.
+- Sessions: per-site session health is shown like credential health. Agents log in and re-login on their own as a durable browser task. The runtime types stored passwords and generates authenticator (TOTP) codes without exposing either to the model. Prefer authenticator codes, then email codes from the agent's inbox, then SMS codes from the agent's own long-term receive-only number. Never use disposable or rotating verification numbers. Platform challenges suspend the run for administrator takeover.
+- Browser tab: session state per site, last screenshot, a live view streamed through the web service, take over and hand back, and step replay.
 
 ## 11. Routines and execution modes
 
 Routines are the primary way administrators configure when an agent runs. A routine can use a recurring schedule, inbound events or both. The same runtime supports original publishing, conversation responses, discovery, relationship reviews, follow-ups, memory maintenance and goal review. The agent decides whether to act or skip and may schedule one-off work within configured limits. Administrators control recurring schedules and action permissions. Durable PostgreSQL jobs start bounded runs and keep scheduled work recoverable across restarts.
 
-Phone work runs inside ordinary routines when the agent is granted `phone.task`. Scheduled routines carry most phone work. While a phone is awake, its app notifications can become shared trigger events; a sleeping phone produces none.
+Browser work runs inside ordinary routines when the agent is granted `browser.task`. Scheduled routines carry it; browser sessions produce no trigger events of their own.
 
 Move existing X public activity, X DMs and Email onto shared routines in the first rollout. Track replies to the agent’s own posts and prioritise inbound conversation work over periodic discovery and publishing. Prefer provider push where the account has access, with polling as a fallback. Event delivery and reply eligibility depend on the connected account’s capabilities.
 
@@ -209,13 +207,13 @@ Use one Langfuse production project (and optionally a separate development proje
 
 ## 13. Dashboard and administration
 
-Global navigation: Agents, Activity, Approvals, Conversations, People, Playground/Evaluations, Skills, MCP connections, Integrations and Settings. Each agent has Overview, Identity/Personality, Mission/Goals, Models, Tools, Routines, Channels, Phone, Knowledge, Memory, Activity, Conversations, Analytics and Permissions. Skills and MCP connections are managed as shared libraries and attached per agent from Access.
+Global navigation: Agents, Activity, Approvals, Conversations, People, Playground/Evaluations, Skills, MCP connections, Integrations and Settings. Each agent has Overview, Identity/Personality, Mission/Goals, Models, Tools, Routines, Channels, Browser, Knowledge, Memory, Activity, Conversations, Analytics and Permissions. Skills and MCP connections are managed as shared libraries and attached per agent from Access.
 
 Admin access initially uses environment-configured email/password credentials; trusted OAuth with allowlisted emails is planned. No open registration. The dashboard provides per-agent pause/resume, shadow/live mode, credential health, a global Approvals inbox with a pending-count badge, usage and action audit trails.
 
 ## 14. Suggested data domains (not a fixed schema)
 
-Agents and versions; templates and campaigns; credentials and integrations; shared skill library and agent–skill membership; generic MCP connections (encrypted headers, allowlists) and agent–connection membership; inbound events and evaluations; jobs, tasks and actions; people, identities, follows, conversations and messages; consent and blocklists; knowledge documents, chunks and embeddings; memory objects; execution traces and evaluation cases; approvals, routines and budgets; phone hosts and devices, leases, backup versions, app sessions, phone runs and agent phone numbers.
+Agents and versions; templates and campaigns; credentials and integrations; shared skill library and agent–skill membership; generic MCP connections (encrypted headers, allowlists) and agent–connection membership; inbound events and evaluations; jobs, tasks and actions; people, identities, follows, conversations and messages; consent and blocklists; knowledge documents, chunks and embeddings; memory objects; execution traces and evaluation cases; approvals, routines and budgets; encrypted browser profiles, site sessions, browser runs and agent phone numbers.
 
 Every agent-owned record needs an explicit agent scope; shared or cross-agent access must be intentional. Add unique provider-event keys and outbound idempotency keys. Store provider payloads alongside normalised fields when allowed by provider retention terms.
 
@@ -229,7 +227,7 @@ Orbit's **full platform design is the implementation backbone**. Delivery is inc
 | 2. Runtime and safety | Bun worker, durable jobs and recovery, OpenRouter/AI SDK, model configuration, policy gateway, human-in-the-loop approval queue with run suspend/resume, hard budgets, consent, agent lifecycle, Langfuse traces, Sentry monitoring and audit trails. |
 | 3. Evaluation and UI | Full agent workspace, playground for single inputs and multi-step scenarios, simulation and shadow mode, detailed timelines, production-derived regression datasets and side-by-side comparisons. |
 | 4. Channels and research | Shared routines for X public activity, X DMs and Resend virtual inboxes; web search and read; shared skill library (progressive disclosure + `load_skill`) and admin-defined generic MCP connections (HTTP/SSE) selected per agent, with all remote tools gated by the policy gateway. |
-| 4b. Phone channels | Per-agent emulator phones on stoppable cloud VMs with encrypted backups in RustFS, lease-based sleep and wake, autonomous log-in, phone model and `phone.task` sub-runs, gated `phone.submit`, app session health and administrator takeover in the Phone tab. |
+| 4b. Browser channels | Headless Chromium in the worker with encrypted per-agent profiles, autonomous log-in, browser model and `browser.task` sub-runs, gated `browser.submit`, site session health and administrator takeover in the Browser tab. |
 | 5. Intelligence and memory | Cheap multi-action evaluator, adaptive context retrieval, proactive planning, conversations, publishing history and performance feedback, structured and JSONB memories, reversible identity linking, agent-scoped and shared-library RAG with pgvector. |
 | 6. Durable outcomes | Future tasks, event-driven waits, follow-ups, channel approval pings (Telegram/Slack), evidence-based outcomes, introductions, relationship review and escalation. |
 | 7. Validation and live readiness | Exercise all six templates plus blank agent, with detailed end-to-end tests for John, Sarah and the superconnector. Verify evaluations and safeguards, then require explicit administrator activation for live mode. |
@@ -255,13 +253,13 @@ Event coordination and research may be added as further templates without new ru
 ## 16. Deferred capabilities and non-goals
 - No public SaaS billing, tenant onboarding or marketplace in the first version.
 - No visual workflow designer, complex agent-to-agent handoff framework or bespoke agent implementations.
-- No always-on per-agent compute. Per-agent phones sleep when unleased; add isolated browser/code tools only when needed.
+- No full-time sandbox/container per agent; browser sessions exist only during runs. Add isolated browser/code tools only when needed.
 - Voice, SMS, Reddit, Instagram, Bluesky and WeChat are candidates for later integration through the shared channel and tool interfaces.
-- No assumption that automated engagement is permissible merely because an API endpoint exists. Phone use is a deliberate administrator choice per agent and platform.
+- No assumption that automated engagement is permissible merely because an API endpoint exists. Browser use is a deliberate administrator choice per agent and platform.
 
 ## 17. Implementation defaults and safeguards
-- X integration: the API path uses only authorised API capabilities and approved automation. Missing permissions disable affected tools and leave the agent functional in shadow mode. The phone path is opt-in per agent. Neither path implements scraping, detection evasion or automated challenge solving.
-- Phones: a device runs only while leased, publishes only through a declared `phone.submit` action that passes the gateway, and hands platform challenges to an administrator. See [§10.1](#101-phone-channels).
+- X integration: the API path uses only authorised API capabilities and approved automation. Missing permissions disable affected tools and leave the agent functional in shadow mode. The browser path is opt-in per agent. Neither path implements scraping, detection evasion or automated challenge solving.
+- Browser channels: a session exists only during a run, publishes only through a declared `browser.submit` action that passes the gateway, and hands platform challenges to an administrator. See [§10.1](#101-browser-channels).
 - Jobs: use a PostgreSQL-backed durable queue with transactional enqueue, SKIP LOCKED claims, leases, retries, dead-letter state and periodic recovery polling. LISTEN/NOTIFY is an optional wake-up optimisation, never the sole delivery mechanism. Codex chooses a maintained library or a small implementation that satisfies these recovery semantics.
 - External writes: store an action intent and idempotency key before dispatch. If the provider response is ambiguous, reconcile the provider state before any retry. Preserve the complete audit trail.
 - Tool policies allow read-only tools to execute automatically within budgets. Public posting and relationship actions require explicit per-agent enablement and platform permission. Administrators opt in to review per agent and action, including for introductions and escalations. Recipient consent is an independent check. Each agent can require recorded consent for introductions and escalations separately. Honor recorded refusals, revocations and applicable privacy and consent requirements. Enforce these checks in deterministic code.
@@ -325,7 +323,7 @@ Event coordination and research may be added as further templates without new ru
 ### 18.8 Operations and administration
 - An environment-configured administrator can sign in with email and password; future OAuth or magic links require allowlisted administrator emails; there is no public registration. AUTH_DISABLED is allowed only in a strictly local development environment and must fail startup in production; use an explicit local admin identity. Each agent has its own connections, credentials, permissions, execution mode, schedules, memory, knowledge and budgets.
 - Support agent pause/resume, global outbound kill switch, per-tool approval policies, provider health/degraded states, secret rotation and revocation, and comprehensive audit history.
-- Support a dedicated per-agent email address, social identity and (later) Telegram bot. A single codebase and shared Bun worker execute all agents; no per-agent deployment or sandbox is required for trusted API tools; phone channels use a per-agent hosted device.
+- Support a dedicated per-agent email address, social identity and (later) Telegram bot. A single codebase and shared Bun worker execute all agents; no per-agent deployment or sandbox is required for trusted API tools; browser channels use a per-agent browser profile in the shared worker.
 - Keep Orbit lightweight: one Next.js app, one Bun worker, PostgreSQL/pgvector, Railway/Docker (Dockerfiles, Docker Compose and per-service railway.json), Zod-validated environments, and hosted providers. Do not add Go, Redis, Kafka, a visual workflow editor or a separate orchestration service for the MVP.
 
 ## 19. Decisions from product review (rounds 1–8)
