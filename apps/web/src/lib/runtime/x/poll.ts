@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, isNull, ne, or, sql } from 'drizzle-orm';
 
+import { parseBudgets } from '@/lib/budgets';
 import { db, type Tx } from '@/lib/db';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
 import { enqueueJob } from '@/lib/queue/jobs';
@@ -13,7 +14,11 @@ import {
   reconcilePeople,
   xEmailClaim,
 } from '@/lib/runtime/people/identity';
-import { configuredRoutine, X_DISCOVERY_ROUTINE } from '@/lib/runtime/routines/settings';
+import {
+  configuredRoutine,
+  X_DISCOVERY_ROUTINE,
+  X_REPLY_ROUTINE,
+} from '@/lib/runtime/routines/settings';
 import { createXSearchAdapter } from '@/lib/runtime/x/adapter';
 import {
   clampDiscoveryMaxPosts,
@@ -32,6 +37,7 @@ import {
 } from '@/lib/runtime/x/discovery-filters/snapshot';
 import type { DiscoveryFilters } from '@/lib/runtime/x/discovery-filters/types';
 import { compareSnowflake } from '@/lib/runtime/x/fixture';
+import { attachXAuthor } from '@/lib/runtime/x/live';
 import { capDiscoveryPosts, scoreDiscoveryRelevance } from '@/lib/runtime/x/relevance-prefilter';
 import { xPostId } from '@/lib/runtime/x/reply-input';
 import {
@@ -48,6 +54,7 @@ import {
   X_DISCOVERY_POLL_INTERVAL_MS,
   X_DISCOVERY_POLL_JOB,
   X_PROVIDER,
+  type XAuthorPayload,
   type XSearchAdapter,
   type XSearchPost,
 } from '@/lib/runtime/x/types';
@@ -58,7 +65,51 @@ import {
   discoveryCursors,
   jobs,
   sourceEvents,
+  usageCounters,
 } from '@/lib/schema';
+
+/** Cursor status while saved events wait for a run slot; `lastPolledAt` stays at the last search. */
+const WAITING_CAPACITY = 'waiting_capacity';
+/** Saved events are refused by a run budget, so new posts could not be evaluated either. */
+const WAITING_BUDGET = 'waiting_budget';
+/** The model is rate-limited, so new posts would wait unread. */
+const WAITING_MODEL = 'waiting_model';
+/** Today's X discovery reads reached the agent's daily cap. */
+const X_READ_CAP = 'x_read_cap';
+
+function utcDay(now: Date) {
+  return now.toISOString().slice(0, 10);
+}
+
+async function readTodayXReads(tx: Tx, agentId: string, now: Date) {
+  const [row] = await tx
+    .select({ xReads: usageCounters.xReads })
+    .from(usageCounters)
+    .where(
+      and(
+        eq(usageCounters.agentId, agentId),
+        eq(usageCounters.period, 'day'),
+        eq(usageCounters.periodStart, utcDay(now)),
+      ),
+    );
+  return row?.xReads ?? 0;
+}
+
+/** X bills each returned post, author and media item, even when the poll is superseded. */
+async function recordXReads(tx: Tx, agentId: string, now: Date, xReads: number) {
+  if (xReads <= 0) return;
+  const day = utcDay(now);
+  await tx
+    .insert(usageCounters)
+    .values([
+      { agentId, period: 'day', periodStart: day, xReads },
+      { agentId, period: 'month', periodStart: `${day.slice(0, 7)}-01`, xReads },
+    ])
+    .onConflictDoUpdate({
+      target: [usageCounters.agentId, usageCounters.period, usageCounters.periodStart],
+      set: { xReads: sql`${usageCounters.xReads} + ${xReads}` },
+    });
+}
 
 export interface DiscoveryPollOptions {
   adapter?: XSearchAdapter;
@@ -194,17 +245,37 @@ async function upsertCursor(
     });
 }
 
+/** One lookup for the authors of the posts the agent will evaluate. */
+async function attachSelectedAuthors(
+  posts: XSearchPost[],
+  adapter: XSearchAdapter,
+  signal?: AbortSignal,
+) {
+  const ids = [...new Set(posts.flatMap((post) => (post.authorId ? [post.authorId] : [])))];
+  if (!ids.length || !adapter.lookupUsers) return 0;
+  // The posts are already paid for; evaluate them by author id if the lookup fails.
+  const users = await adapter
+    .lookupUsers(ids, signal)
+    .catch(() => new Map<string, XAuthorPayload>());
+  for (const post of posts) {
+    const author = post.authorId ? users.get(post.authorId) : undefined;
+    if (author) attachXAuthor(post, author);
+  }
+  return users.size;
+}
+
 /** Limit concurrent provider reads to four replies (two GETs each). */
 async function enrichDiscoveryReplies(
   replies: XSearchPost[],
   adapter: XSearchAdapter,
   signal?: AbortSignal,
+  onReads?: (count: number) => void,
 ): Promise<void> {
   if (!replies.length) return;
   await Promise.all(
     replies.slice(0, 4).map(async (post) => {
       const quote = readXThreadContext(post.raw.discoveryThread);
-      const thread = (await adapter.threadContext?.(post, signal)) ?? {
+      const thread = (await adapter.threadContext?.(post, signal, onReads)) ?? {
         notes: ['Thread context unavailable.'],
         posts: [],
       };
@@ -216,7 +287,7 @@ async function enrichDiscoveryReplies(
         : thread;
     }),
   );
-  return enrichDiscoveryReplies(replies.slice(4), adapter, signal);
+  return enrichDiscoveryReplies(replies.slice(4), adapter, signal, onReads);
 }
 
 async function persistPosts(
@@ -432,7 +503,9 @@ async function resolvePollContinuation(
 /**
  * Poll one agent's configured X search query in shadow mode.
  * Persists and deduplicates source events before any evaluation.
- * Unevaluated events (`run_id IS NULL`) are retried on later polls when capacity opens.
+ * Unevaluated events (`run_id IS NULL`) are retried when capacity opens. Those
+ * retries never search: X bills every returned post, so searches keep the
+ * configured interval however often the backlog is retried.
  */
 export async function processDiscoveryPoll(
   job: Pick<JobRecord, 'payload'> & { id?: string },
@@ -586,8 +659,77 @@ export async function processDiscoveryPoll(
     }
 
     const cursor = await readCursor(tx, agentId);
+    const backlog = evaluate
+      ? await admitPendingEvents(tx, agent, version.id, config, options.now ?? new Date())
+      : emptyAdmission;
+    const searchDue = new Date(
+      (cursor?.lastPolledAt?.getTime() ?? 0) + (nextPoll.getTime() - now.getTime()),
+    );
+    // A capacity retry that clears the backlog early still waits for the next search.
+    const early = cursor?.lastStatus === WAITING_CAPACITY && now < searchDue;
+    // X bills every post it returns: don't buy posts the agent cannot evaluate yet.
+    const xReadCap = parseBudgets(agent.budgets).dailyXReads;
+    const held = backlog.budgetBlocked
+      ? { status: WAITING_BUDGET, reason: backlog.budgetBlocked, until: nextPoll }
+      : agent.discoveryModelRetryAt && agent.discoveryModelRetryAt > now
+        ? {
+            status: WAITING_MODEL,
+            reason: 'The model is rate-limited. Discovery searches resume after its retry time.',
+            until: new Date(Math.max(agent.discoveryModelRetryAt.getTime(), searchDue.getTime())),
+          }
+        : (await readTodayXReads(tx, agentId, now)) >= xReadCap
+          ? {
+              status: X_READ_CAP,
+              reason: `Daily X discovery read cap of ${xReadCap} reached. Searches resume tomorrow (UTC).`,
+              until: new Date(
+                Math.max(Date.parse(`${utcDay(now)}T00:00:00Z`) + 86_400_000, searchDue.getTime()),
+              ),
+            }
+          : null;
+    if (held && !backlog.waitingForCapacity) {
+      // Keep lastPolledAt at the last real search so the interval still counts from it.
+      await tx
+        .update(discoveryCursors)
+        .set({ lastStatus: held.status, lastError: held.reason, updatedAt: now })
+        .where(
+          and(eq(discoveryCursors.agentId, agentId), eq(discoveryCursors.provider, X_PROVIDER)),
+        );
+      return {
+        kind: 'done' as const,
+        result: await resolvePollContinuation(
+          tx,
+          agentId,
+          {
+            ...emptyResult(held.status, cursor?.sinceId),
+            evaluated: backlog.evaluated,
+            pending: backlog.remaining,
+            deferUntil: held.until,
+          },
+          nextPoll,
+          jobId,
+        ),
+      };
+    }
+    if (backlog.waitingForCapacity || early) {
+      return {
+        kind: 'done' as const,
+        result: await resolvePollContinuation(
+          tx,
+          agentId,
+          {
+            ...emptyResult(backlog.waitingForCapacity ? WAITING_CAPACITY : 'ok', cursor?.sinceId),
+            evaluated: backlog.evaluated,
+            pending: backlog.remaining,
+            deferUntil: backlog.waitingForCapacity ? capacityRetry : searchDue,
+          },
+          nextPoll,
+          jobId,
+        ),
+      };
+    }
     return {
       kind: 'search' as const,
+      drained: backlog.evaluated,
       agent,
       version,
       config,
@@ -602,7 +744,13 @@ export async function processDiscoveryPoll(
   const maxPosts = clampDiscoveryMaxPosts(prep.config.xDiscoveryMaxPostsPerPoll);
   const querySettings = configuredXQueries(prep.config);
   const filters = normalizeDiscoveryFilters(prep.config.xDiscoveryFilters);
+  // Authors and media cost extra per post. Buy them in the search only when the
+  // filters or the run read them; otherwise look up authors for selected posts.
+  const includeAuthors =
+    !adapter.lookupUsers || filters.rules.some((rule) => rule.field.startsWith('author.'));
+  const includeMedia = Boolean(configuredRoutine(prep.config, X_REPLY_ROUTINE).inspectPublicMedia);
   let window: ReturnType<typeof mergeSearchWindow>;
+  let xReads = 0;
   try {
     const results = await Promise.all(
       querySettings.map(async (query) => ({
@@ -613,10 +761,13 @@ export async function processDiscoveryPoll(
           maxResults: Math.min(Math.max(maxPosts, 10), 100),
           maxPosts,
           maxPages: X_DISCOVERY_PAGES_PER_QUERY,
+          includeAuthors,
+          includeMedia,
           signal,
         }),
       })),
     );
+    xReads = results.reduce((sum, { result }) => sum + (result.reads ?? result.posts.length), 0);
     window = mergeSearchWindow(results, prep.cursor?.highWaterId ?? prep.sinceId);
   } catch (error) {
     const message = error instanceof Error ? error.message : 'X search failed.';
@@ -675,16 +826,21 @@ export async function processDiscoveryPoll(
   const posts = capDiscoveryPosts(kept, maxPosts);
   const untilId = kept.length > posts.length ? posts[posts.length - 1].id : window.untilId;
   const sinceId = untilId ? prep.sinceId : window.highWater;
+  if (!includeAuthors) xReads += await attachSelectedAuthors(posts, adapter, signal);
   // Fetch only selected replies, outside the database lock. Context is nested in
   // the matched event and never passed to ingestion as an independent post.
   await enrichDiscoveryReplies(
     posts.filter((post) => snapshotFromSearchPost(post).isReply),
     adapter,
     signal,
+    (count) => {
+      xReads += count;
+    },
   );
   return db().transaction(async (tx) => {
     const [agent] = await tx.select().from(agents).where(eq(agents.id, agentId)).for('update');
     if (!agent) return emptyResult('agent_missing');
+    await recordXReads(tx, agentId, now, xReads);
     const [current, [version]] = await Promise.all([
       readCursor(tx, agentId),
       tx
@@ -735,30 +891,61 @@ export async function processDiscoveryPoll(
       );
     }
     // Admit every unevaluated event (new + prior capacity rejects), not just this poll.
-    const pendingEvents = evaluate
-      ? await rejectPendingEventsByFilters(
-          tx,
-          agentId,
-          await listUnevaluatedEvents(tx, agentId),
-          filters,
-          querySettings,
-          options.now ?? new Date(),
-        )
-      : [];
     const admission = evaluate
-      ? await admitDiscoveryEvents(tx, agent, prep.version.id, pendingEvents)
-      : { evaluated: 0, waitingForCapacity: false, remaining: 0 };
+      ? await admitPendingEvents(tx, agent, prep.version.id, prep.config, options.now ?? new Date())
+      : emptyAdmission;
+    if (admission.waitingForCapacity) {
+      await tx
+        .update(discoveryCursors)
+        .set({ lastStatus: WAITING_CAPACITY })
+        .where(
+          and(eq(discoveryCursors.agentId, agentId), eq(discoveryCursors.provider, X_PROVIDER)),
+        );
+    }
 
     const result: DiscoveryPollResult = {
-      status: admission.waitingForCapacity ? 'waiting_capacity' : 'ok',
+      status: admission.waitingForCapacity
+        ? WAITING_CAPACITY
+        : admission.budgetBlocked
+          ? WAITING_BUDGET
+          : 'ok',
       inserted: inserted.length,
-      evaluated: admission.evaluated,
+      evaluated: prep.drained + admission.evaluated,
       pending: admission.remaining,
       sinceId,
       deferUntil: admission.waitingForCapacity ? capacityRetry : nextPoll,
     };
     return resolvePollContinuation(tx, agentId, result, nextPoll, jobId);
   });
+}
+
+interface Admission {
+  evaluated: number;
+  waitingForCapacity: boolean;
+  remaining: number;
+  /** Set when a run budget refused admission; later events would be refused too. */
+  budgetBlocked?: string;
+}
+
+const emptyAdmission: Admission = { evaluated: 0, waitingForCapacity: false, remaining: 0 };
+
+/** Re-filter and admit every saved event that has no run yet. */
+async function admitPendingEvents(
+  tx: Tx,
+  agent: typeof agents.$inferSelect,
+  configurationId: string,
+  config: AgentConfig,
+  now: Date,
+): Promise<Admission> {
+  const events = await rejectPendingEventsByFilters(
+    tx,
+    agent.id,
+    await listUnevaluatedEvents(tx, agent.id),
+    normalizeDiscoveryFilters(config.xDiscoveryFilters),
+    configuredXQueries(config),
+    now,
+  );
+  return admitDiscoveryEvents(tx, agent, configurationId, events);
 }
 
 /** Admit shadow evaluation runs one at a time (shared agent lock / budget counters). */
@@ -769,7 +956,7 @@ async function admitDiscoveryEvents(
   events: (typeof sourceEvents.$inferSelect)[],
   index = 0,
   evaluated = 0,
-): Promise<{ evaluated: number; waitingForCapacity: boolean; remaining: number }> {
+): Promise<Admission> {
   if (index >= events.length) {
     return { evaluated, waitingForCapacity: false, remaining: 0 };
   }
@@ -796,8 +983,16 @@ async function admitDiscoveryEvents(
       remaining: events.length - index,
     };
   }
+  if ('budgetViolation' in admitted && admitted.budgetViolation && 'error' in admitted) {
+    return {
+      evaluated,
+      waitingForCapacity: false,
+      remaining: events.length - index,
+      budgetBlocked: admitted.error,
+    };
+  }
   const nextCount = 'runId' in admitted && admitted.runId ? evaluated + 1 : evaluated;
-  // Hard errors (missing config, budgets) still leave run_id null for retry.
+  // Other hard errors (missing config, stale routine) still leave run_id null for retry.
   return admitDiscoveryEvents(tx, agent, configurationId, events, index + 1, nextCount);
 }
 

@@ -1,4 +1,16 @@
 import type { XThreadContext } from '@/lib/runtime/x/thread-context';
+
+/** Author fields as X returns them from user lookup and expansions. */
+export interface XAuthorPayload {
+  id?: string;
+  username?: string;
+  name?: string;
+  created_at?: string;
+  description?: string;
+  location?: string;
+  verified?: boolean;
+  public_metrics?: { followers_count?: number; following_count?: number };
+}
 /** Normalized X (Twitter) post from recent search. */
 export interface XSearchPost {
   id: string;
@@ -42,6 +54,10 @@ export interface XSearchRequest {
   maxPosts?: number;
   /** Upper bound on provider requests for this search (live adapter default: 5). */
   maxPages?: number;
+  /** Expand authors in the search. X bills each one; default true. */
+  includeAuthors?: boolean;
+  /** Expand attached media in the search. X bills each item; default true. */
+  includeMedia?: boolean;
   signal?: AbortSignal;
 }
 
@@ -55,6 +71,8 @@ export interface XSearchResult {
    */
   newestId: string | null;
   hasMore?: boolean;
+  /** Posts, authors and media the provider returned across all pages. */
+  reads?: number;
 }
 
 /**
@@ -65,7 +83,13 @@ export interface XSearchResult {
 export interface XSearchAdapter {
   readonly name: 'fixture' | 'x-api';
   availability(): XSearchAvailability;
-  threadContext?(post: XSearchPost, signal?: AbortSignal): Promise<XThreadContext>;
+  threadContext?(
+    post: XSearchPost,
+    signal?: AbortSignal,
+    onReads?: (count: number) => void,
+  ): Promise<XThreadContext>;
+  /** Look up authors by id, for posts searched without the author expansion. */
+  lookupUsers?(ids: string[], signal?: AbortSignal): Promise<Map<string, XAuthorPayload>>;
   searchRecent(request: XSearchRequest): Promise<XSearchResult>;
 }
 
