@@ -235,6 +235,7 @@ export async function loadPolicyContext(
 function isMeteredLookup(type: string) {
   return (
     type === 'social.feed' ||
+    type === 'browser.task' ||
     type.startsWith('x.following.') ||
     isWebTool(type) ||
     (isTregCapability(type) && !type.startsWith('treg.write.'))

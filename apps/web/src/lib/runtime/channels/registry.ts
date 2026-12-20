@@ -1,4 +1,5 @@
 import type { Tx } from '@/lib/db';
+import { browserChannel } from '@/lib/runtime/channels/browser';
 import { emailChannel } from '@/lib/runtime/channels/email';
 import type {
   ChannelAction,
@@ -70,6 +71,7 @@ export function registerChannel(adapter: ChannelAdapter) {
 registerChannel(emailChannel);
 registerChannel(xChannel);
 registerChannel(xDmChannel);
+registerChannel(browserChannel);
 
 export function channelAdapter(id: string | null | undefined) {
   return id ? channels.get(id) : undefined;
@@ -88,11 +90,9 @@ export function channelRoutines() {
 }
 
 export function channelModelOptions(): ModelChannel[] {
-  return [...channels.values()].map(({ id, label, run }) => ({
-    id,
-    label: run.modelLabel ?? label,
-    stages: run.stages,
-  }));
+  return [...channels.values()].flatMap(({ id, label, run }) =>
+    run.stages.length ? [{ id, label: run.modelLabel ?? label, stages: run.stages }] : [],
+  );
 }
 
 export function channelLabel(id: string) {

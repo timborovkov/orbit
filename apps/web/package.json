@@ -36,6 +36,7 @@
     "lucide-react": "^1.94.0",
     "motion": "^15.0.3",
     "next": "^16.5.3",
+    "playwright-core": "1.66.1",
     "postgres": "^4.3.0",
     "radix-ui": "^1.9.1",
     "react": "^19.3.1",

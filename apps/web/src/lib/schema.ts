@@ -264,6 +264,74 @@ export const tregCredentials = pgTable('agent_treg_credentials', {
   encryptedKey: text('encrypted_key').notNull(),
 });
 
+export type BrowserAccountStatus = 'unknown' | 'active' | 'needs_login' | 'challenge' | 'failed';
+export type BrowserPurpose = 'task' | 'submit' | 'login' | 'takeover';
+
+export const browserAccounts = pgTable(
+  'browser_accounts',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    agentId: uuid('agent_id')
+      .notNull()
+      .references(() => agents.id, { onDelete: 'cascade' }),
+    site: text('site').$type<'x' | 'reddit'>().notNull(),
+    username: text('username').notNull(),
+    encryptedPassword: text('encrypted_password').notNull(),
+    encryptedTotpSecret: text('encrypted_totp_secret'),
+    automationDisclosed: boolean('automation_disclosed').notNull().default(false),
+    status: text('status').$type<BrowserAccountStatus>().notNull().default('unknown'),
+    statusDetail: text('status_detail'),
+    checkedAt: timestamp('checked_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex('browser_accounts_agent_id_site_key').on(table.agentId, table.site)],
+);
+
+export const browserProfiles = pgTable('browser_profiles', {
+  agentId: uuid('agent_id')
+    .primaryKey()
+    .references(() => agents.id, { onDelete: 'cascade' }),
+  encryptedState: text('encrypted_state').notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const browserLeases = pgTable('browser_leases', {
+  agentId: uuid('agent_id')
+    .primaryKey()
+    .references(() => agents.id, { onDelete: 'cascade' }),
+  sessionId: uuid('session_id').notNull(),
+  purpose: text('purpose').$type<BrowserPurpose>().notNull(),
+  holder: text('holder').notNull(),
+  acquiredAt: timestamp('acquired_at', { withTimezone: true }).defaultNow().notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+});
+
+export const browserSteps = pgTable(
+  'browser_steps',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    agentId: uuid('agent_id')
+      .notNull()
+      .references(() => agents.id, { onDelete: 'cascade' }),
+    sessionId: uuid('session_id').notNull(),
+    runId: uuid('run_id'),
+    intentId: uuid('intent_id'),
+    site: text('site').notNull(),
+    purpose: text('purpose').$type<BrowserPurpose>().notNull(),
+    step: integer('step').notNull(),
+    action: text('action').notNull(),
+    detail: jsonb('detail').$type<Record<string, unknown>>().notNull().default({}),
+    url: text('url'),
+    screenshotKey: text('screenshot_key'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('browser_steps_session_id_step_key').on(table.sessionId, table.step),
+    index('browser_steps_agent_created').on(table.agentId, table.createdAt),
+  ],
+);
+
 export const jobs = pgTable('jobs', {
   id: uuid('id').defaultRandom().primaryKey(),
   type: text('type').notNull(),

@@ -121,6 +121,7 @@ export async function processOutboundJob(
   const handler = channelAction(outbound.actionType)?.action;
   if (override && override.actionType !== outbound.actionType) return;
   if (handler && job.type !== (handler.jobType ?? CHANNEL_OUTBOUND_JOB)) return;
+  if (handler?.dispatch && !override) return handler.dispatch(job, signal);
   const prepare = override?.prepareDelivery ?? handler?.prepareDelivery;
   const nonIdempotent = handler?.requiresDispatchMarker;
   // Commit before attempting a provider call whose outcome can be ambiguous.

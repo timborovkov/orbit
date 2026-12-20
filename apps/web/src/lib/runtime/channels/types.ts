@@ -61,6 +61,11 @@ export interface ChannelAction {
   refreshCredentials?: (tx: Tx, outbound: OutboundRow) => Promise<void>;
   reserveDispatch?: (tx: Tx, outbound: OutboundRow) => Promise<string | undefined>;
   releaseBeforeSend?: (tx: Tx, outbound: OutboundRow) => Promise<void>;
+  /**
+   * Long provider work that must not hold dispatch locks. It prepares outside a transaction and
+   * calls processOutboundJob with an override whose send makes the final provider write.
+   */
+  dispatch?: ChannelJobHandler;
   prepareDelivery: (
     tx: Tx,
     outbound: OutboundRow,
