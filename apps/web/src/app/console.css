@@ -2141,3 +2141,20 @@ html:has(.console-bar) {
   font-size: 0.875rem;
   line-height: 1.6;
 }
+
+/* Agent settings share one section list across Configuration, Routines and Access. */
+.config-editor-settings .access-sections-compact {
+  grid-column: 1 / -1;
+}
+@media (width <= 900px) {
+  .config-editor.config-editor-settings {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.access-sections-compact .field-hint {
+  display: block;
+  margin: 0 0 6px;
+}
+.access-fields-body > .routine-list {
+  max-width: 54rem;
+}

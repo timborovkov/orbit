@@ -3,6 +3,7 @@ import { Suspense } from 'react';
 import { saveConfiguration } from '@/actions/workspace';
 import { AccessWorkbench } from '@/app/access-workbench';
 import { AgentOverview } from '@/app/agent-overview';
+import { AgentSettingsNav } from '@/app/agent-settings-nav';
 import type { BudgetUsageView } from '@/app/budget-settings';
 import { ConfigFields } from '@/app/config-fields';
 import { EmailInbox } from '@/app/email-inbox';
@@ -263,6 +264,7 @@ export function AgentWorkspaceTabs({
         {
           id: 'configure',
           area: 'Settings',
+          ownNavigation: true,
           label: 'Configuration',
           content: (
             <ConfigurationPanel
@@ -283,6 +285,7 @@ export function AgentWorkspaceTabs({
         {
           id: 'access',
           area: 'Settings',
+          ownNavigation: true,
           label: 'Access',
           content: (
             <Suspense fallback={<LoadingStatus>Loading access…</LoadingStatus>}>
@@ -438,16 +441,22 @@ function routinesTab(
   return {
     id: 'routines',
     area: 'Settings',
+    ownNavigation: true,
     label: 'Routines',
     content: (
-      <RoutinesWorkbench
-        agentId={agentId}
-        version={current.version}
-        config={current.config}
-        xAccount={xAccount}
-        emailEnabled={emailEnabled}
-        approvalTools={approvalTools}
-      />
+      <div className="access-editor">
+        <AgentSettingsNav />
+        <div className="access-fields-body">
+          <RoutinesWorkbench
+            agentId={agentId}
+            version={current.version}
+            config={current.config}
+            xAccount={xAccount}
+            emailEnabled={emailEnabled}
+            approvalTools={approvalTools}
+          />
+        </div>
+      </div>
     ),
   };
 }

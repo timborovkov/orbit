@@ -291,20 +291,30 @@ the mission sit beside it, and each panel links to the place that edits it.
 Navigate in two levels. The first row holds seven areas: Overview, Inbox,
 Activity, Knowledge, Memory, Playground and Settings. An area with several
 views shows them in a second row. Inbox holds Approvals, X Reply Review,
-Email, X DMs and Follow-ups. Activity holds History and Following. Settings
-holds Configuration, Routines and Access. Badge an area only with counts that
-wait on the administrator. Returning to an area reopens the view last used
+Email, X DMs and Follow-ups. Activity holds History and Following. Badge an
+area only with counts that wait on the administrator. Returning to an area reopens the view last used
 there. Save evaluation cases from History or Email and open comparisons from
 global Evaluations.
 
 Both rows are tab lists with Left, Right, Home and End support above 600px.
-Smaller screens use one labelled Select that lists every view under its area.
+Smaller screens use one labelled Select that lists every view under its area
+and Settings as a single entry.
 Store the active view in the URL so refresh, Back, Forward and direct links
 restore it. Keep panels mounted while switching to preserve drafts.
 
+### Settings
+
+Settings has no second row. One section list sits beside every settings
+editor and names what the administrator wants to change, not which editor
+saves it: Agent holds Identity, Behaviour and Models. Channels holds Routines
+and Discovery. Operation, Permissions and Tools and connections hold the
+Access sections. At 900px and below the list becomes one labelled Select with
+the same groups. Configuration, Routines and Access keep their own save
+actions and URLs, so existing links still open the right section.
+
 ### Routines
 
-Place Routines in Settings. Give each built-in routine its own save action. For
+List Routines under Channels in Settings. Give each built-in routine its own save action. For
 inbound routines, show sending mode and minimum response delay in seconds.
 Show cadence and publishing controls when the registered routine supports them.
 Reflect the Email mailbox’s enabled state until the routine has its own setting.
@@ -527,7 +537,7 @@ send-outcome rendering, and the mobile layout in both themes at 1440px and 390px
 
 Group Lifecycle and Budgets under Operation. Permissions holds Approval rules,
 Commitments and Consent. Tools and connections holds Skills, MCP, Social feeds, Web research,
-Treg and OpenRouter. Use the same groups in the compact Select at 900px and below.
+Treg and OpenRouter.
 Keep the selected section in the URL and preserve drafts while switching panels.
 
 - **Lifecycle** shows the current mode and a button for each alternative. Explain that the choice applies immediately.

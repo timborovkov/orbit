@@ -337,14 +337,14 @@ test('skills and MCP library UI across empty, create, data and themes', async ({
     await page.goto(agentUrl);
     await openWorkspaceTab(page, 'Access');
     await page
-      .getByRole('navigation', { name: 'Access sections' })
+      .getByRole('navigation', { name: 'Settings sections' })
       .getByRole('button', { name: 'Skills' })
       .click();
     await expect(page.getByRole('heading', { name: 'Skills', exact: true })).toBeVisible();
     await expect(page.getByText('Research brief').first()).toBeVisible();
     await shot(page, `access-skills-desktop-${mode}`, { width: 1440, height: 900 });
     await page
-      .getByRole('navigation', { name: 'Access sections' })
+      .getByRole('navigation', { name: 'Settings sections' })
       .getByRole('button', { name: 'MCP' })
       .click();
     await expect(page.getByRole('heading', { name: 'MCP connections', exact: true })).toBeVisible();
@@ -352,11 +352,11 @@ test('skills and MCP library UI across empty, create, data and themes', async ({
     await shot(page, `access-mcp-desktop-${mode}`, { width: 1440, height: 900 });
 
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.getByLabel('Access section', { exact: true }).click();
+    await page.getByLabel('Settings section', { exact: true }).click();
     await page.getByRole('option', { name: 'Skills', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Skills', exact: true })).toBeVisible();
     await shot(page, `access-skills-mobile-${mode}`, { width: 390, height: 844 });
-    await page.getByLabel('Access section', { exact: true }).click();
+    await page.getByLabel('Settings section', { exact: true }).click();
     await page.getByRole('option', { name: 'MCP', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'MCP connections', exact: true })).toBeVisible();
     await shot(page, `access-mcp-mobile-${mode}`, { width: 390, height: 844 });

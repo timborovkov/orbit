@@ -23,6 +23,8 @@ interface WorkspaceTabItem {
   count?: number;
   /** Counts that ask for the administrator's attention also badge the area. */
   attention?: boolean;
+  /** The panel carries its own section list, so its area shows no row of views. */
+  ownNavigation?: boolean;
   /** Panels stay mounted to keep drafts. A read-only summary can leave the page instead. */
   unmountWhenHidden?: boolean;
   content: React.ReactNode;
@@ -43,6 +45,9 @@ export function WorkspaceTabs({ items }: { items: WorkspaceTabItem[] }) {
     label,
     tasks: items.filter((item) => item.area === label),
   }));
+  // Such an area has no row of views: one task, or panels that list their own sections.
+  const direct = (area: (typeof areas)[number]) =>
+    area.tasks.length === 1 || area.tasks.every((task) => task.ownNavigation);
   const openedHistoryRun = useRef<HTMLDetailsElement | null>(null);
   // Returning to an area reopens the view the administrator last used there.
   const lastViewed = useRef<Record<string, string>>({});
@@ -61,8 +66,6 @@ export function WorkspaceTabs({ items }: { items: WorkspaceTabItem[] }) {
 
   function selectTab(id: string) {
     if (id === selected) return;
-    const item = items.find((candidate) => candidate.id === id);
-    if (item) lastViewed.current[item.area] = id;
     const url = new URL(window.location.href);
     // Email and memory paging describe the server-loaded records in the mounted panels.
     // Keep them when switching tasks so a reload restores those same records.
@@ -78,6 +81,12 @@ export function WorkspaceTabs({ items }: { items: WorkspaceTabItem[] }) {
       area.tasks.find((task) => task.id === lastViewed.current[area.label])?.id ?? area.tasks[0].id
     );
   }
+
+  const selectedAreaLabel = selectedItem?.area;
+  useEffect(() => {
+    // Panels with their own navigation change the view without going through selectTab.
+    if (selectedAreaLabel && selected) lastViewed.current[selectedAreaLabel] = selected;
+  }, [selectedAreaLabel, selected]);
 
   useEffect(() => {
     if (selected !== 'routines') return;
@@ -107,9 +116,11 @@ export function WorkspaceTabs({ items }: { items: WorkspaceTabItem[] }) {
         </label>
         <Select
           disabled={!hydrated}
-          value={selected}
+          value={selectedArea && direct(selectedArea) ? selectedArea.tasks[0].id : selected}
           onValueChange={(value) => {
-            selectTab(value);
+            const area = areas.find((candidate) => candidate.tasks[0].id === value);
+            if (area && area === selectedArea && direct(area)) return;
+            selectTab(area && direct(area) ? areaTarget(area) : value);
           }}
         >
           <SelectTrigger
@@ -118,15 +129,16 @@ export function WorkspaceTabs({ items }: { items: WorkspaceTabItem[] }) {
             aria-label="Agent workspace section"
           >
             <SelectValue>
-              {selectedItem?.label}
-              {selectedItem?.count ? ` ${selectedItem.count}` : ''}
+              {selectedArea && selectedArea.tasks.length > 1 && direct(selectedArea)
+                ? selectedArea.label
+                : `${selectedItem?.label}${selectedItem?.count ? ` ${selectedItem.count}` : ''}`}
             </SelectValue>
           </SelectTrigger>
           <SelectContent>
             {areas.map((area) =>
-              area.tasks.length === 1 ? (
+              direct(area) ? (
                 <SelectItem key={area.label} value={area.tasks[0].id}>
-                  {area.tasks[0].label}
+                  {area.tasks.length === 1 ? area.tasks[0].label : area.label}
                   {area.tasks[0].count ? ` ${area.tasks[0].count}` : ''}
                 </SelectItem>
               ) : (
@@ -160,8 +172,12 @@ export function WorkspaceTabs({ items }: { items: WorkspaceTabItem[] }) {
                 role="tab"
                 disabled={!hydrated}
                 id={`${prefix}-area-${index}`}
-                // An area with several views labels them; a single task owns its panel directly.
-                aria-controls={single ? `${prefix}-${area.tasks[0].id}` : `${prefix}-views`}
+                // An area with a row of views controls that row; otherwise it controls the panel.
+                aria-controls={
+                  direct(area)
+                    ? `${prefix}-${current ? selected : area.tasks[0].id}`
+                    : `${prefix}-views`
+                }
                 aria-selected={current}
                 tabIndex={current ? 0 : -1}
                 onClick={() => {
@@ -181,7 +197,7 @@ export function WorkspaceTabs({ items }: { items: WorkspaceTabItem[] }) {
             );
           })}
         </div>
-        {selectedArea && selectedArea.tasks.length > 1 && (
+        {selectedArea && !direct(selectedArea) && (
           <div
             className="agent-views"
             id={`${prefix}-views`}
@@ -221,7 +237,7 @@ export function WorkspaceTabs({ items }: { items: WorkspaceTabItem[] }) {
       {items.map((item) => {
         const area = areas.find((candidate) => candidate.label === item.area);
         const labelledBy =
-          area && area.tasks.length === 1
+          area && direct(area)
             ? `${prefix}-area-${areas.indexOf(area)}`
             : `${prefix}-${item.id}-tab`;
         return (
