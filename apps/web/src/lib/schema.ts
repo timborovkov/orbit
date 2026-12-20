@@ -669,6 +669,8 @@ export const usageCounters = pgTable(
     spendMicros: bigint('spend_micros', { mode: 'bigint' }).notNull().default(BigInt(0)),
     requests: integer('requests').notNull().default(0),
     outboundActions: integer('outbound_actions').notNull().default(0),
+    /** Posts, authors and media X returned to discovery; X bills each one. */
+    xReads: integer('x_reads').notNull().default(0),
   },
   (table) => [unique().on(table.agentId, table.period, table.periodStart)],
 );

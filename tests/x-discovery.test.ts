@@ -28,6 +28,7 @@ import { publishingTools } from '@/lib/runtime/routines/tools';
 import { encryptSecret } from '@/lib/runtime/secrets';
 import type { ModelCall } from '@/lib/runtime/simulation';
 import { createToolStepGate } from '@/lib/runtime/tool-steps';
+import { defaultDiscoveryFilters } from '@/lib/runtime/x/discovery-filters';
 import { loadRecentlyEngagedAuthorIds } from '@/lib/runtime/x/discovery-filters/server';
 import { discoveryApprovalBlockReason } from '@/lib/runtime/x/discovery-filters/staleness';
 import { processXEngagement } from '@/lib/runtime/x/engagement';
@@ -53,6 +54,7 @@ import {
   X_OWN_REPLIES_JOB,
   X_PROVIDER,
   X_PUBLICATION_JOB,
+  type XSearchRequest,
 } from '@/lib/runtime/x/types';
 import { processXMentions, processXPublication } from '@/lib/runtime/x/work';
 import { createAgentFromTemplate } from '@/lib/server/agents-mutations';
@@ -729,6 +731,119 @@ test('capacity retries drain the backlog without repeating the paid search', asy
     deferUntil: new Date(start + 2 * interval),
   });
   expect(searches).toBe(2);
+});
+
+function countingAdapter() {
+  const fixture = createFixtureXSearchAdapter();
+  const counter = { searches: 0 };
+  const adapter: typeof fixture = {
+    ...fixture,
+    searchRecent: (request) => {
+      counter.searches++;
+      return fixture.searchRecent(request);
+    },
+  };
+  return { adapter, counter };
+}
+
+test('authors are bought only for selected posts unless a filter reads them', async () => {
+  const agentId = await createAgent('Author Cost', '*');
+  await sql`UPDATE agent_configurations
+    SET config = config || ${sql.json({ xDiscoveryMaxPostsPerPoll: 1 })} WHERE agent_id=${agentId}`;
+  const fixture = createFixtureXSearchAdapter();
+  const requests: XSearchRequest[] = [];
+  const lookups: string[][] = [];
+  const adapter: typeof fixture = {
+    ...fixture,
+    searchRecent: (request) => {
+      requests.push(request);
+      return fixture.searchRecent(request);
+    },
+    lookupUsers: (userIds, lookupSignal) => {
+      lookups.push(userIds);
+      return fixture.lookupUsers!(userIds, lookupSignal);
+    },
+  };
+  const poll = () =>
+    processDiscoveryPoll({ payload: { agentId } }, signal, {
+      adapter,
+      pollIntervalMs: 1,
+      evaluate: false,
+    });
+  expect(await poll()).toMatchObject({ inserted: 1 });
+  expect(requests[0]).toMatchObject({ includeAuthors: false, includeMedia: false });
+  expect(lookups).toEqual([['u-102']]);
+  const [event] =
+    await sql`SELECT author_username, payload FROM source_events WHERE agent_id=${agentId}`;
+  expect(event!.author_username).toBe('noise_bot');
+  expect(event!.payload.__author).toMatchObject({ username: 'noise_bot' });
+
+  await sql`UPDATE agent_configurations SET config = config || ${sql.json({
+    xDiscoveryFilters: {
+      ...defaultDiscoveryFilters(),
+      rules: [{ field: 'author.handle', op: 'neq', value: 'nobody' }],
+    },
+  })} WHERE agent_id=${agentId}`;
+  await poll();
+  expect(requests[1]).toMatchObject({ includeAuthors: true });
+  expect(lookups).toHaveLength(1);
+});
+
+test('a rate-limited model holds the paid search until its retry time', async () => {
+  const agentId = await createAgent('Model Backoff Cost', '*');
+  const { adapter, counter } = countingAdapter();
+  const retryAt = new Date(Date.now() + 2 * 60 * 60_000);
+  await sql`UPDATE agents SET discovery_model_retry_at=${retryAt} WHERE id=${agentId}`;
+  const result = await processDiscoveryPoll({ payload: { agentId } }, signal, {
+    adapter,
+    pollIntervalMs: 60 * 60_000,
+  });
+  expect(result).toMatchObject({ status: 'waiting_model', inserted: 0, deferUntil: retryAt });
+  expect(counter.searches).toBe(0);
+
+  await sql`UPDATE agents SET discovery_model_retry_at=NULL WHERE id=${agentId}`;
+  expect(
+    await processDiscoveryPoll({ payload: { agentId } }, signal, { adapter, pollIntervalMs: 1 }),
+  ).toMatchObject({ inserted: 3 });
+  expect(counter.searches).toBe(1);
+});
+
+test('a budget that refuses saved posts holds the paid search', async () => {
+  const agentId = await createAgent('Budget Hold Cost', '*');
+  await sql`UPDATE agents SET budgets=${sql.json({ ...budgetDefaults, dailyRequests: 0 })} WHERE id=${agentId}`;
+  const { adapter, counter } = countingAdapter();
+  const poll = () =>
+    processDiscoveryPoll({ payload: { agentId } }, signal, { adapter, pollIntervalMs: 1 });
+  expect(await poll()).toMatchObject({ status: 'waiting_budget', inserted: 3, pending: 3 });
+  expect(await poll()).toMatchObject({ status: 'waiting_budget', inserted: 0, pending: 3 });
+  expect(counter.searches).toBe(1);
+  const [cursor] =
+    await sql`SELECT last_status, last_error FROM discovery_cursors WHERE agent_id=${agentId}`;
+  expect(cursor).toMatchObject({ last_status: 'waiting_budget' });
+  expect(cursor!.last_error).toContain('request');
+});
+
+test('discovery stops searching for the UTC day at the X read cap', async () => {
+  const agentId = await createAgent('X Read Cap', '*');
+  await sql`UPDATE agents SET budgets=${sql.json({ ...budgetDefaults, dailyXReads: 5 })} WHERE id=${agentId}`;
+  const { adapter, counter } = countingAdapter();
+  const now = new Date();
+  const poll = () =>
+    processDiscoveryPoll({ payload: { agentId } }, signal, {
+      adapter,
+      pollIntervalMs: 1,
+      evaluate: false,
+      now,
+    });
+  expect(await poll()).toMatchObject({ inserted: 3 });
+  // Three posts, then their three authors for the selected posts.
+  const [usage] = await sql`SELECT x_reads FROM usage_counters
+    WHERE agent_id=${agentId} AND period='day'`;
+  expect(usage!.x_reads).toBe(6);
+  const tomorrow = new Date(`${now.toISOString().slice(0, 10)}T00:00:00Z`);
+  tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+  expect(await poll()).toMatchObject({ status: 'x_read_cap', deferUntil: tomorrow });
+  expect(counter.searches).toBe(1);
 });
 
 test('pause while poll is claimed then resume keeps a discovery poller', async () => {

@@ -95,6 +95,24 @@ export function createFixtureXSearchAdapter(
   return {
     name: 'fixture',
     availability: () => ({ available: true }),
+    lookupUsers(ids, signal) {
+      signal?.throwIfAborted();
+      const wanted = new Set(ids);
+      return Promise.resolve(
+        new Map(
+          ordered.flatMap((post) =>
+            post.authorId && wanted.has(post.authorId) && post.authorUsername
+              ? [
+                  [
+                    post.authorId,
+                    { id: post.authorId, username: post.authorUsername, name: post.authorName },
+                  ],
+                ]
+              : [],
+          ),
+        ),
+      );
+    },
     searchRecent(request: XSearchRequest): Promise<XSearchResult> {
       request.signal?.throwIfAborted();
       const query = request.query.trim().toLowerCase();
@@ -106,7 +124,11 @@ export function createFixtureXSearchAdapter(
       });
       const limited = matched.slice(-(request.maxResults ?? 10));
       return Promise.resolve({
-        posts: limited,
+        // Like X without the author expansion: only the author id comes back.
+        posts:
+          request.includeAuthors === false
+            ? limited.map(({ authorUsername: _u, authorName: _n, author: _a, ...post }) => post)
+            : limited,
         hasMore: limited.length < matched.length,
         newestId: newestAmong(limited, request.sinceId ?? null),
       });
@@ -120,4 +142,9 @@ export function compareSnowflake(a: string, b: string): number {
   const right = b.replace(/^0+/, '') || '0';
   if (left.length !== right.length) return left.length < right.length ? -1 : 1;
   return left < right ? -1 : left > right ? 1 : 0;
+}
+
+/** Creation time in epoch milliseconds encoded in an X snowflake id. */
+export function snowflakeTime(id: string): number {
+  return 1288834974657 + Number(BigInt(id) >> BigInt(22));
 }

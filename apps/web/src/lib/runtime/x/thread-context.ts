@@ -67,6 +67,8 @@ export async function fetchXThreadContext(
   token: string,
   fetchImpl: typeof fetch,
   signal?: AbortSignal,
+  /** Called with the posts each read returned; X bills each one. */
+  onReads?: (count: number) => void,
 ): Promise<XThreadContext> {
   const refs = z
     .array(z.object({ type: z.string(), id: xPostId }))
@@ -90,7 +92,11 @@ export async function fetchXThreadContext(
           ? AbortSignal.any([signal, AbortSignal.timeout(8000)])
           : AbortSignal.timeout(8000),
       });
-      if (res.ok) return pageSchema.safeParse(await res.json()).data;
+      if (res.ok) {
+        const page = pageSchema.safeParse(await res.json()).data;
+        onReads?.(page?.data?.length ?? 0);
+        return page;
+      }
     } catch {
       signal?.throwIfAborted();
     }
