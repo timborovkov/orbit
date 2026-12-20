@@ -86,6 +86,9 @@ export async function persistChannelEvent(
         accountId: existing.accountId ?? event.accountId,
         threadId: existing.threadId ?? event.threadId,
         authorId: existing.authorId ?? event.authorId,
+        // Discovery saves filtered-out posts without author profiles; a later sighting fills them in.
+        authorUsername: existing.authorUsername ?? event.authorUsername,
+        authorName: existing.authorName ?? event.authorName,
         providerCreatedAt: existing.providerCreatedAt ?? event.providerCreatedAt,
         ...(promote && !existing.runId
           ? { admissionStatus: 'pending' as const, admissionReason: null }

@@ -10,6 +10,7 @@ import { claimJobs, completeJob, failJob, releaseClaim } from '@/lib/queue/jobs'
 import {
   CHANNEL_EVENT_JOB,
   ingestChannelEvent,
+  persistChannelEvent,
   processChannelEventJob,
 } from '@/lib/runtime/channels/ingest';
 import { loadChannelThread } from '@/lib/runtime/channels/thread';
@@ -787,6 +788,27 @@ test('authors are bought only for selected posts unless a filter reads them', as
   await poll();
   expect(requests[1]).toMatchObject({ includeAuthors: true });
   expect(lookups).toHaveLength(1);
+});
+
+test('a later sighting fills in the author of a post saved without one', async () => {
+  const agentId = await createAgent('Author Backfill', '*');
+  const event = {
+    agentId,
+    provider: X_PROVIDER,
+    providerEventId: '1880000000000000001',
+    payload: { id: '1880000000000000001' },
+    text: 'Filtered out by discovery',
+    authorId: '42',
+  };
+  await db().transaction((tx) =>
+    persistChannelEvent(tx, { ...event, admissionStatus: 'rejected', admissionReason: 'Too old.' }),
+  );
+  await db().transaction((tx) =>
+    persistChannelEvent(tx, { ...event, authorUsername: 'ada', authorName: 'Ada' }),
+  );
+  const [row] = await sql`SELECT author_username, author_name FROM source_events
+    WHERE agent_id=${agentId} AND provider_event_id=${event.providerEventId}`;
+  expect(row).toEqual({ author_username: 'ada', author_name: 'Ada' });
 });
 
 test('a rate-limited model holds the paid search until its retry time', async () => {
