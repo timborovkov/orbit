@@ -2,9 +2,11 @@ import 'server-only';
 
 import { and, desc, eq, isNotNull } from 'drizzle-orm';
 
+import { requireAdmin } from '@/lib/auth';
 import { db, type Tx } from '@/lib/db';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
 import { channelModelOptions, scheduleChannelWork } from '@/lib/runtime/channels/registry';
+import { type ChatConfigChanges, reviewableChatConfig } from '@/lib/runtime/chat-config-proposal';
 import { type AgentConfig, configSchema, type StoredAgentConfig } from '@/lib/runtime/config';
 import { modelProfileIssueLabel, modelProfileIssues } from '@/lib/runtime/model-capabilities';
 import { modelProfiles } from '@/lib/runtime/model-profiles';
@@ -200,4 +202,64 @@ export async function persistCredential(
       ? 'Credential removed. Simulations will use the environment default.'
       : 'Credential removed.',
   };
+}
+
+async function proposedConfiguration(
+  agentId: string,
+  changes: ChatConfigChanges,
+  version?: number,
+) {
+  const [base] = await db()
+    .select({ version: configurations.version, config: configurations.config })
+    .from(configurations)
+    .where(
+      and(
+        eq(configurations.agentId, agentId),
+        version === undefined ? undefined : eq(configurations.version, version),
+      ),
+    )
+    .orderBy(desc(configurations.version))
+    .limit(1);
+  if (!base) return { error: 'Configuration not found.' };
+  const proposed = reviewableChatConfig(base.config, changes);
+  if (!proposed)
+    return { error: 'These changes are invalid or leave the configuration unchanged.' };
+  const modelError = await validateModels(proposed.config, base.config);
+  return { base, proposed, modelError };
+}
+
+/** Field changes applied to the latest version, as the admin chat proposes them. Saves nothing. */
+export async function previewConfigurationChange(agentId: string, changes: ChatConfigChanges) {
+  await requireAdmin();
+  const result = await proposedConfiguration(agentId, changes);
+  if ('error' in result) return result;
+  return {
+    baseVersion: result.base.version,
+    diff: result.proposed.diff,
+    modelError: result.modelError ?? null,
+  };
+}
+
+/** Saves the next version only if `baseVersion` is still the latest one. */
+export async function saveConfigurationChange(
+  actor: string,
+  agentId: string,
+  baseVersion: number,
+  changes: ChatConfigChanges,
+) {
+  const result = await proposedConfiguration(agentId, changes, baseVersion);
+  if ('error' in result) return result;
+  if (result.modelError) return { error: result.modelError };
+  const { proposed } = result;
+  return db().transaction(async (tx) => {
+    const current = await lockConfiguration(tx, agentId);
+    if (!current || current.version !== baseVersion)
+      return { error: 'The configuration changed. Preview the change again.' };
+    await saveNextConfiguration(tx, actor, current, proposed.config);
+    return {
+      version: baseVersion + 1,
+      diff: proposed.diff,
+      pinnedVersionStaysActive: Boolean(current.agent.pinnedConfigurationId),
+    };
+  });
 }

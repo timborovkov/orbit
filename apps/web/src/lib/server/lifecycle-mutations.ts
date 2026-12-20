@@ -17,7 +17,13 @@ import { scheduleChannelWork } from '@/lib/runtime/channels/registry';
 import { configSchema } from '@/lib/runtime/config';
 import { agents, type ApprovalSettings, audit, configurations } from '@/lib/schema';
 
-export async function persistLifecycle(actor: string, agentId: string, next: LifecycleState) {
+export async function persistLifecycle(
+  actor: string,
+  agentId: string,
+  next: LifecycleState,
+  /** Refuse unless the locked row is in one of these states (external callers). */
+  from?: readonly LifecycleState[],
+) {
   const parsed = lifecycleSchema.safeParse(next);
   if (!parsed.success) return { error: 'Choose a valid lifecycle state.' as const };
 
@@ -26,6 +32,11 @@ export async function persistLifecycle(actor: string, agentId: string, next: Lif
       0,
     );
     if (!agent) return { error: 'Agent not found.' as const };
+    if (from && agent.lifecycle !== parsed.data && !from.includes(agent.lifecycle)) {
+      return {
+        error: `The agent is ${lifecycleLabels[agent.lifecycle].toLowerCase()}; this change is not available from that state.`,
+      };
+    }
     if (agent.lifecycle === parsed.data) {
       return { message: `Lifecycle already ${lifecycleLabels[parsed.data].toLowerCase()}.` };
     }
