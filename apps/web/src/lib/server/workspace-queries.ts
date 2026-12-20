@@ -116,7 +116,8 @@ export async function getOverview() {
 }
 
 async function loadAgentDirectory() {
-  const [team, presets] = await Promise.all([
+  const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  const [team, presets, approvals, runStats] = await Promise.all([
     db()
       .select({
         id: agents.id,
@@ -128,9 +129,33 @@ async function loadAgentDirectory() {
       .from(agents)
       .orderBy(desc(agents.createdAt), asc(agents.name)),
     db().select().from(templates).orderBy(asc(templates.title)),
+    db()
+      .select({ agentId: actionIntents.agentId, count: sql<number>`count(*)::int` })
+      .from(actionIntents)
+      .where(eq(actionIntents.reviewStatus, 'pending'))
+      .groupBy(actionIntents.agentId),
+    db()
+      .select({
+        agentId: runs.agentId,
+        lastRunAt: sql<string | null>`max(${runs.createdAt})`,
+        // A failed run with a defer reason was postponed, not broken.
+        recentFailures: sql<number>`count(*) filter (where ${runs.status} in ('failed', 'interrupted') and ${runs.deferReason} is null and ${runs.createdAt} > ${dayAgo.toISOString()})::int`,
+      })
+      .from(runs)
+      .groupBy(runs.agentId),
   ]);
+  const pendingByAgent = new Map(approvals.map((row) => [row.agentId, row.count]));
+  const runsByAgent = new Map(runStats.map((row) => [row.agentId, row]));
   return {
-    team,
+    team: team.map((agent) => {
+      const activity = runsByAgent.get(agent.id);
+      return {
+        ...agent,
+        pendingApprovals: pendingByAgent.get(agent.id) ?? 0,
+        recentFailures: activity?.recentFailures ?? 0,
+        lastRunAt: activity?.lastRunAt ? new Date(activity.lastRunAt) : null,
+      };
+    }),
     presets: presets.map(({ id, title, config }) => ({
       id,
       title,

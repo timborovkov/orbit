@@ -2185,3 +2185,37 @@ input[type='checkbox']:not([aria-hidden='true']):disabled {
   cursor: not-allowed;
   opacity: 0.5;
 }
+
+/* Directory rows say what each agent is waiting on without opening it. */
+.roster-signals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.roster-signals a {
+  position: relative;
+  z-index: 1;
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.roster-copy .roster-signals a::after {
+  content: none;
+}
+.roster-signals a[data-tone='attention'] {
+  color: var(--workspace-accent);
+}
+.roster-signals a[data-tone='danger'] {
+  color: var(--danger);
+}
+.directory-attention-count {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.directory-filters button[aria-pressed='true'] {
+  color: var(--workspace-accent);
+  border-color: var(--workspace-accent);
+}

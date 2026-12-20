@@ -198,6 +198,12 @@ agent names and missions. Combine search with a lifecycle filter and retain
 both in the URL. Show the result count, provide a clear-filters action for
 any active filter and return focus to search after clearing it. Keep agent creation available when the workspace is empty.
 
+Each row says what the agent is waiting on: pending approvals and runs that
+failed in the last 24 hours link to where they are handled, followed by the
+time of the last run. A postponed run is not a failure. **Needs you** narrows
+the list to agents with either signal, shows how many there are and is kept
+in the URL with the other filters.
+
 ### Sign-in and appearance
 
 Use a two-column sign-in screen with the orbital horizon and original emblem
