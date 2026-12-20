@@ -27,11 +27,13 @@ function buildPdf(text: string) {
 
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 
-test('PDF content hash covers the original bytes, not the detached buffer', async () => {
+test('PDF content hash covers the original bytes and keeps the input buffer', async () => {
   const bytes = buildPdf('Hello knowledge');
   const expected = sha256(bytes);
+  const length = bytes.byteLength;
   const document = await extractKnowledgeDocument(bytes, 'pdf');
   expect(document.text).toContain('Hello knowledge');
   expect(document.contentHash).toBe(expected);
   expect(document.contentHash).not.toBe(sha256(new Uint8Array()));
+  expect(bytes.byteLength).toBe(length);
 });
