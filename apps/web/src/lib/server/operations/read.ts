@@ -14,6 +14,7 @@ import {
   getAgentWorkspace,
   getApprovalsInbox,
   getGlobalPause,
+  getPendingApprovalCount,
 } from '@/lib/server/workspace-queries';
 import { getDmInbox } from '@/lib/server/x-dm';
 
@@ -31,7 +32,7 @@ function runOutcome(result: SimulationResult) {
   const answer = draftAnswerFromResult(result)?.answer;
   return {
     answer: untrusted(answer),
-    error: result.error,
+    error: untrusted(result.error),
     actions: result.actions.map((action) => ({
       type: action.type,
       policy: action.policy,
@@ -108,7 +109,7 @@ export const readOperations = [
         budgets: agent.budgets,
         usage,
         openRouterKeySource: view.keySource,
-        pendingApprovals: view.reviews.filter((review) => review.status === 'pending').length,
+        pendingApprovals: await getPendingApprovalCount(id),
         globalOutboundPaused: view.globalPaused,
       };
     },
@@ -184,7 +185,7 @@ export const readOperations = [
     input: z.object({ agentId, channel: z.enum(['email', 'x_dm']), page }),
     async handler({ agentId: id, channel, page: threadPage }) {
       if (channel === 'email') {
-        const inbox = await getEmailInbox(id, undefined, threadPage, 1);
+        const inbox = await getEmailInbox(id, undefined, threadPage, 1, undefined, false);
         return {
           channel,
           threads: inbox.threads.map((thread) => ({
@@ -219,12 +220,12 @@ export const readOperations = [
     input: z.object({
       agentId,
       channel: z.enum(['email', 'x_dm']),
-      threadId: z.string().min(1).max(200).describe('Thread ID from list_conversations.'),
+      threadId: z.uuid().describe('Thread ID from list_conversations.'),
       page: page.describe('1-based page; page 1 holds the newest messages.'),
     }),
     async handler({ agentId: id, channel, threadId, page: messagePage }) {
       if (channel === 'email') {
-        const inbox = await getEmailInbox(id, threadId, 1, messagePage);
+        const inbox = await getEmailInbox(id, threadId, 1, messagePage, undefined, false);
         if (inbox.selectedId !== threadId)
           throw new OperationFailure('Conversation not found.', 'not_found');
         return {
@@ -288,7 +289,7 @@ export const readOperations = [
             runId: item.runId,
             createdAt: item.createdAt,
             expiresAt: item.reviewExpiresAt,
-            recipients: item.recipients,
+            recipients: item.recipients?.map((recipient) => untrusted(recipient)) ?? null,
             subject: untrusted(item.subject),
             draft: untrusted(item.draft),
             reason: untrusted(item.reason),
@@ -298,7 +299,7 @@ export const readOperations = [
               ? {
                   operation: item.tregWriteReview.operation,
                   method: item.tregWriteReview.method,
-                  path: item.tregWriteReview.path,
+                  path: untrusted(item.tregWriteReview.path),
                   input: untrusted(JSON.stringify(item.tregWriteReview.input ?? null)),
                 }
               : null,
@@ -307,7 +308,7 @@ export const readOperations = [
                   channel: item.sourcePost.channel,
                   author: untrusted(item.sourcePost.author),
                   text: untrusted(item.sourcePost.text),
-                  url: item.sourcePost.href,
+                  url: untrusted(item.sourcePost.href),
                 }
               : null,
             blockedReason: item.blockedReason ?? null,
@@ -357,12 +358,12 @@ export const readOperations = [
       return {
         documents: documents.map((document) => ({
           id: document.id,
-          title: document.title,
-          filename: document.filename,
+          title: untrusted(document.title),
+          filename: untrusted(document.filename),
           contentKind: document.contentKind,
           byteSize: document.byteSize,
           status: document.status,
-          error: document.error,
+          error: untrusted(document.error),
           chunkCount: document.chunkCount,
           createdAt: document.createdAt,
           processedAt: document.processedAt,

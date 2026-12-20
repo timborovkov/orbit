@@ -24,12 +24,17 @@ function settle<T extends object>(result: T | { error: string }) {
 }
 
 const changes = chatConfigChanges.describe(
-  'Fields to change, each with its complete replacement value: name, mission, role, personality, instructions, engagementCriteria, mainModel, evaluatorModel, xDiscoveryPaused, xDiscoveryMaxPostsPerPoll, xSearchQuerySettings, xDiscoveryFilters. Saving xDiscoveryPaused or xDiscoveryMaxPostsPerPoll needs the admin scope.',
+  'Fields to change, each with its complete replacement value: name, mission, role, personality, instructions, engagementCriteria, mainModel, evaluatorModel, xDiscoveryPaused, xDiscoveryMaxPostsPerPoll, xSearchQuerySettings, xDiscoveryFilters. Changing xDiscoveryPaused, xDiscoveryMaxPostsPerPoll, xSearchQuerySettings or xDiscoveryFilters needs the admin scope.',
 );
 
-// These two fields decide how much paid X API reading an agent does, so only
-// admin credentials may save them.
-const spendFields = new Set(['xDiscoveryPaused', 'xDiscoveryMaxPostsPerPoll']);
+// These fields decide how much paid X API reading an agent does, so only admin
+// credentials may preview or save them.
+const spendFields = new Set([
+  'xDiscoveryPaused',
+  'xDiscoveryMaxPostsPerPoll',
+  'xSearchQuerySettings',
+  'xDiscoveryFilters',
+]);
 async function requireSpendScope(fields: { field: string }[]) {
   if (fields.some(({ field }) => spendFields.has(field))) await requireScope('admin');
 }
@@ -70,7 +75,7 @@ export const operateOperations = [
     title: 'Pause an agent',
     description: `Pause a shadow or live agent. It stops accepting new work and pending jobs are cancelled; running work finishes or expires. ${confirm}`,
     scope: 'operate',
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
     input: z.object({ agentId }),
     async handler({ agentId: id }, { actor }) {
       return settle(await persistLifecycle(actor, id, 'paused', ['shadow', 'live']));
@@ -128,6 +133,7 @@ export const operateOperations = [
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     input: z.object({ agentId, changes }),
     async handler({ agentId: id, changes: fields }) {
+      await requireSpendScope(fields);
       return settle(await previewConfigurationChange(id, fields));
     },
   }),

@@ -424,3 +424,38 @@ test('only an admin credential can change X discovery spend settings', async () 
   expect(saved.structuredContent).toMatchObject({ version: version + 1 });
   await owner.close();
 });
+
+test('a request carrying a batch of JSON-RPC messages is refused', async () => {
+  const response = await handle(
+    new Request('http://localhost:3000/api/mcp', {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer read-token',
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+      },
+      body: JSON.stringify(
+        Array.from({ length: 3 }, (_, id) => ({ jsonrpc: '2.0', id, method: 'tools/list' })),
+      ),
+    }),
+  );
+  expect(response.status).toBe(400);
+});
+
+test('operate credentials cannot preview X search spend changes and bad IDs are input errors', async () => {
+  const operate = await connect('operate-token');
+  const preview = await call(operate, 'preview_configuration_change', {
+    agentId,
+    changes: [{ field: 'xSearchQuerySettings', value: [] }],
+  });
+  expect(preview.isError).toBe(true);
+  expect(preview.content[0]?.text).toContain('admin scope');
+  const thread = await call(operate, 'get_conversation', {
+    agentId,
+    channel: 'email',
+    threadId: 'not-a-uuid',
+  });
+  expect(thread.isError).toBe(true);
+  expect(thread.content[0]?.text).not.toBe('The operation failed.');
+  await operate.close();
+});

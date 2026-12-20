@@ -88,6 +88,11 @@ export function createMcpHandler(
           headers: auth.status === 401 ? { 'WWW-Authenticate': 'Bearer realm="Orbit"' } : {},
         },
       );
+    // The rate limit counts HTTP requests, so each request may carry only one
+    // JSON-RPC message; MCP itself dropped batching in 2025-06-18.
+    const body: unknown = await request.json().catch(() => undefined);
+    if (body === undefined || Array.isArray(body))
+      return Response.json({ error: 'Send one JSON-RPC message per request.' }, { status: 400 });
     const server = createServer(auth.principal, registry);
     const transport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
@@ -95,7 +100,7 @@ export function createMcpHandler(
     });
     try {
       await server.connect(transport);
-      return await transport.handleRequest(request);
+      return await transport.handleRequest(request, { parsedBody: body });
     } catch (error) {
       reportFailure('web.request', {}, error);
       return Response.json({ error: 'The MCP request failed.' }, { status: 500 });
