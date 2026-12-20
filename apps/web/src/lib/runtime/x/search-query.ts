@@ -39,11 +39,11 @@ export function xQueryRequest(
   return {
     query: query.query,
     postType: query.postType,
-    ...(sinceId
-      ? { sinceId }
-      : maxAge >= 168
-        ? {}
-        : { startTime: new Date(now.getTime() - maxAge * 3_600_000).toISOString() }),
+    ...(sinceId ? { sinceId } : {}),
+    // Sent with a cursor too: the live adapter drops a cursor older than the horizon.
+    ...(maxAge >= 168
+      ? {}
+      : { startTime: new Date(now.getTime() - maxAge * 3_600_000).toISOString() }),
   };
 }
 
