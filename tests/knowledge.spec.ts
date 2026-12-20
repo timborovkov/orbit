@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import postgres from 'postgres';
 
 import { truncateWorkspaceFixtures } from './fixture-cleanup';
-import { openWorkspaceTab } from './workspace-nav';
+import { openKnowledgeSection, openWorkspaceTab } from './workspace-nav';
 
 test('an admin can index, inspect and enable an agent’s knowledge library', async ({ page }) => {
   const sql = postgres('postgres://orbit:orbit_dev@localhost:5432/orbit_test');
@@ -27,24 +27,13 @@ test('an admin can index, inspect and enable an agent’s knowledge library', as
   await expect(page).not.toHaveURL(/onboarding=/);
 
   await openWorkspaceTab(page, 'Knowledge');
-  const section = page.getByLabel('Knowledge section', { exact: true });
-  if (await section.count()) {
-    await section.click();
-    await page.getByRole('option', { name: 'Playground' }).click();
-  } else {
-    await page.getByRole('button', { name: 'Playground', exact: true }).click();
-  }
+  await openKnowledgeSection(page, 'Playground');
   const toggle = page.getByRole('switch', { name: 'Use knowledge in Playground' });
   await expect(toggle).toHaveAttribute('aria-checked', 'false');
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-checked', 'true');
 
-  if (await section.count()) {
-    await section.click();
-    await page.getByRole('option', { name: 'Documents' }).click();
-  } else {
-    await page.getByRole('button', { name: 'Documents', exact: true }).click();
-  }
+  await openKnowledgeSection(page, 'Documents');
   const library = page.getByRole('region', { name: 'Documents' });
   const file = {
     name: 'billing.md',
@@ -55,12 +44,7 @@ test('an admin can index, inspect and enable an agent’s knowledge library', as
   const item = library.getByRole('listitem').filter({ hasText: 'billing' });
   await expect(item.getByText('Ready', { exact: true })).toBeVisible({ timeout: 20000 });
 
-  if (await section.count()) {
-    await section.click();
-    await page.getByRole('option', { name: 'Inspector' }).click();
-  } else {
-    await page.getByRole('button', { name: 'Inspector', exact: true }).click();
-  }
+  await openKnowledgeSection(page, 'Inspector');
   await page.getByRole('textbox', { name: 'Query' }).fill('invoice due date');
   await page.getByRole('button', { name: 'Inspect', exact: true }).click();
   const inspector = page.getByRole('region', { name: 'Inspector' });
@@ -69,17 +53,13 @@ test('an admin can index, inspect and enable an agent’s knowledge library', as
   await page.setViewportSize({ width: 390, height: 844 });
   await openWorkspaceTab(page, 'Playground');
   await openWorkspaceTab(page, 'Knowledge');
-  const mobileSection = page.getByLabel('Knowledge section', { exact: true });
-  await mobileSection.click();
-  await page.getByRole('option', { name: 'Playground' }).click();
+  await openKnowledgeSection(page, 'Playground');
   await expect(toggle).toHaveAttribute('aria-checked', 'true');
-  await mobileSection.click();
-  await page.getByRole('option', { name: 'Documents' }).click();
+  await openKnowledgeSection(page, 'Documents');
   await item.getByRole('button', { name: 'Actions for billing' }).click();
   await page.getByRole('menuitem', { name: 'Delete…' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(item).toHaveCount(0);
-  await mobileSection.click();
-  await page.getByRole('option', { name: 'Inspector' }).click();
+  await openKnowledgeSection(page, 'Inspector');
   await expect(inspector.getByText(/December 7/)).toHaveCount(0);
 });
