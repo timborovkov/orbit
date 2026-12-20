@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "orbit": {
+      "type": "http",
+      "url": "${ORBIT_URL}/api/mcp",
+      "headers": {
+        "Authorization": "Bearer ${ORBIT_API_TOKEN}"
+      }
+    }
+  }
+}

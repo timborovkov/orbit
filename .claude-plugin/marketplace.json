@@ -1,0 +1,14 @@
+{
+  "name": "orbit",
+  "description": "Claude Code plugins for managing a self-hosted Orbit instance",
+  "owner": {
+    "name": "Orbit maintainers"
+  },
+  "plugins": [
+    {
+      "name": "orbit",
+      "source": "./integrations/claude-plugin",
+      "description": "Connect Claude Code to your Orbit instance's MCP endpoint, with guidance for managing agents safely"
+    }
+  ]
+}
