@@ -62,9 +62,16 @@ function decodeText(bytes: Uint8Array) {
 }
 
 async function extractPdf(bytes: Uint8Array): Promise<ExtractedDocument> {
+  // Hash first: PDF.js takes ownership of (detaches) the buffer it is given.
+  const contentHash = hashBytes(bytes);
   const { extractText, getDocumentProxy } = await import('unpdf');
   const pdf = await getDocumentProxy(bytes);
-  const extracted = await extractText(pdf, { mergePages: false });
+  let extracted: Awaited<ReturnType<typeof extractText>>;
+  try {
+    extracted = await extractText(pdf, { mergePages: false });
+  } finally {
+    await pdf.loadingTask.destroy();
+  }
   const rawPages: string[] = Array.isArray(extracted.text) ? extracted.text : [extracted.text];
   const pages = rawPages.map((page) => page.replace(/\r\n/g, '\n').trim());
   const sections: ExtractedSection[] = [];
@@ -94,7 +101,7 @@ async function extractPdf(bytes: Uint8Array): Promise<ExtractedDocument> {
         : 'This PDF could not be read.',
     );
   }
-  return { text: full, contentHash: hashBytes(bytes), sections };
+  return { text: full, contentHash, sections };
 }
 
 export async function extractKnowledgeDocument(
