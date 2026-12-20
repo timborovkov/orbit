@@ -1294,3 +1294,92 @@ export const apiTokens = pgTable(
       .where(sql`revoked_at IS NULL`),
   ],
 );
+
+/** Self-registered public OAuth clients (RFC 7591). `clientId` is not a secret. */
+export const oauthClients = pgTable(
+  'oauth_clients',
+  {
+    clientId: text('client_id').primaryKey(),
+    clientName: text('client_name').notNull(),
+    redirectUris: text('redirect_uris').array().notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    // Set at the first consent; unconsented registrations are pruned after a day.
+    authorizedAt: timestamp('authorized_at', { withTimezone: true }),
+    // Fixed-window limit on token endpoint requests per client.
+    windowStart: timestamp('window_start', { withTimezone: true }).defaultNow().notNull(),
+    windowRequests: integer('window_requests').notNull().default(0),
+  },
+  (table) => [
+    index('oauth_clients_unauthorized_idx')
+      .on(table.createdAt)
+      .where(sql`authorized_at IS NULL`),
+  ],
+);
+
+/** An administrator's consent for one client. Revoking it ends all of its tokens. */
+export const oauthGrants = pgTable(
+  'oauth_grants',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    clientId: text('client_id')
+      .notNull()
+      .references(() => oauthClients.clientId, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    scope: text('scope').$type<Scope>().notNull(),
+    resource: text('resource').notNull(),
+    redirectUri: text('redirect_uri').notNull(),
+    createdBy: text('created_by').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    windowStart: timestamp('window_start', { withTimezone: true }).defaultNow().notNull(),
+    windowRequests: integer('window_requests').notNull().default(0),
+  },
+  (table) => [
+    check('oauth_grants_scope', sql`${table.scope} IN ('read', 'operate', 'admin')`),
+    index('oauth_grants_client_idx').on(table.clientId),
+    index('oauth_grants_created_idx').on(table.createdAt.desc()),
+  ],
+);
+
+export const oauthCodes = pgTable(
+  'oauth_codes',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    codeHash: text('code_hash').notNull().unique(),
+    grantId: uuid('grant_id')
+      .notNull()
+      .references(() => oauthGrants.id, { onDelete: 'cascade' }),
+    redirectUri: text('redirect_uri').notNull(),
+    codeChallenge: text('code_challenge').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    usedAt: timestamp('used_at', { withTimezone: true }),
+  },
+  (table) => [
+    index('oauth_codes_grant_idx').on(table.grantId),
+    index('oauth_codes_expires_idx').on(table.expiresAt),
+  ],
+);
+
+export const oauthTokens = pgTable(
+  'oauth_tokens',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    tokenHash: text('token_hash').notNull().unique(),
+    grantId: uuid('grant_id')
+      .notNull()
+      .references(() => oauthGrants.id, { onDelete: 'cascade' }),
+    kind: text('kind').$type<'access' | 'refresh'>().notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    // A refresh token is single-use: set when it is rotated.
+    usedAt: timestamp('used_at', { withTimezone: true }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  },
+  (table) => [
+    check('oauth_tokens_kind', sql`${table.kind} IN ('access', 'refresh')`),
+    index('oauth_tokens_grant_idx').on(table.grantId),
+    index('oauth_tokens_expires_idx').on(table.expiresAt),
+  ],
+);
