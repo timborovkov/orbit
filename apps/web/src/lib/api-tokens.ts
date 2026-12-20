@@ -25,6 +25,10 @@ export function parseBearerToken(header: string | null): string | null {
   return TOKEN_BODY.test(token.slice(API_TOKEN_PREFIX.length)) ? token : null;
 }
 
-export function apiTokenActor(name: string) {
-  return `${name} (API token)`;
+/**
+ * Audit name for a token. Names can be reused after revocation, so the
+ * non-secret display prefix keeps each token's audit rows distinct.
+ */
+export function apiTokenActor(name: string, displayPrefix: string) {
+  return `${name} (API token ${displayPrefix}…)`;
 }

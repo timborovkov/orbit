@@ -83,7 +83,11 @@ test('a valid token authenticates as its principal and records use', async () =>
   const result = await authenticateBearer(`Bearer ${token}`);
   expect(result).toEqual({
     ok: true,
-    principal: { actor: `Script ${run} (API token)`, scope: 'admin', credentialId: row.id },
+    principal: {
+      actor: `Script ${run} (API token ${row.displayPrefix}…)`,
+      scope: 'admin',
+      credentialId: row.id,
+    },
   });
   const [stored] = await sql`select last_used_at from api_tokens where id = ${row.id}`;
   expect(stored?.last_used_at).toBeInstanceOf(Date);

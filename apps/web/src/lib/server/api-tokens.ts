@@ -155,6 +155,7 @@ export async function authenticateBearer(
     .returning({
       id: apiTokens.id,
       name: apiTokens.name,
+      displayPrefix: apiTokens.displayPrefix,
       scope: apiTokens.scope,
       windowRequests: apiTokens.windowRequests,
     });
@@ -163,6 +164,10 @@ export async function authenticateBearer(
     return { ok: false, status: 429, reason: 'Rate limit exceeded; retry in a minute' };
   return {
     ok: true,
-    principal: { actor: apiTokenActor(row.name), scope: row.scope, credentialId: row.id },
+    principal: {
+      actor: apiTokenActor(row.name, row.displayPrefix),
+      scope: row.scope,
+      credentialId: row.id,
+    },
   };
 }
