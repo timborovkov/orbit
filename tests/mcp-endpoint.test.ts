@@ -344,15 +344,21 @@ test('a configuration change is previewed, then saved as the next version', asyn
     baseVersion: 1,
     changes,
   });
-  expect(saved.structuredContent).toMatchObject({ version: 2 });
+  expect(saved.structuredContent).toMatchObject({ version: 2, active: false });
   const stale = await call(client, 'save_configuration_change', {
     agentId,
     baseVersion: 1,
     changes,
   });
   expect(stale.isError).toBe(true);
-  const [agent] = await sql`SELECT mission FROM agents WHERE id = ${agentId}`;
-  expect(agent.mission).toBe(`Mission ${tag}`);
+  // An operate save is a draft: the agent stays pinned to the version it ran.
+  const [agent] = await sql`
+    SELECT a.mission, c.version AS pinned
+    FROM agents a JOIN agent_configurations c ON c.id = a.pinned_configuration_id
+    WHERE a.id = ${agentId}
+  `;
+  expect(agent.mission).not.toBe(`Mission ${tag}`);
+  expect(agent.pinned).toBe(1);
   expect((await auditActions(operator.actor)).map((row) => row.action)).toContain(
     `Saved configuration v2 for MCP agent ${tag}`,
   );
@@ -458,4 +464,23 @@ test('operate credentials cannot preview X search spend changes and bad IDs are 
   expect(thread.isError).toBe(true);
   expect(thread.content[0]?.text).not.toBe('The operation failed.');
   await operate.close();
+});
+
+test('an admin credential saves and activates a change for an agent following the latest version', async () => {
+  await sql`UPDATE agents SET pinned_configuration_id = NULL WHERE id = ${agentId}`;
+  const [{ version }] = await sql`
+    SELECT max(version)::int AS version FROM agent_configurations WHERE agent_id = ${agentId}
+  `;
+  const owner = await connect('admin-token');
+  const saved = await call(owner, 'save_configuration_change', {
+    agentId,
+    baseVersion: version,
+    changes: [{ field: 'mission', value: `Active mission ${tag}` }],
+  });
+  expect(saved.structuredContent).toMatchObject({ version: version + 1, active: true });
+  const [agent] =
+    await sql`SELECT mission, pinned_configuration_id FROM agents WHERE id = ${agentId}`;
+  expect(agent.mission).toBe(`Active mission ${tag}`);
+  expect(agent.pinned_configuration_id).toBeNull();
+  await owner.close();
 });

@@ -3,6 +3,7 @@ import 'server-only';
 import { z } from 'zod';
 
 import { requireScope } from '@/lib/auth';
+import { currentPrincipal, scopeIncludes } from '@/lib/principal';
 import { chatConfigChanges } from '@/lib/runtime/chat-config-proposal';
 import { enqueueSimulation } from '@/lib/runtime/run-admission';
 import { persistLifecycle } from '@/lib/server/lifecycle-mutations';
@@ -140,7 +141,7 @@ export const operateOperations = [
   defineOperation({
     name: 'save_configuration_change',
     title: 'Save a configuration change as a new version',
-    description: `Save a configuration change as the next version. Earlier versions are kept. Call preview_configuration_change first, show its diff, and pass its baseVersion; the save is refused if the configuration changed since. ${confirm}`,
+    description: `Save a configuration change as the next version. Earlier versions are kept. Call preview_configuration_change first, show its diff, and pass its baseVersion; the save is refused if the configuration changed since. With an operate credential the new version is a draft: the agent keeps running its current version until the administrator activates the draft in the agent's Versions panel. Admin credentials activate it at once unless the agent is pinned. ${confirm}`,
     scope: 'operate',
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
     input: z.object({
@@ -150,7 +151,11 @@ export const operateOperations = [
     }),
     async handler({ agentId: id, baseVersion, changes: fields }, { actor }) {
       await requireSpendScope(fields);
-      return settle(await saveConfigurationChange(actor, id, baseVersion, fields));
+      return settle(
+        await saveConfigurationChange(actor, id, baseVersion, fields, {
+          activate: scopeIncludes(currentPrincipal()?.scope ?? 'operate', 'admin'),
+        }),
+      );
     },
   }),
 ];

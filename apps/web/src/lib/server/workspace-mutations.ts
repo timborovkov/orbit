@@ -240,12 +240,18 @@ export async function previewConfigurationChange(agentId: string, changes: ChatC
   };
 }
 
-/** Saves the next version only if `baseVersion` is still the latest one. */
+/**
+ * Saves the next version only if `baseVersion` is still the latest one. With
+ * `activate: false` the new version is a draft: an agent following the latest
+ * version is pinned to the version it runs now, so an administrator activates
+ * the draft from Versions.
+ */
 export async function saveConfigurationChange(
   actor: string,
   agentId: string,
   baseVersion: number,
   changes: ChatConfigChanges,
+  { activate }: { activate: boolean },
 ) {
   const result = await proposedConfiguration(agentId, changes, baseVersion);
   if ('error' in result) return result;
@@ -255,11 +261,23 @@ export async function saveConfigurationChange(
     const current = await lockConfiguration(tx, agentId);
     if (!current || current.version !== baseVersion)
       return { error: 'The configuration changed. Preview the change again.' };
-    await saveNextConfiguration(tx, actor, current, proposed.config);
+    let target = current;
+    if (!activate && !current.agent.pinnedConfigurationId) {
+      await tx
+        .update(agents)
+        .set({ pinnedConfigurationId: current.id })
+        .where(eq(agents.id, agentId));
+      await tx.insert(audit).values({
+        actor,
+        action: `${agentId}: Pinned v${current.version} (${current.id}) to keep it active while v${current.version + 1} waits for activation`,
+      });
+      target = { ...current, agent: { ...current.agent, pinnedConfigurationId: current.id } };
+    }
+    await saveNextConfiguration(tx, actor, target, proposed.config);
     return {
       version: baseVersion + 1,
       diff: proposed.diff,
-      pinnedVersionStaysActive: Boolean(current.agent.pinnedConfigurationId),
+      active: !target.agent.pinnedConfigurationId,
     };
   });
 }
