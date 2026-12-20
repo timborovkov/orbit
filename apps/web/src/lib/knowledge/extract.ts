@@ -63,8 +63,15 @@ function decodeText(bytes: Uint8Array) {
 
 async function extractPdf(bytes: Uint8Array): Promise<ExtractedDocument> {
   const { extractText, getDocumentProxy } = await import('unpdf');
-  const pdf = await getDocumentProxy(bytes);
-  const extracted = await extractText(pdf, { mergePages: false });
+  // PDF.js takes ownership of (detaches) the buffer it is given; hand it a copy so the
+  // caller's bytes stay intact for hashing and any later use.
+  const pdf = await getDocumentProxy(bytes.slice());
+  let extracted: Awaited<ReturnType<typeof extractText>>;
+  try {
+    extracted = await extractText(pdf, { mergePages: false });
+  } finally {
+    await pdf.loadingTask.destroy();
+  }
   const rawPages: string[] = Array.isArray(extracted.text) ? extracted.text : [extracted.text];
   const pages = rawPages.map((page) => page.replace(/\r\n/g, '\n').trim());
   const sections: ExtractedSection[] = [];

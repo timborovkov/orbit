@@ -11,6 +11,8 @@ export const budgetDefaults = {
   maxConcurrentRuns: 1,
   maxToolStepsPerRun: 10,
   runDeadlineSeconds: 300,
+  /** About $5–10 a day at X's per-post and per-profile prices. */
+  dailyXReads: 1000,
 } as const;
 
 export const budgetsSchema = z.object({
@@ -23,6 +25,7 @@ export const budgetsSchema = z.object({
   maxConcurrentRuns: z.number().int().min(1).max(50),
   maxToolStepsPerRun: z.number().int().min(1).max(100),
   runDeadlineSeconds: z.number().int().min(30).max(3600),
+  dailyXReads: z.number().int().min(0).max(1_000_000),
 });
 
 export type AgentBudgets = z.infer<typeof budgetsSchema>;
@@ -77,6 +80,11 @@ export const budgetFields = [
     key: 'runDeadlineSeconds',
     label: 'Run deadline (seconds)',
     hint: 'Abort a run that exceeds this wall-clock deadline.',
+  },
+  {
+    key: 'dailyXReads',
+    label: 'Daily X discovery reads',
+    hint: 'Posts, authors and media X returns to discovery per UTC day. X bills each one.',
   },
 ] as const satisfies readonly {
   key: keyof AgentBudgets;
