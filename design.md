@@ -250,7 +250,7 @@ selection and participate in native undo. Keep the source value in the form
 when changing modes. Email and approval drafts use the shared plain text
 textarea.
 
-Use the shared Select for choice lists and compact section navigation. Choose compact or desktop navigation in CSS so the correct controls and current section are visible before hydration. Browser checks at 320px, 768px and 1440px verified both navigation levels with application JavaScript blocked.
+Use the shared Select for choice lists and compact section navigation, and the shared Input for form fields. Do not ship browser-default selects, checkboxes or text inputs. A form that posts a choice uses the choice Select, which submits its value, reports edits and follows resets like a native field. Form checkboxes stay native inputs restyled in CSS: the Radix Checkbox emits a change when a saved form resets, which dismisses the save confirmation and shows the stale value, so keep it for selection lists outside forms. File pickers and the appearance and query-type radio segments stay native. Choose compact or desktop navigation in CSS so the correct controls and current section are visible before hydration. Browser checks at 320px, 768px and 1440px verified both navigation levels with application JavaScript blocked.
 Menus align to the trigger and match its width. Flip or scroll the menu
 when space is tight, allow long option labels to wrap and place the menu
 above its dialog. Escape closes the menu first and restores focus to its

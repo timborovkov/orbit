@@ -8,6 +8,7 @@ import { routineState } from '@/app/routine-summary';
 import { WorkspaceForm } from '@/app/workspace-form';
 import { FollowingFields } from '@/app/x-following';
 import { Button } from '@/components/ui/button';
+import { ChoiceSelect } from '@/components/ui/choice-select';
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -73,10 +74,10 @@ export function RoutinesWorkbench({
                 <input type="hidden" name="version" value={version} />
                 <Field orientation="horizontal">
                   <input
+                    type="checkbox"
                     key={enabled ? 'enabled' : 'disabled'}
                     id={`${prefix}-enabled`}
                     name="enabled"
-                    type="checkbox"
                     defaultChecked={enabled}
                   />
                   <FieldLabel htmlFor={`${prefix}-enabled`}>Enable routine</FieldLabel>
@@ -165,16 +166,16 @@ export function RoutinesWorkbench({
                 {(inbound || publishing) && (
                   <Field>
                     <FieldLabel htmlFor={`${prefix}-mode`}>Sending mode</FieldLabel>
-                    <select
+                    <ChoiceSelect
                       id={`${prefix}-mode`}
                       name="mode"
                       defaultValue={mode}
-                      className="native-select"
-                    >
-                      <option value="automatic">Automatic in Live</option>
-                      <option value="approval">Require approval</option>
-                      <option value="disabled">Disabled</option>
-                    </select>
+                      options={[
+                        { value: 'automatic', label: 'Automatic in Live' },
+                        { value: 'approval', label: 'Require approval' },
+                        { value: 'disabled', label: 'Disabled' },
+                      ]}
+                    />
                   </Field>
                 )}
                 {inbound && (

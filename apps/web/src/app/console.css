@@ -1083,21 +1083,8 @@ html:has(.console-bar) {
 .routine-card input[type='number'] {
   max-width: 15rem;
 }
-.routine-card .native-select {
+.routine-card [data-slot='select-trigger'] {
   max-width: 25rem;
-}
-.routine-card input[type='checkbox'] {
-  width: 1rem;
-  height: 1rem;
-  accent-color: var(--workspace-accent);
-}
-.routine-card .native-select {
-  min-height: 40px;
-  padding-inline: 10px;
-  color: var(--ink);
-  background: var(--surface);
-  border: 1px solid var(--control-border);
-  border-radius: 6px;
 }
 .routine-card fieldset > .button {
   justify-self: start;
@@ -1526,12 +1513,7 @@ html:has(.console-bar) {
   font-weight: 600;
 }
 
-.routine-list .routine-card input[type='checkbox'] {
-  width: 24px;
-  height: 24px;
-  flex-shrink: 0;
-}
-.editorial-policy,
+.routine-list .editorial-policy,
 .editorial-policy fieldset {
   display: grid;
   gap: 0.75rem;
@@ -2157,4 +2139,49 @@ html:has(.console-bar) {
 }
 .access-fields-body > .routine-list {
   max-width: 54rem;
+}
+
+/* Choice lists fill the same column as the inputs beside them. */
+.model-setting label,
+.model-add-controls label {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* Checkboxes keep native form behaviour and take the console's own look. */
+input[type='checkbox']:not([aria-hidden='true']) {
+  appearance: none;
+  display: inline-grid;
+  flex: none;
+  place-content: center;
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  color: var(--primary-foreground);
+  background: var(--surface);
+  border: 1px solid var(--control-border);
+  border-radius: 4px;
+  box-shadow: none;
+  vertical-align: -3px;
+  cursor: pointer;
+}
+input[type='checkbox']:not([aria-hidden='true'])::before {
+  content: '';
+  width: 10px;
+  height: 10px;
+  background: currentcolor;
+  clip-path: polygon(14% 44%, 0 65%, 43% 100%, 100% 18%, 82% 4%, 40% 66%);
+  transform: scale(0);
+}
+input[type='checkbox']:not([aria-hidden='true']):checked {
+  background: var(--primary);
+  border-color: var(--primary);
+}
+input[type='checkbox']:not([aria-hidden='true']):checked::before {
+  transform: scale(1);
+}
+input[type='checkbox']:not([aria-hidden='true']):disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
 }

@@ -19,6 +19,7 @@ import { WorkspaceField, WorkspaceSelect } from '@/app/workspace-field';
 import { WorkspaceForm } from '@/app/workspace-form';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { ChoiceSelect } from '@/components/ui/choice-select';
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -191,11 +192,16 @@ function DmSettings({
         </Field>
         <Field>
           <FieldLabel htmlFor="dm-mode">DM replies</FieldLabel>
-          <select name="mode" id="dm-mode" defaultValue={connection.dmReplyMode}>
-            <option value="disabled">Disabled</option>
-            <option value="approval">Require approval</option>
-            <option value="automatic">Automatic</option>
-          </select>
+          <ChoiceSelect
+            name="mode"
+            id="dm-mode"
+            defaultValue={connection.dmReplyMode}
+            options={[
+              { value: 'disabled', label: 'Disabled' },
+              { value: 'approval', label: 'Require approval' },
+              { value: 'automatic', label: 'Automatic' },
+            ]}
+          />
           <FieldDescription>
             Automatic sends replies to incoming DMs in Live. Shadow prepares drafts.
           </FieldDescription>
@@ -314,7 +320,7 @@ function XAccountSettings({
               <p>Written X approval confirmed.</p>
             ) : (
               <Field orientation="horizontal">
-                <input id="x-record-approval" type="checkbox" name="platformApproval" required />
+                <input type="checkbox" id="x-record-approval" name="platformApproval" required />
                 <FieldLabel htmlFor="x-record-approval">
                   I confirm prior written approval from X for AI replies on this account.
                 </FieldLabel>
@@ -335,9 +341,9 @@ function XAccountSettings({
               <FieldGroup>
                 <Field orientation="horizontal">
                   <input
+                    type="checkbox"
                     id="x-mentions"
                     name="mentionsEnabled"
-                    type="checkbox"
                     defaultChecked={connection.mentionsEnabled}
                   />
                   <FieldLabel htmlFor="x-mentions">Check for mentions every 15 minutes</FieldLabel>
@@ -373,9 +379,9 @@ function XAccountSettings({
                 </Field>
                 <Field orientation="horizontal">
                   <input
+                    type="checkbox"
                     id="x-auto-post"
                     name="postAutomatic"
-                    type="checkbox"
                     defaultChecked={connection.postAutomatic}
                   />
                   <FieldLabel htmlFor="x-auto-post">

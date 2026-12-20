@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import postgres from 'postgres';
 
+import { chooseOption } from './workspace-nav';
+
 const sql = postgres(
   process.env.TEST_DATABASE_URL ?? 'postgres://orbit:orbit_dev@localhost:5432/orbit_test',
 );
@@ -88,7 +90,7 @@ test('authenticated account settings and mobile private thread review', async ({
   await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
   await page.goto(settings);
   await page.getByLabel('Enable DM inbox').check();
-  await page.getByLabel('DM replies', { exact: true }).selectOption('approval');
+  await chooseOption(page.getByLabel('DM replies', { exact: true }), 'approval');
   await page.getByRole('button', { name: 'Save DM settings' }).click();
   await expect(page.getByText('Reconnect with X to grant DM access')).toBeVisible();
   await page.route('https://x.com/i/oauth2/authorize**', async (route) => {

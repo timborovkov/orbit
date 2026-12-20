@@ -48,7 +48,7 @@ test('the admin can enable Sarah’s inbox and inspect a draft on mobile', async
     const emailRoutine = page.getByRole('region', { name: 'Email replies', exact: true });
     await expect(emailRoutine.getByLabel('Enable routine')).toBeChecked();
     await expect(emailRoutine.getByLabel('Minimum response delay (seconds)')).toHaveValue('60');
-    await expect(emailRoutine.getByLabel('Sending mode')).toHaveValue('approval');
+    await expect(emailRoutine.getByLabel('Sending mode')).toHaveText('Require approval');
     const discovery = page.getByRole('region', { name: 'X discovery', exact: true });
     const discoverySummary = discovery.locator('summary');
     await expect(discovery.getByLabel('Discovery interval (minutes)')).toBeHidden();

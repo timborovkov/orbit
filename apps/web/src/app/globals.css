@@ -3268,17 +3268,12 @@ details[open] > summary > .disclosure-chevron {
 .policy-option input[type='checkbox'],
 .approvals-row-select input[type='checkbox'],
 .budget-list .budget-unlimited input[type='checkbox'] {
-  display: inline-block;
   inline-size: 16px;
   block-size: 16px;
   width: 16px;
   height: 16px;
   margin: 0;
   padding: 0;
-  border: 1px solid var(--control-border);
-  border-radius: 3px;
-  box-shadow: none;
-  accent-color: var(--ink);
   flex-shrink: 0;
 }
 

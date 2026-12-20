@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 
 // Views that share an area only render their tab while that area is open.
 const areaViews: Record<string, string[]> = {
@@ -105,4 +105,20 @@ export async function openKnowledgeSection(page: Page, name: string) {
 /** Open a configuration panel using its visible section title. */
 export async function openConfigurationSection(page: Page, name: string) {
   await openSettingsEntry(page, name);
+}
+
+/** Choose from a shared Select by the option's submitted value, or by its visible label. */
+export async function chooseOption(trigger: Locator, choice: string | { label: string }) {
+  const options = trigger.page().getByRole('option');
+  const option =
+    typeof choice === 'string'
+      ? trigger.page().locator(`[role="option"][data-value="${choice}"]`)
+      : options.filter({ hasText: choice.label });
+  // A click before hydration does nothing and a server refresh can close the menu or add
+  // the option late, so retry. An open menu hides the rest of the page from role queries,
+  // so look for options, not the trigger.
+  await expect(async () => {
+    if (!(await options.first().isVisible())) await trigger.click({ timeout: 2000 });
+    await option.click({ timeout: 2000 });
+  }).toPass({ timeout: 20000 });
 }

@@ -41,9 +41,9 @@ export function EditorialFields({
           ).map((format) => (
             <label key={format}>
               <input
+                type="checkbox"
                 name="formats"
                 value={format}
-                type="checkbox"
                 defaultChecked={formats.has(format)}
               />{' '}
               {format === 'thread'
@@ -56,8 +56,8 @@ export function EditorialFields({
           {['Premium', 'PremiumPlus'].includes(connection.subscriptionType ?? '') ? (
             <label>
               <input
-                name="formats"
                 type="checkbox"
+                name="formats"
                 value="long"
                 defaultChecked={formats.has('long')}
               />{' '}
@@ -68,9 +68,9 @@ export function EditorialFields({
           )}
           <label>
             <input
+              type="checkbox"
               name="formats"
               value="quote"
-              type="checkbox"
               defaultChecked={formats.has('quote')}
             />{' '}
             I verified Enterprise quote-post entitlement for this account and enable quote posts
@@ -78,7 +78,7 @@ export function EditorialFields({
         </fieldset>
       )}
       <label>
-        <input name="providerTrends" type="checkbox" defaultChecked={policy?.providerTrends} />{' '}
+        <input type="checkbox" name="providerTrends" defaultChecked={policy?.providerTrends} />{' '}
         Check X personalized trend availability when planning a post
       </label>
       <div className="editorial-preferences">
