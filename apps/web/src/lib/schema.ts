@@ -24,6 +24,7 @@ import type { KnowledgeContentKind, KnowledgeDocumentStatus } from '@/lib/knowle
 import type { LifecycleState } from '@/lib/lifecycle';
 import type { McpToolAllowlistJson } from '@/lib/mcp-allowlist';
 import type { ConsentScope } from '@/lib/policy/scopes';
+import type { Scope } from '@/lib/principal';
 import type { CrawlStatus, WebTool } from '@/lib/research';
 import type { StoredAgentConfig } from '@/lib/runtime/config';
 import type {
@@ -78,6 +79,7 @@ export const agents = pgTable('agents', {
   name: text('name').notNull(),
   mission: text('mission').notNull(),
   pinnedConfigurationId: uuid('pinned_configuration_id'),
+  draftHold: boolean('draft_hold').notNull().default(false),
   pictureKey: text('picture_key'),
   lifecycle: text('lifecycle').$type<LifecycleState>().notNull().default('shadow'),
   discoveryModelRetryAt: timestamp('discovery_model_retry_at', { withTimezone: true }),
@@ -1266,4 +1268,29 @@ export const publicationMetrics = pgTable(
     replies: bigint('replies', { mode: 'number' }),
   },
   (t) => [primaryKey({ columns: [t.outboundId, t.hoursAfterPost] })],
+);
+
+export const apiTokens = pgTable(
+  'api_tokens',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    name: text('name').notNull(),
+    tokenHash: text('token_hash').notNull().unique(),
+    displayPrefix: text('display_prefix').notNull(),
+    scope: text('scope').$type<Scope>().notNull(),
+    createdBy: text('created_by').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    // Fixed-window request limit, kept on the row so one update authenticates and counts.
+    windowStart: timestamp('window_start', { withTimezone: true }).defaultNow().notNull(),
+    windowRequests: integer('window_requests').notNull().default(0),
+  },
+  (table) => [
+    check('api_tokens_scope', sql`${table.scope} IN ('read', 'operate', 'admin')`),
+    uniqueIndex('api_tokens_active_name_idx')
+      .on(table.name)
+      .where(sql`revoked_at IS NULL`),
+  ],
 );

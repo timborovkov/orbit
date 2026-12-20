@@ -9,6 +9,7 @@ import { and, eq, gt, sql } from 'drizzle-orm';
 
 import { db } from '@/lib/db';
 import { env } from '@/lib/env';
+import { currentPrincipal, type Scope, ScopeError, scopeIncludes } from '@/lib/principal';
 import { audit, sessions } from '@/lib/schema';
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
@@ -48,8 +49,16 @@ export const getAdminEmailForSession = cache(async function getAdminEmailForSess
   return found.at(0)?.email ?? null;
 });
 
-/** Resolve the admin session without redirecting — for Route Handlers and APIs. */
-export const getAdminEmail = cache(async function getAdminEmail(): Promise<string | null> {
+/**
+ * Resolve the acting administrator without redirecting — for Route Handlers and
+ * APIs. Inside `runAsPrincipal` this is the external caller, never the cookie.
+ */
+export async function getAdminEmail(): Promise<string | null> {
+  const principal = currentPrincipal();
+  if (principal) return principal.actor;
+  return getCookieAdminEmail();
+}
+const getCookieAdminEmail = cache(async function getCookieAdminEmail() {
   return getAdminEmailForSession((await cookies()).get('orbit-session')?.value);
 });
 
@@ -57,6 +66,16 @@ export async function requireAdmin() {
   const email = await getAdminEmail();
   if (!email) redirect('/login');
   return email;
+}
+
+/**
+ * Like `requireAdmin`, and an external caller must also hold `scope`. A browser
+ * session is the administrator and holds every scope.
+ */
+export async function requireScope(scope: Scope) {
+  const principal = currentPrincipal();
+  if (principal && !scopeIncludes(principal.scope, scope)) throw new ScopeError(scope);
+  return requireAdmin();
 }
 async function createSession() {
   const token = randomBytes(32).toString('hex');

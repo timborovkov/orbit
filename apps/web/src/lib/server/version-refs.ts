@@ -86,6 +86,7 @@ export async function changeRef(
         .update(agents)
         .set({
           pinnedConfigurationId: op === 'pin' ? target : null,
+          draftHold: false,
           name: version.config.name,
           mission: version.config.mission,
           ...version.approvalSettings,

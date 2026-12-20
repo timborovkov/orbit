@@ -2219,3 +2219,31 @@ input[type='checkbox']:not([aria-hidden='true']):disabled {
   color: var(--workspace-accent);
   border-color: var(--workspace-accent);
 }
+
+/* A banner above the workspace for state that affects the whole agent. */
+.workspace-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0 0 20px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--subtle);
+  color: var(--ink);
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+.workspace-notice > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--muted);
+}
+.workspace-notice p {
+  margin: 0;
+}
+.workspace-notice a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

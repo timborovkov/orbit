@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { AgentOnboarding } from '@/app/agent-onboarding';
 import { AgentWorkspaceHeader } from '@/app/agent-workspace-header';
 import { AgentWorkspaceTabs } from '@/app/agent-workspace-tabs';
+import { DraftPendingNotice } from '@/app/draft-pending-notice';
 import { LoadingStatus } from '@/app/loading-status';
 import { PendingRunRefresh } from '@/app/pending-run-refresh';
 import { DmInbox } from '@/app/x-dm-inbox';
@@ -178,6 +179,8 @@ export default async function AgentWorkspace({
     knowledgeDocuments.length +
     sharedLibraries.reduce((sum, library) => sum + library.documentCount, 0);
 
+  const runningVersion = versions.find((v) => v.id === agent.pinnedConfigurationId)?.version;
+
   return (
     <div className="agent-shell">
       <main className="workspace-main" id="main" tabIndex={-1}>
@@ -188,13 +191,19 @@ export default async function AgentWorkspace({
           role={current.config.role}
           lifecycle={lifecycle}
           version={current.version}
-          runningVersion={versions.find((v) => v.id === agent.pinnedConfigurationId)?.version}
+          runningVersion={runningVersion}
           keyLabel={openRouterConnectionLabel(keySource)}
         />
         <PendingRunRefresh
           active={hasActiveWork || followUpRefresh.pollFrequently}
           refreshAt={followUpRefresh.refreshAt}
           intervalMs={hasActiveWork ? undefined : followUpRefresh.intervalMs}
+        />
+        <DraftPendingNotice
+          agentId={id}
+          held={agent.draftHold}
+          draftVersion={current.version}
+          runningVersion={runningVersion}
         />
         <Suspense
           fallback={
