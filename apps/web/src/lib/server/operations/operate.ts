@@ -2,6 +2,7 @@ import 'server-only';
 
 import { z } from 'zod';
 
+import { requireScope } from '@/lib/auth';
 import { chatConfigChanges } from '@/lib/runtime/chat-config-proposal';
 import { enqueueSimulation } from '@/lib/runtime/run-admission';
 import { persistLifecycle } from '@/lib/server/lifecycle-mutations';
@@ -23,8 +24,15 @@ function settle<T extends object>(result: T | { error: string }) {
 }
 
 const changes = chatConfigChanges.describe(
-  'Fields to change, each with its complete replacement value: name, mission, role, personality, instructions, engagementCriteria, mainModel, evaluatorModel, xDiscoveryPaused, xDiscoveryMaxPostsPerPoll, xSearchQuerySettings, xDiscoveryFilters.',
+  'Fields to change, each with its complete replacement value: name, mission, role, personality, instructions, engagementCriteria, mainModel, evaluatorModel, xDiscoveryPaused, xDiscoveryMaxPostsPerPoll, xSearchQuerySettings, xDiscoveryFilters. Saving xDiscoveryPaused or xDiscoveryMaxPostsPerPoll needs the admin scope.',
 );
+
+// These two fields decide how much paid X API reading an agent does, so only
+// admin credentials may save them.
+const spendFields = new Set(['xDiscoveryPaused', 'xDiscoveryMaxPostsPerPoll']);
+async function requireSpendScope(fields: { field: string }[]) {
+  if (fields.some(({ field }) => spendFields.has(field))) await requireScope('admin');
+}
 
 export const operateOperations = [
   defineOperation({
@@ -135,6 +143,7 @@ export const operateOperations = [
       changes,
     }),
     async handler({ agentId: id, baseVersion, changes: fields }, { actor }) {
+      await requireSpendScope(fields);
       return settle(await saveConfigurationChange(actor, id, baseVersion, fields));
     },
   }),

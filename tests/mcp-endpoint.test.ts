@@ -37,9 +37,15 @@ const operator: Principal = {
   scope: 'operate',
   credentialId: randomUUID(),
 };
+const admin: Principal = {
+  actor: `Owner laptop ${tag} (admin token)`,
+  scope: 'admin',
+  credentialId: randomUUID(),
+};
 const tokens = new Map([
   ['read-token', reader],
   ['operate-token', operator],
+  ['admin-token', admin],
 ]);
 const authenticate: Authenticate = (header) => {
   const principal = tokens.get(header?.replace(/^Bearer /, '') ?? '');
@@ -133,7 +139,7 @@ afterAll(async () => {
   await sql`DELETE FROM discovery_cursors WHERE agent_id = ${agentId}`;
   await sql`DELETE FROM agent_configurations WHERE agent_id = ${agentId}`;
   await sql`DELETE FROM agents WHERE id = ${agentId}`;
-  await sql`DELETE FROM audit WHERE actor IN (${reader.actor}, ${operator.actor}, ${tokenAdmin})`;
+  await sql`DELETE FROM audit WHERE actor IN (${reader.actor}, ${operator.actor}, ${admin.actor}, ${tokenAdmin})`;
   await sql`DELETE FROM api_tokens WHERE created_by = ${tokenAdmin}`;
   await sql.end();
 });
@@ -391,4 +397,30 @@ test('a real API token reaches the tools until it is revoked', async () => {
     }),
   );
   expect(refused.status).toBe(401);
+});
+
+test('only an admin credential can change X discovery spend settings', async () => {
+  const [{ version }] = await sql`
+    SELECT max(version)::int AS version FROM agent_configurations WHERE agent_id = ${agentId}
+  `;
+  const changes = [{ field: 'xDiscoveryPaused', value: false }];
+  const operate = await connect('operate-token');
+  const refused = await call(operate, 'save_configuration_change', {
+    agentId,
+    baseVersion: version,
+    changes,
+  });
+  expect(refused.isError).toBe(true);
+  expect(refused.content[0]?.text).toContain('admin scope');
+  await operate.close();
+
+  const owner = await connect('admin-token');
+  const saved = await call(owner, 'save_configuration_change', {
+    agentId,
+    baseVersion: version,
+    changes: [{ field: 'xDiscoveryPaused', value: true }],
+  });
+  expect(saved.isError).toBeUndefined();
+  expect(saved.structuredContent).toMatchObject({ version: version + 1 });
+  await owner.close();
 });
