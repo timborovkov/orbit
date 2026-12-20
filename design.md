@@ -631,6 +631,8 @@ stored headers to be replaced or cleared before discovery or save.
 
 Settings holds workspace-wide access. API tokens use the library table and phone cards with name, display prefix, scope, status and created, expiry and last-used dates. New token opens the narrow form dialog: name, a scope Select that defaults to Read and labels Admin as full control with a red warning, and a 30/90/365-day expiry. After creation the same dialog shows the plaintext once in a monospace read-only field with Copy and Done, then drops it when the dialog closes. Revoke is a danger button on active rows behind a confirmation dialog.
 
+When an API client's configuration save is waiting as a draft, the agent page shows a status notice above the approvals notice, in the same quiet bordered style: the draft and running versions, that the next save in Orbit builds on the draft and activates it, and a Review in Versions link. It appears only for a draft hold, not for a deliberate pin, which the header's Editing/Running label already shows.
+
 Workspace Knowledge lists named libraries with document and access counts.
 New library opens the shared form dialog. A library page uses the same document
 controls and shows each agent’s grant with an explicit Grant access or Revoke

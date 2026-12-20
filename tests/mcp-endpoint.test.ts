@@ -8,11 +8,13 @@ import postgres from 'postgres';
 import './shim-server-only';
 
 import { budgetDefaults } from '@/lib/budgets';
+import { db } from '@/lib/db';
 import type { Principal } from '@/lib/principal';
 import { encryptCredential } from '@/lib/runtime/secrets';
 import { authenticateBearer, createApiToken, revokeApiToken } from '@/lib/server/api-tokens';
 import { type Authenticate, createMcpHandler } from '@/lib/server/mcp/handler';
 import { operations } from '@/lib/server/operations';
+import { lockConfiguration, saveNextConfiguration } from '@/lib/server/workspace-mutations';
 
 const databaseUrl =
   process.env.TEST_DATABASE_URL ??
@@ -362,13 +364,67 @@ test('a configuration change is previewed, then saved as the next version', asyn
   expect((await auditActions(operator.actor)).map((row) => row.action)).toContain(
     `Saved configuration v2 for MCP agent ${tag}`,
   );
+  // get_agent shows the settings the agent runs, with the draft labelled apart.
+  const shown = await call(client, 'get_agent', { agentId });
+  expect(shown.structuredContent).toMatchObject({
+    configuration: { version: 1, followsLatest: false },
+    notRunning: {
+      latestVersion: 2,
+      reason: expect.stringContaining('Draft'),
+      changes: [expect.objectContaining({ field: 'mission', after: `Mission ${tag}` })],
+    },
+  });
+  expect(
+    (shown.structuredContent as { configuration: { settings: { mission: string } } }).configuration
+      .settings.mission,
+  ).not.toBe(`Mission ${tag}`);
+  // A further preview stacks on the draft and says what the draft already changes.
+  const next = await call(client, 'preview_configuration_change', {
+    agentId,
+    changes: [{ field: 'role', value: `Role ${tag}` }],
+  });
+  expect(next.structuredContent).toMatchObject({
+    baseVersion: 2,
+    baseNotRunning: {
+      runningVersion: 1,
+      changes: [expect.objectContaining({ field: 'mission', after: `Mission ${tag}` })],
+    },
+  });
+  await client.close();
+});
+
+test('an administrator save in Orbit ends the draft hold and activates the draft', async () => {
+  const [before] = await sql`SELECT draft_hold FROM agents WHERE id = ${agentId}`;
+  expect(before.draft_hold).toBe(true);
+  await db().transaction(async (tx) => {
+    const current = await lockConfiguration(tx, agentId);
+    if (!current) throw new Error('Agent missing.');
+    await saveNextConfiguration(tx, admin.actor, current, {
+      ...current.config,
+      role: `Browser role ${tag}`,
+    });
+  });
+  const [agent] = await sql`
+    SELECT mission, draft_hold, pinned_configuration_id FROM agents WHERE id = ${agentId}
+  `;
+  expect(agent).toEqual({
+    mission: `Mission ${tag}`,
+    draft_hold: false,
+    pinned_configuration_id: null,
+  });
+  const client = await connect('read-token');
+  const shown = await call(client, 'get_agent', { agentId });
+  expect(shown.structuredContent).toMatchObject({
+    configuration: { version: 3, followsLatest: true },
+    notRunning: null,
+  });
   await client.close();
 });
 
 test('a playground run is queued for the worker', async () => {
   const client = await connect('operate-token');
   const queued = await call(client, 'start_playground_run', { agentId, input: 'What do you do?' });
-  expect(queued.structuredContent).toMatchObject({ version: 2 });
+  expect(queued.structuredContent).toMatchObject({ version: 3 });
   const [run] = await sql`
     SELECT origin, status, actor FROM simulation_runs WHERE id = ${queued.structuredContent?.runId as string}
   `;
@@ -467,7 +523,9 @@ test('operate credentials cannot preview X search spend changes and bad IDs are 
 });
 
 test('an admin credential saves and activates a change for an agent following the latest version', async () => {
-  await sql`UPDATE agents SET pinned_configuration_id = NULL WHERE id = ${agentId}`;
+  await sql`
+    UPDATE agents SET pinned_configuration_id = NULL, draft_hold = false WHERE id = ${agentId}
+  `;
   const [{ version }] = await sql`
     SELECT max(version)::int AS version FROM agent_configurations WHERE agent_id = ${agentId}
   `;

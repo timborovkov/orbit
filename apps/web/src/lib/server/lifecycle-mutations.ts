@@ -16,6 +16,7 @@ import { cancelWorkForLifecycle } from '@/lib/lifecycle-work';
 import { scheduleChannelWork } from '@/lib/runtime/channels/registry';
 import { configSchema } from '@/lib/runtime/config';
 import { agents, type ApprovalSettings, audit, configurations } from '@/lib/schema';
+import { releaseDraftHold } from '@/lib/server/workspace-mutations';
 
 export async function persistLifecycle(
   actor: string,
@@ -146,7 +147,9 @@ export async function persistApprovalTools(
       approvalSettings: settings,
       actor,
     });
-    if (!agent.pinnedConfigurationId)
+    if (agent.draftHold)
+      await releaseDraftHold(tx, actor, agent, version + 1, current.config, settings);
+    else if (!agent.pinnedConfigurationId)
       await tx.update(agents).set(settings).where(eq(agents.id, agentId));
     await tx.insert(audit).values({
       actor,

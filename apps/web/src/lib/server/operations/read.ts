@@ -2,12 +2,14 @@ import 'server-only';
 
 import { z } from 'zod';
 
+import { configurationDiff } from '@/lib/configuration-diff';
 import { modelProfiles } from '@/lib/runtime/model-profiles';
 import { draftAnswerFromResult, type SimulationResult } from '@/lib/runtime/simulation';
 import { getEmailInbox } from '@/lib/server/email-queries';
 import { listKnowledgeDocuments } from '@/lib/server/knowledge-queries';
 import { listAgentMemories } from '@/lib/server/memory-queries';
 import { defineOperation, OperationFailure, untrusted } from '@/lib/server/operations/registry';
+import { versionSnapshots } from '@/lib/server/version-refs';
 import {
   getAgentDirectory,
   getAgentRun,
@@ -64,17 +66,18 @@ export const readOperations = [
     name: 'get_agent',
     title: 'Get agent',
     description:
-      'Show one agent: lifecycle mode, the latest configuration version and its settings, recent version history, budgets, today’s and this month’s usage, and pending approvals.',
+      'Show one agent: lifecycle mode, the settings of the configuration version it runs, recent version history, budgets, today’s and this month’s usage, and pending approvals. When newer versions are saved but not running (an API client’s draft, or a pin to an older version), `notRunning` lists what they would change.',
     scope: 'read',
     annotations: read,
     input: z.object({ agentId }),
     async handler({ agentId: id }) {
       const view = await workspace(id);
       const { agent, current, versions, usage } = view;
-      const config = current.config;
-      const pinned = agent.pinnedConfigurationId
-        ? versions.find((version) => version.id === agent.pinnedConfigurationId)
-        : undefined;
+      const [pinned] = agent.pinnedConfigurationId
+        ? await versionSnapshots(id, [agent.pinnedConfigurationId])
+        : [];
+      const active = pinned ?? current;
+      const config = active.config;
       return {
         agent: {
           id: agent.id,
@@ -84,12 +87,11 @@ export const readOperations = [
           createdAt: agent.createdAt,
         },
         configuration: {
-          id: current.id,
-          version: current.version,
-          savedBy: current.actor,
-          savedAt: current.createdAt,
-          activeVersion: pinned?.version ?? current.version,
-          pinned: Boolean(pinned),
+          id: active.id,
+          version: active.version,
+          savedBy: active.actor,
+          savedAt: active.createdAt,
+          followsLatest: !pinned,
           settings: {
             name: config.name,
             role: config.role,
@@ -103,6 +105,18 @@ export const readOperations = [
             xDiscoveryMaxPostsPerPoll: config.xDiscoveryMaxPostsPerPoll,
           },
         },
+        notRunning:
+          active.id === current.id
+            ? null
+            : {
+                latestVersion: current.version,
+                savedBy: current.actor,
+                savedAt: current.createdAt,
+                reason: agent.draftHold
+                  ? 'Draft from an API client. An administrator activates it in Versions; their next save in Orbit also activates it.'
+                  : 'The agent is pinned to an older version in Versions.',
+                changes: configurationDiff(active.config, current.config),
+              },
         versions: versions
           .slice(0, 20)
           .map(({ id: versionId, version, tags }) => ({ id: versionId, version, tags })),

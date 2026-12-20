@@ -3,8 +3,9 @@ import 'server-only';
 import { and, desc, eq, isNotNull } from 'drizzle-orm';
 
 import { requireAdmin } from '@/lib/auth';
+import { configurationDiff } from '@/lib/configuration-diff';
 import { db, type Tx } from '@/lib/db';
-import { canAcceptBackgroundWork } from '@/lib/lifecycle';
+import { canAcceptBackgroundWork, type LifecycleState } from '@/lib/lifecycle';
 import { channelModelOptions, scheduleChannelWork } from '@/lib/runtime/channels/registry';
 import { type ChatConfigChanges, reviewableChatConfig } from '@/lib/runtime/chat-config-proposal';
 import { type AgentConfig, configSchema, type StoredAgentConfig } from '@/lib/runtime/config';
@@ -14,6 +15,7 @@ import { environmentOpenRouterKey } from '@/lib/runtime/openrouter-key';
 import { encryptCredential } from '@/lib/runtime/secrets';
 import {
   agents,
+  type ApprovalSettings,
   audit,
   configurations,
   credentials,
@@ -75,6 +77,7 @@ export async function lockConfiguration(tx: Tx, agentId: string) {
       id: agents.id,
       lifecycle: agents.lifecycle,
       pinnedConfigurationId: agents.pinnedConfigurationId,
+      draftHold: agents.draftHold,
     })
     .from(agents)
     .where(eq(agents.id, agentId))
@@ -99,7 +102,7 @@ export async function saveNextConfiguration(
   actor: string,
   current: NonNullable<Awaited<ReturnType<typeof lockConfiguration>>>,
   config: StoredAgentConfig,
-  options: { resetDiscovery?: boolean } = {},
+  options: { resetDiscovery?: boolean; keepDraftHold?: boolean } = {},
 ) {
   const { version, agent } = current;
   const agentId = agent.id;
@@ -113,6 +116,12 @@ export async function saveNextConfiguration(
   await tx
     .insert(audit)
     .values({ actor, action: `Saved configuration v${version + 1} for ${config.name}` });
+  // An administrator's own save ends a pin that only held an API client's draft
+  // back; the new version builds on that draft, so both take effect.
+  if (agent.draftHold && !options.keepDraftHold) {
+    await releaseDraftHold(tx, actor, agent, version + 1, config, current.approvalSettings);
+    return;
+  }
   if (agent.pinnedConfigurationId) return;
   // A new query can match posts above the old window's descending boundary.
   // Resume at the last completed cursor and let source-event deduplication
@@ -137,6 +146,40 @@ export async function saveNextConfiguration(
   if (canAcceptBackgroundWork(agent.lifecycle)) {
     await scheduleChannelWork(tx, agentId, configSchema.parse(config));
   }
+}
+
+/**
+ * Ends a pin that held an API client's draft back, so the agent follows the
+ * latest version (`version`, holding `config`) again, as Versions' follow does.
+ */
+export async function releaseDraftHold(
+  tx: Tx,
+  actor: string,
+  agent: { id: string; lifecycle: LifecycleState },
+  version: number,
+  config: StoredAgentConfig,
+  approvalSettings: ApprovalSettings | null,
+) {
+  await tx
+    .update(agents)
+    .set({
+      pinnedConfigurationId: null,
+      draftHold: false,
+      name: config.name,
+      mission: config.mission,
+      ...approvalSettings,
+    })
+    .where(eq(agents.id, agent.id));
+  await tx
+    .update(discoveryCursors)
+    .set({ untilId: null, highWaterId: null })
+    .where(and(eq(discoveryCursors.agentId, agent.id), eq(discoveryCursors.provider, 'x')));
+  await tx.insert(audit).values({
+    actor,
+    action: `${agent.id}: Following latest at v${version} after an administrator save ended the draft hold`,
+  });
+  if (canAcceptBackgroundWork(agent.lifecycle))
+    await scheduleChannelWork(tx, agent.id, configSchema.parse(config));
 }
 
 export async function persistTemplate(
@@ -233,10 +276,31 @@ export async function previewConfigurationChange(agentId: string, changes: ChatC
   await requireAdmin();
   const result = await proposedConfiguration(agentId, changes);
   if ('error' in result) return result;
+  const [running] = await db()
+    .select({
+      version: configurations.version,
+      config: configurations.config,
+      draftHold: agents.draftHold,
+    })
+    .from(agents)
+    .innerJoin(configurations, eq(configurations.id, agents.pinnedConfigurationId))
+    .where(eq(agents.id, agentId));
   return {
     baseVersion: result.base.version,
     diff: result.proposed.diff,
     modelError: result.modelError ?? null,
+    // The change stacks on the latest version. When that version is not the
+    // one running, saving also carries its unactivated changes forward.
+    baseNotRunning:
+      running && running.version !== result.base.version
+        ? {
+            runningVersion: running.version,
+            reason: running.draftHold
+              ? `v${result.base.version} is a draft that has not been activated.`
+              : `The agent is pinned to v${running.version}.`,
+            changes: configurationDiff(running.config, result.base.config),
+          }
+        : null,
   };
 }
 
@@ -265,15 +329,18 @@ export async function saveConfigurationChange(
     if (!activate && !current.agent.pinnedConfigurationId) {
       await tx
         .update(agents)
-        .set({ pinnedConfigurationId: current.id })
+        .set({ pinnedConfigurationId: current.id, draftHold: true })
         .where(eq(agents.id, agentId));
       await tx.insert(audit).values({
         actor,
         action: `${agentId}: Pinned v${current.version} (${current.id}) to keep it active while v${current.version + 1} waits for activation`,
       });
-      target = { ...current, agent: { ...current.agent, pinnedConfigurationId: current.id } };
+      target = {
+        ...current,
+        agent: { ...current.agent, pinnedConfigurationId: current.id, draftHold: true },
+      };
     }
-    await saveNextConfiguration(tx, actor, target, proposed.config);
+    await saveNextConfiguration(tx, actor, target, proposed.config, { keepDraftHold: !activate });
     return {
       version: baseVersion + 1,
       diff: proposed.diff,

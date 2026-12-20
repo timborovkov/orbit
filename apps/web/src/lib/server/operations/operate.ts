@@ -129,7 +129,7 @@ export const operateOperations = [
     name: 'preview_configuration_change',
     title: 'Preview a configuration change',
     description:
-      'Show the field-by-field diff a configuration change would make to the latest version, and any model problem. Saves nothing. Always show this diff to the administrator before save_configuration_change.',
+      'Show the field-by-field diff a configuration change would make to the latest version, and any model problem. Saves nothing. When the latest version is not the one running (an unactivated draft or a pin), `baseNotRunning` lists the changes the save would also carry forward; show those too. Always show the diff to the administrator before save_configuration_change.',
     scope: 'operate',
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     input: z.object({ agentId, changes }),
