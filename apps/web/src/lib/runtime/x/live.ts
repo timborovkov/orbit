@@ -195,21 +195,25 @@ export function createLiveXSearchAdapter(
     },
     async lookupUsers(ids, signal) {
       if (!bearer) throw new Error('X discovery bearer token is unavailable.');
-      const users = new Map<string, UserPayload>();
-      for (let start = 0; start < ids.length; start += 100) {
-        const url = new URL(USERS_LOOKUP_URL);
-        url.searchParams.set('ids', ids.slice(start, start + 100).join(','));
-        url.searchParams.set('user.fields', X_DISCOVERY_USER_FIELDS);
-        const response = await fetchImpl(url, {
-          method: 'GET',
-          headers: { Authorization: `Bearer ${bearer}`, Accept: 'application/json' },
-          signal,
-        });
-        if (!response.ok) throw new Error(`X user lookup failed (${response.status}).`);
-        const body = (await response.json()) as { data?: UserPayload[] };
-        for (const user of body.data ?? []) if (user.id) users.set(user.id, user);
-      }
-      return users;
+      // X accepts up to 100 ids per lookup; discovery selects at most 50 posts.
+      const batches = Array.from({ length: Math.ceil(ids.length / 100) }, (_, index) =>
+        ids.slice(index * 100, index * 100 + 100),
+      );
+      const pages = await Promise.all(
+        batches.map(async (batch) => {
+          const url = new URL(USERS_LOOKUP_URL);
+          url.searchParams.set('ids', batch.join(','));
+          url.searchParams.set('user.fields', X_DISCOVERY_USER_FIELDS);
+          const response = await fetchImpl(url, {
+            method: 'GET',
+            headers: { Authorization: `Bearer ${bearer}`, Accept: 'application/json' },
+            signal,
+          });
+          if (!response.ok) throw new Error(`X user lookup failed (${response.status}).`);
+          return ((await response.json()) as { data?: UserPayload[] }).data ?? [];
+        }),
+      );
+      return new Map(pages.flat().flatMap((user) => (user.id ? [[user.id, user] as const] : [])));
     },
     async threadContext(post, signal, onReads) {
       if (!bearer) throw new Error('X discovery bearer token is unavailable.');
