@@ -8,9 +8,9 @@
     "typecheck": "bun check --no-script"
   },
   "devDependencies": {
-    "typescript": "7.0.2"
+    "typescript": "7.1.2"
   },
   "dependencies": {
-    "@sentry/bun": "^11.27.0"
+    "@sentry/bun": "^11.28.0"
   }
 }
