@@ -10,6 +10,7 @@ const CONSOLE_NAV_HREFS = [
   '/knowledge',
   '/skills',
   '/mcp',
+  '/settings',
 ] as const;
 
 export type ConsoleNavHref = (typeof CONSOLE_NAV_HREFS)[number];

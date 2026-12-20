@@ -4355,6 +4355,33 @@ details[open] > summary > .disclosure-chevron {
   font-size: 0.8125rem;
   font-family: 'IBM Plex Sans Variable', Arial, sans-serif;
 }
+.settings-section {
+  display: grid;
+  gap: 16px;
+}
+.settings-section-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+}
+.settings-section-heading h2 {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.settings-section-heading p {
+  margin-top: 4px;
+  max-width: 68ch;
+  font-size: 0.8125rem;
+}
+.api-token-secret {
+  font-family: 'IBM Plex Mono', monospace;
+}
+@media (max-width: 600px) {
+  .settings-section-heading {
+    flex-direction: column;
+  }
+}
 .library-card-list {
   display: none;
   list-style: none;
