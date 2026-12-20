@@ -81,6 +81,27 @@ export async function openAccessSection(page: Page, name: string) {
   await openSettingsEntry(page, name);
 }
 
+/** Open a Knowledge subsection, using the compact Select on narrow viewports. */
+export async function openKnowledgeSection(page: Page, name: string) {
+  const button = page
+    .getByRole('navigation', { name: 'Knowledge sections', exact: true })
+    .getByRole('button', { name, exact: true });
+  // The compact Select stays in the DOM on wide viewports, hidden by CSS.
+  const select = page.getByRole('combobox', { name: 'Knowledge section', exact: true });
+
+  await expect(button.or(select).filter({ visible: true }).first()).toBeVisible({
+    timeout: 15000,
+  });
+
+  if (await button.isVisible()) {
+    await button.click();
+    return;
+  }
+
+  await select.click();
+  await page.getByRole('option', { name, exact: true }).click();
+}
+
 /** Open a configuration panel using its visible section title. */
 export async function openConfigurationSection(page: Page, name: string) {
   await openSettingsEntry(page, name);
