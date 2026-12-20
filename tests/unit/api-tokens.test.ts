@@ -52,5 +52,7 @@ test('token input requires a name, a known scope and an offered expiry', () => {
 });
 
 test('the audit actor names the token', () => {
-  expect(apiTokenActor('Laptop CLI')).toBe('Laptop CLI (API token)');
+  expect(apiTokenActor('Laptop CLI', 'orbit_pat_AbC123')).toBe(
+    'Laptop CLI (API token orbit_pat_AbC123…)',
+  );
 });
