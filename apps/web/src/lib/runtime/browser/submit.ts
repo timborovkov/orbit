@@ -241,14 +241,21 @@ export async function bindBrowserSubmit(
 
 /** The id the site gave the published object, when its response names one. */
 export function publishedId(body: unknown): string | null {
-  const queue: unknown[] = [body];
-  for (let seen = 0; queue.length && seen < 200; seen++) {
-    const value = queue.shift();
-    if (!value || typeof value !== 'object') continue;
-    for (const [key, entry] of Object.entries(value)) {
-      if ((key === 'rest_id' || key === 'name') && typeof entry === 'string' && entry.length < 40)
-        return entry;
-      if (entry && typeof entry === 'object') queue.push(entry);
+  // X returns the new post's rest_id; Reddit returns the thing's fullname as `name`. Look for
+  // rest_id first so an X author's display name is never taken for an id.
+  const wanted = [
+    ['rest_id', /^\d{1,25}$/],
+    ['name', /^t\d_[a-z0-9]{1,12}$/],
+  ] as const;
+  for (const [field, shape] of wanted) {
+    const queue: unknown[] = [body];
+    for (let seen = 0; queue.length && seen < 200; seen++) {
+      const value = queue.shift();
+      if (!value || typeof value !== 'object') continue;
+      for (const [key, entry] of Object.entries(value)) {
+        if (key === field && typeof entry === 'string' && shape.test(entry)) return entry;
+        if (entry && typeof entry === 'object') queue.push(entry);
+      }
     }
   }
   return null;

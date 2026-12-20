@@ -2,15 +2,11 @@
 
 import { useEffect, useId, useState, useTransition } from 'react';
 
+import { type BrowserLiveStatus, fetchBrowserLiveStatus } from '@/actions/browser';
 import { Button } from '@/components/ui/button';
 import { FieldError } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { browserViewport, type TakeoverInput } from '@/lib/browser/takeover';
-
-type LiveStatus = {
-  session: { purpose: string; site: string } | null;
-  frameAt: number | null;
-};
 
 const purposeLabels: Record<string, string> = {
   task: 'Browsing',
@@ -27,38 +23,30 @@ export function BrowserLiveView({
   sites: { site: string; label: string; challenge: boolean }[];
 }) {
   const textId = useId();
-  const [status, setStatus] = useState<LiveStatus | null>(null);
+  const [status, setStatus] = useState<BrowserLiveStatus | null>(null);
   const [error, setError] = useState('');
   const [text, setText] = useState('');
   const [pending, startTransition] = useTransition();
+  const [, startPolling] = useTransition();
   const base = `/api/agents/${agentId}/browser`;
   const takeover = status?.session?.purpose === 'takeover';
 
+  const active = Boolean(status?.session);
   useEffect(() => {
     let cancelled = false;
-    let timer: ReturnType<typeof setTimeout>;
-    const poll = async () => {
-      try {
-        const response = await fetch(`${base}/status`, { cache: 'no-store' });
-        if (cancelled) return;
-        if (response.ok) {
-          const next = (await response.json()) as LiveStatus;
-          setStatus(next);
-          timer = setTimeout(() => void poll(), next.session ? 1500 : 5000);
-          return;
-        }
-        setStatus(null);
-      } catch {
-        if (cancelled) return;
-      }
-      timer = setTimeout(() => void poll(), 10_000);
-    };
-    void poll();
+    function refresh() {
+      startPolling(async () => {
+        const next = await fetchBrowserLiveStatus(agentId);
+        if (!cancelled && next !== undefined) setStatus(next);
+      });
+    }
+    refresh();
+    const poll = window.setInterval(refresh, active ? 1500 : 5000);
     return () => {
       cancelled = true;
-      clearTimeout(timer);
+      window.clearInterval(poll);
     };
-  }, [base]);
+  }, [agentId, active]);
 
   function call(path: string, method: string, body?: unknown) {
     startTransition(async () => {
@@ -75,7 +63,7 @@ export function BrowserLiveView({
           return;
         }
         if (response.headers.get('content-type')?.includes('json'))
-          setStatus((await response.json()) as LiveStatus);
+          setStatus((await response.json()) as BrowserLiveStatus);
         else if (method === 'DELETE') setStatus({ session: null, frameAt: null });
       } catch {
         setError('The browser is unreachable. Try again.');

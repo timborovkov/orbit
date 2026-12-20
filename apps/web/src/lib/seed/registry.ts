@@ -2,6 +2,7 @@ import { adminChatModule } from '@/lib/seed/modules/admin-chat';
 import { agentsModule } from '@/lib/seed/modules/agents';
 import { approvalsModule } from '@/lib/seed/modules/approvals';
 import { auditModule } from '@/lib/seed/modules/audit';
+import { browserModule } from '@/lib/seed/modules/browser';
 import { configurationsModule } from '@/lib/seed/modules/configurations';
 import { consentsModule } from '@/lib/seed/modules/consents';
 import { controlsModule } from '@/lib/seed/modules/controls';
@@ -55,6 +56,7 @@ export const seedModules: SeedModule[] = [
   introductionsModule,
   introductionRecipientsModule,
   followUpsModule,
+  browserModule,
   evaluationsModule,
   auditModule,
 ];

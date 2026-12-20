@@ -14,6 +14,7 @@ import {
   type ModelStage,
   modelStageLabels,
   modelStages,
+  resolveBrowserModelProfile,
   type ResolvedModelProfile,
   resolveModelProfile,
   type SamplingField,
@@ -459,6 +460,70 @@ export function ModelProfilesEditor({
     );
   }
 
+  function renderBrowserRow() {
+    const browser = profiles.defaults.browser;
+    const effective = resolveBrowserModelProfile(profiles);
+    const capability = options.available
+      ? options.models.find(({ id }) => id === effective.modelId.trim())
+      : undefined;
+    return (
+      <details className="model-profile-row" data-model-row="default-browser">
+        <summary>
+          <strong>Browser</strong>
+          <span className="muted">
+            {browser ? profileSummary(effective) : 'Uses the Main model'}
+          </span>
+        </summary>
+        <p className="field-hint">
+          Drives the agent’s own browser for browser.task and browser.submit. It needs tool calling.
+        </p>
+        {browser ? (
+          <>
+            <ProfileFields
+              draft={browser}
+              effective={effective}
+              model={capability}
+              listId={listId}
+              allowInherit={false}
+              inheritedLabel=""
+              onChange={(value) =>
+                commit({
+                  ...profiles,
+                  defaults: { ...profiles.defaults, browser: value as ModelProfile },
+                })
+              }
+            />
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                const { browser: _removed, ...defaults } = profiles.defaults;
+                commit({ ...profiles, defaults });
+              }}
+            >
+              Use the Main model
+            </Button>
+          </>
+        ) : (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() =>
+              commit({
+                ...profiles,
+                defaults: { ...profiles.defaults, browser: { ...profiles.defaults.main } },
+              })
+            }
+          >
+            Choose a browser model
+          </Button>
+        )}
+      </details>
+    );
+  }
+
   return (
     <div className="model-editor">
       <input type="hidden" name="models" value={JSON.stringify(profiles)} ref={serialized} />
@@ -473,6 +538,7 @@ export function ModelProfilesEditor({
         </p>
       )}
       {modelStages.map((item) => renderRow({ stage: item }))}
+      {renderBrowserRow()}
       <div className="model-override-heading">
         <h3>Overrides</h3>
         {addable.length > 0 && (

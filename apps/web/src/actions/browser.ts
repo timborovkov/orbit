@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { checkOrigin, requireAdmin } from '@/lib/auth';
 import { browserSiteIds } from '@/lib/browser/sites';
 import { parseTotpSecret } from '@/lib/browser/totp';
+import { workerBrowserLive } from '@/lib/server/browser-live';
 import { removeBrowserAccount, saveBrowserAccount } from '@/lib/server/browser-mutations';
 
 const accountForm = z.object({
@@ -61,4 +62,25 @@ export async function removeBrowserAccountAction(form: FormData) {
   const result = await removeBrowserAccount(actor, parsed.data.agentId, parsed.data.site);
   if (!('error' in result)) revalidatePath(`/agents/${parsed.data.agentId}`);
   return result;
+}
+
+export type BrowserLiveStatus = {
+  session: { purpose: string; site: string } | null;
+  frameAt: number | null;
+};
+
+/** Live view polling. Undefined when the worker could not answer, so the last status stays. */
+export async function fetchBrowserLiveStatus(
+  agentId: string,
+): Promise<BrowserLiveStatus | null | undefined> {
+  await checkOrigin();
+  await requireAdmin();
+  if (!z.uuid().safeParse(agentId).success) return null;
+  try {
+    const response = await workerBrowserLive(agentId, 'status');
+    if (!response?.ok) return null;
+    return (await response.json()) as BrowserLiveStatus;
+  } catch {
+    return undefined;
+  }
 }

@@ -1,0 +1,242 @@
+import { afterAll, beforeAll, expect, test } from 'bun:test';
+
+import {
+  isPublishControl,
+  isPublishRequest,
+  normalizeHandle,
+  onSiteDomain,
+} from '@/lib/browser/sites';
+import {
+  approvedTextPart,
+  browserSubmitKey,
+  type BrowserSubmitPlan,
+  planBrowserSubmit,
+} from '@/lib/browser/submit';
+import { takeoverInputSchema } from '@/lib/browser/takeover';
+import { parseTotpSecret, totpCode } from '@/lib/browser/totp';
+import { extractLoginCode } from '@/lib/runtime/browser/codes';
+import { browserLiveToken, verifyBrowserLiveToken } from '@/lib/runtime/browser/live-token';
+import { browserRequestAllowed } from '@/lib/runtime/browser/session';
+import { publishedId } from '@/lib/runtime/browser/submit';
+import { type ModelProfiles, resolveBrowserModelProfile } from '@/lib/runtime/model-profiles';
+
+const originalKey = process.env.ORBIT_ENCRYPTION_KEY;
+beforeAll(() => {
+  process.env.ORBIT_ENCRYPTION_KEY = 'a'.repeat(64);
+});
+afterAll(() => {
+  if (originalKey) process.env.ORBIT_ENCRYPTION_KEY = originalKey;
+  else delete process.env.ORBIT_ENCRYPTION_KEY;
+});
+
+function plan(input: Parameters<typeof planBrowserSubmit>[0]) {
+  const result = planBrowserSubmit(input);
+  if ('error' in result) throw new Error(result.error);
+  return result.plan;
+}
+
+test('site domains accept only HTTPS pages on registered hosts', () => {
+  expect(onSiteDomain('x', 'https://x.com/home')).toBe(true);
+  expect(onSiteDomain('x', 'https://mobile.twitter.com/login')).toBe(true);
+  expect(onSiteDomain('x', 'http://x.com/home')).toBe(false);
+  expect(onSiteDomain('x', 'https://x.com.evil.example/login')).toBe(false);
+  expect(onSiteDomain('x', 'https://notx.com/')).toBe(false);
+  expect(onSiteDomain('reddit', 'https://www.reddit.com/login/')).toBe(true);
+  expect(onSiteDomain('reddit', 'https://x.com/')).toBe(false);
+});
+
+test('publish requests and controls are recognised', () => {
+  expect(isPublishRequest('x', 'https://x.com/i/api/graphql/abc/CreateTweet', 'POST')).toBe(true);
+  expect(isPublishRequest('x', 'https://x.com/i/api/graphql/abc/CreateTweet', 'GET')).toBe(false);
+  expect(isPublishRequest('x', 'https://x.com/i/api/graphql/abc/HomeTimeline', 'POST')).toBe(false);
+  expect(isPublishRequest('reddit', 'https://www.reddit.com/api/comment', 'POST')).toBe(true);
+  expect(isPublishControl('x', 'Post')).toBe(true);
+  expect(isPublishControl('x', ' Reply ')).toBe(true);
+  expect(isPublishControl('x', 'Home')).toBe(false);
+  expect(isPublishControl('reddit', 'Upvote')).toBe(true);
+});
+
+test('handles drop the at sign and u/ prefix', () => {
+  expect(normalizeHandle(' @Orbit_Demo ')).toBe('orbit_demo');
+  expect(normalizeHandle('u/Someone')).toBe('someone');
+  expect(normalizeHandle('/user/Someone')).toBe('someone');
+});
+
+test('TOTP matches the RFC 6238 SHA-1 vectors', () => {
+  // ASCII "12345678901234567890" in base32.
+  const secret = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
+  expect(totpCode(secret, 59_000)).toBe('287082');
+  expect(totpCode(secret, 1_111_111_109_000)).toBe('081804');
+  expect(totpCode(secret, 1_234_567_890_000)).toBe('005924');
+  expect(totpCode(secret, 20_000_000_000_000)).toBe('353130');
+});
+
+test('authenticator secrets accept base32 and otpauth URIs', () => {
+  expect(parseTotpSecret('gezd gnbv gy3t qojq')).toBe('GEZDGNBVGY3TQOJQ');
+  expect(
+    parseTotpSecret('otpauth://totp/X:orbit?secret=GEZDGNBVGY3TQOJQ&issuer=X&digits=6&period=30'),
+  ).toBe('GEZDGNBVGY3TQOJQ');
+  expect(parseTotpSecret('otpauth://totp/X?secret=GEZDGNBVGY3TQOJQ&algorithm=SHA256')).toBeNull();
+  expect(parseTotpSecret('otpauth://hotp/X?secret=GEZDGNBVGY3TQOJQ')).toBeNull();
+  expect(parseTotpSecret('short')).toBeNull();
+  expect(parseTotpSecret('not base32 at all 1890')).toBeNull();
+});
+
+test('login codes are read from site emails', () => {
+  expect(extractLoginCode('Your X confirmation code is 7xq3k9pa', '')).toBe('7xq3k9pa');
+  expect(extractLoginCode('Reddit', '<p>Your verification code: <b>482913</b></p>')).toBe('482913');
+  expect(extractLoginCode('Welcome', 'Use 123456 to continue')).toBe('123456');
+  expect(extractLoginCode('Welcome', 'Nothing to see here')).toBeNull();
+});
+
+test('X submissions resolve to exact targets', () => {
+  const post = plan({ site: 'x', kind: 'post', text: 'Hello' });
+  expect(post.url).toBe('https://x.com/compose/post');
+  expect(post.targetId).toBeNull();
+
+  const reply = plan({
+    site: 'x',
+    kind: 'reply',
+    target: 'https://twitter.com/Someone/status/123?s=20',
+    text: 'Thanks',
+  });
+  expect(reply).toMatchObject({
+    url: 'https://x.com/Someone/status/123',
+    targetId: '123',
+    threadId: '123',
+    handle: 'someone',
+  });
+
+  const dm = plan({ site: 'x', kind: 'dm', target: '@Someone', text: 'Hi' });
+  expect(dm).toMatchObject({ targetId: 'someone', threadId: 'dm:someone' });
+
+  expect(planBrowserSubmit({ site: 'x', kind: 'post', text: 'x'.repeat(281) })).toHaveProperty(
+    'error',
+  );
+  expect(
+    planBrowserSubmit({ site: 'x', kind: 'like', target: 'https://x.com/home' }),
+  ).toHaveProperty('error');
+  expect(
+    planBrowserSubmit({ site: 'x', kind: 'like', target: 'https://x.com/a/status/1', text: 'hi' }),
+  ).toHaveProperty('error');
+  expect(
+    planBrowserSubmit({
+      site: 'x',
+      kind: 'reply',
+      target: 'https://evil.example/a/status/1',
+      text: 'hi',
+    }),
+  ).toHaveProperty('error');
+});
+
+test('Reddit submissions resolve posts, comments and communities', () => {
+  const comment = plan({
+    site: 'reddit',
+    kind: 'reply',
+    target: 'https://www.reddit.com/r/Orbit/comments/abc123/a_title/def456/',
+    text: 'Good point',
+  });
+  expect(comment).toMatchObject({
+    targetId: 't1_def456',
+    threadId: 't3_abc123',
+    handle: 'r/orbit',
+  });
+
+  const like = plan({
+    site: 'reddit',
+    kind: 'like',
+    target: 'https://www.reddit.com/r/orbit/comments/abc123/',
+  });
+  expect(like.targetId).toBe('t3_abc123');
+
+  const post = plan({
+    site: 'reddit',
+    kind: 'post',
+    target: 'https://www.reddit.com/r/Orbit',
+    text: 'Title line\nBody text',
+  });
+  expect(post).toMatchObject({ url: 'https://www.reddit.com/r/orbit/submit', handle: 'r/orbit' });
+  expect(planBrowserSubmit({ site: 'reddit', kind: 'post', text: 'No community' })).toHaveProperty(
+    'error',
+  );
+  expect(
+    planBrowserSubmit({
+      site: 'reddit',
+      kind: 'dm',
+      target: 'https://www.reddit.com/r/orbit',
+      text: 'hi',
+    }),
+  ).toHaveProperty('error');
+});
+
+test('idempotency keys follow the platform target', () => {
+  const agent = '00000000-0000-4000-a000-000000000001';
+  const like = plan({ site: 'x', kind: 'like', target: 'https://x.com/a/status/9' });
+  expect(browserSubmitKey(agent, like, 'run-1')).toBe(browserSubmitKey(agent, like, 'run-2'));
+  const post: BrowserSubmitPlan = plan({ site: 'x', kind: 'post', text: 'Hello' });
+  expect(browserSubmitKey(agent, post, 'run-1')).not.toBe(browserSubmitKey(agent, post, 'run-2'));
+});
+
+test('approved Reddit text splits into title and body', () => {
+  expect(approvedTextPart(' Title \nBody\nmore', 'title')).toBe('Title');
+  expect(approvedTextPart(' Title \nBody\nmore', 'body')).toBe('Body\nmore');
+  expect(approvedTextPart('All of it', 'all')).toBe('All of it');
+});
+
+test('published ids come from the site response', () => {
+  expect(
+    publishedId({
+      data: {
+        create_tweet: {
+          tweet_results: {
+            result: {
+              core: { user_results: { result: { legacy: { name: 'Orbit' } } } },
+              rest_id: '1789',
+            },
+          },
+        },
+      },
+    }),
+  ).toBe('1789');
+  expect(publishedId({ json: { data: { things: [{ data: { name: 't3_abc12' } }] } } })).toBe(
+    't3_abc12',
+  );
+  expect(publishedId({ data: { user: { name: 'Display Name' } } })).toBeNull();
+  expect(publishedId('ok')).toBeNull();
+});
+
+test('live tokens are per agent and expire', () => {
+  const now = 1_800_000_000_000;
+  const token = browserLiveToken('agent-a', now);
+  expect(verifyBrowserLiveToken('agent-a', token, now + 30_000)).toBe(true);
+  expect(verifyBrowserLiveToken('agent-b', token, now)).toBe(false);
+  expect(verifyBrowserLiveToken('agent-a', token, now + 61_000)).toBe(false);
+  expect(verifyBrowserLiveToken('agent-a', `${now + 60_000}.forged`, now)).toBe(false);
+  expect(verifyBrowserLiveToken('agent-a', null, now)).toBe(false);
+});
+
+test('takeover input is bounded', () => {
+  expect(takeoverInputSchema.safeParse({ type: 'click', x: 10, y: 20 }).success).toBe(true);
+  expect(takeoverInputSchema.safeParse({ type: 'type', text: 'a'.repeat(501) }).success).toBe(
+    false,
+  );
+  expect(takeoverInputSchema.safeParse({ type: 'scroll', dy: 5000 }).success).toBe(false);
+  expect(takeoverInputSchema.safeParse({ type: 'eval', code: '1' }).success).toBe(false);
+});
+
+test('browser pages never reach local files', async () => {
+  const signal = new AbortController().signal;
+  expect(await browserRequestAllowed('about:blank', signal)).toBe(true);
+  expect(await browserRequestAllowed('file:///etc/passwd', signal)).toBe(false);
+});
+
+test('the browser model falls back to the main model', () => {
+  const profiles = {
+    defaults: { main: { modelId: 'example/main' } },
+  } as unknown as ModelProfiles;
+  expect(resolveBrowserModelProfile(profiles).modelId).toBe('example/main');
+  const own = {
+    defaults: { main: { modelId: 'example/main' }, browser: { modelId: 'example/browser' } },
+  } as unknown as ModelProfiles;
+  expect(resolveBrowserModelProfile(own).modelId).toBe('example/browser');
+});

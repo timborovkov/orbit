@@ -37,16 +37,18 @@ export type BrowserWorkOutcome = {
 };
 
 async function modelFor(agentId: string) {
-  const [config] = await db()
-    .select({ config: configurations.config })
-    .from(configurations)
-    .where(activeConfiguration(agentId))
-    .orderBy(desc(configurations.version))
-    .limit(1);
-  const [credential] = await db()
-    .select({ encryptedKey: credentials.encryptedKey })
-    .from(credentials)
-    .where(eq(credentials.agentId, agentId));
+  const [[config], [credential]] = await Promise.all([
+    db()
+      .select({ config: configurations.config })
+      .from(configurations)
+      .where(activeConfiguration(agentId))
+      .orderBy(desc(configurations.version))
+      .limit(1),
+    db()
+      .select({ encryptedKey: credentials.encryptedKey })
+      .from(credentials)
+      .where(eq(credentials.agentId, agentId)),
+  ]);
   if (!config) throw new BrowserSessionError('The agent has no saved configuration.');
   const profile = resolveBrowserModelProfile(configSchema.parse(config.config).models);
   return { profile, apiKey: resolveOpenRouterApiKey(agentId, credential?.encryptedKey).apiKey };

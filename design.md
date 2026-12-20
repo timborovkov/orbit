@@ -277,7 +277,7 @@ After creation, show one onboarding step at a time: connect a model, optionally 
 ## Agent workspace
 
 Show agent identity, lifecycle, current configuration version and OpenRouter
-status above the task tabs. Link the provider status to its Access settings. Group Configuration, Playground, Access and Routines under Setup. Group Knowledge and Memory under Resources. Operations holds X DMs, Email, Follow-ups, History and Approvals. Save evaluation cases from History or Email
+status above the task tabs. Link the provider status to its Access settings. Group Configuration, Playground, Access and Routines under Setup. Group Knowledge and Memory under Resources. Operations holds X DMs, Email, Follow-ups, Following, Browser, History and Approvals. Save evaluation cases from History or Email
 and open comparisons from global Evaluations.
 
 Use wrapping tabs with Left, Right, Home and End support above 600px and a
@@ -505,6 +505,23 @@ are never editable. Email work participates in the workspace’s pending-state r
 
 Playwright verified admin mailbox controls, thread navigation, draft review,
 send-outcome rendering, and the mobile layout in both themes at 1440px and 390px.
+
+### Browser
+
+The Browser operations tab has one card per site (X, Reddit) with the login,
+an optional authenticator secret and a required “labelled as automated”
+confirmation. Passwords and authenticator secrets are write-only: the form shows
+whether one is stored, never its value. Account status (unknown, active, needs
+login, challenge, failed) sits beside the handle with its last check time.
+
+Live view shows the latest frame while a session runs. Take over opens an
+administrator session on that site; the frame becomes a click target and
+typing, keys, scroll and Hand back sit below it. Hand back resets the account
+status so the next run re-checks the login. Recent steps list the page, a
+screenshot link while it is retained, and the run.
+
+Configuration’s model editor has a Browser row that defaults to the Main model;
+Choose a browser model sets a separate profile for browser sub-runs.
 
 ### Access
 
