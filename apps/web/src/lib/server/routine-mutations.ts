@@ -78,7 +78,7 @@ export async function persistRoutineSetting(
     };
     await saveNextConfiguration(tx, actor, current, config, { resetDiscovery: false });
     if (
-      !current.agent.pinnedConfigurationId &&
+      (current.agent.draftHold || !current.agent.pinnedConfigurationId) &&
       connection &&
       canAcceptBackgroundWork(current.agent.lifecycle)
     ) {

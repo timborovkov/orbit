@@ -5,21 +5,13 @@ import { useRef, useState, useTransition } from 'react';
 import { BookOpen, Plus } from 'lucide-react';
 
 import { removeSkill } from '@/actions/skills';
+import { ConfirmDialog } from '@/components/confirm-dialog';
 import { LibraryFilter, useLibraryFilter } from '@/components/library-filter';
 import { LibraryRowMenu } from '@/components/library-row-menu';
 import { LibraryEmpty, LibraryPageHeading, LibraryTable } from '@/components/library-table';
 import { type AgentOption, OpenAgentMenu } from '@/components/open-agent-menu';
 import { SkillEditorForm } from '@/components/skill-editor-form';
 import { emptySkillEditor, type SkillEditorState } from '@/components/skill-editor-state';
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -56,7 +48,6 @@ export function SkillsLibrary({
   const [editor, setEditor] = useState<SkillEditorState>(emptySkillEditor);
   const [pending, startTransition] = useTransition();
   const [deleting, setDeleting] = useState<SkillListItem | null>(null);
-  const [deletePending, startDelete] = useTransition();
   const titleRef = useRef<HTMLInputElement>(null);
 
   const dialogTrigger = useRef<HTMLElement | null>(null);
@@ -244,42 +235,22 @@ export function SkillsLibrary({
         </DialogContent>
       </Dialog>
 
-      <AlertDialog
+      <ConfirmDialog
         open={Boolean(deleting)}
-        onOpenChange={(next) => {
-          if (deletePending) return;
-          if (!next) setDeleting(null);
+        title="Delete skill?"
+        description={
+          <>Delete “{deleting?.title}”? Attached agents lose access on their next run.</>
+        }
+        confirmLabel="Delete"
+        pendingLabel="Deleting…"
+        onConfirm={async () => {
+          if (!deleting) return;
+          const data = new FormData();
+          data.set('skillId', deleting.id);
+          await removeSkill(data);
         }}
-      >
-        <AlertDialogContent className="library-alert-dialog">
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete skill?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Delete “{deleting?.title}”? Attached agents lose access on their next run.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={deletePending}>Cancel</AlertDialogCancel>
-            <Button
-              type="button"
-              variant="destructive"
-              disabled={deletePending || !deleting}
-              onClick={() => {
-                const skill = deleting;
-                if (!skill) return;
-                startDelete(async () => {
-                  const data = new FormData();
-                  data.set('skillId', skill.id);
-                  await removeSkill(data);
-                  setDeleting(null);
-                });
-              }}
-            >
-              {deletePending ? 'Deleting…' : 'Delete'}
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        onClose={() => setDeleting(null)}
+      />
     </>
   );
 }

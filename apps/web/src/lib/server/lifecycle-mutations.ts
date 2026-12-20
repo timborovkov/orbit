@@ -16,8 +16,15 @@ import { cancelWorkForLifecycle } from '@/lib/lifecycle-work';
 import { scheduleChannelWork } from '@/lib/runtime/channels/registry';
 import { configSchema } from '@/lib/runtime/config';
 import { agents, type ApprovalSettings, audit, configurations } from '@/lib/schema';
+import { releaseDraftHold } from '@/lib/server/workspace-mutations';
 
-export async function persistLifecycle(actor: string, agentId: string, next: LifecycleState) {
+export async function persistLifecycle(
+  actor: string,
+  agentId: string,
+  next: LifecycleState,
+  /** Refuse unless the locked row is in one of these states (external callers). */
+  from?: readonly LifecycleState[],
+) {
   const parsed = lifecycleSchema.safeParse(next);
   if (!parsed.success) return { error: 'Choose a valid lifecycle state.' as const };
 
@@ -26,6 +33,11 @@ export async function persistLifecycle(actor: string, agentId: string, next: Lif
       0,
     );
     if (!agent) return { error: 'Agent not found.' as const };
+    if (from && agent.lifecycle !== parsed.data && !from.includes(agent.lifecycle)) {
+      return {
+        error: `The agent is ${lifecycleLabels[agent.lifecycle].toLowerCase()}; this change is not available from that state.`,
+      };
+    }
     if (agent.lifecycle === parsed.data) {
       return { message: `Lifecycle already ${lifecycleLabels[parsed.data].toLowerCase()}.` };
     }
@@ -135,7 +147,9 @@ export async function persistApprovalTools(
       approvalSettings: settings,
       actor,
     });
-    if (!agent.pinnedConfigurationId)
+    if (agent.draftHold)
+      await releaseDraftHold(tx, actor, agent, version + 1, current.config, settings);
+    else if (!agent.pinnedConfigurationId)
       await tx.update(agents).set(settings).where(eq(agents.id, agentId));
     await tx.insert(audit).values({
       actor,
