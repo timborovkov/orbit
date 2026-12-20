@@ -8,6 +8,7 @@ import { AgentOnboarding } from '@/app/agent-onboarding';
 import { AgentWorkspaceHeader } from '@/app/agent-workspace-header';
 import { AgentWorkspaceTabs } from '@/app/agent-workspace-tabs';
 import { ApprovalPendingNotice } from '@/app/approval-pending-notice';
+import { BrowserTab } from '@/app/browser-tab';
 import { LoadingStatus } from '@/app/loading-status';
 import { PendingRunRefresh } from '@/app/pending-run-refresh';
 import { DmInbox } from '@/app/x-dm-inbox';
@@ -252,6 +253,11 @@ export default async function AgentWorkspace({
                 history={search.replyHistory}
                 example={search.replyExample}
               />
+            }
+            browser={
+              <Suspense fallback={<LoadingStatus>Loading browser…</LoadingStatus>}>
+                <BrowserTab agentId={id} />
+              </Suspense>
             }
             inbox={inbox}
             followUps={followUps}

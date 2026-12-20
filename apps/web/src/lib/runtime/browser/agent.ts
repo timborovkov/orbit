@@ -7,22 +7,25 @@ import { type BrowserSiteId, browserSites } from '@/lib/browser/sites';
 import { approvedTextPart } from '@/lib/browser/submit';
 import { totpCode } from '@/lib/browser/totp';
 import { db } from '@/lib/db';
-import { ProviderInferenceError } from '@/lib/runtime/errors';
-import type { ResolvedModelProfile } from '@/lib/runtime/model-profiles';
-import { costMicrosFromSteps } from '@/lib/runtime/openrouter';
-import { skills } from '@/lib/schema';
-
-import { latestLoginCode } from './codes';
+import { latestLoginCode } from '@/lib/runtime/browser/codes';
 import {
   type BrowserSession,
   BrowserSessionError,
   type ObservedSitePost,
   type PageObservation,
-} from './session';
-import { accountPassword, accountTotpSecret, type BrowserAccount } from './store';
+} from '@/lib/runtime/browser/session';
+import {
+  accountPassword,
+  accountTotpSecret,
+  type BrowserAccount,
+} from '@/lib/runtime/browser/store';
+import { ProviderInferenceError } from '@/lib/runtime/errors';
+import type { ResolvedModelProfile } from '@/lib/runtime/model-profiles';
+import { costMicrosFromSteps } from '@/lib/runtime/openrouter';
+import { skills } from '@/lib/schema';
 
 export type BrowserAgentMode = 'task' | 'submit' | 'login';
-export type BrowserAgentStatus = 'done' | 'failed' | 'challenge';
+type BrowserAgentStatus = 'done' | 'failed' | 'challenge';
 
 export type BrowserAgentResult = {
   status: BrowserAgentStatus;
@@ -37,7 +40,7 @@ export type BrowserAgentResult = {
 };
 
 /** Site navigation notes live in the shared skill library as `browser-<site>`. */
-export async function siteSkill(site: BrowserSiteId) {
+async function siteSkill(site: BrowserSiteId) {
   const [row] = await db()
     .select({ body: skills.body })
     .from(skills)
@@ -45,7 +48,7 @@ export async function siteSkill(site: BrowserSiteId) {
   return row?.body.slice(0, 8000) ?? null;
 }
 
-export function describeObservation(observation: PageObservation) {
+function describeObservation(observation: PageObservation) {
   const elements = observation.elements
     .map(
       (element) =>
@@ -127,7 +130,7 @@ export async function runBrowserAgent(options: {
     observe: tool({
       description: 'Read the current page: URL, numbered interactive elements and visible text.',
       inputSchema: z.object({}),
-      execute: () => act('observe', {}, async () => undefined),
+      execute: () => act('observe', {}, () => Promise.resolve()),
     }),
     open: tool({
       description: `Open a ${site.label} URL.`,
@@ -233,7 +236,7 @@ export async function runBrowserAgent(options: {
           }
           if (!value) return { error: 'No emailed code arrived in two minutes.' };
         }
-        return act('type secret', { ref, secret }, () => session.typeSecret(ref, value!));
+        return act('type secret', { ref, secret }, () => session.typeSecret(ref, value));
       },
     });
   }
@@ -250,7 +253,7 @@ export async function runBrowserAgent(options: {
     .join('\n\n');
 
   const provider = createOpenRouter({ apiKey: options.apiKey, fetch: options.fetchImpl });
-  const start = await act('start', { mode }, async () => undefined);
+  const start = await act('start', { mode }, () => Promise.resolve());
   let response;
   try {
     response = await generateText({

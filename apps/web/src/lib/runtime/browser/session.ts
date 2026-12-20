@@ -7,22 +7,22 @@ import {
   isPublishRequest,
   onSiteDomain,
 } from '@/lib/browser/sites';
+import { browserViewport, type TakeoverInput } from '@/lib/browser/takeover';
 import { db } from '@/lib/db';
-import { isPublicPage, publicPageUrl } from '@/lib/runtime/research/urls';
-import { type BrowserPurpose, browserSteps } from '@/lib/schema';
-import { putObject, storageConfigured } from '@/lib/storage/objects';
-
 import {
   acquireBrowserLease,
-  type BrowserStorageState,
   loadBrowserProfile,
   pruneBrowserScreenshots,
   releaseBrowserLease,
   renewBrowserLease,
   saveBrowserProfile,
-} from './store';
+} from '@/lib/runtime/browser/store';
+import { isPublicPage, publicPageUrl } from '@/lib/runtime/research/urls';
+import { type BrowserPurpose, browserSteps } from '@/lib/schema';
+import { putObject, storageConfigured } from '@/lib/storage/objects';
 
 export class BrowserSessionError extends Error {}
+
 export class BrowserBusyError extends BrowserSessionError {
   constructor() {
     super('The agent’s browser is busy with other work. Try later.');
@@ -47,7 +47,7 @@ export type PageObservation = {
   challenge: boolean;
 };
 
-const viewport = { width: 1280, height: 900 };
+const viewport = browserViewport;
 let shared: Promise<Browser> | undefined;
 let active = 0;
 const waiting: (() => void)[] = [];
@@ -85,6 +85,13 @@ async function slot(signal: AbortSignal) {
     });
   }
   active++;
+}
+
+/** Close the shared Chromium on worker shutdown. */
+export async function closeBrowser() {
+  const current = shared;
+  shared = undefined;
+  await (await current?.catch(() => undefined))?.close().catch(() => undefined);
 }
 
 function releaseSlot() {
@@ -173,9 +180,9 @@ const observeScript = () => {
     if (!match) continue;
     const name = article.querySelector('[data-testid="User-Name"]')?.textContent ?? '';
     posts.push({
-      id: match[2]!,
+      id: match[2],
       url: 'https://x.com' + match[0],
-      authorHandle: match[1]!,
+      authorHandle: match[1],
       authorName: name.split('@')[0]?.trim() || undefined,
       text: (article.querySelector('[data-testid="tweetText"]')?.textContent ?? '').slice(0, 2000),
       createdAt: time?.getAttribute('datetime') ?? undefined,
@@ -216,8 +223,6 @@ const observeScript = () => {
 };
 
 const searchField = /search|query|\bq\b/i;
-const secretKinds = ['username', 'password', 'totp', 'code'] as const;
-export type SecretKind = (typeof secretKinds)[number];
 
 /**
  * One agent's browser session. It holds the agent's lease, loads and saves its profile, and
@@ -404,7 +409,7 @@ export class BrowserSession {
         if (!this.publishes) return { sent: false, error: 'The site did not send the action.' };
       }
       const result = await response;
-      const body = await result.json().catch(() => null);
+      const body: unknown = await result.json().catch(() => null);
       await this.settle();
       return { sent: true, ok: result.ok(), status: result.status(), body };
     } finally {
@@ -466,6 +471,41 @@ export class BrowserSession {
     await this.page.waitForTimeout(800);
   }
 
+  /** Refresh the live view without saving a step. */
+  async refreshFrame() {
+    if (this.closed) return;
+    const jpeg = await this.page
+      .screenshot({ type: 'jpeg', quality: 60, timeout: 10_000 })
+      .catch(() => undefined);
+    if (jpeg)
+      frames.set(this.agentId, {
+        jpeg,
+        at: Date.now(),
+        sessionId: this.sessionId,
+        purpose: this.purpose,
+      });
+  }
+
+  /** An administrator's input during takeover, in page coordinates. */
+  async takeoverInput(input: TakeoverInput) {
+    if (this.purpose !== 'takeover')
+      throw new BrowserSessionError('Only an administrator takeover accepts direct input.');
+    if (input.type === 'click') {
+      const x = Math.min(Math.max(0, input.x), viewport.width);
+      const y = Math.min(Math.max(0, input.y), viewport.height);
+      await this.page.mouse.click(x, y);
+    } else if (input.type === 'type') await this.page.keyboard.insertText(input.text);
+    else if (input.type === 'key') await this.page.keyboard.press(input.key);
+    else if (input.type === 'scroll') await this.page.mouse.wheel(0, input.dy);
+    else await this.goto(input.url);
+    await this.page.waitForTimeout(300);
+    await this.refreshFrame();
+  }
+
+  get isClosed() {
+    return this.closed;
+  }
+
   /** Save a step and its screenshot for replay, and refresh the live view. */
   async record(action: string, detail: Record<string, unknown> = {}) {
     const step = ++this.step;
@@ -511,7 +551,7 @@ export class BrowserSession {
     clearInterval(this.renew);
     try {
       if (save) {
-        const state = (await this.context.storageState()) as BrowserStorageState;
+        const state = await this.context.storageState();
         await saveBrowserProfile(this.agentId, state);
       }
     } finally {
@@ -525,13 +565,6 @@ export class BrowserSession {
   }
 
   async saveProfile() {
-    await saveBrowserProfile(
-      this.agentId,
-      (await this.context.storageState()) as BrowserStorageState,
-    );
+    await saveBrowserProfile(this.agentId, await this.context.storageState());
   }
-}
-
-export function isSecretKind(value: string): value is SecretKind {
-  return (secretKinds as readonly string[]).includes(value);
 }

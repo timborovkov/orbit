@@ -12,12 +12,11 @@ import { BudgetError } from '@/lib/budgets';
 import type { Tx } from '@/lib/db';
 import type { CandidateAction, PolicyContext } from '@/lib/policy/gateway';
 import type { JobRecord } from '@/lib/queue/types';
+import { BROWSER_PROVIDER, BROWSER_SUBMIT, performBrowserWork } from '@/lib/runtime/browser/work';
 import type { ActionIntent, ChannelAction } from '@/lib/runtime/channels/types';
 import { loadOutboundForDispatch } from '@/lib/runtime/outbound/dispatch';
 import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 import { actionIntents, browserAccounts, sourceEvents, xReplyCredentials } from '@/lib/schema';
-
-import { BROWSER_PROVIDER, BROWSER_SUBMIT, performBrowserWork } from './work';
 
 const pendingOrAllowed = ['allow', 'needs-approval'];
 const threadWindowMs = 7 * 24 * 60 * 60 * 1000;
@@ -263,7 +262,8 @@ export async function dispatchBrowserSubmit(job: JobRecord, signal: AbortSignal)
   const { processOutboundJob } = await import('@/lib/runtime/outbound/process');
   const fail =
     (error: string, deferUntil?: Date): ChannelAction['prepareDelivery'] =>
-    async () => ({ error, deferUntil });
+    () =>
+      Promise.resolve({ error, deferUntil });
   const outboundId = job.payload.outboundId;
   const loaded = typeof outboundId === 'string' ? await loadOutboundForDispatch(outboundId) : null;
   const plan = loaded && storedPlan(loaded.intent);
@@ -298,28 +298,29 @@ export async function dispatchBrowserSubmit(job: JobRecord, signal: AbortSignal)
       delivered = true;
       result = await processOutboundJob(job, signal, {
         actionType: BROWSER_SUBMIT,
-        prepareDelivery: async (_tx, _row, current) => ({
-          recipients: current.recipients,
-          provider: BROWSER_PROVIDER,
-          async send() {
-            const published = await publish();
-            if (!published.sent) return { ok: false, retryable: false, error: published.error };
-            const raw = {
-              site: plan.site,
-              kind: plan.kind,
-              url: plan.url,
-              status: published.status,
-            };
-            if (!published.ok)
-              return {
-                ok: false,
-                retryable: false,
-                error: `${browserSites[plan.site].label} rejected the action (HTTP ${published.status}).`,
-                raw,
+        prepareDelivery: (_tx, _row, current) =>
+          Promise.resolve({
+            recipients: current.recipients,
+            provider: BROWSER_PROVIDER,
+            async send() {
+              const published = await publish();
+              if (!published.sent) return { ok: false, retryable: false, error: published.error };
+              const raw = {
+                site: plan.site,
+                kind: plan.kind,
+                url: plan.url,
+                status: published.status,
               };
-            return { ok: true, id: publishedId(published.body) ?? intent.id, raw };
-          },
-        }),
+              if (!published.ok)
+                return {
+                  ok: false,
+                  retryable: false,
+                  error: `${browserSites[plan.site].label} rejected the action (HTTP ${published.status}).`,
+                  raw,
+                };
+              return { ok: true, id: publishedId(published.body) ?? intent.id, raw };
+            },
+          }),
       });
     },
   });

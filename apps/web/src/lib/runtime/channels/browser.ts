@@ -27,8 +27,8 @@ export const browserChannel: ChannelAdapter = {
         const { dispatchBrowserSubmit } = await import('@/lib/runtime/browser/submit');
         return dispatchBrowserSubmit(job, signal);
       },
-      async prepareDelivery() {
-        return { error: 'Browser actions are delivered by the browser worker.' };
+      prepareDelivery() {
+        return Promise.resolve({ error: 'Browser actions are delivered by the browser worker.' });
       },
     },
   ],

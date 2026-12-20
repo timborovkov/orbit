@@ -140,16 +140,8 @@ export async function releaseBrowserLease(agentId: string, sessionId: string) {
     .where(and(eq(browserLeases.agentId, agentId), eq(browserLeases.sessionId, sessionId)));
 }
 
-export async function currentBrowserLease(agentId: string) {
-  const [row] = await db()
-    .select()
-    .from(browserLeases)
-    .where(and(eq(browserLeases.agentId, agentId), sql`${browserLeases.expiresAt} > now()`));
-  return row;
-}
-
 /** Screenshots are evidence for review, not an archive. Step rows stay; their images go. */
-export const BROWSER_SCREENSHOT_RETENTION_DAYS = 14;
+const BROWSER_SCREENSHOT_RETENTION_DAYS = 14;
 
 export async function pruneBrowserScreenshots(limit = 100) {
   const old = await db()

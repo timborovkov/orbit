@@ -8,13 +8,12 @@ import { BudgetError } from '@/lib/budgets';
 import { db } from '@/lib/db';
 import { authorizeAction, type PolicyContext } from '@/lib/policy/gateway';
 import { lockApprovalAgent } from '@/lib/runtime/approval-work';
+import { bindBrowserSubmit } from '@/lib/runtime/browser/submit';
+import { BROWSER_SUBMIT, BROWSER_TASK, performBrowserWork } from '@/lib/runtime/browser/work';
 import { enqueueOutbound } from '@/lib/runtime/outbound/dispatch';
 import type { ToolCallRecord } from '@/lib/runtime/skills';
 import type { ToolStepGate } from '@/lib/runtime/tool-steps';
 import { actionIntents } from '@/lib/schema';
-
-import { bindBrowserSubmit } from './submit';
-import { BROWSER_SUBMIT, BROWSER_TASK, performBrowserWork } from './work';
 
 const BROWSER_TASK_STEPS = 20;
 

@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:crypto';
 
 import { z } from 'zod';
 
@@ -7,6 +7,11 @@ function key() {
   const parsed = masterKeySchema.safeParse(process.env.ORBIT_ENCRYPTION_KEY);
   if (!parsed.success) throw new Error('Credential encryption is not configured.');
   return Buffer.from(parsed.data, 'hex');
+}
+
+/** A key for one purpose, derived from the master key so it never signs anything else. */
+export function derivedKey(purpose: string) {
+  return createHmac('sha256', key()).update(purpose).digest();
 }
 
 /** AES-256-GCM with subject id as AAD. Used for agent keys and MCP header blobs. */

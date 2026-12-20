@@ -5,20 +5,23 @@ import { BudgetError } from '@/lib/budgets';
 import { db } from '@/lib/db';
 import { reserveRequestQuota } from '@/lib/policy/gateway';
 import { activeConfiguration } from '@/lib/runtime/active-configuration';
-import { configSchema } from '@/lib/runtime/config';
-import { resolveBrowserModelProfile } from '@/lib/runtime/model-profiles';
-import { openRouterInference, settleRateLimit } from '@/lib/runtime/openrouter';
-import { resolveOpenRouterApiKey } from '@/lib/runtime/openrouter-key';
-import { configurations, credentials, sourceEvents } from '@/lib/schema';
-
-import { type BrowserAgentResult, looksLoggedIn, runBrowserAgent } from './agent';
+import {
+  type BrowserAgentResult,
+  looksLoggedIn,
+  runBrowserAgent,
+} from '@/lib/runtime/browser/agent';
 import {
   BrowserBusyError,
   BrowserSession,
   BrowserSessionError,
   type ObservedSitePost,
-} from './session';
-import { loadBrowserAccount, setBrowserAccountStatus } from './store';
+} from '@/lib/runtime/browser/session';
+import { loadBrowserAccount, setBrowserAccountStatus } from '@/lib/runtime/browser/store';
+import { configSchema } from '@/lib/runtime/config';
+import { resolveBrowserModelProfile } from '@/lib/runtime/model-profiles';
+import { openRouterInference, settleRateLimit } from '@/lib/runtime/openrouter';
+import { resolveOpenRouterApiKey } from '@/lib/runtime/openrouter-key';
+import { configurations, credentials, sourceEvents } from '@/lib/schema';
 
 export const BROWSER_PROVIDER = 'browser';
 export const BROWSER_TASK = 'browser.task';
@@ -50,7 +53,7 @@ async function modelFor(agentId: string) {
 }
 
 /** Record posts the agent saw so they appear in Conversations and People like the API path's. */
-export async function recordSeenPosts(
+async function recordSeenPosts(
   agentId: string,
   site: BrowserSiteId,
   posts: readonly ObservedSitePost[],
@@ -216,9 +219,10 @@ export async function performBrowserWork(options: {
       published: session.published,
     };
   } catch (error) {
-    await settleRateLimit(error, async (micros, extra) => {
+    await settleRateLimit(error, (micros, extra) => {
       spent += micros;
       calls += extra;
+      return Promise.resolve();
     }).catch(() => undefined);
     if (error instanceof BrowserBusyError)
       return { ...empty, status: 'busy', summary: error.message };

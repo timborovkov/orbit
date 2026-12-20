@@ -14,6 +14,8 @@ import {
   expireStaleDiscoveryApprovals,
   reconcileSuspendedApprovals,
 } from '@/lib/runtime/approval-work';
+import { handleBrowserLiveRequest, stopAllTakeovers } from '@/lib/runtime/browser/live';
+import { closeBrowser } from '@/lib/runtime/browser/session';
 import { CHANNEL_EVENT_JOB, processChannelEventJob } from '@/lib/runtime/channels/ingest';
 import {
   channelJobs,
@@ -235,9 +237,18 @@ const worker = startJobWorker({
   },
 });
 
+// The live view needs the encryption key to verify the web service's signed requests.
+const live =
+  config.BROWSER_LIVE_PORT && config.ORBIT_ENCRYPTION_KEY
+    ? Bun.serve({ port: config.BROWSER_LIVE_PORT, hostname: '::', fetch: handleBrowserLiveRequest })
+    : undefined;
+
 const shutdown = async (signal: string) => {
   console.info(`Orbit worker received ${signal}; draining in-flight jobs`);
+  await stopAllTakeovers().catch(() => undefined);
+  await live?.stop();
   await worker.stop();
+  await closeBrowser();
   await closeDb();
   await shutdownTelemetry();
   if (sentry) await Sentry.flush(2000);

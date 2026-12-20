@@ -1922,3 +1922,25 @@ html:has(.console-bar) {
     min-height: 44px;
   }
 }
+
+/* Live browser frames keep the worker viewport's aspect ratio and never overflow phones. */
+.browser-live-frame {
+  display: block;
+  width: 100%;
+  max-width: 960px;
+  aspect-ratio: 1280 / 900;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--subtle);
+  padding: 0;
+}
+.browser-live-frame img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+button.browser-live-frame {
+  cursor: crosshair;
+}

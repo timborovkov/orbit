@@ -17,6 +17,11 @@ const base = z.object({
       .regex(/^[a-fA-F0-9]{64}$/)
       .optional(),
   ),
+  // The worker's private address for browser live view, e.g. http://worker.railway.internal:8090.
+  WORKER_INTERNAL_URL: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z.url().optional(),
+  ),
   // Server-only default OpenRouter key. Never send to the browser, prompts or diagnostics.
   OPENROUTER_API_KEY: z.preprocess(
     (value) => (value === '' ? undefined : value),

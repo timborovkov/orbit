@@ -1,0 +1,64 @@
+'use server';
+
+import { revalidatePath } from 'next/cache';
+
+import { z } from 'zod';
+
+import { checkOrigin, requireAdmin } from '@/lib/auth';
+import { browserSiteIds } from '@/lib/browser/sites';
+import { parseTotpSecret } from '@/lib/browser/totp';
+import { removeBrowserAccount, saveBrowserAccount } from '@/lib/server/browser-mutations';
+
+const accountForm = z.object({
+  agentId: z.uuid(),
+  site: z.enum(browserSiteIds),
+  username: z
+    .string()
+    .trim()
+    .min(1)
+    .max(320)
+    .transform((value) => value.replace(/^@/, '')),
+  password: z.string().max(512),
+  totpSecret: z.string().trim().max(512),
+  removeTotp: z.boolean(),
+  disclosed: z.boolean(),
+});
+
+export async function saveBrowserAccountAction(form: FormData) {
+  await checkOrigin();
+  const actor = await requireAdmin();
+  const parsed = accountForm.safeParse({
+    agentId: form.get('agentId'),
+    site: form.get('site'),
+    username: form.get('username') ?? '',
+    password: form.get('password') ?? '',
+    totpSecret: form.get('totpSecret') ?? '',
+    removeTotp: form.get('removeTotp') === 'on',
+    disclosed: form.get('disclosed') === 'on',
+  });
+  if (!parsed.success) return { error: 'Enter the account username.' };
+  const totp = parsed.data.totpSecret && parseTotpSecret(parsed.data.totpSecret);
+  if (parsed.data.totpSecret && !totp)
+    return {
+      error: 'Enter the authenticator setup key or otpauth link (SHA-1, 6 digits, 30 seconds).',
+    };
+  const result = await saveBrowserAccount(actor, {
+    ...parsed.data,
+    password: parsed.data.password || undefined,
+    totpSecret: totp || undefined,
+  });
+  if (!('error' in result)) revalidatePath(`/agents/${parsed.data.agentId}`);
+  return result;
+}
+
+export async function removeBrowserAccountAction(form: FormData) {
+  await checkOrigin();
+  const actor = await requireAdmin();
+  const parsed = z
+    .object({ agentId: z.uuid(), site: z.enum(browserSiteIds) })
+    .safeParse({ agentId: form.get('agentId'), site: form.get('site') });
+  if (!parsed.success) return { error: 'Account unavailable.' };
+  const result = await removeBrowserAccount(actor, parsed.data.agentId, parsed.data.site);
+  if (!('error' in result)) revalidatePath(`/agents/${parsed.data.agentId}`);
+  return result;
+}

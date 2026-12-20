@@ -22,6 +22,14 @@ function optionalOpenRouterKey(value: string | undefined) {
   return trimmed;
 }
 
+function optionalPort(value: string | undefined) {
+  if (!value?.trim()) return undefined;
+  const port = Number(value);
+  if (!Number.isInteger(port) || port < 1 || port > 65535)
+    throw new Error('BROWSER_LIVE_PORT must be a port number');
+  return port;
+}
+
 export function parseWorkerEnv(input: Record<string, string | undefined>) {
   parseFirecrawlEnv(input);
   environmentTregKey(input.TREG_API_KEY);
@@ -44,6 +52,7 @@ export function parseWorkerEnv(input: Record<string, string | undefined>) {
     RESEND_SENDING_DOMAIN: sendingEmailDomain(input.RESEND_SENDING_DOMAIN),
     X_BEARER_TOKEN: optionalXBearerToken.parse(input.X_BEARER_TOKEN),
     ORBIT_WORKER_ID: workerId === '' ? undefined : workerId,
+    BROWSER_LIVE_PORT: optionalPort(input.BROWSER_LIVE_PORT),
     observability: parseObservabilityEnv(input),
   };
 }
