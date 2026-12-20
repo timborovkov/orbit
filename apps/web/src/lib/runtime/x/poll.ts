@@ -54,6 +54,7 @@ import {
   X_DISCOVERY_POLL_INTERVAL_MS,
   X_DISCOVERY_POLL_JOB,
   X_PROVIDER,
+  type XAuthorPayload,
   type XSearchAdapter,
   type XSearchPost,
 } from '@/lib/runtime/x/types';
@@ -253,7 +254,7 @@ async function attachSelectedAuthors(
   const ids = [...new Set(posts.flatMap((post) => (post.authorId ? [post.authorId] : [])))];
   if (!ids.length || !adapter.lookupUsers) return 0;
   // The posts are already paid for; evaluate them by author id if the lookup fails.
-  const users = await adapter.lookupUsers(ids, signal).catch(() => new Map());
+  const users = await adapter.lookupUsers(ids, signal).catch(() => new Map<string, XAuthorPayload>());
   for (const post of posts) {
     const author = post.authorId ? users.get(post.authorId) : undefined;
     if (author) attachXAuthor(post, author);
