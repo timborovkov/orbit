@@ -29,7 +29,7 @@ Orbit is not a multi-tenant SaaS in its first incarnation, nor a single-purpose 
 | Workers | Separate Bun worker process sharing application modules |
 | Scheduling | Durable PostgreSQL-backed jobs; LISTEN/NOTIFY only as a wake-up signal |
 | Observability | Langfuse via OpenTelemetry for agent traces and evaluations; Sentry for application errors and performance; Orbit retains operational truth |
-| Authentication | Environment-configured administrator password login; OAuth/magic links planned; no public registration |
+| Authentication | Environment-configured administrator password login; OAuth/magic links planned; no public registration. Orbit also acts as an OAuth 2.1 authorization server for external management clients (§9b) |
 | Hosting | Railway + Docker, single monorepo |
 | Email | Resend for sending and inbound routing; PostgreSQL-backed virtual inboxes |
 | Research | Firecrawl v2 for search, page reads and controlled crawling |
@@ -141,6 +141,22 @@ Orbit keeps reusable resources that are defined once and opted into per agent. S
 
 Administrators manage library records under global navigation; per-agent pickers only assign membership. Phase 4 delivery includes authenticated remote MCP; the skill library ships alongside it as shared prompt/tool infrastructure.
 
+## 9b. External management: MCP server and REST API
+
+The administrator can operate Orbit from any AI assistant or automation, not only the browser. Orbit is an MCP server for that purpose; this is the reverse direction of §9a, where Orbit is an MCP client for its agents. No client is privileged: ChatGPT, Claude, Grok and other MCP-capable assistants, IDE agents, CLIs, scripts and workflow tools all use the same open interfaces.
+
+| Concern | Decision |
+| --- | --- |
+| Surfaces | One MCP endpoint in the web service (Streamable HTTP) and a REST API described by OpenAPI for clients that do not speak MCP. No extra service, gateway or process. |
+| One operation layer | Each management operation is defined once: Zod input schema, scope, read-only or destructive annotation, and a call into the existing `lib/server` service with the audit actor. MCP tools and REST routes are thin adapters over that definition, like Server Actions, so the surfaces cannot drift and no path bypasses the policy gateway, lifecycle, global pause, budgets, approvals or configuration versioning. |
+| Authentication | Orbit is its own OAuth 2.1 authorization server, following the MCP authorization specification: protected-resource and authorization-server metadata, PKCE, and client registration without per-vendor setup. Its sign-in is the existing administrator login; a consent screen chooses scopes. Personal API tokens, shown once and stored only as hashes, cover CLIs, scripts and local clients. Both are short-lived or expiring, individually revocable and rate-limited. |
+| Scopes | `read` (agents, activity, runs, conversations, approvals, budgets, memory, knowledge), `operate` (decide approvals, pause/resume an agent, playground and simulation runs, propose a new configuration version) and `admin` (shadow↔live, global outbound pause, budgets, skill and MCP libraries, knowledge uploads, agent creation and archival). Scopes are enforced in code, never by tool descriptions. `admin` is never granted by default. |
+| Never exposed | Credentials and secrets, encrypted headers, the master key and raw provider tokens. Nothing returns them, and no tool sets them; credential entry stays in the browser. |
+| Guidance | Behavioural guidance travels with the server so every client receives it: server instructions explain versions, shadow/live, the global pause and approvals; tool descriptions state when to confirm with the administrator and to show a configuration diff before saving; MCP annotations mark read-only and destructive tools. Client-specific packaging (for example a Claude plugin or skill) is optional convenience, never a dependency. |
+| Untrusted content | Conversations, activity and research results contain external text. Responses mark it as untrusted data so a connected assistant does not follow instructions found in it; server-side scopes remain the actual boundary. |
+| Audit | Each grant or token has a name that becomes the audit actor, so actions read as, for example, “ChatGPT (admin grant)”. Settings lists connected clients and tokens with last use and revocation. Every mutation is recorded like a dashboard mutation. |
+| Reachability | Hosted assistants connect from their providers' clouds, so using them requires the instance to be reachable over public HTTPS. Local clients can use a private-network or VPN-only instance with a token. Both are supported deployment choices; the endpoint stays off when no grant or token exists. |
+
 ## 10. Communication and research integrations
 | Integration | Initial role / approach |
 | --- | --- |
@@ -193,13 +209,13 @@ Use one Langfuse production project (and optionally a separate development proje
 
 ## 13. Dashboard and administration
 
-Global navigation: Agents, Activity, Approvals, Conversations, People, Playground/Evaluations, Skills, MCP connections, Integrations and Settings. Each agent has Overview, Identity/Personality, Mission/Goals, Models, Tools, Routines, Channels, Knowledge, Memory, Activity, Conversations, Analytics and Permissions. Skills and MCP connections are managed as shared libraries and attached per agent from Access.
+Global navigation: Agents, Activity, Approvals, Conversations, People, Playground/Evaluations, Skills, MCP connections, Integrations and Settings. Each agent has Overview, Identity/Personality, Mission/Goals, Models, Tools, Routines, Channels, Knowledge, Memory, Activity, Conversations, Analytics and Permissions. Skills and MCP connections are managed as shared libraries and attached per agent from Access. Settings lists connected management clients and API tokens (§9b).
 
 Admin access initially uses environment-configured email/password credentials; trusted OAuth with allowlisted emails is planned. No open registration. The dashboard provides per-agent pause/resume, shadow/live mode, credential health, a global Approvals inbox with a pending-count badge, usage and action audit trails.
 
 ## 14. Suggested data domains (not a fixed schema)
 
-Agents and versions; templates and campaigns; credentials and integrations; shared skill library and agent–skill membership; generic MCP connections (encrypted headers, allowlists) and agent–connection membership; inbound events and evaluations; jobs, tasks and actions; people, identities, follows, conversations and messages; consent and blocklists; knowledge documents, chunks and embeddings; memory objects; execution traces and evaluation cases; approvals, routines and budgets.
+Agents and versions; templates and campaigns; credentials and integrations; shared skill library and agent–skill membership; generic MCP connections (encrypted headers, allowlists) and agent–connection membership; inbound events and evaluations; jobs, tasks and actions; people, identities, follows, conversations and messages; consent and blocklists; knowledge documents, chunks and embeddings; memory objects; execution traces and evaluation cases; approvals, routines and budgets; external management OAuth clients, grants and hashed API tokens.
 
 Every agent-owned record needs an explicit agent scope; shared or cross-agent access must be intentional. Add unique provider-event keys and outbound idempotency keys. Store provider payloads alongside normalised fields when allowed by provider retention terms.
 
@@ -216,6 +232,7 @@ Orbit's **full platform design is the implementation backbone**. Delivery is inc
 | 5. Intelligence and memory | Cheap multi-action evaluator, adaptive context retrieval, proactive planning, conversations, publishing history and performance feedback, structured and JSONB memories, reversible identity linking, agent-scoped and shared-library RAG with pgvector. |
 | 6. Durable outcomes | Future tasks, event-driven waits, follow-ups, channel approval pings (Telegram/Slack), evidence-based outcomes, introductions, relationship review and escalation. |
 | 7. Validation and live readiness | Exercise all six templates plus blank agent, with detailed end-to-end tests for John, Sarah and the superconnector. Verify evaluations and safeguards, then require explicit administrator activation for live mode. |
+| 8. External management | MCP server and OpenAPI-described REST API over one operation layer, Orbit OAuth 2.1 authorization server, scoped grants and API tokens with revocation and audit; `read` and `operate` first, `admin` after (§9b). |
 
 These are implementation milestones, not independent product architectures. Codex may refine sequencing and engineering choices while preserving the behavioural requirements.
 
