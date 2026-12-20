@@ -1,10 +1,11 @@
 import { resolvePostType } from '@/lib/runtime/x/discovery-filters/snapshot';
-import { compareSnowflake } from '@/lib/runtime/x/fixture';
+import { compareSnowflake, snowflakeTime } from '@/lib/runtime/x/fixture';
 import { postMedia } from '@/lib/runtime/x/post-media';
 import { xRetryAt } from '@/lib/runtime/x/reply-provider';
 import { resolveXBearerToken } from '@/lib/runtime/x/settings';
 import { fetchXThreadContext, quotedOriginalContext } from '@/lib/runtime/x/thread-context';
 import type {
+  XAuthorPayload,
   XSearchAdapter,
   XSearchAvailability,
   XSearchPost,
@@ -33,11 +34,38 @@ const X_DISCOVERY_TWEET_FIELDS =
 const X_DISCOVERY_USER_FIELDS =
   'username,name,created_at,public_metrics,verified,description,location';
 
-export function setXDiscoveryFields(url: URL) {
+/** X bills each expanded author and media item on top of the post. */
+export function setXDiscoveryFields(url: URL, include = { authors: true, media: true }) {
   url.searchParams.set('tweet.fields', X_DISCOVERY_TWEET_FIELDS);
-  url.searchParams.set('expansions', 'author_id,referenced_tweets.id,attachments.media_keys');
-  url.searchParams.set('media.fields', 'type,url,alt_text');
-  url.searchParams.set('user.fields', X_DISCOVERY_USER_FIELDS);
+  url.searchParams.set(
+    'expansions',
+    [
+      include.authors && 'author_id',
+      'referenced_tweets.id',
+      include.media && 'attachments.media_keys',
+    ]
+      .filter(Boolean)
+      .join(','),
+  );
+  if (include.media) url.searchParams.set('media.fields', 'type,url,alt_text');
+  if (include.authors) url.searchParams.set('user.fields', X_DISCOVERY_USER_FIELDS);
+}
+
+const USERS_LOOKUP_URL = 'https://api.x.com/2/users';
+
+/** Copy a looked-up author onto a post found without the author expansion. */
+export function attachXAuthor(post: XSearchPost, author: UserPayload) {
+  post.authorUsername = author.username;
+  post.authorName = author.name;
+  post.author = {
+    description: author.description ?? null,
+    location: author.location ?? null,
+    verified: author.verified ?? null,
+    followersCount: author.public_metrics?.followers_count ?? null,
+    followingCount: author.public_metrics?.following_count ?? null,
+    createdAt: author.created_at ?? null,
+  };
+  post.raw = { ...post.raw, __author: author };
 }
 
 interface TweetMetrics {
@@ -62,19 +90,7 @@ interface TweetPayload {
   attachments?: { media_keys?: string[] };
 }
 
-interface UserPayload {
-  id?: string;
-  username?: string;
-  name?: string;
-  created_at?: string;
-  description?: string;
-  location?: string;
-  verified?: boolean;
-  public_metrics?: {
-    followers_count?: number;
-    following_count?: number;
-  };
-}
+type UserPayload = XAuthorPayload;
 
 interface SearchResponse {
   data?: TweetPayload[];
@@ -177,9 +193,31 @@ export function createLiveXSearchAdapter(
       }
       return { available: true };
     },
-    async threadContext(post, signal) {
+    async lookupUsers(ids, signal) {
       if (!bearer) throw new Error('X discovery bearer token is unavailable.');
-      return fetchXThreadContext(post, bearer, fetchImpl, signal);
+      // X accepts up to 100 ids per lookup; discovery selects at most 50 posts.
+      const batches = Array.from({ length: Math.ceil(ids.length / 100) }, (_, index) =>
+        ids.slice(index * 100, index * 100 + 100),
+      );
+      const pages = await Promise.all(
+        batches.map(async (batch) => {
+          const url = new URL(USERS_LOOKUP_URL);
+          url.searchParams.set('ids', batch.join(','));
+          url.searchParams.set('user.fields', X_DISCOVERY_USER_FIELDS);
+          const response = await fetchImpl(url, {
+            method: 'GET',
+            headers: { Authorization: `Bearer ${bearer}`, Accept: 'application/json' },
+            signal,
+          });
+          if (!response.ok) throw new Error(`X user lookup failed (${response.status}).`);
+          return ((await response.json()) as { data?: UserPayload[] }).data ?? [];
+        }),
+      );
+      return new Map(pages.flat().flatMap((user) => (user.id ? [[user.id, user] as const] : [])));
+    },
+    async threadContext(post, signal, onReads) {
+      if (!bearer) throw new Error('X discovery bearer token is unavailable.');
+      return fetchXThreadContext(post, bearer, fetchImpl, signal, onReads);
     },
     async searchRecent(request: XSearchRequest): Promise<XSearchResult> {
       if (!bearer) {
@@ -189,10 +227,16 @@ export function createLiveXSearchAdapter(
       // The descending window may have passed a shorter query's age horizon.
       // X rejects a request whose upper ID predates its start time.
       if (request.untilId && request.startTime) {
-        const upperTime = 1288834974657 + Number(BigInt(request.untilId) >> BigInt(22));
-        if (upperTime < Date.parse(request.startTime))
+        if (snowflakeTime(request.untilId) < Date.parse(request.startTime))
           return { posts: [], newestId: request.sinceId ?? null };
       }
+      // X bills every post it returns. A cursor older than the age horizon would
+      // buy posts the filters then reject, so the horizon bounds the search.
+      const sinceId =
+        request.sinceId &&
+        (!request.startTime || snowflakeTime(request.sinceId) >= Date.parse(request.startTime))
+          ? request.sinceId
+          : undefined;
       const operator =
         request.postType === 'reply'
           ? 'is:reply'
@@ -211,6 +255,7 @@ export function createLiveXSearchAdapter(
       );
       const maxPosts = request.maxPosts && request.maxPosts > 0 ? request.maxPosts : undefined;
 
+      let reads = 0;
       const fetchPages = async (
         paginationToken: string | undefined,
         pages: number,
@@ -222,8 +267,11 @@ export function createLiveXSearchAdapter(
         url.searchParams.set('query', query);
         url.searchParams.set('sort_order', 'recency');
         url.searchParams.set('max_results', String(maxResults));
-        setXDiscoveryFields(url);
-        if (request.sinceId) url.searchParams.set('since_id', request.sinceId);
+        setXDiscoveryFields(url, {
+          authors: request.includeAuthors !== false,
+          media: request.includeMedia !== false,
+        });
+        if (sinceId) url.searchParams.set('since_id', sinceId);
         else if (request.startTime) url.searchParams.set('start_time', request.startTime);
         if (request.untilId) url.searchParams.set('until_id', request.untilId);
         if (paginationToken) url.searchParams.set('pagination_token', paginationToken);
@@ -247,6 +295,11 @@ export function createLiveXSearchAdapter(
         }
         const body = (await response.json()) as SearchResponse;
         const pagePosts = mapXDiscoveryPage(body);
+        reads +=
+          (body.data?.length ?? 0) +
+          (body.includes?.users?.length ?? 0) +
+          (body.includes?.tweets?.length ?? 0) +
+          (body.includes?.media?.length ?? 0);
         if (
           (body.errors?.length && !body.data?.length) ||
           pagePosts.length !== (body.data?.length ?? 0)
@@ -280,6 +333,7 @@ export function createLiveXSearchAdapter(
       return {
         posts: deduped,
         hasMore,
+        reads,
         newestId: newestAmong(deduped, newestId),
       };
     },

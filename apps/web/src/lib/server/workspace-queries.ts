@@ -498,7 +498,7 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
       : undefined;
   const today = new Date().toISOString().slice(0, 10);
   const monthStart = `${today.slice(0, 7)}-01`;
-  const emptyUsage = { spendMicros: BigInt(0), requests: 0, outboundActions: 0 };
+  const emptyUsage = { spendMicros: BigInt(0), requests: 0, outboundActions: 0, xReads: 0 };
   const day =
     counters.find((row) => row.period === 'day' && row.periodStart === today) ?? emptyUsage;
   const month =
@@ -549,6 +549,7 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
         spendMicros: day.spendMicros,
         requests: day.requests,
         outboundActions: day.outboundActions,
+        xReads: day.xReads,
       },
       month: {
         spendMicros: month.spendMicros,

@@ -20,7 +20,7 @@ import { type AgentBudgets, budgetNoCapAriaLabel } from '@/lib/budgets';
 import { cn } from '@/lib/utils';
 
 export interface BudgetUsageView {
-  day: { spendMicros: bigint; requests: number; outboundActions: number };
+  day: { spendMicros: bigint; requests: number; outboundActions: number; xReads: number };
   month: { spendMicros: bigint; requests: number; outboundActions: number };
   activeRuns: number;
 }
@@ -47,6 +47,8 @@ function usageLine(
       return `Used ${usage.day.outboundActions} / ${budgets.dailyOutboundActions} today`;
     case 'monthlyOutboundActions':
       return `Used ${usage.month.outboundActions} / ${budgets.monthlyOutboundActions} this month`;
+    case 'dailyXReads':
+      return `Used ${usage.day.xReads} / ${budgets.dailyXReads} today`;
     case 'maxConcurrentRuns':
       return `Active now ${usage.activeRuns} / ${budgets.maxConcurrentRuns}`;
     default:
@@ -75,6 +77,13 @@ const groups = [
     keys: ['dailyOutboundActions', 'monthlyOutboundActions'] as const,
   },
   {
+    id: 'x-reads',
+    title: 'X discovery reads',
+    description:
+      'X bills every post, author and media item it returns. Discovery stops searching for the rest of the UTC day at this cap.',
+    keys: ['dailyXReads'] as const,
+  },
+  {
     id: 'run',
     title: 'Run limits',
     description:
@@ -96,6 +105,7 @@ const fieldMeta: Record<
   maxConcurrentRuns: { shortLabel: 'Simultaneous runs', min: 1 },
   maxToolStepsPerRun: { shortLabel: 'Tool steps per run', min: 1 },
   runDeadlineSeconds: { shortLabel: 'Time per run', suffix: 'sec', min: 30 },
+  dailyXReads: { shortLabel: 'Daily X reads', min: 0 },
 };
 
 function BudgetUsage({ id, text }: { id?: string; text: string | null }) {
