@@ -150,8 +150,8 @@ narrows to 184px at 1100px. At 900px and narrower, a keyboard-accessible
 menu presents the same groups. Keep appearance and sign-out in the top bar.
 
 Group daily work under Workspace (Overview, Agents, Approvals, People and
-Evaluations) and reusable resources under Library (Templates, Knowledge,
-Skills and MCP connections). Highlight the current section on detail pages.
+Evaluations), reusable resources under Library (Templates, Knowledge,
+Skills and MCP connections) and workspace-wide Settings under System. Highlight the current section on detail pages.
 Show the pending count beside Approvals. Find settings in the agent header searches all workspace tabs and the nested Configuration and Access sections by task or field. Selecting a result updates the URL so Back returns to the prior task. Before typing, show a short set of common settings. The agent breadcrumb returns to the directory. Show the signed-in identity in the rail or compact menu.
 
 Give main content 24–48px horizontal gutters on larger screens and 16px on
@@ -628,6 +628,8 @@ transport Select, chip rows for the tool allowlist, an optional Fetch tools
 action and a disclosure for optional authentication headers. Open the disclosure when stored credentials exist. Display stored auth as a masked
 state. New tools default to Mutating. Changing an endpoint requires the
 stored headers to be replaced or cleared before discovery or save.
+
+Settings holds workspace-wide access. API tokens use the library table and phone cards with name, display prefix, scope, status and created, expiry and last-used dates. New token opens the narrow form dialog: name, a scope Select that defaults to Read and labels Admin as full control with a red warning, and a 30/90/365-day expiry. After creation the same dialog shows the plaintext once in a monospace read-only field with Copy and Done, then drops it when the dialog closes. Revoke is a danger button on active rows behind a confirmation dialog.
 
 Workspace Knowledge lists named libraries with document and access counts.
 New library opens the shared form dialog. A library page uses the same document

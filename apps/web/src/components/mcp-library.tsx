@@ -5,21 +5,13 @@ import { useRef, useState, useTransition } from 'react';
 import { Plug, Plus } from 'lucide-react';
 
 import { removeMcpConnection } from '@/actions/mcp';
+import { ConfirmDialog } from '@/components/confirm-dialog';
 import { LibraryFilter, useLibraryFilter } from '@/components/library-filter';
 import { LibraryRowMenu } from '@/components/library-row-menu';
 import { LibraryEmpty, LibraryPageHeading, LibraryTable } from '@/components/library-table';
 import { McpConnectionForm } from '@/components/mcp-connection-form';
 import { emptyMcpEditor, type McpEditorState } from '@/components/mcp-editor-state';
 import { type AgentOption, OpenAgentMenu } from '@/components/open-agent-menu';
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -56,7 +48,6 @@ export function McpLibrary({ items, agents }: { items: McpListItem[]; agents: Ag
   const [editor, setEditor] = useState<McpEditorState>(emptyMcpEditor);
   const [pending, startTransition] = useTransition();
   const [deleting, setDeleting] = useState<McpListItem | null>(null);
-  const [deletePending, startDelete] = useTransition();
   const slugRef = useRef<HTMLInputElement>(null);
 
   const dialogTrigger = useRef<HTMLElement | null>(null);
@@ -254,42 +245,22 @@ export function McpLibrary({ items, agents }: { items: McpListItem[]; agents: Ag
         </DialogContent>
       </Dialog>
 
-      <AlertDialog
+      <ConfirmDialog
         open={Boolean(deleting)}
-        onOpenChange={(next) => {
-          if (deletePending) return;
-          if (!next) setDeleting(null);
+        title="Delete connection?"
+        description={
+          <>Delete “{deleting?.name}”? Attached agents lose these tools on their next run.</>
+        }
+        confirmLabel="Delete"
+        pendingLabel="Deleting…"
+        onConfirm={async () => {
+          if (!deleting) return;
+          const data = new FormData();
+          data.set('connectionId', deleting.id);
+          await removeMcpConnection(data);
         }}
-      >
-        <AlertDialogContent className="library-alert-dialog">
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete connection?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Delete “{deleting?.name}”? Attached agents lose these tools on their next run.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={deletePending}>Cancel</AlertDialogCancel>
-            <Button
-              type="button"
-              variant="destructive"
-              disabled={deletePending || !deleting}
-              onClick={() => {
-                const connection = deleting;
-                if (!connection) return;
-                startDelete(async () => {
-                  const data = new FormData();
-                  data.set('connectionId', connection.id);
-                  await removeMcpConnection(data);
-                  setDeleting(null);
-                });
-              }}
-            >
-              {deletePending ? 'Deleting…' : 'Delete'}
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        onClose={() => setDeleting(null)}
+      />
     </>
   );
 }

@@ -14,6 +14,7 @@ import {
   Menu,
   PanelsTopLeft,
   Plug,
+  Settings,
   UsersRound,
 } from 'lucide-react';
 
@@ -51,6 +52,10 @@ const groups = [
       { href: '/skills', label: 'Skills', icon: Blocks },
       { href: '/mcp', label: 'MCP connections', icon: Plug },
     ],
+  },
+  {
+    name: 'System',
+    links: [{ href: '/settings', label: 'Settings', icon: Settings }],
   },
 ] as const;
 
