@@ -10,6 +10,7 @@ import './shim-server-only';
 import { budgetDefaults } from '@/lib/budgets';
 import type { Principal } from '@/lib/principal';
 import { encryptCredential } from '@/lib/runtime/secrets';
+import { authenticateBearer, createApiToken, revokeApiToken } from '@/lib/server/api-tokens';
 import { type Authenticate, createMcpHandler } from '@/lib/server/mcp/handler';
 import { operations } from '@/lib/server/operations';
 
@@ -47,6 +48,7 @@ const authenticate: Authenticate = (header) => {
   );
 };
 const handle = createMcpHandler(authenticate);
+const tokenAdmin = `admin ${tag}`;
 
 const plaintextSecrets = [
   `sk-or-v1-openrouter-${tag}`,
@@ -131,16 +133,17 @@ afterAll(async () => {
   await sql`DELETE FROM discovery_cursors WHERE agent_id = ${agentId}`;
   await sql`DELETE FROM agent_configurations WHERE agent_id = ${agentId}`;
   await sql`DELETE FROM agents WHERE id = ${agentId}`;
-  await sql`DELETE FROM audit WHERE actor IN (${reader.actor}, ${operator.actor})`;
+  await sql`DELETE FROM audit WHERE actor IN (${reader.actor}, ${operator.actor}, ${tokenAdmin})`;
+  await sql`DELETE FROM api_tokens WHERE created_by = ${tokenAdmin}`;
   await sql.end();
 });
 
-async function connect(token: string) {
+async function connect(token: string, through = handle) {
   const client = new Client({ name: 'mcp-endpoint-test', version: '1.0.0' });
   await client.connect(
     new StreamableHTTPClientTransport(new URL('http://localhost:3000/api/mcp'), {
       requestInit: { headers: { Authorization: `Bearer ${token}` } },
-      fetch: (input, init) => handle(new Request(input, init)),
+      fetch: (input, init) => through(new Request(input, init)),
     }),
   );
   return client;
@@ -359,4 +362,33 @@ test('a playground run is queued for the worker', async () => {
   `;
   expect(run).toEqual({ origin: 'playground', status: 'queued', actor: operator.actor });
   await client.close();
+});
+
+test('a real API token reaches the tools until it is revoked', async () => {
+  const created = await createApiToken(tokenAdmin, {
+    name: `Laptop ${tag}`,
+    scope: 'read',
+    expiresInDays: 30,
+  });
+  if ('error' in created) throw new Error(created.error);
+  const real = createMcpHandler(authenticateBearer);
+  const client = await connect(created.token, real);
+  const agents = await call(client, 'list_agents');
+  expect(agents.isError).toBeUndefined();
+  expect((await call(client, 'pause_agent', { agentId })).isError).toBe(true);
+  await client.close();
+
+  expect(await revokeApiToken(tokenAdmin, created.row.id)).toBe(true);
+  const refused = await real(
+    new Request('http://localhost:3000/api/mcp', {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${created.token}`,
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+    }),
+  );
+  expect(refused.status).toBe(401);
 });
