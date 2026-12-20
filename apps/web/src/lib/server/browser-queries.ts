@@ -6,18 +6,19 @@ import { requireAdmin } from '@/lib/auth';
 import { browserSiteIds, browserSites } from '@/lib/browser/sites';
 import { db } from '@/lib/db';
 import { env } from '@/lib/env';
-import { browserAccounts, browserSteps } from '@/lib/schema';
+import { agents, browserAccounts, browserSteps } from '@/lib/schema';
 import { getObject, storageConfigured } from '@/lib/storage/objects';
 
 /** Accounts without secrets, recent steps, and whether live view can reach the worker. */
 export async function getBrowserWorkspace(agentId: string) {
   await requireAdmin();
-  const [accounts, steps] = await Promise.all([
+  const [accounts, steps, [agent]] = await Promise.all([
     db()
       .select({
         id: browserAccounts.id,
         site: browserAccounts.site,
         username: browserAccounts.username,
+        handle: browserAccounts.handle,
         hasPassword: browserAccounts.encryptedPassword,
         hasTotp: browserAccounts.encryptedTotpSecret,
         disclosed: browserAccounts.automationDisclosed,
@@ -44,8 +45,10 @@ export async function getBrowserWorkspace(agentId: string) {
       .where(eq(browserSteps.agentId, agentId))
       .orderBy(desc(browserSteps.createdAt))
       .limit(40),
+    db().select({ enabledTools: agents.enabledTools }).from(agents).where(eq(agents.id, agentId)),
   ]);
   return {
+    browsingEnabled: Boolean(agent?.enabledTools.includes('browser.task')),
     sites: browserSiteIds.map((site) => {
       const account = accounts.find((entry) => entry.site === site);
       return {

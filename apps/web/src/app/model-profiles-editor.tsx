@@ -466,6 +466,7 @@ export function ModelProfilesEditor({
     const capability = options.available
       ? options.models.find(({ id }) => id === effective.modelId.trim())
       : undefined;
+    const browserIssue = issues.find((issue) => issue.stage === 'browser');
     return (
       <details className="model-profile-row" data-model-row="default-browser">
         <summary>
@@ -473,6 +474,11 @@ export function ModelProfilesEditor({
           <span className="muted">
             {browser ? profileSummary(effective) : 'Uses the Main model'}
           </span>
+          {browserIssue && (
+            <span className="model-profile-error" role="status">
+              {browserIssue.message}
+            </span>
+          )}
         </summary>
         <p className="field-hint">
           Drives the agent’s own browser for browser.task and browser.submit. It needs tool calling.

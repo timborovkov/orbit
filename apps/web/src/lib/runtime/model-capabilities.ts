@@ -31,6 +31,8 @@ export type ModelCapability = {
   id: string;
   name: string;
   sampling: (typeof samplingKeys)[number][];
+  /** False when OpenRouter does not list tool calling for the model. */
+  tools: boolean;
   reasoning?: {
     efforts: (typeof reasoningEfforts)[number][];
     budget: boolean;
@@ -52,6 +54,7 @@ export function parseModelCatalog(payload: unknown): ModelCapability[] {
         id,
         name,
         sampling: samplingKeys.filter((key) => parameters.has(samplingFields[key].parameter)),
+        tools: parameters.has('tools'),
         reasoning: reasoning
           ? {
               efforts: reasoningEfforts.filter(
@@ -68,7 +71,28 @@ export function parseModelCatalog(payload: unknown): ModelCapability[] {
   return models;
 }
 
-export type ModelProfileIssue = { channel?: string; stage: ModelStage; message: string };
+export type ModelProfileIssue = {
+  channel?: string;
+  stage: ModelStage | 'browser';
+  message: string;
+};
+
+/** The browser model drives tool calls, so a changed one must be listed with tool support. */
+function browserModelIssues(
+  profiles: ModelProfiles,
+  saved: ModelProfiles,
+  models: ReadonlyMap<string, ModelCapability>,
+): ModelProfileIssue[] {
+  const modelId = profiles.defaults.browser?.modelId.trim();
+  if (!modelId || !models.size || modelId === saved.defaults.browser?.modelId.trim()) return [];
+  const capability = models.get(modelId);
+  if (!capability) {
+    return [{ stage: 'browser', message: 'This model is not in the OpenRouter catalog.' }];
+  }
+  return capability.tools
+    ? []
+    : [{ stage: 'browser', message: 'The browser model must support tool calling.' }];
+}
 
 export function modelProfileIssues(
   profiles: ModelProfiles,
@@ -86,7 +110,7 @@ export function modelProfileIssues(
       if (rows[stage]) targets.push({ channel, stage });
     }
   }
-  return targets.flatMap((target) => {
+  const stageIssues = targets.flatMap((target) => {
     const { channel, stage } = target;
     const issue = (message: string) => ({ ...target, message });
     if (channel && !stagesByChannel.get(channel)?.has(stage)) {
@@ -138,12 +162,14 @@ export function modelProfileIssues(
     }
     return issues;
   });
+  return [...stageIssues, ...browserModelIssues(profiles, saved, models)];
 }
 
 export function modelProfileIssueLabel(
   issue: ModelProfileIssue,
   channels: readonly ModelChannel[],
 ) {
+  if (issue.stage === 'browser') return 'Browser';
   const channel = channels.find(({ id }) => id === issue.channel);
   const label = channel?.label ?? issue.channel;
   return label ? `${label} · ${modelStageLabels[issue.stage]}` : modelStageLabels[issue.stage];

@@ -1,7 +1,9 @@
 import Link from 'next/link';
 
+import { saveBrowserTaskGrant } from '@/actions/policy';
 import { BrowserAccountForm } from '@/app/browser-account-form';
 import { BrowserLiveView } from '@/app/browser-live-view';
+import { WorkspaceForm } from '@/app/workspace-form';
 import { ExternalLink } from '@/components/external-link';
 import { getBrowserWorkspace } from '@/lib/server/browser-queries';
 
@@ -18,17 +20,28 @@ const formatTime = (value: Date) =>
   ' UTC';
 
 export async function BrowserTab({ agentId }: { agentId: string }) {
-  const { sites, steps, liveConfigured, storageReady } = await getBrowserWorkspace(agentId);
+  const { sites, steps, liveConfigured, storageReady, browsingEnabled } =
+    await getBrowserWorkspace(agentId);
   const withAccounts = sites.filter(({ account }) => account);
   return (
     <section className="access-workbench space-y-6" aria-labelledby="browser-heading">
       <div className="editor-section-heading">
         <h2 id="browser-heading">Browser</h2>
         <p className="muted">
-          The agent’s own accounts, used in a private browser. Grant browser.task and browser.submit
-          in <Link href={`/agents/${agentId}?tab=access`}>Access</Link>.
+          The agent’s own accounts, used in a private browser. Posting through the browser is
+          granted per site under channel permissions in{' '}
+          <Link href={`/agents/${agentId}?tab=access`}>Access</Link>.
         </p>
       </div>
+
+      <WorkspaceForm
+        action={saveBrowserTaskGrant}
+        label={browsingEnabled ? 'Disable browsing' : 'Enable browsing'}
+      >
+        <input type="hidden" name="agentId" value={agentId} />
+        <input type="hidden" name="enabled" value={String(!browsingEnabled)} />
+        <p>Read and browse signed-in sites · {browsingEnabled ? 'Enabled' : 'Disabled'}</p>
+      </WorkspaceForm>
 
       {sites.map(({ site, label, automationLabelHelp, account }) => (
         <section key={site} className="space-y-3" aria-labelledby={`browser-${site}-heading`}>

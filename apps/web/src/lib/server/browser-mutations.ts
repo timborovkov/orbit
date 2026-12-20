@@ -6,14 +6,16 @@ import { and, eq } from 'drizzle-orm';
 
 import { type BrowserSiteId, browserSites } from '@/lib/browser/sites';
 import { db } from '@/lib/db';
-import { browserSecretSubject } from '@/lib/runtime/browser/store';
+import { browserSecretSubject, forgetSiteInProfile } from '@/lib/runtime/browser/store';
 import { encryptSecret } from '@/lib/runtime/secrets';
-import { agents, audit, browserAccounts, browserProfiles } from '@/lib/schema';
+import { agents, audit, browserAccounts } from '@/lib/schema';
 
 export type BrowserAccountInput = {
   agentId: string;
   site: BrowserSiteId;
   username: string;
+  /** Public handle without @ or u/, used to recognise the agent's own and other agents' content. */
+  handle: string;
   password?: string;
   /** Base32 secret or otpauth URI; empty keeps the stored one. */
   totpSecret?: string;
@@ -38,6 +40,7 @@ export async function saveBrowserAccount(actor: string, input: BrowserAccountInp
     const changedLogin = !current || current.username !== input.username || Boolean(input.password);
     const values = {
       username: input.username,
+      handle: input.handle,
       automationDisclosed: input.disclosed,
       updatedAt: new Date(),
       ...(input.password && {
@@ -59,9 +62,9 @@ export async function saveBrowserAccount(actor: string, input: BrowserAccountInp
         encryptedPassword: values.encryptedPassword!,
         ...values,
       });
-    // Saved cookies belong to the previous account.
+    // That site's saved cookies belong to the previous account.
     if (current && current.username !== input.username)
-      await tx.delete(browserProfiles).where(eq(browserProfiles.agentId, input.agentId));
+      await forgetSiteInProfile(tx, input.agentId, input.site);
     await tx.insert(audit).values({
       actor,
       action: `${current ? 'Updated' : 'Added'} ${browserSites[input.site].label} browser account for agent ${input.agentId}`,
@@ -77,7 +80,7 @@ export async function removeBrowserAccount(actor: string, agentId: string, site:
       .where(and(eq(browserAccounts.agentId, agentId), eq(browserAccounts.site, site)))
       .returning({ id: browserAccounts.id });
     if (!removed.length) return { error: 'This account was already removed.' };
-    await tx.delete(browserProfiles).where(eq(browserProfiles.agentId, agentId));
+    await forgetSiteInProfile(tx, agentId, site);
     await tx.insert(audit).values({
       actor,
       action: `Removed ${browserSites[site].label} browser account for agent ${agentId}`,

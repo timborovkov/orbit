@@ -8,7 +8,8 @@ import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui
 import { Input } from '@/components/ui/input';
 import { SubmitButton } from '@/components/ui/submit-button';
 
-type Account = { username: string; hasTotp: boolean; disclosed: boolean } | undefined;
+type Account =
+  { username: string; handle: string; hasTotp: boolean; disclosed: boolean } | undefined;
 
 export function BrowserAccountForm({
   agentId,
@@ -67,6 +68,22 @@ export function BrowserAccountForm({
                 maxLength={320}
                 defaultValue={account?.username}
               />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor={`${id}-handle`}>Public handle</FieldLabel>
+              <Input
+                id={`${id}-handle`}
+                name="handle"
+                autoComplete="off"
+                required
+                maxLength={42}
+                defaultValue={account?.handle}
+                aria-describedby={`${id}-handle-help`}
+              />
+              <FieldDescription id={`${id}-handle-help`}>
+                The name others see, without @ or u/. Orbit uses it to keep the agent away from its
+                own posts and other Orbit agents.
+              </FieldDescription>
             </Field>
             <Field>
               <FieldLabel htmlFor={`${id}-password`}>Password</FieldLabel>
@@ -141,7 +158,7 @@ export function BrowserAccountForm({
           <input type="hidden" name="agentId" value={agentId} />
           <input type="hidden" name="site" value={site} />
           <FieldDescription>
-            Removing the account also clears the agent’s saved browser sign-ins.
+            Removing the account also signs the agent’s browser out of {label}.
           </FieldDescription>
           <div className="workspace-form-footer">
             <SubmitButton variant="destructive" disabled={pending} pendingLabel="Removing…">

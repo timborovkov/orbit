@@ -28,7 +28,7 @@ for (const [network, prefix] of [
 const globalV6 = new BlockList();
 globalV6.addSubnet('2000::', 3, 'ipv6');
 
-function isPublicAddress(address: string) {
+export function isPublicAddress(address: string) {
   const family = isIP(address);
   if (family === 4) return !blocked.check(address, 'ipv4');
   return family === 6 && globalV6.check(address, 'ipv6') && !blocked.check(address, 'ipv6');

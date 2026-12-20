@@ -1,8 +1,8 @@
 import { and, eq, inArray, isNotNull, lt, sql } from 'drizzle-orm';
 import type { BrowserContextOptions } from 'playwright-core';
 
-import type { BrowserSiteId } from '@/lib/browser/sites';
-import { db } from '@/lib/db';
+import { type BrowserSiteId, browserSites } from '@/lib/browser/sites';
+import { db, type Tx } from '@/lib/db';
 import { decryptSecret, encryptSecret } from '@/lib/runtime/secrets';
 import {
   browserAccounts,
@@ -54,6 +54,50 @@ export async function saveBrowserProfile(agentId: string, state: BrowserStorageS
       target: browserProfiles.agentId,
       set: { encryptedState, updatedAt: new Date() },
     });
+}
+
+function onSiteHost(site: BrowserSiteId, host: string) {
+  const bare = host.replace(/^\./, '').toLowerCase();
+  return browserSites[site].domains.some(
+    (domain) => bare === domain || bare.endsWith('.' + domain),
+  );
+}
+
+/**
+ * Sign the agent out of one site. The saved profile holds every site's cookies, so changing one
+ * account must not log the agent out of the others.
+ */
+export async function forgetSiteInProfile(tx: Tx, agentId: string, site: BrowserSiteId) {
+  const [row] = await tx
+    .select({ encryptedState: browserProfiles.encryptedState })
+    .from(browserProfiles)
+    .where(eq(browserProfiles.agentId, agentId))
+    .for('update');
+  if (!row) return;
+  let state: BrowserStorageState;
+  try {
+    state = JSON.parse(
+      decryptSecret(browserSecretSubject.profile(agentId), row.encryptedState),
+    ) as BrowserStorageState;
+  } catch {
+    // Unreadable: the agent would log in again anyway.
+    await tx.delete(browserProfiles).where(eq(browserProfiles.agentId, agentId));
+    return;
+  }
+  const kept: BrowserStorageState = {
+    cookies: (state.cookies ?? []).filter(({ domain }) => !onSiteHost(site, domain)),
+    origins: (state.origins ?? []).filter(({ origin }) => {
+      const host = URL.parse(origin)?.hostname;
+      return !host || !onSiteHost(site, host);
+    }),
+  };
+  await tx
+    .update(browserProfiles)
+    .set({
+      encryptedState: encryptSecret(browserSecretSubject.profile(agentId), JSON.stringify(kept)),
+      updatedAt: new Date(),
+    })
+    .where(eq(browserProfiles.agentId, agentId));
 }
 
 export async function loadBrowserAccount(agentId: string, site: BrowserSiteId) {

@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, ne, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNotNull, ne, sql } from 'drizzle-orm';
 
 import { browserSites, isBrowserSite } from '@/lib/browser/sites';
 import {
@@ -9,14 +9,21 @@ import {
   planBrowserSubmit,
 } from '@/lib/browser/submit';
 import { BudgetError } from '@/lib/budgets';
-import type { Tx } from '@/lib/db';
+import { db, type Tx } from '@/lib/db';
 import type { CandidateAction, PolicyContext } from '@/lib/policy/gateway';
 import type { JobRecord } from '@/lib/queue/types';
 import { BROWSER_PROVIDER, BROWSER_SUBMIT, performBrowserWork } from '@/lib/runtime/browser/work';
 import type { ActionIntent, ChannelAction } from '@/lib/runtime/channels/types';
 import { loadOutboundForDispatch } from '@/lib/runtime/outbound/dispatch';
 import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
-import { actionIntents, browserAccounts, sourceEvents, xReplyCredentials } from '@/lib/schema';
+import { X_PROVIDER } from '@/lib/runtime/x/types';
+import {
+  actionIntents,
+  browserAccounts,
+  outboundActions,
+  sourceEvents,
+  xReplyCredentials,
+} from '@/lib/schema';
 
 const pendingOrAllowed = ['allow', 'needs-approval'];
 const threadWindowMs = 7 * 24 * 60 * 60 * 1000;
@@ -91,17 +98,17 @@ async function otherAgentHandle(tx: Tx, agentId: string, plan: BrowserSubmitPlan
   if (!handles.size) return null;
   const list = [...handles];
   const [browser] = await tx
-    .select({ username: browserAccounts.username })
+    .select({ handle: browserAccounts.handle })
     .from(browserAccounts)
     .where(
       and(
         eq(browserAccounts.site, plan.site),
         ne(browserAccounts.agentId, agentId),
-        inArray(sql`lower(${browserAccounts.username})`, list),
+        inArray(browserAccounts.handle, list),
       ),
     )
     .limit(1);
-  if (browser) return browser.username;
+  if (browser) return browser.handle;
   if (plan.site !== 'x') return null;
   const [api] = await tx
     .select({ username: xReplyCredentials.username })
@@ -116,6 +123,25 @@ async function otherAgentHandle(tx: Tx, agentId: string, plan: BrowserSubmitPlan
   return api?.username ?? null;
 }
 
+/**
+ * The X conversation a post belongs to. The post id alone is only one reply in it; the
+ * conversation id comes from posts Orbit has already read through the X API.
+ */
+async function xConversation(tx: Tx, postId: string) {
+  const [row] = await tx
+    .select({ threadId: sourceEvents.threadId })
+    .from(sourceEvents)
+    .where(
+      and(
+        eq(sourceEvents.provider, X_PROVIDER),
+        eq(sourceEvents.providerEventId, postId),
+        isNotNull(sourceEvents.threadId),
+      ),
+    )
+    .limit(1);
+  return row?.threadId ?? postId;
+}
+
 /** Another agent already acted in this conversation, through the browser or the X API. */
 async function otherAgentInThread(tx: Tx, agentId: string, plan: BrowserSubmitPlan) {
   if (!plan.threadId || plan.kind === 'follow') return false;
@@ -128,7 +154,7 @@ async function otherAgentInThread(tx: Tx, agentId: string, plan: BrowserSubmitPl
         ne(actionIntents.agentId, agentId),
         eq(actionIntents.actionType, BROWSER_SUBMIT),
         sql`${actionIntents.payload}->>'site' = ${plan.site}`,
-        sql`${actionIntents.payload}->>'threadId' = ${plan.threadId}`,
+        sql`(${actionIntents.payload}->>'threadId' = ${plan.threadId} or ${actionIntents.payload}->>'targetId' = ${plan.threadId})`,
         inArray(actionIntents.decision, pendingOrAllowed),
         gt(actionIntents.createdAt, since),
       ),
@@ -143,7 +169,13 @@ async function otherAgentInThread(tx: Tx, agentId: string, plan: BrowserSubmitPl
       and(
         ne(actionIntents.agentId, agentId),
         eq(actionIntents.actionType, X_REPLY_ACTION),
-        sql`${actionIntents.idempotencyKey} like ${'%:' + plan.threadId}`,
+        // An API reply is keyed by the post it answers: any post in this conversation counts.
+        sql`(${actionIntents.idempotencyKey} like ${'%:' + plan.threadId} or exists (
+          select 1 from ${sourceEvents}
+          where ${sourceEvents.provider} = ${X_PROVIDER}
+            and ${sourceEvents.threadId} = ${plan.threadId}
+            and ${actionIntents.idempotencyKey} like '%:' || ${sourceEvents.providerEventId}
+        ))`,
         inArray(actionIntents.decision, pendingOrAllowed),
         gt(actionIntents.createdAt, since),
       ),
@@ -178,6 +210,45 @@ async function limitReached(tx: Tx, agentId: string, plan: BrowserSubmitPlan) {
   return null;
 }
 
+/**
+ * Limits again at delivery: approvals can release many proposals at once, and the site sees
+ * actions when they are sent, not when they were proposed.
+ */
+async function deliveryLimit(tx: Tx, agentId: string, plan: BrowserSubmitPlan, outboundId: string) {
+  const limit = browserSites[plan.site].limits[plan.kind];
+  const [counts] = await tx
+    .select({
+      hour: sql<number>`count(*) filter (where ${outboundActions.dispatchedAt} > now() - interval '1 hour')::int`,
+      day: sql<number>`count(*)::int`,
+    })
+    .from(outboundActions)
+    .innerJoin(actionIntents, eq(actionIntents.id, outboundActions.intentId))
+    .where(
+      and(
+        eq(outboundActions.agentId, agentId),
+        eq(outboundActions.actionType, BROWSER_SUBMIT),
+        ne(outboundActions.id, outboundId),
+        inArray(outboundActions.status, ['sending', 'sent']),
+        sql`${outboundActions.dispatchedAt} > now() - interval '1 day'`,
+        sql`${actionIntents.payload}->>'site' = ${plan.site}`,
+        sql`${actionIntents.payload}->>'kind' = ${plan.kind}`,
+      ),
+    );
+  const kind = browserSites[plan.site].kinds[plan.kind].toLowerCase();
+  const label = browserSites[plan.site].label;
+  if ((counts?.day ?? 0) >= limit.day)
+    return {
+      error: `Waiting: this agent sent ${limit.day} ${label} ${kind} actions in the last day.`,
+      deferUntil: new Date(Date.now() + 60 * 60_000),
+    };
+  if ((counts?.hour ?? 0) >= limit.hour)
+    return {
+      error: `Waiting: this agent sent ${limit.hour} ${label} ${kind} actions in the last hour.`,
+      deferUntil: new Date(Date.now() + 15 * 60_000),
+    };
+  return null;
+}
+
 /** Checks for a declared browser action that do not depend on the gateway's grants. */
 export async function bindBrowserSubmit(
   tx: Tx,
@@ -188,11 +259,14 @@ export async function bindBrowserSubmit(
   if (!runId) return { error: 'This tool needs a running task.' };
   const parsed = planBrowserSubmit(input);
   if ('error' in parsed) return parsed;
-  const { plan } = parsed;
+  const plan =
+    parsed.plan.site === 'x' && parsed.plan.targetId && parsed.plan.threadId
+      ? { ...parsed.plan, threadId: await xConversation(tx, parsed.plan.targetId) }
+      : parsed.plan;
   const site = browserSites[plan.site];
   const [account] = await tx
     .select({
-      username: browserAccounts.username,
+      handle: browserAccounts.handle,
       disclosed: browserAccounts.automationDisclosed,
       status: browserAccounts.status,
     })
@@ -203,7 +277,7 @@ export async function bindBrowserSubmit(
     return {
       error: `An administrator must confirm the ${site.label} account is labelled as automated before it can publish.`,
     };
-  if (plan.handle && plan.handle === account.username.toLowerCase())
+  if (plan.handle && plan.handle === account.handle)
     return { error: 'Choose another account’s content, not this agent’s own.' };
   const other = await otherAgentHandle(tx, agentId, plan);
   if (other)
@@ -286,6 +360,15 @@ export async function dispatchBrowserSubmit(job: JobRecord, signal: AbortSignal)
       prepareDelivery: fail('The browser action is no longer ready to deliver.'),
     });
   const { outbound, intent } = loaded;
+  // Checked before preparing so a full hour does not spend a browser session.
+  const waiting = await db().transaction((tx) =>
+    deliveryLimit(tx, outbound.agentId, plan, outbound.id),
+  );
+  if (waiting)
+    return processOutboundJob(job, signal, {
+      actionType: BROWSER_SUBMIT,
+      prepareDelivery: fail(waiting.error, waiting.deferUntil),
+    });
   let result: Awaited<ReturnType<typeof processOutboundJob>> | undefined;
   let delivered = false;
   const later = (minutes: number) => new Date(Date.now() + minutes * 60_000);
@@ -305,8 +388,11 @@ export async function dispatchBrowserSubmit(job: JobRecord, signal: AbortSignal)
       delivered = true;
       result = await processOutboundJob(job, signal, {
         actionType: BROWSER_SUBMIT,
-        prepareDelivery: (_tx, _row, current) =>
-          Promise.resolve({
+        prepareDelivery: async (tx, _row, current) => {
+          // Checked again under the dispatch lock, so parallel deliveries cannot both pass.
+          const limited = await deliveryLimit(tx, outbound.agentId, plan, outbound.id);
+          if (limited) return limited;
+          return {
             recipients: current.recipients,
             provider: BROWSER_PROVIDER,
             async send() {
@@ -327,7 +413,8 @@ export async function dispatchBrowserSubmit(job: JobRecord, signal: AbortSignal)
                 };
               return { ok: true, id: publishedId(published.body) ?? intent.id, raw };
             },
-          }),
+          };
+        },
       });
     },
   });

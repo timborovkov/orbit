@@ -276,6 +276,7 @@ export const browserAccounts = pgTable(
       .references(() => agents.id, { onDelete: 'cascade' }),
     site: text('site').$type<'x' | 'reddit'>().notNull(),
     username: text('username').notNull(),
+    handle: text('handle').notNull(),
     encryptedPassword: text('encrypted_password').notNull(),
     encryptedTotpSecret: text('encrypted_totp_secret'),
     automationDisclosed: boolean('automation_disclosed').notNull().default(false),

@@ -54,6 +54,17 @@ async function modelFor(agentId: string) {
   return { profile, apiKey: resolveOpenRouterApiKey(agentId, credential?.encryptedKey).apiKey };
 }
 
+/** Playwright's errors for a slow, failing or closed page: the site's problem, not Orbit's. */
+function isPageError(error: unknown) {
+  return (
+    error instanceof Error &&
+    (error.name === 'TimeoutError' ||
+      /Target (?:page, context or browser )?(?:has been )?closed|net::ERR_|Navigation failed|frame was detached/i.test(
+        error.message,
+      ))
+  );
+}
+
 /** Record posts the agent saw so they appear in Conversations and People like the API path's. */
 async function recordSeenPosts(
   agentId: string,
@@ -155,17 +166,20 @@ export async function performBrowserWork(options: {
     await session.record('open home');
     save = true;
     if (!looksLoggedIn(site, page)) {
-      const login = await runBrowserAgent({
-        session,
-        mode: 'login',
-        goal: `Log in to ${browserSites[site].label} as ${account.username}. Start from ${browserSites[site].login}.`,
-        apiKey,
-        profile,
-        maxSteps: options.maxSteps,
-        signal,
-        account,
-        fetchImpl: options.fetchImpl,
-      });
+      const opened = session;
+      const login = await opened.duringLogin(() =>
+        runBrowserAgent({
+          session: opened,
+          mode: 'login',
+          goal: `Log in to ${browserSites[site].label} as ${account.username}. Start from ${browserSites[site].login}.`,
+          apiKey,
+          profile,
+          maxSteps: options.maxSteps,
+          signal,
+          account,
+          fetchImpl: options.fetchImpl,
+        }),
+      );
       charge(login);
       await session.goto(browserSites[site].home);
       page = await session.observe();
@@ -230,6 +244,12 @@ export async function performBrowserWork(options: {
       return { ...empty, status: 'busy', summary: error.message };
     if (error instanceof BrowserSessionError || error instanceof BudgetError)
       return { ...empty, status: 'failed', summary: error.message };
+    if (!signal.aborted && isPageError(error))
+      return {
+        ...empty,
+        status: 'failed',
+        summary: `${browserSites[site].label} did not respond in time or the page closed. Try again later.`,
+      };
     throw error;
   } finally {
     await session?.close(save).catch(() => undefined);

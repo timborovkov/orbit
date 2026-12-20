@@ -142,3 +142,26 @@ test('a new channel contributes eligible stages without adding configuration row
     remove();
   }
 });
+
+test('a changed browser model must be listed with tool calling', () => {
+  const catalog = parseModelCatalog({
+    data: [
+      { id: 'example/main', name: 'Main', supported_parameters: ['tools'] },
+      { id: 'example/plain', name: 'Plain', supported_parameters: ['temperature'] },
+    ],
+  });
+  expect(catalog.map(({ tools }) => tools)).toEqual([true, false]);
+  const saved: ModelProfiles = { defaults, overrides: {} };
+  const withBrowser = (modelId: string): ModelProfiles => ({
+    defaults: { ...defaults, browser: { modelId } },
+    overrides: {},
+  });
+  expect(modelProfileIssues(withBrowser('example/main'), saved, [], catalog)).toEqual([]);
+  expect(modelProfileIssues(withBrowser('example/plain'), saved, [], catalog)).toEqual([
+    { stage: 'browser', message: 'The browser model must support tool calling.' },
+  ]);
+  expect(modelProfileIssues(withBrowser('example/missing'), saved, [], catalog)).toMatchObject([
+    { stage: 'browser' },
+  ]);
+  expect(modelProfileIssues(withBrowser('example/plain'), saved, [], [])).toEqual([]);
+});

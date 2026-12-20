@@ -4,7 +4,9 @@ CREATE TABLE browser_accounts (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   agent_id uuid NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
   site text NOT NULL CHECK (site IN ('x', 'reddit')),
+  -- The log-in identifier, which can be an email; handle is the public name on the site.
   username text NOT NULL CHECK (length(username) BETWEEN 1 AND 120),
+  handle text NOT NULL CHECK (handle ~ '^[a-z0-9_-]{1,40}$'),
   encrypted_password text NOT NULL,
   encrypted_totp_secret text,
   automation_disclosed boolean NOT NULL DEFAULT false,
@@ -17,7 +19,7 @@ CREATE TABLE browser_accounts (
   UNIQUE (agent_id, site)
 );
 -- Coordination checks look up other agents' accounts on the same site by handle.
-CREATE INDEX browser_accounts_site_handle ON browser_accounts (site, lower(username));
+CREATE INDEX browser_accounts_site_handle ON browser_accounts (site, handle);
 
 CREATE TABLE browser_profiles (
   agent_id uuid PRIMARY KEY REFERENCES agents(id) ON DELETE CASCADE,

@@ -10,6 +10,7 @@ import { channelGrantOptions } from '@/lib/runtime/channels/registry';
 import { X_REPLY_ACTION, xRecipientId } from '@/lib/runtime/x/reply-input';
 import { persistApprovalTools } from '@/lib/server/lifecycle-mutations';
 import {
+  persistBrowserTaskGrant,
   persistChannelGrant,
   persistCommitmentGrant,
   persistConsentRequirements,
@@ -130,6 +131,19 @@ export async function saveFeedGrant(form: FormData) {
   if (!parsed.success) return { error: 'Choose a valid feed permission.' };
   const { agentId, enabled } = parsed.data;
   const result = await persistFeedGrant(actor, agentId, enabled === 'true');
+  revalidatePath(`/agents/${agentId}`);
+  return result;
+}
+
+export async function saveBrowserTaskGrant(form: FormData) {
+  await checkOrigin();
+  const actor = await requireAdmin();
+  const parsed = z
+    .object({ agentId: z.uuid(), enabled: z.enum(['true', 'false']) })
+    .safeParse(Object.fromEntries(form));
+  if (!parsed.success) return { error: 'Choose a valid browsing permission.' };
+  const { agentId, enabled } = parsed.data;
+  const result = await persistBrowserTaskGrant(actor, agentId, enabled === 'true');
   revalidatePath(`/agents/${agentId}`);
   return result;
 }

@@ -2,6 +2,7 @@ import type { Browser, BrowserContext, Page, Route } from 'playwright-core';
 
 import {
   type BrowserSiteId,
+  browserSiteIds,
   browserSites,
   isPublishControl,
   isPublishRequest,
@@ -9,6 +10,7 @@ import {
 } from '@/lib/browser/sites';
 import { browserViewport, type TakeoverInput } from '@/lib/browser/takeover';
 import { db } from '@/lib/db';
+import { egressProxy } from '@/lib/runtime/browser/egress';
 import {
   acquireBrowserLease,
   loadBrowserProfile,
@@ -58,11 +60,20 @@ function maxSessions() {
 }
 
 async function browser() {
-  shared ??= import('playwright-core').then(({ chromium }) =>
+  shared ??= Promise.all([import('playwright-core'), egressProxy()]).then(([{ chromium }, proxy]) =>
     chromium.launch({
       headless: true,
       executablePath: process.env.BROWSER_EXECUTABLE_PATH || undefined,
-      args: ['--disable-dev-shm-usage', '--no-first-run', '--disable-background-networking'],
+      // Every connection, WebSockets included, leaves through Orbit's egress proxy, which
+      // resolves the host itself and connects only to public addresses.
+      proxy: { server: proxy, bypass: '<-loopback>' },
+      args: [
+        '--disable-dev-shm-usage',
+        '--no-first-run',
+        '--disable-background-networking',
+        '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
+        '--webrtc-ip-handling-policy=disable_non_proxied_udp',
+      ],
     }),
   );
   const instance = await shared.catch((error: unknown) => {
@@ -133,7 +144,16 @@ const observeScript = () => {
     'a[href],button,input:not([type=hidden]),textarea,select,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[role=textbox],[role=searchbox],[contenteditable=true]';
   const elements: { ref: number; role: string; label: string; testId?: string }[] = [];
   let ref = 0;
-  for (const node of Array.from(document.querySelectorAll<HTMLElement>(selector))) {
+  // Reddit renders its controls inside open shadow roots, which querySelectorAll does not enter.
+  const nodes: HTMLElement[] = [];
+  const collect = (root: Document | ShadowRoot) => {
+    for (const node of Array.from(root.querySelectorAll<HTMLElement>('*'))) {
+      if (node.matches(selector)) nodes.push(node);
+      if (node.shadowRoot) collect(node.shadowRoot);
+    }
+  };
+  collect(document);
+  for (const node of nodes) {
     node.removeAttribute('data-orbit-ref');
     const rect = node.getBoundingClientRect();
     if (rect.width < 2 || rect.height < 2 || rect.bottom < 0 || rect.top > innerHeight * 1.5)
@@ -231,8 +251,9 @@ const searchField = /search|query|\bq\b/i;
 export class BrowserSession {
   readonly page: Page;
   private step = 0;
-  private renew: ReturnType<typeof setInterval>;
   private publishes = 0;
+  /** While the agent logs in, control guards follow log-in rules; network guards do not change. */
+  private loggingIn = false;
   /** A submission's single publishing request is allowed only while Orbit clicks it. */
   private armed = false;
   private closed = false;
@@ -247,13 +268,9 @@ export class BrowserSession {
     page: Page,
     private readonly owner: { runId?: string | null; intentId?: string | null },
     private readonly signal: AbortSignal,
+    private readonly lease: { renew: ReturnType<typeof setInterval> },
   ) {
     this.page = page;
-    this.renew = setInterval(() => {
-      void renewBrowserLease(agentId, sessionId).then((held) => {
-        if (!held) void this.close(false);
-      });
-    }, 30_000);
   }
 
   static async open(options: {
@@ -269,12 +286,26 @@ export class BrowserSession {
     const { agentId, site, purpose, holder, signal } = options;
     const sessionId = await acquireBrowserLease(agentId, purpose, holder, signal, options.waitMs);
     if (!sessionId) throw new BrowserBusyError();
+    // Renew from the moment the lease is held: waiting for a Chromium slot can outlast it.
+    let session: BrowserSession | undefined;
+    let lost = false;
+    const lease = {
+      renew: setInterval(() => {
+        void renewBrowserLease(agentId, sessionId).then((held) => {
+          if (held) return;
+          lost = true;
+          void session?.close(false);
+        });
+      }, 30_000),
+    };
     let context: BrowserContext | undefined;
     await slot(signal).catch(async (error: unknown) => {
+      clearInterval(lease.renew);
       await releaseBrowserLease(agentId, sessionId);
       throw error;
     });
     try {
+      if (lost) throw new BrowserBusyError();
       const state = await loadBrowserProfile(agentId);
       context = await (
         await browser()
@@ -286,7 +317,7 @@ export class BrowserSession {
         storageState: state,
       });
       const page = await context.newPage();
-      const session = new BrowserSession(
+      const opened = new BrowserSession(
         agentId,
         site,
         purpose,
@@ -295,12 +326,15 @@ export class BrowserSession {
         page,
         { runId: options.runId, intentId: options.intentId },
         signal,
+        lease,
       );
-      await context.route('**/*', (route) => session.guard(route));
+      session = opened;
+      await context.route('**/*', (route) => opened.guard(route));
       page.on('download', (download) => void download.cancel());
-      open.set(agentId, session);
-      return session;
+      open.set(agentId, opened);
+      return opened;
     } catch (error) {
+      clearInterval(lease.renew);
       await context?.close().catch(() => undefined);
       releaseSlot();
       await releaseBrowserLease(agentId, sessionId);
@@ -313,9 +347,22 @@ export class BrowserSession {
     const url = request.url();
     if (!(await browserRequestAllowed(url, this.signal).catch(() => false)))
       return route.abort('blockedbyclient');
-    if (isPublishRequest(this.site, url, request.method()) && this.purpose !== 'takeover') {
-      if (!this.armed || this.publishes >= 1) return route.abort('blockedbyclient');
-      this.publishes++;
+    if (this.purpose !== 'takeover') {
+      // The profile holds every site's cookies, so another site's writes are blocked too.
+      const otherSites = browserSiteIds.filter((site) => site !== this.site);
+      if (
+        request.isNavigationRequest() &&
+        request.frame() === this.page.mainFrame() &&
+        otherSites.some((site) => onSiteDomain(site, url))
+      )
+        return route.abort('blockedbyclient');
+      const method = request.method();
+      if (otherSites.some((site) => isPublishRequest(site, url, method)))
+        return route.abort('blockedbyclient');
+      if (isPublishRequest(this.site, url, method)) {
+        if (!this.armed || this.publishes >= 1) return route.abort('blockedbyclient');
+        this.publishes++;
+      }
     }
     return route.continue();
   }
@@ -358,9 +405,19 @@ export class BrowserSession {
     );
   }
 
+  /** Run the agent's own log-in inside a browsing or submit session. */
+  async duringLogin<T>(work: () => Promise<T>) {
+    this.loggingIn = true;
+    try {
+      return await work();
+    } finally {
+      this.loggingIn = false;
+    }
+  }
+
   async click(ref: number) {
     const { element, locator } = this.element(ref);
-    if (this.purpose !== 'takeover' && this.publishesOnClick(element))
+    if (this.purpose !== 'takeover' && !this.loggingIn && this.publishesOnClick(element))
       throw new BrowserSessionError(
         this.purpose === 'submit'
           ? 'Do not click the publishing control. Call ready with its number instead.'
@@ -451,6 +508,7 @@ export class BrowserSession {
   async press(key: 'Enter' | 'Escape' | 'Tab') {
     if (
       key === 'Enter' &&
+      !this.loggingIn &&
       this.purpose !== 'submit' &&
       this.purpose !== 'login' &&
       this.purpose !== 'takeover'
@@ -548,7 +606,7 @@ export class BrowserSession {
   async close(save = true) {
     if (this.closed) return;
     this.closed = true;
-    clearInterval(this.renew);
+    clearInterval(this.lease.renew);
     try {
       if (save) {
         const state = await this.context.storageState();
