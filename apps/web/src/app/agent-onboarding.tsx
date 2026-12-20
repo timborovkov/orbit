@@ -40,7 +40,7 @@ export function AgentOnboarding({
           <h1>{name}</h1>
         </div>
         <Button variant="ghost" asChild>
-          <Link replace href={base}>
+          <Link replace href={base + '?tab=configure'}>
             Skip onboarding
           </Link>
         </Button>
@@ -191,7 +191,7 @@ function OnboardingNavigation({
         </Button>
       ) : (
         <Button asChild>
-          <Link replace href={keySource === 'none' ? base : base + '?tab=playground'}>
+          <Link replace href={base + (keySource === 'none' ? '?tab=configure' : '?tab=playground')}>
             {keySource === 'none' ? 'Open workspace' : 'Open Playground'}{' '}
             <ArrowRight size={15} aria-hidden="true" />
           </Link>

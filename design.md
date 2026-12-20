@@ -277,17 +277,34 @@ After creation, show one onboarding step at a time: connect a model, optionally 
 ## Agent workspace
 
 Show agent identity, lifecycle, current configuration version and OpenRouter
-status above the task tabs. Link the provider status to its Access settings. Group Configuration, Playground, Access and Routines under Setup. Group Knowledge and Memory under Resources. Operations holds X DMs, Email, Follow-ups, History and Approvals. Save evaluation cases from History or Email
-and open comparisons from global Evaluations.
+status above the workspace navigation. Link the provider status to its Access settings.
 
-Use wrapping tabs with Left, Right, Home and End support above 600px and a
-labelled, grouped Select on smaller screens. Store the active task in the URL
-so refresh, Back, Forward and direct links restore it. Keep panels mounted
-while switching tasks to preserve drafts.
+An agent opens on **Overview**, which answers what the agent is doing and what
+it needs before any settings appear. Lead with the lifecycle in a sentence and
+the one-step moves out of it, with All modes linking to the full Lifecycle
+section. Needs you lists pending approvals, a missing model key, an X account
+that must be reconnected, recent failed runs and failed knowledge documents,
+each with a link to where it is resolved. Say so plainly when nothing is
+waiting. Recent runs, channels and routine states, usage against budgets and
+the mission sit beside it, and each panel links to the place that edits it.
+
+Navigate in two levels. The first row holds seven areas: Overview, Inbox,
+Activity, Knowledge, Memory, Playground and Settings. An area with several
+views shows them in a second row. Inbox holds Approvals, X Reply Review,
+Email, X DMs and Follow-ups. Activity holds History and Following. Settings
+holds Configuration, Routines and Access. Badge an area only with counts that
+wait on the administrator. Returning to an area reopens the view last used
+there. Save evaluation cases from History or Email and open comparisons from
+global Evaluations.
+
+Both rows are tab lists with Left, Right, Home and End support above 600px.
+Smaller screens use one labelled Select that lists every view under its area.
+Store the active view in the URL so refresh, Back, Forward and direct links
+restore it. Keep panels mounted while switching to preserve drafts.
 
 ### Routines
 
-Place Routines in Setup. Give each built-in routine its own save action. For
+Place Routines in Settings. Give each built-in routine its own save action. For
 inbound routines, show sending mode and minimum response delay in seconds.
 Show cadence and publishing controls when the registered routine supports them.
 Reflect the Email mailbox’s enabled state until the routine has its own setting.
@@ -692,7 +709,7 @@ horizontal overflow at 320, 390, 768 and 1024px. Captures are in
 
 ### Manual X reply review
 
-Use **X Reply Review** under agent Operations, with the toggle under
+Use **X Reply Review** in the agent Inbox, with the toggle under
 **Access → Approval rules → X account**. Group drafts beneath their source
 post. At desktop widths, put the source in a quiet left column beside the
 reply editor; stack source above drafts on smaller screens. Expand the first
@@ -830,7 +847,7 @@ Browser verification covered creating and removing a tag at 390px, then comparin
 
 The console review exercised fleet filters, all agent tabs, the Configuration, Access and Knowledge sections, routine disclosures, and the four creation dialogs. Seeded pages fit at 320px in light appearance and 1440px in dark appearance. The knowledge readiness badge also passed a contrast check in system appearance with each device preference.
 
-The Following operations tab shows the connected X account, list limits and relationship history. Following settings opens the X following routine and focuses its strategy field. Keep handle lists and account limits paired on larger screens and stack the fields on phones. Chromium verified keyboard focus and horizontal fit at 320, 390, 1024 and 1440px.
+The Following view in Activity shows the connected X account, list limits and relationship history. Following settings opens the X following routine and focuses its strategy field. Keep handle lists and account limits paired on larger screens and stack the fields on phones. Chromium verified keyboard focus and horizontal fit at 320, 390, 1024 and 1440px.
 
 With the X following routine enabled, a daily paginated scan tracks the connected account’s followers. The first complete scan establishes a baseline. Later scans surface up to 12 newly observed followers at a time for the agent to evaluate against its strategy. Follow-back proposals verify the incoming relationship by X account ID and use the usual approval and capacity checks.
 

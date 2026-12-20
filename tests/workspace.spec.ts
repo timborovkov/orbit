@@ -38,6 +38,7 @@ test('template copies, independent versions, encrypted keys and durable manual r
   }
   await page.getByRole('link', { name: 'John', exact: true }).click();
   await expect(page).toHaveURL(/\/agents\//);
+  await openWorkspaceTab(page, 'Configuration');
   const staleTab = await page.context().newPage();
 
   await staleTab.goto(page.url());
@@ -92,7 +93,7 @@ test('template copies, independent versions, encrypted keys and durable manual r
   );
   await staleTab.close();
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.getByRole('tab', { name: 'Configuration', exact: true }).focus();
+  await page.getByRole('tab', { name: 'Memory', exact: true }).focus();
   await page.keyboard.press('ArrowRight');
   await expect(page.getByRole('tab', { name: 'Playground', exact: true })).toHaveAttribute(
     'aria-selected',

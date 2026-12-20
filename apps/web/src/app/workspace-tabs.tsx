@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useRef } from 'react';
+import { type KeyboardEvent, useEffect, useId, useRef } from 'react';
 
 import { useSearchParams } from 'next/navigation';
 
@@ -15,35 +15,54 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 
-export function WorkspaceTabs({
-  items,
-}: {
-  items: {
-    group: 'Setup' | 'Resources' | 'Operations';
-    id: string;
-    label: string;
-    count?: number;
-    content: React.ReactNode;
-  }[];
-}) {
+interface WorkspaceTabItem {
+  /** Tasks that share an area appear together as that area's views. */
+  area: string;
+  id: string;
+  label: string;
+  count?: number;
+  /** Counts that ask for the administrator's attention also badge the area. */
+  attention?: boolean;
+  /** Panels stay mounted to keep drafts. A read-only summary can leave the page instead. */
+  unmountWhenHidden?: boolean;
+  content: React.ReactNode;
+}
+
+function nextIndex(event: KeyboardEvent, index: number, length: number) {
+  if (event.key === 'ArrowRight') return (index + 1) % length;
+  if (event.key === 'ArrowLeft') return (index - 1 + length) % length;
+  if (event.key === 'Home') return 0;
+  if (event.key === 'End') return length - 1;
+  return undefined;
+}
+
+export function WorkspaceTabs({ items }: { items: WorkspaceTabItem[] }) {
   const prefix = useId();
   const hydrated = useHydrated();
-  const groups = ['Setup', 'Resources', 'Operations'].map((label) => ({
+  const areas = [...new Set(items.map((item) => item.area))].map((label) => ({
     label,
-    tasks: items.filter((item) => item.group === label),
+    tasks: items.filter((item) => item.area === label),
   }));
   const openedHistoryRun = useRef<HTMLDetailsElement | null>(null);
+  // Returning to an area reopens the view the administrator last used there.
+  const lastViewed = useRef<Record<string, string>>({});
   const search = useSearchParams();
   const historyRunId = search.get('run');
   const requestedTab = search.get('tab');
   const selected = historyRunId
     ? 'history'
-    : (items.find((item) => item.id === requestedTab)?.id ?? items[0]?.id);
+    : (items.find((item) => item.id === requestedTab)?.id ??
+      // Configuration section links predate the area navigation and carry no task.
+      (search.has('config') ? items.find((item) => item.id === 'configure')?.id : undefined) ??
+      items[0]?.id);
 
   const selectedItem = items.find((item) => item.id === selected);
+  const selectedArea = areas.find((area) => area.label === selectedItem?.area);
 
   function selectTab(id: string) {
     if (id === selected) return;
+    const item = items.find((candidate) => candidate.id === id);
+    if (item) lastViewed.current[item.area] = id;
     const url = new URL(window.location.href);
     // Email and memory paging describe the server-loaded records in the mounted panels.
     // Keep them when switching tasks so a reload restores those same records.
@@ -52,6 +71,12 @@ export function WorkspaceTabs({
     url.searchParams.set('tab', id);
     openedHistoryRun.current = null;
     window.history.pushState(null, '', url);
+  }
+
+  function areaTarget(area: (typeof areas)[number]) {
+    return (
+      area.tasks.find((task) => task.id === lastViewed.current[area.label])?.id ?? area.tasks[0].id
+    );
   }
 
   useEffect(() => {
@@ -98,78 +123,122 @@ export function WorkspaceTabs({
             </SelectValue>
           </SelectTrigger>
           <SelectContent>
-            {groups.map((group) => (
-              <SelectGroup key={group.label}>
-                <SelectLabel className="task-group-label">{group.label}</SelectLabel>
-                {group.tasks.map((item) => (
-                  <SelectItem key={item.id} value={item.id}>
-                    {item.label}
-                    {item.count ? ` ${item.count}` : ''}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            ))}
+            {areas.map((area) =>
+              area.tasks.length === 1 ? (
+                <SelectItem key={area.label} value={area.tasks[0].id}>
+                  {area.tasks[0].label}
+                  {area.tasks[0].count ? ` ${area.tasks[0].count}` : ''}
+                </SelectItem>
+              ) : (
+                <SelectGroup key={area.label}>
+                  <SelectLabel className="task-group-label">{area.label}</SelectLabel>
+                  {area.tasks.map((item) => (
+                    <SelectItem key={item.id} value={item.id}>
+                      {item.label}
+                      {item.count ? ` ${item.count}` : ''}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              ),
+            )}
           </SelectContent>
         </Select>
       </div>
-      <div className="agent-tabs-shell">
-        <div className="agent-tabs" role="tablist" aria-label="Agent workspace">
-          {groups.map((group) => (
-            <div className="task-group" key={group.label} role="presentation">
-              <span className="task-group-label" aria-hidden="true">
-                {group.label}
-              </span>
-              <div className="task-choices" role="presentation">
-                {group.tasks.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    role="tab"
-                    disabled={!hydrated}
-                    id={`${prefix}-${item.id}-tab`}
-                    aria-controls={`${prefix}-${item.id}`}
-                    aria-selected={selected === item.id}
-                    tabIndex={selected === item.id ? 0 : -1}
-                    onClick={() => {
-                      selectTab(item.id);
-                    }}
-                    onKeyDown={(event) => {
-                      const index = items.indexOf(item);
-                      let next: number;
-                      if (event.key === 'ArrowRight') next = (index + 1) % items.length;
-                      else if (event.key === 'ArrowLeft')
-                        next = (index - 1 + items.length) % items.length;
-                      else if (event.key === 'Home') next = 0;
-                      else if (event.key === 'End') next = items.length - 1;
-                      else return;
-                      event.preventDefault();
-                      const target = items[next];
-                      selectTab(target.id);
-                      document.getElementById(`${prefix}-${target.id}-tab`)?.focus();
-                    }}
-                  >
-                    {item.label}
-                    {Boolean(item.count) && <span className="tab-count">{item.count}</span>}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ))}
+      <div className="agent-nav">
+        <div className="agent-areas" role="tablist" aria-label="Agent workspace">
+          {areas.map((area, index) => {
+            const single = area.tasks.length === 1;
+            const current = area === selectedArea;
+            const attention = area.tasks.reduce(
+              (sum, task) => sum + (task.attention || single ? (task.count ?? 0) : 0),
+              0,
+            );
+            return (
+              <button
+                key={area.label}
+                type="button"
+                role="tab"
+                disabled={!hydrated}
+                id={`${prefix}-area-${index}`}
+                // An area with several views labels them; a single task owns its panel directly.
+                aria-controls={single ? `${prefix}-${area.tasks[0].id}` : `${prefix}-views`}
+                aria-selected={current}
+                tabIndex={current ? 0 : -1}
+                onClick={() => {
+                  if (!current) selectTab(areaTarget(area));
+                }}
+                onKeyDown={(event) => {
+                  const next = nextIndex(event, index, areas.length);
+                  if (next === undefined) return;
+                  event.preventDefault();
+                  selectTab(areaTarget(areas[next]));
+                  document.getElementById(`${prefix}-area-${next}`)?.focus();
+                }}
+              >
+                {area.label}
+                {attention > 0 && <span className="tab-count">{attention}</span>}
+              </button>
+            );
+          })}
         </div>
+        {selectedArea && selectedArea.tasks.length > 1 && (
+          <div
+            className="agent-views"
+            id={`${prefix}-views`}
+            role="tablist"
+            aria-label={`${selectedArea.label} views`}
+          >
+            {selectedArea.tasks.map((item, index) => (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                disabled={!hydrated}
+                id={`${prefix}-${item.id}-tab`}
+                aria-controls={`${prefix}-${item.id}`}
+                aria-selected={selected === item.id}
+                tabIndex={selected === item.id ? 0 : -1}
+                onClick={() => {
+                  selectTab(item.id);
+                }}
+                onKeyDown={(event) => {
+                  const next = nextIndex(event, index, selectedArea.tasks.length);
+                  if (next === undefined) return;
+                  event.preventDefault();
+                  const target = selectedArea.tasks[next];
+                  selectTab(target.id);
+                  document.getElementById(`${prefix}-${target.id}-tab`)?.focus();
+                }}
+              >
+                {item.label}
+                {Boolean(item.count) && <span className="tab-count">{item.count}</span>}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
-      {items.map((item) => (
-        <div
-          key={item.id}
-          className="workspace-tab-panel"
-          id={`${prefix}-${item.id}`}
-          role="tabpanel"
-          aria-labelledby={`${prefix}-${item.id}-tab`}
-          hidden={selected !== item.id}
-        >
-          {item.content}
-        </div>
-      ))}
+      {items.map((item) => {
+        const area = areas.find((candidate) => candidate.label === item.area);
+        const labelledBy =
+          area && area.tasks.length === 1
+            ? `${prefix}-area-${areas.indexOf(area)}`
+            : `${prefix}-${item.id}-tab`;
+        return (
+          <div
+            key={item.id}
+            className="workspace-tab-panel"
+            id={`${prefix}-${item.id}`}
+            role="tabpanel"
+            // The view tab only exists while its area is open.
+            aria-labelledby={selected === item.id ? labelledBy : undefined}
+            aria-label={selected === item.id ? undefined : item.label}
+            hidden={selected !== item.id}
+          >
+            {item.unmountWhenHidden && selected !== item.id ? null : item.content}
+          </div>
+        );
+      })}
     </>
   );
 }

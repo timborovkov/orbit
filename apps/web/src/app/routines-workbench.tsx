@@ -4,24 +4,22 @@ import { ChevronDown } from 'lucide-react';
 
 import { saveRoutine } from '@/actions/routines';
 import { EditorialFields } from '@/app/editorial-fields';
+import { routineState } from '@/app/routine-summary';
 import { WorkspaceForm } from '@/app/workspace-form';
 import { FollowingFields } from '@/app/x-following';
 import { Button } from '@/components/ui/button';
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import { channelAction, channelRoutines } from '@/lib/runtime/channels/registry';
+import { channelRoutines } from '@/lib/runtime/channels/registry';
 import type { StoredAgentConfig } from '@/lib/runtime/config';
 import {
-  configuredRoutine,
   defaultResponseDelaySeconds,
   EMAIL_REPLY_ROUTINE,
   X_DISCOVERY_ROUTINE,
-  X_DM_ROUTINE,
   X_PUBLISH_ROUTINE,
   X_REPLY_ROUTINE,
 } from '@/lib/runtime/routines/settings';
-import { configuredXQueries } from '@/lib/runtime/x/search-query';
 import type { getXReplyConnection } from '@/lib/server/x-reply-connection';
 
 export function RoutinesWorkbench({
@@ -44,48 +42,17 @@ export function RoutinesWorkbench({
   return (
     <section className="routine-list" aria-label="Routines">
       {channelRoutines().map((routine) => {
-        const settings = configuredRoutine(config, routine.id);
+        const { settings, enabled, mode, summary } = routineState(
+          routine,
+          config,
+          connection,
+          emailEnabled,
+          approvals,
+        );
         const inbound = routine.trigger === 'inbound';
         const publishing = routine.publication;
         const minimumIntervalHours = publishing?.minimumIntervalHours ?? 1;
         const minutes = routine.intervalMinutesDefault;
-        const enabled =
-          routine.id === X_DISCOVERY_ROUTINE
-            ? !config.xDiscoveryPaused && configuredXQueries(config).length > 0
-            : (settings.enabled ??
-              (routine.id === EMAIL_REPLY_ROUTINE
-                ? emailEnabled
-                : routine.id === X_DM_ROUTINE
-                  ? Boolean(connection?.dmEnabledAt)
-                  : routine.id === X_REPLY_ROUTINE
-                    ? Boolean(connection?.mentionsEnabled)
-                    : routine.id === X_PUBLISH_ROUTINE && Boolean(connection?.postIntervalHours)));
-        const mode =
-          settings.mode ??
-          (routine.id === X_DM_ROUTINE
-            ? (connection?.dmReplyMode ?? 'disabled')
-            : routine.id === X_PUBLISH_ROUTINE
-              ? connection?.postAutomatic
-                ? 'automatic'
-                : 'approval'
-              : routine.action &&
-                  (channelAction(routine.action)?.action.alwaysRequiresApproval ||
-                    approvals.has(routine.action))
-                ? 'approval'
-                : 'automatic');
-        const sendingLabel =
-          mode === 'approval'
-            ? 'Approval required'
-            : mode === 'automatic'
-              ? 'Automatic in Live'
-              : 'Sending disabled';
-        const summary = !enabled
-          ? 'Off'
-          : inbound || publishing
-            ? sendingLabel
-            : minutes !== undefined
-              ? `Every ${settings.intervalMinutes ?? minutes} min`
-              : 'Enabled';
         const prefix = `routine-${routine.id}`;
         return (
           <section key={routine.id} className="routine-card" aria-labelledby={`${prefix}-heading`}>

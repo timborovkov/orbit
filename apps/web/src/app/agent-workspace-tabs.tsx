@@ -2,6 +2,7 @@ import { Suspense } from 'react';
 
 import { saveConfiguration } from '@/actions/workspace';
 import { AccessWorkbench } from '@/app/access-workbench';
+import { AgentOverview } from '@/app/agent-overview';
 import type { BudgetUsageView } from '@/app/budget-settings';
 import { ConfigFields } from '@/app/config-fields';
 import { EmailInbox } from '@/app/email-inbox';
@@ -134,27 +135,116 @@ export function AgentWorkspaceTabs({
   const versionFor = (configurationId: string) =>
     versions.find((version) => version.id === configurationId)?.version ?? '—';
   const enabledTools = new Set(agent.enabledTools);
+  const pendingApprovals = reviews.filter((review) => review.status === 'pending').length;
 
   return (
     <WorkspaceTabs
       key={id}
       items={[
+        overviewTab({
+          id,
+          agent,
+          current,
+          versions,
+          history,
+          pendingApprovals,
+          usage,
+          keySource,
+          xAccount,
+          inbox,
+          lifecycle,
+          globalPaused,
+          knowledgeDocuments,
+          followUps,
+          renderedAt,
+        }),
         {
-          id: 'configure',
-          group: 'Setup',
-          label: 'Configuration',
+          id: 'approvals',
+          area: 'Inbox',
+          attention: true,
+          label: 'Approvals',
+          count: pendingApprovals,
           content: (
-            <ConfigurationPanel
-              id={id}
-              current={current}
-              agent={agent}
-              modelOptions={modelOptions}
+            <ProposalReview
+              agentId={id}
+              reviews={reviews}
+              lifecycle={lifecycle}
+              globalPaused={globalPaused}
+            />
+          ),
+        },
+        {
+          id: 'x-reply-review',
+          area: 'Inbox',
+          label: 'X Reply Review',
+          content: replyReview,
+        },
+        {
+          id: 'email',
+          area: 'Inbox',
+          label: 'Email',
+          content: (
+            <EmailInbox
+              agentId={id}
+              inbox={inbox}
+              page={emailPage}
+              messagePage={inbox.messagePage}
+            />
+          ),
+        },
+        {
+          id: 'x-dms',
+          area: 'Inbox',
+          label: 'X DMs',
+          content: dmInbox,
+        },
+        {
+          id: 'follow-ups',
+          area: 'Inbox',
+          label: 'Follow-ups',
+          count: followUps.length,
+          content: <FollowUpsWorkbench agentId={id} items={followUps} />,
+        },
+        historyTab({ id, history, versions, activityEvents, webResearch, focusRunId, renderedAt }),
+        followingTab(id, followingPage, xAccount, current),
+        {
+          id: 'knowledge',
+          area: 'Knowledge',
+          label: 'Knowledge',
+          count: knowledgeDocumentCount,
+          content: (
+            <KnowledgeWorkbench
+              agentId={id}
+              documents={knowledgeDocuments}
+              sharedLibraries={sharedLibraries}
+              storageReady={storageConfigured()}
+              searchEnabled={agent.enabledTools.includes(KNOWLEDGE_SEARCH_TOOL)}
+            />
+          ),
+        },
+        {
+          id: 'memory',
+          area: 'Memory',
+          label: 'Memory',
+          content: (
+            <MemoryWorkbench
+              agentId={id}
+              rows={memory.rows}
+              page={memoryPage}
+              hasMore={memory.hasMore}
+              today={today}
+              retention={{
+                factDays: agent.memoryFactRetentionDays,
+                noteDays: agent.memoryNoteRetentionDays,
+                outcomeDays: agent.memoryOutcomeRetentionDays,
+                intervalDays: agent.memoryMaintenanceIntervalDays,
+              }}
             />
           ),
         },
         {
           id: 'playground',
-          group: 'Setup',
+          area: 'Playground',
           label: 'Playground',
           content: (
             <PlaygroundPanel
@@ -171,8 +261,28 @@ export function AgentWorkspaceTabs({
           ),
         },
         {
+          id: 'configure',
+          area: 'Settings',
+          label: 'Configuration',
+          content: (
+            <ConfigurationPanel
+              id={id}
+              current={current}
+              agent={agent}
+              modelOptions={modelOptions}
+            />
+          ),
+        },
+        routinesTab(
+          id,
+          current,
+          xAccount,
+          Boolean(inbox.mailbox?.enabled),
+          approvalSettings.approvalTools,
+        ),
+        {
           id: 'access',
-          group: 'Setup',
+          area: 'Settings',
           label: 'Access',
           content: (
             <Suspense fallback={<LoadingStatus>Loading access…</LoadingStatus>}>
@@ -225,99 +335,74 @@ export function AgentWorkspaceTabs({
             </Suspense>
           ),
         },
-        routinesTab(
-          id,
-          current,
-          xAccount,
-          Boolean(inbox.mailbox?.enabled),
-          approvalSettings.approvalTools,
-        ),
-        {
-          id: 'knowledge',
-          group: 'Resources',
-          label: 'Knowledge',
-          count: knowledgeDocumentCount,
-          content: (
-            <KnowledgeWorkbench
-              agentId={id}
-              documents={knowledgeDocuments}
-              sharedLibraries={sharedLibraries}
-              storageReady={storageConfigured()}
-              searchEnabled={agent.enabledTools.includes(KNOWLEDGE_SEARCH_TOOL)}
-            />
-          ),
-        },
-        {
-          id: 'memory',
-          group: 'Resources',
-          label: 'Memory',
-          content: (
-            <MemoryWorkbench
-              agentId={id}
-              rows={memory.rows}
-              page={memoryPage}
-              hasMore={memory.hasMore}
-              today={today}
-              retention={{
-                factDays: agent.memoryFactRetentionDays,
-                noteDays: agent.memoryNoteRetentionDays,
-                outcomeDays: agent.memoryOutcomeRetentionDays,
-                intervalDays: agent.memoryMaintenanceIntervalDays,
-              }}
-            />
-          ),
-        },
-        {
-          id: 'x-dms',
-          group: 'Operations',
-          label: 'X DMs',
-          content: dmInbox,
-        },
-        {
-          id: 'email',
-          group: 'Operations',
-          label: 'Email',
-          content: (
-            <EmailInbox
-              agentId={id}
-              inbox={inbox}
-              page={emailPage}
-              messagePage={inbox.messagePage}
-            />
-          ),
-        },
-        followingTab(id, followingPage, xAccount, current),
-        {
-          id: 'x-reply-review',
-          group: 'Operations',
-          label: 'X Reply Review',
-          content: replyReview,
-        },
-        {
-          id: 'follow-ups',
-          group: 'Operations',
-          label: 'Follow-ups',
-          count: followUps.length,
-          content: <FollowUpsWorkbench agentId={id} items={followUps} />,
-        },
-        historyTab({ id, history, versions, activityEvents, webResearch, focusRunId, renderedAt }),
-        {
-          id: 'approvals',
-          group: 'Operations',
-          label: 'Approvals',
-          count: reviews.filter((review) => review.status === 'pending').length,
-          content: (
-            <ProposalReview
-              agentId={id}
-              reviews={reviews}
-              lifecycle={lifecycle}
-              globalPaused={globalPaused}
-            />
-          ),
-        },
       ]}
     />
   );
+}
+
+function overviewTab({
+  id,
+  agent,
+  current,
+  versions,
+  history,
+  pendingApprovals,
+  usage,
+  keySource,
+  xAccount,
+  inbox,
+  lifecycle,
+  globalPaused,
+  knowledgeDocuments,
+  followUps,
+  renderedAt,
+}: {
+  id: string;
+  agent: Workspace['agent'];
+  current: Workspace['current'];
+  versions: Workspace['versions'];
+  history: Workspace['history'];
+  pendingApprovals: number;
+  usage: BudgetUsageView;
+  keySource: OpenRouterKeySource;
+  xAccount: Awaited<ReturnType<typeof getXReplyConnection>>;
+  inbox: Awaited<ReturnType<typeof getEmailInbox>>;
+  lifecycle: LifecycleState;
+  globalPaused: boolean;
+  knowledgeDocuments: Awaited<ReturnType<typeof listKnowledgeDocuments>>;
+  followUps: Awaited<ReturnType<typeof listFollowUpsForAgent>>;
+  renderedAt: string;
+}) {
+  return {
+    id: 'overview',
+    area: 'Overview',
+    label: 'Overview',
+    unmountWhenHidden: true,
+    content: (
+      <AgentOverview
+        id={id}
+        name={agent.name}
+        lifecycle={lifecycle}
+        globalPaused={globalPaused}
+        config={current.config}
+        version={current.version}
+        runningVersion={
+          versions.find((version) => version.id === agent.pinnedConfigurationId)?.version
+        }
+        history={history}
+        pendingApprovals={pendingApprovals}
+        usage={usage}
+        budgets={agent.budgets}
+        keySource={keySource}
+        xAccount={xAccount}
+        mailbox={inbox.mailbox}
+        approvalTools={(current.approvalSettings ?? agent).approvalTools}
+        failedKnowledge={knowledgeDocuments.filter((doc) => doc.status === 'failed').length}
+        scheduledFollowUps={followUps.filter((item) => item.status === 'scheduled').length}
+        renderedAt={renderedAt}
+      />
+    ),
+  };
 }
 
 function followingTab(
@@ -328,7 +413,7 @@ function followingTab(
 ) {
   return {
     id: 'following',
-    group: 'Operations' as const,
+    area: 'Activity',
     label: 'Following',
     content: (
       <FollowingList
@@ -352,7 +437,7 @@ function routinesTab(
 ) {
   return {
     id: 'routines',
-    group: 'Setup' as const,
+    area: 'Settings',
     label: 'Routines',
     content: (
       <RoutinesWorkbench
@@ -386,7 +471,7 @@ function historyTab({
 }) {
   return {
     id: 'history',
-    group: 'Operations' as const,
+    area: 'Activity',
     label: 'History',
     count: history.length + activityEvents.length,
     content: (

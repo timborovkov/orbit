@@ -7,7 +7,6 @@ import { z } from 'zod';
 import { AgentOnboarding } from '@/app/agent-onboarding';
 import { AgentWorkspaceHeader } from '@/app/agent-workspace-header';
 import { AgentWorkspaceTabs } from '@/app/agent-workspace-tabs';
-import { ApprovalPendingNotice } from '@/app/approval-pending-notice';
 import { LoadingStatus } from '@/app/loading-status';
 import { PendingRunRefresh } from '@/app/pending-run-refresh';
 import { DmInbox } from '@/app/x-dm-inbox';
@@ -196,10 +195,6 @@ export default async function AgentWorkspace({
           active={hasActiveWork || followUpRefresh.pollFrequently}
           refreshAt={followUpRefresh.refreshAt}
           intervalMs={hasActiveWork ? undefined : followUpRefresh.intervalMs}
-        />
-        <ApprovalPendingNotice
-          agentId={id}
-          pendingCount={reviews.filter((review) => review.status === 'pending').length}
         />
         <Suspense
           fallback={
