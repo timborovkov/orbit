@@ -24,6 +24,10 @@ CREATE INDEX browser_accounts_site_handle ON browser_accounts (site, handle);
 CREATE TABLE browser_profiles (
   agent_id uuid PRIMARY KEY REFERENCES agents(id) ON DELETE CASCADE,
   encrypted_state text NOT NULL,
+  -- Raised when a site's account is removed. A session saves its profile without the sites
+  -- reset after it opened, so it cannot write back a removed account's cookies.
+  generation integer NOT NULL DEFAULT 0,
+  site_resets jsonb NOT NULL DEFAULT '{}'::jsonb,
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 

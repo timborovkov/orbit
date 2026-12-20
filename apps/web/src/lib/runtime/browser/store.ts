@@ -1,7 +1,7 @@
 import { and, eq, inArray, isNotNull, lt, sql } from 'drizzle-orm';
 import type { BrowserContextOptions } from 'playwright-core';
 
-import { type BrowserSiteId, browserSites } from '@/lib/browser/sites';
+import { type BrowserSiteId, browserSiteIds, browserSites } from '@/lib/browser/sites';
 import { db, type Tx } from '@/lib/db';
 import { decryptSecret, encryptSecret } from '@/lib/runtime/secrets';
 import {
@@ -26,15 +26,10 @@ export const browserSecretSubject = {
   totp: (accountId: string) => `browser-totp:${accountId}`,
 };
 
-export async function loadBrowserProfile(agentId: string) {
-  const [row] = await db()
-    .select({ encryptedState: browserProfiles.encryptedState })
-    .from(browserProfiles)
-    .where(eq(browserProfiles.agentId, agentId));
-  if (!row) return undefined;
+function readProfile(agentId: string, encryptedState: string) {
   try {
     return JSON.parse(
-      decryptSecret(browserSecretSubject.profile(agentId), row.encryptedState),
+      decryptSecret(browserSecretSubject.profile(agentId), encryptedState),
     ) as BrowserStorageState;
   } catch {
     // A profile that cannot be read is treated as logged out; the agent logs in again.
@@ -42,18 +37,23 @@ export async function loadBrowserProfile(agentId: string) {
   }
 }
 
-export async function saveBrowserProfile(agentId: string, state: BrowserStorageState) {
-  const encryptedState = encryptSecret(
-    browserSecretSubject.profile(agentId),
-    JSON.stringify(state),
-  );
-  await db()
-    .insert(browserProfiles)
-    .values({ agentId, encryptedState })
-    .onConflictDoUpdate({
-      target: browserProfiles.agentId,
-      set: { encryptedState, updatedAt: new Date() },
-    });
+/** The saved profile, and the generation a session must pass back when it saves. */
+export async function openBrowserProfile(agentId: string) {
+  const [row] = await db()
+    .select({
+      encryptedState: browserProfiles.encryptedState,
+      generation: browserProfiles.generation,
+    })
+    .from(browserProfiles)
+    .where(eq(browserProfiles.agentId, agentId));
+  return {
+    state: row ? readProfile(agentId, row.encryptedState) : undefined,
+    generation: row?.generation ?? 0,
+  };
+}
+
+export async function loadBrowserProfile(agentId: string) {
+  return (await openBrowserProfile(agentId)).state;
 }
 
 function onSiteHost(site: BrowserSiteId, host: string) {
@@ -63,41 +63,78 @@ function onSiteHost(site: BrowserSiteId, host: string) {
   );
 }
 
-/**
- * Sign the agent out of one site. The saved profile holds every site's cookies, so changing one
- * account must not log the agent out of the others.
- */
-export async function forgetSiteInProfile(tx: Tx, agentId: string, site: BrowserSiteId) {
-  const [row] = await tx
-    .select({ encryptedState: browserProfiles.encryptedState })
-    .from(browserProfiles)
-    .where(eq(browserProfiles.agentId, agentId))
-    .for('update');
-  if (!row) return;
-  let state: BrowserStorageState;
-  try {
-    state = JSON.parse(
-      decryptSecret(browserSecretSubject.profile(agentId), row.encryptedState),
-    ) as BrowserStorageState;
-  } catch {
-    // Unreadable: the agent would log in again anyway.
-    await tx.delete(browserProfiles).where(eq(browserProfiles.agentId, agentId));
-    return;
-  }
-  const kept: BrowserStorageState = {
+function withoutSite(state: BrowserStorageState, site: BrowserSiteId): BrowserStorageState {
+  return {
     cookies: (state.cookies ?? []).filter(({ domain }) => !onSiteHost(site, domain)),
     origins: (state.origins ?? []).filter(({ origin }) => {
       const host = URL.parse(origin)?.hostname;
       return !host || !onSiteHost(site, host);
     }),
   };
-  await tx
-    .update(browserProfiles)
-    .set({
-      encryptedState: encryptSecret(browserSecretSubject.profile(agentId), JSON.stringify(kept)),
-      updatedAt: new Date(),
+}
+
+/**
+ * Save a session's profile. `since` is the generation the session opened with: a site whose
+ * account was removed after that is left signed out instead of restored from the session.
+ */
+export async function saveBrowserProfile(
+  agentId: string,
+  state: BrowserStorageState,
+  since?: number,
+) {
+  await db().transaction(async (tx) => {
+    const [row] = await tx
+      .select({ siteResets: browserProfiles.siteResets })
+      .from(browserProfiles)
+      .where(eq(browserProfiles.agentId, agentId))
+      .for('update');
+    let kept = state;
+    if (since !== undefined && row)
+      for (const site of browserSiteIds)
+        if ((row.siteResets[site] ?? 0) > since) kept = withoutSite(kept, site);
+    const encryptedState = encryptSecret(
+      browserSecretSubject.profile(agentId),
+      JSON.stringify(kept),
+    );
+    await tx
+      .insert(browserProfiles)
+      .values({ agentId, encryptedState })
+      .onConflictDoUpdate({
+        target: browserProfiles.agentId,
+        set: { encryptedState, updatedAt: new Date() },
+      });
+  });
+}
+
+/**
+ * Sign the agent out of one site. The saved profile holds every site's cookies, so changing one
+ * account must not log the agent out of the others. An open session may still hold the site's
+ * cookies; the recorded reset keeps it from saving them back.
+ */
+export async function forgetSiteInProfile(tx: Tx, agentId: string, site: BrowserSiteId) {
+  const [row] = await tx
+    .select({
+      encryptedState: browserProfiles.encryptedState,
+      generation: browserProfiles.generation,
+      siteResets: browserProfiles.siteResets,
     })
-    .where(eq(browserProfiles.agentId, agentId));
+    .from(browserProfiles)
+    .where(eq(browserProfiles.agentId, agentId))
+    .for('update');
+  const generation = (row?.generation ?? 0) + 1;
+  const state = row ? readProfile(agentId, row.encryptedState) : undefined;
+  const encryptedState = encryptSecret(
+    browserSecretSubject.profile(agentId),
+    JSON.stringify(state ? withoutSite(state, site) : { cookies: [], origins: [] }),
+  );
+  const siteResets = { ...row?.siteResets, [site]: generation };
+  await tx
+    .insert(browserProfiles)
+    .values({ agentId, encryptedState, generation, siteResets })
+    .onConflictDoUpdate({
+      target: browserProfiles.agentId,
+      set: { encryptedState, generation, siteResets, updatedAt: new Date() },
+    });
 }
 
 export async function loadBrowserAccount(agentId: string, site: BrowserSiteId) {

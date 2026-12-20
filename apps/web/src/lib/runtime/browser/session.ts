@@ -4,16 +4,19 @@ import {
   type BrowserSiteId,
   browserSiteIds,
   browserSites,
+  isAccountWrite,
   isPublishControl,
   isPublishRequest,
+  normalizeHandle,
   onSiteDomain,
 } from '@/lib/browser/sites';
+import type { BrowserSubmitPlan } from '@/lib/browser/submit';
 import { browserViewport, type TakeoverInput } from '@/lib/browser/takeover';
 import { db } from '@/lib/db';
 import { egressProxy } from '@/lib/runtime/browser/egress';
 import {
   acquireBrowserLease,
-  loadBrowserProfile,
+  openBrowserProfile,
   pruneBrowserScreenshots,
   releaseBrowserLease,
   renewBrowserLease,
@@ -59,22 +62,35 @@ function maxSessions() {
   return Number.isInteger(value) && value > 0 && value <= 16 ? value : 2;
 }
 
+/**
+ * Tests run the real browser against local fixture sites: their own egress proxy, and trust in
+ * the fixtures' self-signed certificate. Production never sets this.
+ */
+let testNetwork: { proxy: string } | undefined;
+
+export async function useTestBrowserNetwork(network: { proxy: string } | undefined) {
+  await closeBrowser();
+  testNetwork = network;
+}
+
 async function browser() {
-  shared ??= Promise.all([import('playwright-core'), egressProxy()]).then(([{ chromium }, proxy]) =>
-    chromium.launch({
-      headless: true,
-      executablePath: process.env.BROWSER_EXECUTABLE_PATH || undefined,
-      // Every connection, WebSockets included, leaves through Orbit's egress proxy, which
-      // resolves the host itself and connects only to public addresses.
-      proxy: { server: proxy, bypass: '<-loopback>' },
-      args: [
-        '--disable-dev-shm-usage',
-        '--no-first-run',
-        '--disable-background-networking',
-        '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
-        '--webrtc-ip-handling-policy=disable_non_proxied_udp',
-      ],
-    }),
+  shared ??= Promise.all([import('playwright-core'), testNetwork?.proxy ?? egressProxy()]).then(
+    ([{ chromium }, proxy]) =>
+      chromium.launch({
+        headless: true,
+        executablePath: process.env.BROWSER_EXECUTABLE_PATH || undefined,
+        // Every connection, WebSockets included, leaves through Orbit's egress proxy, which
+        // resolves the host itself and connects only to public addresses.
+        proxy: { server: proxy, bypass: '<-loopback>' },
+        args: [
+          '--disable-dev-shm-usage',
+          '--no-first-run',
+          '--disable-background-networking',
+          '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
+          '--webrtc-ip-handling-policy=disable_non_proxied_udp',
+          ...(testNetwork ? ['--ignore-certificate-errors'] : []),
+        ],
+      }),
   );
   const instance = await shared.catch((error: unknown) => {
     shared = undefined;
@@ -244,6 +260,35 @@ const observeScript = () => {
 
 const searchField = /search|query|\bq\b/i;
 
+function escapeRegExp(value: string) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Whether a publishing request acts on the approved target. Follows and messages carry an
+ * account id the plan does not know, so `publish` checks their page before arming instead.
+ */
+function requestMatchesPlan(plan: BrowserSubmitPlan, url: string, body: string) {
+  const sent = `${url}\n${body}`;
+  if (plan.kind === 'reply' || plan.kind === 'like') {
+    if (!plan.targetId) return false;
+    const id = escapeRegExp(plan.targetId.replace(/^t[13]_/, ''));
+    if (plan.site === 'x') {
+      const field = plan.kind === 'reply' ? 'in_reply_to_tweet_id' : 'tweet_id';
+      return new RegExp(`"${field}"\\s*:\\s*"${id}"`).test(sent);
+    }
+    return new RegExp(`(?:^|[^A-Za-z0-9])(?:t[13]_)?${id}(?![A-Za-z0-9])`).test(sent);
+  }
+  if (plan.kind === 'post' && plan.site === 'reddit') {
+    const community = escapeRegExp((plan.handle ?? '').replace(/^r\//, ''));
+    return (
+      Boolean(community) &&
+      new RegExp(`(?:^|[^A-Za-z0-9_])${community}(?![A-Za-z0-9_])`, 'i').test(sent)
+    );
+  }
+  return true;
+}
+
 /**
  * One agent's browser session. It holds the agent's lease, loads and saves its profile, and
  * applies the guards for its purpose: browsing never publishes, a submission publishes once.
@@ -269,6 +314,9 @@ export class BrowserSession {
     private readonly owner: { runId?: string | null; intentId?: string | null },
     private readonly signal: AbortSignal,
     private readonly lease: { renew: ReturnType<typeof setInterval> },
+    /** The profile generation this session loaded; saving drops sites reset since. */
+    private readonly generation: number,
+    private readonly submission?: BrowserSubmitPlan,
   ) {
     this.page = page;
   }
@@ -282,6 +330,8 @@ export class BrowserSession {
     runId?: string | null;
     intentId?: string | null;
     waitMs?: number;
+    /** Submit mode: the approved action. Only a request for this target is published. */
+    submission?: BrowserSubmitPlan;
   }) {
     const { agentId, site, purpose, holder, signal } = options;
     const sessionId = await acquireBrowserLease(agentId, purpose, holder, signal, options.waitMs);
@@ -291,11 +341,15 @@ export class BrowserSession {
     let lost = false;
     const lease = {
       renew: setInterval(() => {
-        void renewBrowserLease(agentId, sessionId).then((held) => {
-          if (held) return;
-          lost = true;
-          void session?.close(false);
-        });
+        // A failed renewal is retried on the next tick; the lease outlives a few misses.
+        void renewBrowserLease(agentId, sessionId).then(
+          (held) => {
+            if (held) return;
+            lost = true;
+            void session?.close(false).catch(() => undefined);
+          },
+          () => undefined,
+        );
       }, 30_000),
     };
     let context: BrowserContext | undefined;
@@ -306,7 +360,7 @@ export class BrowserSession {
     });
     try {
       if (lost) throw new BrowserBusyError();
-      const state = await loadBrowserProfile(agentId);
+      const { state, generation } = await openBrowserProfile(agentId);
       context = await (
         await browser()
       ).newContext({
@@ -327,6 +381,8 @@ export class BrowserSession {
         { runId: options.runId, intentId: options.intentId },
         signal,
         lease,
+        generation,
+        options.submission,
       );
       session = opened;
       await context.route('**/*', (route) => opened.guard(route));
@@ -357,12 +413,22 @@ export class BrowserSession {
       )
         return route.abort('blockedbyclient');
       const method = request.method();
-      if (otherSites.some((site) => isPublishRequest(site, url, method)))
+      if (
+        otherSites.some(
+          (site) => isPublishRequest(site, url, method) || isAccountWrite(site, url, method),
+        )
+      )
         return route.abort('blockedbyclient');
       if (isPublishRequest(this.site, url, method)) {
-        if (!this.armed || this.publishes >= 1) return route.abort('blockedbyclient');
+        if (
+          !this.armed ||
+          this.publishes >= 1 ||
+          !this.submission ||
+          !requestMatchesPlan(this.submission, url, request.postData() ?? '')
+        )
+          return route.abort('blockedbyclient');
         this.publishes++;
-      }
+      } else if (isAccountWrite(this.site, url, method)) return route.abort('blockedbyclient');
     }
     return route.continue();
   }
@@ -441,11 +507,13 @@ export class BrowserSession {
   ): Promise<
     { sent: false; error: string } | { sent: true; ok: boolean; status: number; body: unknown }
   > {
-    if (this.purpose !== 'submit' || this.publishes)
+    if (this.purpose !== 'submit' || this.publishes || !this.submission)
       return { sent: false, error: 'This session cannot publish.' };
     const { element, locator } = this.element(ref);
     if (!this.publishesOnClick(element))
       return { sent: false, error: 'The prepared control no longer publishes.' };
+    if (!(await this.onApprovedTarget()))
+      return { sent: false, error: 'The prepared action does not match the approved target.' };
     this.armed = true;
     try {
       const response = this.page.waitForResponse(
@@ -463,7 +531,11 @@ export class BrowserSession {
       }
       if (!this.publishes) {
         await this.page.waitForTimeout(3000);
-        if (!this.publishes) return { sent: false, error: 'The site did not send the action.' };
+        if (!this.publishes)
+          return {
+            sent: false,
+            error: 'The site did not send the action, or it was not for the approved target.',
+          };
       }
       const result = await response;
       const body: unknown = await result.json().catch(() => null);
@@ -472,6 +544,28 @@ export class BrowserSession {
     } finally {
       this.armed = false;
     }
+  }
+
+  /** Follows and messages: the page must be the approved account's before Orbit clicks. */
+  private async onApprovedTarget() {
+    const plan = this.submission!;
+    if (plan.kind !== 'follow' && plan.kind !== 'dm') return true;
+    const handle = normalizeHandle(plan.handle ?? '');
+    if (!handle) return false;
+    if (plan.kind === 'follow') {
+      const path = URL.parse(this.page.url())?.pathname.toLowerCase().replace(/\/$/, '') ?? '';
+      const accepted =
+        plan.site === 'x'
+          ? [`/${handle}`]
+          : handle.startsWith('r/')
+            ? [`/${handle}`]
+            : [`/user/${handle}`, `/u/${handle}`];
+      return accepted.includes(path);
+    }
+    const text = await this.page.evaluate(() => document.body?.innerText ?? '').catch(() => '');
+    return new RegExp(`(?:^|[^A-Za-z0-9_])@?${escapeRegExp(handle)}(?![A-Za-z0-9_])`, 'i').test(
+      text,
+    );
   }
 
   /** Free text only into search fields; anything else must be an approved submission. */
@@ -610,7 +704,7 @@ export class BrowserSession {
     try {
       if (save) {
         const state = await this.context.storageState();
-        await saveBrowserProfile(this.agentId, state);
+        await saveBrowserProfile(this.agentId, state, this.generation);
       }
     } finally {
       await this.context.close().catch(() => undefined);
@@ -623,6 +717,6 @@ export class BrowserSession {
   }
 
   async saveProfile() {
-    await saveBrowserProfile(this.agentId, await this.context.storageState());
+    await saveBrowserProfile(this.agentId, await this.context.storageState(), this.generation);
   }
 }

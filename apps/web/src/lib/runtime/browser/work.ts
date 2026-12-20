@@ -1,6 +1,7 @@
 import { desc, eq } from 'drizzle-orm';
 
 import { type BrowserSiteId, browserSites, normalizeHandle } from '@/lib/browser/sites';
+import type { BrowserSubmitPlan } from '@/lib/browser/submit';
 import { BudgetError } from '@/lib/budgets';
 import { db } from '@/lib/db';
 import { reserveRequestQuota } from '@/lib/policy/gateway';
@@ -103,6 +104,8 @@ export async function performBrowserWork(options: {
   mode: 'task' | 'submit';
   goal: string;
   approvedText?: string;
+  /** Submit mode: the approved action; the session publishes only for its target. */
+  submission?: BrowserSubmitPlan;
   runId?: string | null;
   intentId?: string | null;
   holder: string;
@@ -160,6 +163,7 @@ export async function performBrowserWork(options: {
       signal,
       runId: options.runId,
       intentId: options.intentId,
+      submission: options.submission,
     });
     await session.goto(browserSites[site].home);
     let page = await session.observe();

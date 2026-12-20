@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { connect } from 'node:net';
 
 import {
   isPublishControl,
@@ -16,7 +15,6 @@ import {
 import { takeoverInputSchema } from '@/lib/browser/takeover';
 import { parseTotpSecret, totpCode } from '@/lib/browser/totp';
 import { extractLoginCode } from '@/lib/runtime/browser/codes';
-import { egressProxy } from '@/lib/runtime/browser/egress';
 import { browserLiveToken, verifyBrowserLiveToken } from '@/lib/runtime/browser/live-token';
 import { browserRequestAllowed } from '@/lib/runtime/browser/session';
 import { publishedId } from '@/lib/runtime/browser/submit';
@@ -241,27 +239,4 @@ test('the browser model falls back to the main model', () => {
     defaults: { main: { modelId: 'example/main' }, browser: { modelId: 'example/browser' } },
   } as unknown as ModelProfiles;
   expect(resolveBrowserModelProfile(own).modelId).toBe('example/browser');
-});
-
-test('the egress proxy refuses local targets and plain requests', async () => {
-  const proxy = new URL(await egressProxy());
-  const send = (request: string) =>
-    new Promise<string>((resolve, reject) => {
-      const socket = connect(Number(proxy.port), proxy.hostname, () => socket.write(request));
-      let reply = '';
-      socket.on('data', (chunk) => {
-        reply += chunk.toString();
-      });
-      socket.on('close', () => resolve(reply));
-      socket.on('error', reject);
-    });
-  expect(await send('CONNECT 127.0.0.1:443 HTTP/1.1\r\nHost: 127.0.0.1:443\r\n\r\n')).toMatch(
-    /^HTTP\/1\.1 403/,
-  );
-  expect(await send('CONNECT example.com:22 HTTP/1.1\r\nHost: example.com:22\r\n\r\n')).toMatch(
-    /^HTTP\/1\.1 403/,
-  );
-  expect(await send('GET http://example.com/ HTTP/1.1\r\nHost: example.com\r\n\r\n')).toMatch(
-    /^HTTP\/1\.1 405/,
-  );
 });

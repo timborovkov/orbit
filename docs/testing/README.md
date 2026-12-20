@@ -140,6 +140,10 @@ routing edits.
 - Run the [introduction checks](../introductions.md#verify-the-workflow)
   for changes to proposal consent, disclosure, or approval and dispatch
   checks. The PostgreSQL scenarios also run in `test:integration`.
+- Run `bun run test:browser` against migrated `orbit_test` when browser session
+  guards, profiles or the egress proxy change. It drives real Chromium against
+  local fixture sites. It needs the Chromium build that matches `playwright-core`
+  (`bunx playwright install chromium`), or set `BROWSER_EXECUTABLE_PATH` to another build.
 - Run `bun run test:simulation` when simulation persistence, isolation, or shared
   runtime execution changes (requires migrated `orbit_test`).
 - Run `bun run test:knowledge` when knowledge upload/processing, embeddings,

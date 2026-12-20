@@ -294,6 +294,11 @@ export const browserProfiles = pgTable('browser_profiles', {
     .primaryKey()
     .references(() => agents.id, { onDelete: 'cascade' }),
   encryptedState: text('encrypted_state').notNull(),
+  generation: integer('generation').default(0).notNull(),
+  siteResets: jsonb('site_resets')
+    .$type<Partial<Record<'x' | 'reddit', number>>>()
+    .default({})
+    .notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
 

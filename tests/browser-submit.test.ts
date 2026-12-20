@@ -1,0 +1,252 @@
+import { afterAll, expect, test } from 'bun:test';
+import { randomUUID } from 'node:crypto';
+
+import postgres from 'postgres';
+
+import { db } from '@/lib/db';
+import type { PolicyContext } from '@/lib/policy/gateway';
+import { claimJobs } from '@/lib/queue/jobs';
+import { browserLoginEmailSkip } from '@/lib/runtime/browser/codes';
+import { bindBrowserSubmit, dispatchBrowserSubmit } from '@/lib/runtime/browser/submit';
+import { persistBrowserTaskGrant } from '@/lib/server/policy-mutations';
+
+// Real PostgreSQL for the checks that live in SQL: who an action may touch, which conversations
+// another agent is in, and how many actions go out per hour.
+const databaseUrl =
+  process.env.TEST_DATABASE_URL ?? 'postgres://orbit:orbit_dev@127.0.0.1:5432/orbit_test';
+if (!new URL(databaseUrl).pathname.endsWith('/orbit_test')) throw new Error('Use orbit_test.');
+process.env.DATABASE_URL = databaseUrl;
+process.env.ORBIT_ENCRYPTION_KEY ??= 'a'.repeat(64);
+const sql = postgres(databaseUrl);
+const actor = 'browser-submit-fixture@example.test';
+const agents: string[] = [];
+const events: string[] = [];
+const workerId = `browser-submit-${randomUUID()}`;
+
+afterAll(async () => {
+  for (const id of agents) {
+    await sql`delete from outbound_actions where agent_id = ${id}`;
+    await sql`delete from policy_decisions where agent_id = ${id}`;
+    await sql`delete from action_intents where agent_id = ${id}`;
+    await sql`delete from x_reply_credentials where agent_id = ${id}`;
+    await sql`delete from source_events where agent_id = ${id}`;
+    await sql`delete from browser_leases where agent_id = ${id}`;
+    await sql`delete from browser_accounts where agent_id = ${id}`;
+    await sql`delete from jobs where payload->>'agentId' = ${id}`;
+    await sql`delete from agents where id = ${id}`;
+  }
+  await sql`delete from audit where actor = ${actor}`;
+  await sql.end();
+});
+
+async function agent(handle?: string, disclosed = true) {
+  const id = randomUUID();
+  agents.push(id);
+  await sql`insert into agents (id, name, mission, lifecycle)
+    values (${id}, ${'Browser submit fixture ' + id}, 'Test browser actions.', 'live')`;
+  if (handle)
+    await sql`insert into browser_accounts
+      (agent_id, site, username, handle, encrypted_password, automation_disclosed)
+      values (${id}, 'x', ${handle + '@example.test'}, ${handle}, 'unused', ${disclosed})`;
+  return id;
+}
+
+/** Each fixture uses its own post ids so tests never see each other's rows. */
+const postId = () => String(Math.floor(Math.random() * 1e15) + 1e15);
+
+const policy = (agentId: string) => ({ agentId, runId: randomUUID() }) as PolicyContext;
+
+function bind(agentId: string, input: Parameters<typeof bindBrowserSubmit>[2]) {
+  return db().transaction((tx) => bindBrowserSubmit(tx, policy(agentId), input));
+}
+
+async function seenPost(agentId: string, id: string, conversation: string, author = 'someone') {
+  events.push(id);
+  await sql`insert into source_events
+    (agent_id, provider, provider_event_id, thread_id, author_username, payload, text)
+    values (${agentId}, 'x', ${id}, ${conversation}, ${author}, '{}', 'post')`;
+}
+
+async function intent(
+  agentId: string,
+  type: string,
+  key: string,
+  payload: Record<string, unknown> = {},
+) {
+  const [row] = await sql<{ id: string }[]>`insert into action_intents
+    (agent_id, action_type, payload, idempotency_key, decision)
+    values (${agentId}, ${type}, ${sql.json(payload)}, ${key}, 'allow') returning id`;
+  return row.id;
+}
+
+test('an account must exist and be labelled as automated', async () => {
+  const none = await agent();
+  expect(await bind(none, { site: 'x', kind: 'post', text: 'Hello' })).toEqual({
+    error: 'This agent has no X account in Orbit.',
+  });
+  const hidden = await agent(`hidden_${postId()}`, false);
+  expect(await bind(hidden, { site: 'x', kind: 'post', text: 'Hello' })).toMatchObject({
+    error: expect.stringContaining('labelled as automated'),
+  });
+});
+
+test('an agent never acts on its own posts or another Orbit agent’s, by browser or API', async () => {
+  const handle = `self_${postId().slice(0, 8)}`;
+  const self = await agent(handle);
+  expect(
+    await bind(self, {
+      site: 'x',
+      kind: 'like',
+      target: `https://x.com/${handle.toUpperCase()}/status/${postId()}`,
+    }),
+  ).toEqual({ error: 'Choose another account’s content, not this agent’s own.' });
+
+  const otherHandle = `peer_${postId().slice(0, 8)}`;
+  await agent(otherHandle);
+  expect(await bind(self, { site: 'x', kind: 'follow', target: `@${otherHandle}` })).toMatchObject({
+    error: `@${otherHandle} is operated by another Orbit agent. Orbit agents do not interact with each other.`,
+  });
+
+  const apiAgent = await agent();
+  const apiHandle = `api_${postId().slice(0, 8)}`;
+  await sql`insert into x_reply_credentials (agent_id, user_id, username, encrypted_token)
+    values (${apiAgent}, ${postId()}, ${apiHandle}, 'unused')`;
+  expect(
+    await bind(self, {
+      site: 'x',
+      kind: 'reply',
+      target: `https://x.com/${apiHandle}/status/${postId()}`,
+      text: 'Hi',
+    }),
+  ).toMatchObject({ error: expect.stringContaining('another Orbit agent') });
+});
+
+test('a reply anywhere in a conversation another agent is in is refused', async () => {
+  const self = await agent(`conv_${postId().slice(0, 8)}`);
+  const other = await agent(`convb_${postId().slice(0, 8)}`);
+  const root = postId();
+  const laterReply = postId();
+  await seenPost(self, root, root);
+  await seenPost(self, laterReply, root);
+  // The other agent answered the root post through the X API.
+  await intent(other, 'x.reply', `x.reply:${other}:unbound:${root}`);
+  expect(
+    await bind(self, {
+      site: 'x',
+      kind: 'reply',
+      target: `https://x.com/dave/status/${laterReply}`,
+      text: 'Joining in',
+    }),
+  ).toEqual({ error: 'Another Orbit agent already took part in this conversation.' });
+
+  // A different conversation is fine, and the stored thread is the conversation id.
+  const elsewhere = postId();
+  const allowed = await bind(self, {
+    site: 'x',
+    kind: 'reply',
+    target: `https://x.com/dave/status/${elsewhere}`,
+    text: 'Hello',
+  });
+  expect(allowed).toMatchObject({ candidate: { payload: { threadId: elsewhere } } });
+});
+
+test('another agent’s browser action in the conversation also counts', async () => {
+  const self = await agent(`bconv_${postId().slice(0, 8)}`);
+  const other = await agent(`bconvb_${postId().slice(0, 8)}`);
+  const root = postId();
+  const reply = postId();
+  await seenPost(self, reply, root);
+  await intent(other, 'browser.submit', `browser.submit:x:like:${other}:${root}`, {
+    site: 'x',
+    kind: 'like',
+    targetId: root,
+    threadId: root,
+  });
+  expect(
+    await bind(self, { site: 'x', kind: 'like', target: `https://x.com/erin/status/${reply}` }),
+  ).toEqual({ error: 'Another Orbit agent already took part in this conversation.' });
+});
+
+test('proposals stop at the hourly limit', async () => {
+  const self = await agent(`limit_${postId().slice(0, 8)}`);
+  for (let index = 0; index < 2; index++)
+    await intent(self, 'browser.submit', `browser.submit:x:post:${self}:home:${randomUUID()}`, {
+      site: 'x',
+      kind: 'post',
+    });
+  expect(await bind(self, { site: 'x', kind: 'post', text: 'Third' })).toEqual({
+    error: 'This agent reached 2 X post actions this hour.',
+  });
+});
+
+test('approved actions wait at delivery once the hourly limit has gone out', async () => {
+  const self = await agent(`deliver_${postId().slice(0, 8)}`);
+  const payload = { site: 'x', kind: 'post', url: 'https://x.com/compose/post', draft: 'Hi' };
+  // Two posts already went out in the last hour.
+  for (let index = 0; index < 2; index++) {
+    const key = `browser.submit:x:post:${self}:home:${randomUUID()}`;
+    const id = await intent(self, 'browser.submit', key, payload);
+    await sql`insert into outbound_actions
+      (agent_id, intent_id, action_type, status, idempotency_key, body, dispatched_at)
+      values (${self}, ${id}, 'browser.submit', 'sent', ${key}, 'Hi', now() - interval '10 minutes')`;
+  }
+  // A third, approved together with them, is delivered now.
+  const key = `browser.submit:x:post:${self}:home:${randomUUID()}`;
+  const third = await intent(self, 'browser.submit', key, payload);
+  const [job] = await sql<{ id: string }[]>`insert into jobs (type, payload)
+    values ('browser.submit', ${sql.json({ agentId: self })}) returning id`;
+  const [outbound] = await sql<{ id: string }[]>`insert into outbound_actions
+    (agent_id, intent_id, action_type, status, idempotency_key, body, job_id)
+    values (${self}, ${third}, 'browser.submit', 'queued', ${key}, 'Hi', ${job.id}) returning id`;
+  await sql`update jobs set payload = payload || ${sql.json({ outboundId: outbound.id })}
+    where id = ${job.id}`;
+  const claimed = (await claimJobs({ workerId, types: ['browser.submit'], limit: 20 })).find(
+    ({ id }) => id === job.id,
+  );
+  expect(claimed).toBeDefined();
+  const before = Date.now();
+  const result = await dispatchBrowserSubmit(claimed!, new AbortController().signal);
+  expect(result).toMatchObject({ deferUntil: expect.any(Date) });
+  const wait = (result as { deferUntil: Date }).deferUntil.getTime() - before;
+  expect(wait).toBeGreaterThan(14 * 60_000);
+  expect(wait).toBeLessThan(16 * 60_000);
+  const [row] = await sql`select status, reason from outbound_actions where id = ${outbound.id}`;
+  expect(row).toEqual({
+    status: 'queued',
+    reason: 'Waiting: this agent sent 2 X post actions in the last hour.',
+  });
+  // No browser session was opened for it.
+  expect(await sql`select 1 from browser_leases where agent_id = ${self}`).toHaveLength(0);
+});
+
+test('browsing is granted and withdrawn per agent', async () => {
+  const self = await agent();
+  expect(await persistBrowserTaskGrant(actor, self, true)).toEqual({
+    message: 'Browsing permission saved.',
+  });
+  expect((await sql`select enabled_tools from agents where id = ${self}`)[0].enabled_tools).toEqual(
+    ['browser.task'],
+  );
+  await persistBrowserTaskGrant(actor, self, false);
+  expect((await sql`select enabled_tools from agents where id = ${self}`)[0].enabled_tools).toEqual(
+    [],
+  );
+  const audited = await sql`select action from audit where actor = ${actor}
+    and action like ${'%' + self} order by created_at`;
+  expect(audited.map(({ action }) => action)).toEqual([
+    `Enabled browser.task for Browser submit fixture ${self}`,
+    `Disabled browser.task for Browser submit fixture ${self}`,
+  ]);
+});
+
+test('log-in mail from the agent’s own sites is not treated as a conversation', async () => {
+  const self = await agent(`mail_${postId().slice(0, 8)}`);
+  const none = await agent();
+  const skip = (agentId: string, sender: string) =>
+    db().transaction((tx) => browserLoginEmailSkip(tx, agentId, sender));
+  expect(await skip(self, 'X <verify@x.com>')).toContain('X');
+  expect(await skip(self, 'info@mail.x.com')).toContain('X');
+  expect(await skip(self, 'friend@example.com')).toBeNull();
+  expect(await skip(self, 'noreply@x.com.evil.example')).toBeNull();
+  expect(await skip(none, 'verify@x.com')).toBeNull();
+});

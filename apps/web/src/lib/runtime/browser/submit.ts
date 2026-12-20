@@ -378,6 +378,7 @@ export async function dispatchBrowserSubmit(job: JobRecord, signal: AbortSignal)
     mode: 'submit',
     goal: browserSubmitGoal(plan),
     approvedText: plan.text ?? undefined,
+    submission: plan,
     runId: intent.runId,
     intentId: intent.id,
     holder: `outbound:${outbound.id}`,

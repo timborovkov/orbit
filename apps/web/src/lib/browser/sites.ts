@@ -16,8 +16,13 @@ export interface BrowserSite {
   login: string;
   /** Email sender domains whose messages may carry this site's log-in codes. */
   codeSenders: readonly string[];
-  /** Writes the site makes from the page. Browsing sessions block them. */
+  /** Writes the site makes from the page when it publishes. Only an armed submission sends one. */
   publishRequests: readonly RegExp[];
+  /**
+   * Other writes to the account, such as profile, settings, blocks or bookmarks. No agent session
+   * sends them; log-in requests stay outside this list.
+   */
+  accountWrites: readonly RegExp[];
   /** Labels of controls that publish. Browsing sessions refuse to click them. */
   publishControls: RegExp;
   kinds: Record<BrowserSubmitKind, string>;
@@ -41,8 +46,13 @@ export const browserSites: Record<BrowserSiteId, BrowserSite> = {
       /\/1\.1\/blocks\/create\b/,
       /\/1\.1\/mutes\/users\/create\b/,
     ],
+    // X's GraphQL reads are GET; every other GraphQL request is a mutation.
+    accountWrites: [
+      /\/graphql\//,
+      /\/1\.1\/(?:account|friendships|dm|direct_messages|blocks|mutes|lists|saved_searches|statuses|favorites|users)\//,
+    ],
     publishControls:
-      /^(?:post|post all|reply|repost|quote|like|follow|send|send message|tweet|block|mute)\b/i,
+      /^(?:post|post all|reply|repost|quote|like|follow|send|send message|tweet|block|mute|save|delete|remove|pin|unpin)\b/i,
     kinds: { post: 'Post', reply: 'Reply', like: 'Like', follow: 'Follow', dm: 'Direct message' },
     limits: {
       post: { hour: 2, day: 8 },
@@ -65,8 +75,13 @@ export const browserSites: Record<BrowserSiteId, BrowserSite> = {
       /\/api\/(?:comment|vote|submit|subscribe|friend|compose|del|editusertext|block_user|save)\b/,
       /\/svc\/shreddit\/(?:comment|composer|vote|submit|post|subscribe|follow|dm)\b/,
     ],
+    accountWrites: [
+      /\/api\/(?:v1\/me\/|site_admin|update|update_email|update_password|delete_user|setflair|selectflair|report|hide|unhide|unsave|block|unfriend|leavemoderator|leavecontributor)\b/,
+      /\/svc\/shreddit\/(?:settings|user-settings|profile|update-profile)\b/,
+      /\/\/gql(?:-fed)?\.reddit\.com\//,
+    ],
     publishControls:
-      /^(?:post|comment|reply|upvote|downvote|join|follow|send|send message|submit|save|block)\b/i,
+      /^(?:post|comment|reply|upvote|downvote|join|follow|send|send message|submit|save|block|delete|remove)\b/i,
     kinds: {
       post: 'Post',
       reply: 'Comment',
@@ -108,6 +123,12 @@ export function onSiteDomain(site: BrowserSiteId, value: string | URL) {
 export function isPublishRequest(site: BrowserSiteId, url: string, method: string) {
   if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return false;
   return browserSites[site].publishRequests.some((pattern) => pattern.test(url));
+}
+
+/** A write to the site that is not the approved publication: always blocked for agents. */
+export function isAccountWrite(site: BrowserSiteId, url: string, method: string) {
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return false;
+  return browserSites[site].accountWrites.some((pattern) => pattern.test(url));
 }
 
 export function isPublishControl(site: BrowserSiteId, label: string) {
