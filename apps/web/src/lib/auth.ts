@@ -9,7 +9,7 @@ import { and, eq, gt, sql } from 'drizzle-orm';
 
 import { db } from '@/lib/db';
 import { env } from '@/lib/env';
-import { currentPrincipal, type Scope, ScopeError, scopeIncludes } from '@/lib/principal';
+import { currentPrincipal, requirePrincipalScope, type Scope } from '@/lib/principal';
 import { audit, sessions } from '@/lib/schema';
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
@@ -73,8 +73,7 @@ export async function requireAdmin() {
  * session is the administrator and holds every scope.
  */
 export async function requireScope(scope: Scope) {
-  const principal = currentPrincipal();
-  if (principal && !scopeIncludes(principal.scope, scope)) throw new ScopeError(scope);
+  requirePrincipalScope(scope);
   return requireAdmin();
 }
 async function createSession() {

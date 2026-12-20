@@ -13,6 +13,7 @@ import {
   shouldCancelPendingJobs,
 } from '@/lib/lifecycle';
 import { cancelWorkForLifecycle } from '@/lib/lifecycle-work';
+import { requirePrincipalScope } from '@/lib/principal';
 import { scheduleChannelWork } from '@/lib/runtime/channels/registry';
 import { configSchema } from '@/lib/runtime/config';
 import { agents, type ApprovalSettings, audit, configurations } from '@/lib/schema';
@@ -33,6 +34,13 @@ export async function persistLifecycle(
       0,
     );
     if (!agent) return { error: 'Agent not found.' as const };
+    // Pausing and resuming a paused agent into shadow are operate decisions;
+    // going live, leaving live and restarting a stopped agent are admin ones.
+    const operable =
+      agent.lifecycle === parsed.data ||
+      parsed.data === 'paused' ||
+      (parsed.data === 'shadow' && agent.lifecycle === 'paused');
+    requirePrincipalScope(operable ? 'operate' : 'admin');
     if (from && agent.lifecycle !== parsed.data && !from.includes(agent.lifecycle)) {
       return {
         error: `The agent is ${lifecycleLabels[agent.lifecycle].toLowerCase()}; this change is not available from that state.`,
@@ -85,6 +93,7 @@ export async function persistLifecycle(
 }
 
 export async function persistBudgets(actor: string, agentId: string, budgets: AgentBudgets) {
+  requirePrincipalScope('admin');
   const parsed = budgetsSchema.safeParse({ ...budgetDefaults, ...budgets });
   if (!parsed.success) return { error: 'Check budget values stay within allowed ranges.' as const };
 

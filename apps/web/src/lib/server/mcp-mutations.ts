@@ -12,6 +12,7 @@ import {
   mcpToolIsReadOnly,
   normalizeMcpAllowlist,
 } from '@/lib/mcp-allowlist';
+import { requirePrincipalScope } from '@/lib/principal';
 import { mcpEndpointHeaderError, mcpHeadersFromRows, sameMcpEndpoint } from '@/lib/runtime/mcp';
 import { encryptSecret } from '@/lib/runtime/secrets';
 import {
@@ -84,6 +85,7 @@ export async function persistMcpConnection(
   connectionId?: string,
   clearHeaders = false,
 ) {
+  requirePrincipalScope('admin');
   return await db().transaction(async (tx) => {
     const headers = clearHeaders ? undefined : mcpHeadersFromRows(input.headers);
     if (connectionId) {
@@ -182,6 +184,7 @@ export async function persistMcpConnection(
 }
 
 export async function deleteMcpConnection(actor: string, connectionId: string) {
+  requirePrincipalScope('admin');
   return await db().transaction(async (tx) => {
     const row = (
       await tx
@@ -200,6 +203,7 @@ export async function persistAgentMcpConnections(
   agentId: string,
   selections: (AgentMcpSelection & { revision: string })[],
 ) {
+  requirePrincipalScope('admin');
   const unique = new Map(selections.map((selection) => [selection.connectionId, selection]));
   return await db().transaction(async (tx) => {
     // Serialize concurrent attachment replaces so two empty→insert saves cannot union.

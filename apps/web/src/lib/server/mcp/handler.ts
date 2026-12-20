@@ -24,13 +24,21 @@ export type Authenticate = (
   authorizationHeader: string | null,
 ) => Promise<{ ok: true; principal: Principal } | { ok: false; status: 401 | 429; reason: string }>;
 
+/** MCP requires object schemas at the top level; unions keep their anyOf under it. */
+function objectSchema(schema: z.ZodType, io: 'input' | 'output') {
+  const { $schema: _schema, ...json } = z.toJSONSchema(schema, { io });
+  return { ...json, type: 'object' as const };
+}
+
 function describeTool(operation: Operation): Tool {
-  const { $schema: _schema, ...inputSchema } = z.toJSONSchema(operation.input, { io: 'input' });
   return {
     name: operation.name,
     title: operation.title,
     description: operation.description,
-    inputSchema: { ...inputSchema, type: 'object' } as Tool['inputSchema'],
+    inputSchema: objectSchema(operation.input, 'input') as Tool['inputSchema'],
+    ...(operation.output
+      ? { outputSchema: objectSchema(operation.output, 'output') as Tool['outputSchema'] }
+      : {}),
     annotations: { title: operation.title, ...operation.annotations },
   };
 }

@@ -12,7 +12,9 @@ import {
   OperationFailure,
   operationsForScope,
   runOperation,
+  settle,
 } from '@/lib/server/operations/registry';
+import { matchRoute, pathParameters, queryInput } from '@/lib/server/rest/routes';
 
 const reader: Principal = { actor: 'Laptop CLI (API token)', scope: 'read', credentialId: 't1' };
 const operator: Principal = {
@@ -29,7 +31,9 @@ const stub = [
     description: 'Echo the input.',
     scope: 'read',
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    http: { method: 'GET', path: '/echo' },
     input: z.object({ count: z.number().int().max(3).default(1) }),
+    output: z.object({ count: z.number(), at: z.string(), spend: z.string() }),
     handler(input, { actor }) {
       calls.push({ name: 'echo', actor, input });
       return Promise.resolve({ count: input.count, at: new Date(0), spend: BigInt(7) });
@@ -41,6 +45,7 @@ const stub = [
     description: 'Change something.',
     scope: 'operate',
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+    http: { method: 'POST', path: '/nudges/{target}' },
     input: z.object({ target: z.string() }),
     handler(input, { actor }) {
       calls.push({ name: 'nudge', actor, input });
@@ -102,7 +107,49 @@ test('every registered operation has a unique snake_case name and a JSON Schema 
     expect(operation.name).toMatch(/^[a-z]+(_[a-z]+)*$/);
     expect(z.toJSONSchema(operation.input, { io: 'input' })).toMatchObject({ type: 'object' });
     if (operation.scope === 'read') expect(operation.annotations.readOnlyHint).toBe(true);
+    if (!operation.annotations.readOnlyHint) expect(operation.http.method).not.toBe('GET');
+    expect(operation.output, operation.name).toBeDefined();
+    expect(z.toJSONSchema(operation.output!, { io: 'output' })).toBeObject();
+    const properties = Object.keys(
+      (z.toJSONSchema(operation.input, { io: 'input' }) as { properties?: object }).properties ??
+        {},
+    );
+    for (const name of pathParameters(operation.http.path)) expect(properties).toContain(name);
   }
+  const routes = operations.map(({ http }) => `${http.method} ${http.path}`);
+  expect(new Set(routes).size).toBe(routes.length);
+});
+
+test('admin operations that change something tell the client to confirm first', () => {
+  for (const operation of operations.filter(
+    (candidate) => candidate.scope === 'admin' && !candidate.annotations.readOnlyHint,
+  ))
+    expect(operation.description, operation.name).toContain('explicit confirmation');
+  const lifecycle = operations.find((operation) => operation.name === 'set_agent_lifecycle');
+  expect(lifecycle?.annotations.destructiveHint).toBe(true);
+});
+
+test('service refusals become typed failures', () => {
+  expect(() => settle({ error: 'Agent not found.' })).toThrow(
+    expect.objectContaining({ kind: 'not_found' }),
+  );
+  expect(() => settle({ error: 'The configuration changed.' })).toThrow(
+    expect.objectContaining({ kind: 'rejected' }),
+  );
+  expect(settle({ message: 'Saved.' })).toEqual({ message: 'Saved.' });
+});
+
+test('REST routes match by method and path and convert query values', () => {
+  expect(matchRoute(stub, 'POST', '/nudges/a%20b')).toMatchObject({
+    kind: 'operation',
+    params: { target: 'a b' },
+  });
+  expect(matchRoute(stub, 'GET', '/nudges/x')).toEqual({ kind: 'method', allow: ['POST'] });
+  expect(matchRoute(stub, 'GET', '/nudges/x/y')).toEqual({ kind: 'none' });
+  expect(queryInput(stub[0], new URLSearchParams('count=2&other=3'))).toEqual({
+    count: 2,
+    other: '3',
+  });
 });
 
 function endpoint(principal: Principal | null) {
@@ -150,6 +197,10 @@ test('MCP clients see tools for their scope and get tool errors, not protocol fa
   const { tools } = await client.listTools();
   expect(tools.map((tool) => tool.name)).toEqual(['echo']);
   expect(tools[0].annotations).toMatchObject({ readOnlyHint: true });
+  expect(tools[0].outputSchema).toMatchObject({
+    type: 'object',
+    required: ['count', 'at', 'spend'],
+  });
   const refused = await client.callTool({ name: 'nudge', arguments: { target: 'x' } });
   expect(refused.isError).toBe(true);
   const echoed = await client.callTool({ name: 'echo', arguments: { count: 2 } });

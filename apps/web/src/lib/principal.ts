@@ -38,3 +38,14 @@ export function currentPrincipal(): Principal | undefined {
 export function scopeIncludes(granted: Scope, required: Scope) {
   return SCOPES.indexOf(granted) >= SCOPES.indexOf(required);
 }
+
+/**
+ * Refuses when the current call runs for an external principal without `scope`.
+ * Mutation services call this themselves so no adapter can skip the registry's
+ * check. Without a principal (browser session, worker, tests) it allows the
+ * call: those entry points authorize on their own.
+ */
+export function requirePrincipalScope(scope: Scope) {
+  const principal = currentPrincipal();
+  if (principal && !scopeIncludes(principal.scope, scope)) throw new ScopeError(scope);
+}

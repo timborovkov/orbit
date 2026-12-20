@@ -4,6 +4,7 @@ import { eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { db } from '@/lib/db';
+import { requirePrincipalScope } from '@/lib/principal';
 import { agents, agentSkills, audit, skills } from '@/lib/schema';
 
 export const skillSlug = z
@@ -24,6 +25,7 @@ export async function persistSkill(
   input: z.infer<typeof skillInput>,
   skillId?: string,
 ) {
+  requirePrincipalScope('admin');
   return await db().transaction(async (tx) => {
     if (skillId) {
       const current = (
@@ -81,6 +83,7 @@ export async function persistSkill(
 }
 
 export async function deleteSkill(actor: string, skillId: string) {
+  requirePrincipalScope('admin');
   return await db().transaction(async (tx) => {
     const row = (
       await tx.delete(skills).where(eq(skills.id, skillId)).returning({ name: skills.name })
@@ -92,6 +95,7 @@ export async function deleteSkill(actor: string, skillId: string) {
 }
 
 export async function persistAgentSkills(actor: string, agentId: string, skillIds: string[]) {
+  requirePrincipalScope('admin');
   const unique = [...new Set(skillIds)];
   return await db().transaction(async (tx) => {
     // Serialize concurrent attachment replaces so two empty→insert saves cannot union.

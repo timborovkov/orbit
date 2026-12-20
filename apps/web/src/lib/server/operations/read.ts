@@ -3,12 +3,20 @@ import 'server-only';
 import { z } from 'zod';
 
 import { configurationDiff } from '@/lib/configuration-diff';
+import { lifecycleStates } from '@/lib/lifecycle';
 import { modelProfiles } from '@/lib/runtime/model-profiles';
 import { draftAnswerFromResult, type SimulationResult } from '@/lib/runtime/simulation';
 import { getEmailInbox } from '@/lib/server/email-queries';
 import { listKnowledgeDocuments } from '@/lib/server/knowledge-queries';
 import { listAgentMemories } from '@/lib/server/memory-queries';
-import { defineOperation, OperationFailure, untrusted } from '@/lib/server/operations/registry';
+import {
+  defineOperation,
+  maybeUntrusted,
+  OperationFailure,
+  timestamp,
+  untrusted,
+  untrustedText,
+} from '@/lib/server/operations/registry';
 import { versionSnapshots } from '@/lib/server/version-refs';
 import {
   getAgentDirectory,
@@ -24,7 +32,94 @@ const read = { readOnlyHint: true, destructiveHint: false, idempotentHint: true 
 const agentId = z.uuid().describe('Agent ID from list_agents.');
 const page = z.number().int().min(1).max(1000).default(1).describe('1-based page number.');
 
-async function workspace(id: string) {
+const agentSummary = z.object({
+  id: z.uuid(),
+  name: z.string(),
+  lifecycle: z.enum(lifecycleStates),
+  mission: z.string(),
+});
+const fieldChange = z.object({ field: z.string(), before: z.string(), after: z.string() });
+const agentView = z.object({
+  agent: agentSummary.extend({ createdAt: timestamp }),
+  configuration: z.object({
+    id: z.uuid(),
+    version: z.number().int(),
+    savedBy: z.string(),
+    savedAt: timestamp,
+    followsLatest: z.boolean(),
+    settings: z.object({
+      name: z.string(),
+      role: z.string(),
+      personality: z.string(),
+      mission: z.string(),
+      instructions: z.string(),
+      engagementCriteria: z.string(),
+      models: z.record(z.string(), z.looseObject({ modelId: z.string() })),
+      xSearchQueries: z.array(z.string()).optional(),
+      xDiscoveryPaused: z.boolean().optional(),
+      xDiscoveryMaxPostsPerPoll: z.number().optional(),
+    }),
+  }),
+  notRunning: z
+    .object({
+      latestVersion: z.number().int(),
+      savedBy: z.string(),
+      savedAt: timestamp,
+      reason: z.string(),
+      changes: z.array(fieldChange),
+    })
+    .nullable(),
+  versions: z.array(
+    z.object({ id: z.uuid(), version: z.number().int(), tags: z.array(z.string()) }),
+  ),
+  budgets: z.record(z.string(), z.number().nullable()),
+  usage: z.object({
+    day: z.object({
+      spendMicros: z.string(),
+      requests: z.number(),
+      outboundActions: z.number(),
+      xReads: z.number(),
+    }),
+    month: z.object({
+      spendMicros: z.string(),
+      requests: z.number(),
+      outboundActions: z.number(),
+    }),
+    activeRuns: z.number(),
+  }),
+  openRouterKeySource: z.enum(['agent', 'environment', 'none']),
+  pendingApprovals: z.number().int(),
+  globalOutboundPaused: z.boolean(),
+});
+const runOutcomeShape = {
+  answer: maybeUntrusted,
+  error: maybeUntrusted,
+  actions: z.array(
+    z.object({
+      type: z.string(),
+      policy: z.string(),
+      effect: z.string(),
+      intentId: z.uuid().nullable(),
+      reason: maybeUntrusted,
+      draft: maybeUntrusted,
+    }),
+  ),
+};
+const knowledgeDocument = z.object({
+  id: z.uuid(),
+  title: maybeUntrusted,
+  filename: maybeUntrusted,
+  contentKind: z.string(),
+  byteSize: z.number().int(),
+  status: z.string(),
+  error: maybeUntrusted,
+  chunkCount: z.number().int(),
+  createdAt: timestamp,
+  processedAt: timestamp.nullable(),
+});
+
+/** The agent's workspace view; a missing agent is a not_found failure. */
+export async function workspace(id: string) {
   const found = await getAgentWorkspace(id);
   if (!found) throw new OperationFailure('Agent not found.', 'not_found');
   return found;
@@ -54,6 +149,8 @@ export const readOperations = [
       'List every agent with its lifecycle mode (shadow, live, paused or stopped) and mission. Start here to find agent IDs.',
     scope: 'read',
     annotations: read,
+    http: { method: 'GET', path: '/agents' },
+    output: z.object({ agents: z.array(agentSummary) }),
     input: z.object({}),
     async handler() {
       const { team } = await getAgentDirectory();
@@ -69,6 +166,8 @@ export const readOperations = [
       'Show one agent: lifecycle mode, the settings of the configuration version it runs, recent version history, budgets, today’s and this month’s usage, and pending approvals. When newer versions are saved but not running (an API client’s draft, or a pin to an older version), `notRunning` lists what they would change.',
     scope: 'read',
     annotations: read,
+    http: { method: 'GET', path: '/agents/{agentId}' },
+    output: agentView,
     input: z.object({ agentId }),
     async handler({ agentId: id }) {
       const view = await workspace(id);
@@ -135,6 +234,23 @@ export const readOperations = [
       'Recent runs (activity) for an agent, newest first: channel work, discovery, email and playground simulations, with status and outcome. Inputs and drafts are external or model-written text.',
     scope: 'read',
     annotations: read,
+    http: { method: 'GET', path: '/agents/{agentId}/runs' },
+    output: z.object({
+      runs: z.array(
+        z.object({
+          id: z.uuid(),
+          origin: z.string(),
+          channel: z.string(),
+          status: z.string(),
+          createdAt: timestamp,
+          finishedAt: timestamp.nullable(),
+          deferReason: z.string().nullable(),
+          source: maybeUntrusted,
+          author: maybeUntrusted,
+          ...runOutcomeShape,
+        }),
+      ),
+    }),
     input: z.object({
       agentId,
       limit: z.number().int().min(1).max(50).default(20).describe('At most 50.'),
@@ -164,6 +280,28 @@ export const readOperations = [
       'One run with its input, evaluation steps, proposed actions with their policy outcome, and draft answer. Use it to follow a playground run started with start_playground_run.',
     scope: 'read',
     annotations: read,
+    http: { method: 'GET', path: '/agents/{agentId}/runs/{runId}' },
+    output: z.object({
+      id: z.uuid(),
+      origin: z.string(),
+      channel: z.string().nullable(),
+      status: z.string(),
+      configurationId: z.uuid().nullable(),
+      createdAt: timestamp,
+      finishedAt: timestamp.nullable(),
+      deferReason: z.string().nullable(),
+      input: maybeUntrusted,
+      steps: z.array(
+        z.object({
+          stage: z.string(),
+          model: z.string().optional(),
+          relevant: z.boolean(),
+          priority: z.number(),
+          reason: maybeUntrusted,
+        }),
+      ),
+      ...runOutcomeShape,
+    }),
     input: z.object({ agentId, runId: z.uuid() }),
     async handler({ agentId: id, runId }) {
       const run = await getAgentRun(id, runId);
@@ -196,6 +334,33 @@ export const readOperations = [
       'Conversation threads for an agent on one channel: email or X direct messages. Newest first.',
     scope: 'read',
     annotations: read,
+    http: { method: 'GET', path: '/agents/{agentId}/conversations' },
+    output: z.union([
+      z.object({
+        channel: z.literal('email'),
+        threads: z.array(
+          z.object({
+            id: z.uuid(),
+            subject: maybeUntrusted,
+            from: maybeUntrusted,
+            lastMessageAt: timestamp.nullable(),
+          }),
+        ),
+        hasMore: z.boolean(),
+      }),
+      z.object({
+        channel: z.literal('x_dm'),
+        threads: z.array(
+          z.object({
+            id: z.uuid(),
+            peer: maybeUntrusted,
+            personId: z.uuid().nullable(),
+            optedOut: z.boolean().nullable(),
+          }),
+        ),
+        hasMore: z.boolean(),
+      }),
+    ]),
     input: z.object({ agentId, channel: z.enum(['email', 'x_dm']), page }),
     async handler({ agentId: id, channel, page: threadPage }) {
       if (channel === 'email') {
@@ -231,6 +396,42 @@ export const readOperations = [
       'Messages in one email or X DM thread, oldest first, with the agent’s drafts and their review status. Message bodies are external text.',
     scope: 'read',
     annotations: read,
+    http: { method: 'GET', path: '/agents/{agentId}/conversations/{threadId}' },
+    output: z.union([
+      z.object({
+        channel: z.literal('email'),
+        threadId: z.uuid(),
+        messages: z.array(
+          z.object({
+            id: z.uuid(),
+            receivedAt: timestamp.nullable(),
+            from: maybeUntrusted,
+            subject: maybeUntrusted,
+            body: maybeUntrusted,
+            status: z.string().nullable(),
+            draft: maybeUntrusted,
+            review: z.object({ intentId: z.uuid(), status: z.string().nullable() }).nullable(),
+          }),
+        ),
+        hasOlder: z.boolean(),
+      }),
+      z.object({
+        channel: z.literal('x_dm'),
+        threadId: z.uuid(),
+        messages: z.array(
+          z.object({
+            id: z.string(),
+            occurredAt: timestamp.nullable(),
+            fromAgent: z.boolean(),
+            body: maybeUntrusted,
+            draft: maybeUntrusted,
+            status: z.string().nullable(),
+            intentId: z.uuid().nullable(),
+          }),
+        ),
+        hasOlder: z.boolean(),
+      }),
+    ]),
     input: z.object({
       agentId,
       channel: z.enum(['email', 'x_dm']),
@@ -286,6 +487,46 @@ export const readOperations = [
       'Proposed actions waiting for an administrator decision, across all agents or for one agent. Each item shows the draft and the post or message it answers. Decide them with decide_approval.',
     scope: 'read',
     annotations: read,
+    http: { method: 'GET', path: '/approvals' },
+    output: z.object({
+      globalOutboundPaused: z.boolean(),
+      pendingCount: z.number().int(),
+      approvals: z.array(
+        z.object({
+          intentId: z.uuid(),
+          agentId: z.uuid(),
+          agentName: z.string(),
+          agentLifecycle: z.string(),
+          actionType: z.string(),
+          runId: z.uuid().nullable(),
+          createdAt: timestamp,
+          expiresAt: timestamp.nullable(),
+          recipients: z.array(untrustedText).nullable(),
+          subject: maybeUntrusted,
+          draft: maybeUntrusted,
+          reason: maybeUntrusted,
+          followAccount: maybeUntrusted,
+          evidence: maybeUntrusted,
+          operation: z
+            .object({
+              operation: z.string(),
+              method: z.string(),
+              path: maybeUntrusted,
+              input: maybeUntrusted,
+            })
+            .nullable(),
+          source: z
+            .object({
+              channel: z.string(),
+              author: maybeUntrusted,
+              text: maybeUntrusted,
+              url: maybeUntrusted,
+            })
+            .nullable(),
+          blockedReason: z.string().nullable(),
+        }),
+      ),
+    }),
     input: z.object({ agentId: agentId.optional() }),
     async handler({ agentId: id }) {
       const inbox = await getApprovalsInbox(id);
@@ -337,6 +578,26 @@ export const readOperations = [
       'Facts and notes an agent has learned, newest first, with expiry and review dates. Memory is learned from external conversations.',
     scope: 'read',
     annotations: read,
+    http: { method: 'GET', path: '/agents/{agentId}/memory' },
+    output: z.object({
+      entries: z.array(
+        z.object({
+          id: z.uuid(),
+          subject: maybeUntrusted,
+          topic: maybeUntrusted,
+          fact: maybeUntrusted,
+          personField: z.string().nullable(),
+          personValue: maybeUntrusted,
+          noteKind: z.string().nullable(),
+          personId: z.uuid().nullable(),
+          learnedAt: timestamp,
+          expiresOn: z.string().nullable(),
+          reviewOn: z.string().nullable(),
+          correctedBy: z.string().nullable(),
+        }),
+      ),
+      hasMore: z.boolean(),
+    }),
     input: z.object({ agentId, page }),
     async handler({ agentId: id, page: memoryPage }) {
       const { rows, hasMore } = await listAgentMemories(id, memoryPage);
@@ -366,6 +627,8 @@ export const readOperations = [
       'Documents in an agent’s private knowledge library with processing status and chunk counts.',
     scope: 'read',
     annotations: read,
+    http: { method: 'GET', path: '/agents/{agentId}/knowledge' },
+    output: z.object({ documents: z.array(knowledgeDocument) }),
     input: z.object({ agentId }),
     async handler({ agentId: id }) {
       const documents = await listKnowledgeDocuments(id);
@@ -392,6 +655,8 @@ export const readOperations = [
       'Whether the workspace-wide outbound pause is on. While it is on, no agent sends anything externally, whatever its lifecycle or approvals. Only an administrator can lift it.',
     scope: 'read',
     annotations: read,
+    http: { method: 'GET', path: '/outbound-pause' },
+    output: z.object({ paused: z.boolean() }),
     input: z.object({}),
     handler: () => getGlobalPause(),
   }),
