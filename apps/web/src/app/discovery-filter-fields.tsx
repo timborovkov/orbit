@@ -6,6 +6,7 @@ import { ChevronDown, ListFilter, Plus, Trash2 } from 'lucide-react';
 
 import { SerializedConfigField } from '@/app/serialized-config-field';
 import { Button } from '@/components/ui/button';
+import { ChoiceSelect } from '@/components/ui/choice-select';
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
@@ -220,12 +221,12 @@ export function DiscoveryFilterFields({
                 <li key={row.id} className="discovery-filter-rule">
                   <Field className="discovery-filter-field">
                     <FieldLabel htmlFor={`${prefix}-rule-field-${row.id}`}>Field</FieldLabel>
-                    <select
+                    <ChoiceSelect
                       id={`${prefix}-rule-field-${row.id}`}
                       aria-label={`Rule ${index + 1} field`}
                       value={row.field}
-                      onChange={(event) => {
-                        const field = event.target.value as DiscoveryFilterField;
+                      onValueChange={(value) => {
+                        const field = value as DiscoveryFilterField;
                         const nextOps = FIELD_OPERATORS[field];
                         const nextOpSet = new Set<DiscoveryFilterOp>(nextOps);
                         const fallbackOp = nextOps[0] ?? 'eq';
@@ -242,23 +243,21 @@ export function DiscoveryFilterFields({
                           ),
                         );
                       }}
-                    >
-                      {DISCOVERY_FILTER_FIELDS.map((field) => (
-                        <option key={field} value={field}>
-                          {FIELD_LABELS[field]}
-                        </option>
-                      ))}
-                    </select>
+                      options={DISCOVERY_FILTER_FIELDS.map((field) => ({
+                        value: field,
+                        label: FIELD_LABELS[field],
+                      }))}
+                    />
                   </Field>
 
                   <Field className="discovery-filter-op">
                     <FieldLabel htmlFor={`${prefix}-rule-op-${row.id}`}>Operator</FieldLabel>
-                    <select
+                    <ChoiceSelect
                       id={`${prefix}-rule-op-${row.id}`}
                       aria-label={`Rule ${index + 1} operator`}
                       value={row.op}
-                      onChange={(event) => {
-                        const op = event.target.value as DiscoveryFilterOp;
+                      onValueChange={(value) => {
+                        const op = value as DiscoveryFilterOp;
                         setRules((current) =>
                           current.map((entry) =>
                             entry.id === row.id
@@ -267,13 +266,8 @@ export function DiscoveryFilterFields({
                           ),
                         );
                       }}
-                    >
-                      {ops.map((op) => (
-                        <option key={op} value={op}>
-                          {OP_LABELS[op]}
-                        </option>
-                      ))}
-                    </select>
+                      options={ops.map((op) => ({ value: op, label: OP_LABELS[op] }))}
+                    />
                   </Field>
 
                   {!noValue && (

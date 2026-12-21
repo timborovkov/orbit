@@ -16,6 +16,7 @@ import { TregWritePreview } from '@/app/treg-write-preview';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
+import { ChoiceSelect } from '@/components/ui/choice-select';
 import {
   Empty,
   EmptyDescription,
@@ -571,16 +572,18 @@ function ResolvedList({ resolved, renderedAt }: { resolved: ApprovalItem[]; rend
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
-        <select
+        <ChoiceSelect
           aria-label="Decision outcome"
+          className="w-auto"
           value={outcome}
-          onChange={(e) => setOutcome(e.target.value)}
-        >
-          <option value="all">All outcomes</option>
-          <option value="approved">Approved</option>
-          <option value="rejected">Rejected</option>
-          <option value="expired">Expired</option>
-        </select>
+          onValueChange={setOutcome}
+          options={[
+            { value: 'all', label: 'All outcomes' },
+            { value: 'approved', label: 'Approved' },
+            { value: 'rejected', label: 'Rejected' },
+            { value: 'expired', label: 'Expired' },
+          ]}
+        />
         {(query || outcome !== 'all') && (
           <Button
             variant="ghost"

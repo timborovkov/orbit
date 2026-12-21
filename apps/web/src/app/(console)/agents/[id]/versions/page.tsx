@@ -5,6 +5,8 @@ import { z } from 'zod';
 
 import { updateVersionRef } from '@/actions/version-refs';
 import { Button } from '@/components/ui/button';
+import { ChoiceSelect } from '@/components/ui/choice-select';
+import { Input } from '@/components/ui/input';
 import { configurationDiff } from '@/lib/configuration-diff';
 import { refChoices, type VersionSummary } from '@/lib/configuration-ref';
 import { configSchema } from '@/lib/runtime/config';
@@ -48,11 +50,7 @@ export default async function VersionsPage({
   const leftRef = find(q.left) ? q.left! : left.id;
   const rightRef = find(q.right) ? q.right! : right.id;
   const sections = await compareSnapshots(id, left.id, right.id);
-  const options = refChoices(versions, false, [leftRef, rightRef]).map((c) => (
-    <option key={c.value} value={c.value}>
-      {c.label}
-    </option>
-  ));
+  const options = refChoices(versions, false, [leftRef, rightRef]);
 
   return (
     <main className="workspace-main version-workspace" id="main" tabIndex={-1}>
@@ -72,15 +70,11 @@ export default async function VersionsPage({
         <form>
           <label>
             From{' '}
-            <select aria-label="From" name="left" defaultValue={leftRef}>
-              {options}
-            </select>
+            <ChoiceSelect aria-label="From" name="left" defaultValue={leftRef} options={options} />
           </label>
           <label>
             To{' '}
-            <select aria-label="To" name="right" defaultValue={rightRef}>
-              {options}
-            </select>
+            <ChoiceSelect aria-label="To" name="right" defaultValue={rightRef} options={options} />
           </label>
           <Button variant="outline">Compare</Button>
         </form>
@@ -167,7 +161,8 @@ function VersionHistory({
       </nav>
       <form>
         <label>
-          Find version <input type="number" min="1" name="number" defaultValue={q.number} />
+          Find version{' '}
+          <Input type="number" min="1" name="number" className="w-28" defaultValue={q.number} />
         </label>
         <Button variant="outline">Find</Button>
       </form>

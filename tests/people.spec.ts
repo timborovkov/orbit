@@ -5,6 +5,7 @@ import { expect, test } from '@playwright/test';
 import postgres from 'postgres';
 
 import { capturePage } from './screenshot';
+import { chooseOption } from './workspace-nav';
 
 test('the email and X surfaces share a People record and unlink preserves both sources', async ({
   page,
@@ -104,7 +105,7 @@ test('the email and X surfaces share a People record and unlink preserves both s
     await expect(page.getByRole('link', { name: 'X evidence', exact: true })).toBeVisible();
     await capturePage(page, testInfo.outputPath('cross-channel-people.png'));
     await expect(page.getByRole('heading', { name: 'Private relationship notes' })).toHaveCount(0);
-    await page.getByLabel('Agent', { exact: true }).selectOption(agent);
+    await chooseOption(page.getByLabel('Agent', { exact: true }), agent);
     await page.getByRole('button', { name: 'Set agent' }).click();
     await expect(page.getByText('The sender has an account question.')).toBeVisible();
     const privateFacts = page.getByRole('region', { name: 'Private memory facts' });
@@ -123,12 +124,12 @@ test('the email and X surfaces share a People record and unlink preserves both s
     await memory.getByRole('link', { name: 'View person' }).click();
     await expect(privateFacts.getByText('Acme Labs', { exact: true })).toBeVisible();
     await capturePage(page, testInfo.outputPath('person-memory.png'));
-    await page.getByLabel('Agent', { exact: true }).selectOption(secondAgent);
+    await chooseOption(page.getByLabel('Agent', { exact: true }), secondAgent);
     await page.getByRole('button', { name: 'Set agent' }).click();
     await expect(page.getByText('The sender has an account question.')).toHaveCount(0);
     await expect(timeline.getByText('People fixture email')).toHaveCount(0);
     await expect(privateFacts).toHaveCount(0);
-    await page.getByLabel('Agent', { exact: true }).selectOption(agent);
+    await chooseOption(page.getByLabel('Agent', { exact: true }), agent);
     await page.getByRole('button', { name: 'Set agent' }).click();
     await sql`insert into email_messages (agent_id, thread_id, resend_email_id, event, received_at, sender, subject, body)
       select ${agent}, ${thread}, gen_random_uuid(), '{}', original.received_at + n * interval '1 microsecond',

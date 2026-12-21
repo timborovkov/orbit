@@ -39,6 +39,7 @@ import {
   ToolOutput,
 } from '@/components/ai-elements/tool';
 import { Button } from '@/components/ui/button';
+import { ChoiceSelect } from '@/components/ui/choice-select';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Field, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
@@ -278,10 +279,14 @@ export function PlaygroundChat({
           <CollapsibleContent className="playground-recipients-content">
             <label className="grid gap-1 text-sm">
               Task flow
-              <select value={toolFlow} onChange={(e) => setToolFlow(e.target.value)}>
-                <option value="playground">Playground</option>
-                <option value="introductions">Introductions</option>
-              </select>
+              <ChoiceSelect
+                value={toolFlow}
+                onValueChange={setToolFlow}
+                options={[
+                  { value: 'playground', label: 'Playground' },
+                  { value: 'introductions', label: 'Introductions' },
+                ]}
+              />
             </label>
             <Field>
               <FieldLabel htmlFor="run-recipient">Recipient ID</FieldLabel>

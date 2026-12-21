@@ -7,6 +7,7 @@ import postgres from 'postgres';
 import { getPicture } from '@/lib/storage/objects';
 
 import { truncateWorkspaceFixtures } from './fixture-cleanup';
+import { openWorkspaceTab } from './workspace-nav';
 
 const sql = postgres('postgres://orbit:orbit_dev@localhost:5432/orbit_test');
 test.afterAll(async () => {
@@ -48,6 +49,7 @@ test('private agent pictures survive RustFS restart, preserve edits and support 
   }
   await page.getByRole('link', { name: 'John', exact: true }).click();
   await expect(page).toHaveURL(/\/agents\//);
+  await openWorkspaceTab(page, 'Configuration');
   await expect(page.getByRole('button', { name: 'Upload picture' })).toBeEnabled();
   await page
     .getByLabel('Personality', { exact: true })
@@ -134,6 +136,7 @@ test('private agent pictures survive RustFS restart, preserve edits and support 
   await page.goto('/');
   await expect(page.getByRole('img', { name: 'John profile picture' })).toBeVisible();
   await page.getByRole('link', { name: 'John', exact: true }).click();
+  await openWorkspaceTab(page, 'Configuration');
   await page.getByRole('button', { name: 'Remove picture' }).click();
   await expect(page.getByText('Picture removed.', { exact: true })).toBeVisible();
   expect((await page.request.get(picturePath)).status()).toBe(404);

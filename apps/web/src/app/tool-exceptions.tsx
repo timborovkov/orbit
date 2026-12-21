@@ -8,6 +8,7 @@ import { saveToolExceptions } from '@/actions/tool-access';
 import { useHydrated } from '@/app/use-hydrated';
 import { WorkspaceForm } from '@/app/workspace-form';
 import { Button } from '@/components/ui/button';
+import { ChoiceSelect } from '@/components/ui/choice-select';
 import { startingTools } from '@/lib/starting-tools';
 import {
   channelLabels,
@@ -44,64 +45,52 @@ export function ExceptionEditor({
         <div className="rounded-lg border bg-muted/20 p-4 space-y-4">
           <label className="grid gap-1 text-sm">
             Tool
-            <select
-              className="w-full rounded-md border bg-background p-2"
+            <ChoiceSelect
               aria-label="Tool"
               value={tool}
-              onChange={(e) => setTool(e.target.value)}
-            >
-              {tools.map((id) => (
-                <option key={id} value={id}>
-                  {labels[id] ?? id}
-                </option>
-              ))}
-            </select>
+              onValueChange={setTool}
+              options={tools.map((id) => ({ value: id, label: labels[id] ?? id }))}
+            />
           </label>
           <div className="grid gap-3 sm:grid-cols-3">
             <label className="grid gap-1 text-sm">
               Flow
-              <select
+              <ChoiceSelect
                 aria-label="Flow"
                 value={flow ?? ''}
-                onChange={(e) => setFlow((e.target.value as typeof flow) || undefined)}
-              >
-                <option value="">All flows</option>
-                {Object.entries(flowLabels).map(([id, name]) => (
-                  <option key={id} value={id}>
-                    {name}
-                  </option>
-                ))}
-              </select>
+                onValueChange={(value) => setFlow((value as typeof flow) || undefined)}
+                options={[
+                  { value: '', label: 'All flows' },
+                  ...Object.entries(flowLabels).map(([id, name]) => ({ value: id, label: name })),
+                ]}
+              />
             </label>
             <label className="grid gap-1 text-sm">
               Channel
-              <select
+              <ChoiceSelect
                 aria-label="Channel"
                 value={channel ?? ''}
-                onChange={(e) => setChannel((e.target.value as typeof channel) || undefined)}
-              >
-                <option value="">All channels</option>
-                {Object.entries(channelLabels).map(([id, name]) => (
-                  <option key={id} value={id}>
-                    {name}
-                  </option>
-                ))}
-              </select>
+                onValueChange={(value) => setChannel((value as typeof channel) || undefined)}
+                options={[
+                  { value: '', label: 'All channels' },
+                  ...Object.entries(channelLabels).map(([id, name]) => ({
+                    value: id,
+                    label: name,
+                  })),
+                ]}
+              />
             </label>
             <label className="grid gap-1 text-sm">
               Stage
-              <select
+              <ChoiceSelect
                 aria-label="Stage"
                 value={stage ?? ''}
-                onChange={(e) => setStage((e.target.value as typeof stage) || undefined)}
-              >
-                <option value="">All stages</option>
-                {Object.entries(stageLabels).map(([id, name]) => (
-                  <option key={id} value={id}>
-                    {name}
-                  </option>
-                ))}
-              </select>
+                onValueChange={(value) => setStage((value as typeof stage) || undefined)}
+                options={[
+                  { value: '', label: 'All stages' },
+                  ...Object.entries(stageLabels).map(([id, name]) => ({ value: id, label: name })),
+                ]}
+              />
             </label>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-3">
