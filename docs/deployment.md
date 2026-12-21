@@ -14,6 +14,8 @@ Set these variables on the web service:
 
 Set `OPENROUTER_API_KEY` when you want a deployment-wide OpenRouter default; agents may still store an encrypted override under **Access**. Set `ORBIT_ENCRYPTION_KEY` before saving those per-agent credentials. The environment default works without an encryption key because it is never written to PostgreSQL. Deploy the web and worker together so both pick up the same schema; migrations apply automatically. No channel credentials are needed for manual simulation. OAuth and magic links are deferred. Password sessions expire after eight hours; rotating the password invalidates existing sessions. Login allows ten account-wide attempts per fifteen minutes.
 
+Service settings (sources, Dockerfiles, pre-deploy commands, replicas and volumes) live in [`.railway/railway.ts`](../.railway/railway.ts). Railway never reads it during a deploy: change a setting there, then run `railway config plan` and `railway config apply` with the Railway CLI. The file declares every service and volume because an apply deletes the ones it leaves out. Variables stay in the Railway dashboard.
+
 Railway runs `scripts/migrate.ts` as `preDeployCommand` on web and worker, and again at process start (web via `scripts/start-web.ts`, worker before queues). Migrations are transactional, advisory-locked (`pg_advisory_xact_lock(712604)`) and tracked in `orbit_migrations`, so overlapping deploys and restarts stay safe. Local development still uses `bun run db:migrate` against Compose Postgres.
 
 Build the deployment images from the repository root:
