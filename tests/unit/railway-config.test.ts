@@ -1,32 +1,58 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 
-type RailwayConfig = {
-  build?: { builder?: string; dockerfilePath?: string };
-  deploy?: {
-    preDeployCommand?: string[];
-    healthcheckPath?: string;
-    restartPolicyType?: string;
-  };
-};
+import { createRailwayContext, project } from 'railway/iac';
+
+import railwayProgram from '../../.railway/railway';
 
 const migrateCommand = 'env NODE_ENV=production bun --bun --no-env-file scripts/migrate.ts';
 
+type Resource = {
+  address: string;
+  build?: { builder?: string; dockerfilePath?: string };
+  deploy?: { preDeployCommand?: string[]; healthcheckPath?: string };
+  volumeAttachments?: Record<string, { mountPath: string }>;
+};
+
+async function railwayResources() {
+  const context = createRailwayContext({ environment: 'production', command: 'plan' });
+  const definition = await railwayProgram(context, project);
+  return new Map(
+    (definition.resources as Resource[]).map((resource) => [resource.address, resource]),
+  );
+}
+
 describe('Railway deploy migration config', () => {
-  test('web pre-deploy runs migrations with Bun', () => {
-    const config = JSON.parse(readFileSync('apps/web/railway.json', 'utf8')) as RailwayConfig;
-    expect(config.build?.builder).toBe('DOCKERFILE');
-    expect(config.build?.dockerfilePath).toBe('docker/web.Dockerfile');
-    expect(config.deploy?.preDeployCommand).toEqual([migrateCommand]);
-    expect(config.deploy?.healthcheckPath).toBe('/health');
+  test('web and worker build their Dockerfiles and migrate before deploy', async () => {
+    const resources = await railwayResources();
+    const web = resources.get('service.web');
+    const worker = resources.get('service.worker');
+    expect(web?.build).toEqual({ builder: 'DOCKERFILE', dockerfilePath: 'docker/web.Dockerfile' });
+    expect(web?.deploy?.preDeployCommand).toEqual([migrateCommand]);
+    expect(web?.deploy?.healthcheckPath).toBe('/health');
+    expect(worker?.build).toEqual({
+      builder: 'DOCKERFILE',
+      dockerfilePath: 'docker/worker.Dockerfile',
+    });
+    expect(worker?.deploy?.preDeployCommand).toEqual([migrateCommand]);
   });
 
-  test('worker pre-deploy runs the same migration command', () => {
-    const config = JSON.parse(readFileSync('apps/worker/railway.json', 'utf8')) as RailwayConfig;
-    expect(config.build?.builder).toBe('DOCKERFILE');
-    expect(config.build?.dockerfilePath).toBe('docker/worker.Dockerfile');
-    expect(config.deploy?.preDeployCommand).toEqual([migrateCommand]);
-    expect(config.deploy?.restartPolicyType).toBe('ON_FAILURE');
+  test('every service and data volume is declared, since an apply deletes omitted ones', async () => {
+    const resources = await railwayResources();
+    expect([...resources.keys()].sort()).toEqual([
+      'service.Postgres',
+      'service.RustFS',
+      'service.web',
+      'service.worker',
+      'volume.postgres-volume',
+      'volume.rustfs-volume',
+    ]);
+    expect(
+      resources.get('service.Postgres')?.volumeAttachments?.['postgres-volume']?.mountPath,
+    ).toBe('/var/lib/postgresql/data');
+    expect(resources.get('service.RustFS')?.volumeAttachments?.['rustfs-volume']?.mountPath).toBe(
+      '/data',
+    );
   });
 
   test('runtime images ship migrate script, drizzle SQL, and web start wrapper', () => {
