@@ -13,6 +13,7 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 
+import { bearerChallenge } from '@/lib/oauth';
 import { reportFailure } from '@/lib/observability/errors';
 import type { Principal } from '@/lib/principal';
 import { mcpInstructions } from '@/lib/server/mcp/instructions';
@@ -72,6 +73,8 @@ function createServer(principal: Principal, registry: readonly Operation[]) {
 export function createMcpHandler(
   authenticate: Authenticate,
   registry: readonly Operation[] = operations,
+  /** RFC 9728 metadata URL advertised in 401 challenges so OAuth clients can discover Orbit. */
+  resourceMetadataUrl?: () => string,
 ) {
   return async function handleMcpRequest(request: Request): Promise<Response> {
     if (request.method !== 'POST')
@@ -79,15 +82,21 @@ export function createMcpHandler(
         { error: 'Use POST. This endpoint is stateless and has no event stream.' },
         { status: 405, headers: { Allow: 'POST' } },
       );
-    const auth = await authenticate(request.headers.get('authorization'));
-    if (!auth.ok)
+    const authorization = request.headers.get('authorization');
+    const auth = await authenticate(authorization);
+    if (!auth.ok) {
+      const challenge = bearerChallenge({
+        resourceMetadataUrl: resourceMetadataUrl?.(),
+        invalidToken: Boolean(authorization),
+      });
       return Response.json(
         { error: auth.reason },
         {
           status: auth.status,
-          headers: auth.status === 401 ? { 'WWW-Authenticate': 'Bearer realm="Orbit"' } : {},
+          headers: auth.status === 401 ? { 'WWW-Authenticate': challenge } : {},
         },
       );
+    }
     // The rate limit counts HTTP requests, so each request may carry only one
     // JSON-RPC message; MCP itself dropped batching in 2025-06-18.
     const body: unknown = await request.json().catch(() => undefined);

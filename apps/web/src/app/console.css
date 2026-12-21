@@ -799,6 +799,105 @@ html:has(.console-bar) {
   margin-top: 24px;
   padding-top: 19px;
 }
+/* OAuth consent reuses the sign-in shell with a wider decision column. */
+.login-card.consent-card {
+  max-width: 440px;
+}
+.consent-error-icon {
+  color: var(--danger);
+  background: var(--danger-bg);
+}
+.consent-target {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 24px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--subtle);
+  font-size: 0.8125rem;
+}
+.consent-target strong {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font:
+    600 0.95rem/1.4 'IBM Plex Mono',
+    monospace;
+  overflow-wrap: anywhere;
+}
+.consent-target-divider {
+  margin-top: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.consent-form {
+  display: grid;
+  gap: 20px;
+}
+.consent-scopes {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.consent-scopes legend {
+  margin-bottom: 8px;
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+.consent-scope {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.consent-scope:has(input:checked) {
+  border-color: var(--workspace-accent);
+  background: var(--workspace-selection);
+}
+.consent-scope:has(input:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.consent-scope input {
+  margin-top: 3px;
+  accent-color: var(--workspace-accent);
+}
+.consent-scope > span {
+  display: grid;
+  gap: 2px;
+  font-size: 0.8125rem;
+}
+.consent-scope strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+.consent-requested {
+  font:
+    400 0.6875rem/1.4 'IBM Plex Mono',
+    monospace;
+  color: var(--muted);
+}
+.consent-warning {
+  margin: 4px 0 0;
+}
+.consent-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.consent-actions > * {
+  min-height: 44px;
+}
+
 @media (max-width: 760px) {
   .login-shell {
     grid-template-columns: minmax(0, 1fr);

@@ -11,15 +11,18 @@ import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field
 import { Input } from '@/components/ui/input';
 import { SubmitButton } from '@/components/ui/submit-button';
 import { env } from '@/lib/env';
+import { safeNextPath } from '@/lib/oauth';
 
 export const dynamic = 'force-dynamic';
 export default async function Login({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string }>;
+  searchParams: Promise<{ error?: string; next?: string }>;
 }) {
-  if (env().AUTH_DISABLED) redirect('/');
-  const { error } = await searchParams;
+  const { error, next: requestedNext } = await searchParams;
+  // Only a same-origin path, such as an OAuth consent screen waiting for sign-in.
+  if (env().AUTH_DISABLED) redirect(safeNextPath(requestedNext) ?? '/');
+  const returnPath = safeNextPath(requestedNext);
   const invalid = Boolean(error);
   return (
     <div className="login-shell">
@@ -54,6 +57,7 @@ export default async function Login({
             <h1 id="login-title">Sign in to Orbit</h1>
           </div>
           <form action={login}>
+            {returnPath && <input type="hidden" name="next" value={returnPath} />}
             <FieldGroup className="gap-5">
               <Field data-invalid={invalid || undefined}>
                 <FieldLabel htmlFor="email">Email address</FieldLabel>
