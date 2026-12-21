@@ -1,0 +1,1 @@
+ALTER TABLE evaluation_comparisons ADD COLUMN x_reply_feedback_snapshot jsonb;

@@ -1,0 +1,100 @@
+import 'server-only';
+
+import { and, desc, eq } from 'drizzle-orm';
+
+import { requireAdmin } from '@/lib/auth';
+import { browserSiteIds, browserSites } from '@/lib/browser/sites';
+import { db } from '@/lib/db';
+import { env } from '@/lib/env';
+import { agentBrowserSites, agents, browserAccounts, browserSteps } from '@/lib/schema';
+import { getObject, storageConfigured } from '@/lib/storage/objects';
+
+/** Accounts without secrets, recent steps, and whether live view can reach the worker. */
+export async function getBrowserWorkspace(agentId: string) {
+  await requireAdmin();
+  const [accounts, steps, [agent], added] = await Promise.all([
+    db()
+      .select({
+        id: browserAccounts.id,
+        site: browserAccounts.site,
+        username: browserAccounts.username,
+        handle: browserAccounts.handle,
+        hasPassword: browserAccounts.encryptedPassword,
+        hasTotp: browserAccounts.encryptedTotpSecret,
+        disclosed: browserAccounts.automationDisclosed,
+        status: browserAccounts.status,
+        statusDetail: browserAccounts.statusDetail,
+        checkedAt: browserAccounts.checkedAt,
+      })
+      .from(browserAccounts)
+      .where(eq(browserAccounts.agentId, agentId)),
+    db()
+      .select({
+        id: browserSteps.id,
+        sessionId: browserSteps.sessionId,
+        site: browserSteps.site,
+        purpose: browserSteps.purpose,
+        step: browserSteps.step,
+        action: browserSteps.action,
+        url: browserSteps.url,
+        hasScreenshot: browserSteps.screenshotKey,
+        runId: browserSteps.runId,
+        createdAt: browserSteps.createdAt,
+      })
+      .from(browserSteps)
+      .where(eq(browserSteps.agentId, agentId))
+      .orderBy(desc(browserSteps.createdAt))
+      .limit(40),
+    db()
+      .select({ enabledTools: agents.enabledTools, openWeb: agents.browserOpenWeb })
+      .from(agents)
+      .where(eq(agents.id, agentId)),
+    db()
+      .select({
+        domain: agentBrowserSites.domain,
+        homeUrl: agentBrowserSites.homeUrl,
+        loginUrl: agentBrowserSites.loginUrl,
+        writeMode: agentBrowserSites.writeMode,
+        writesPerHour: agentBrowserSites.writesPerHour,
+      })
+      .from(agentBrowserSites)
+      .where(eq(agentBrowserSites.agentId, agentId))
+      .orderBy(agentBrowserSites.domain),
+  ]);
+  const withSecrets = (account: (typeof accounts)[number] | undefined) =>
+    account && {
+      ...account,
+      hasPassword: Boolean(account.hasPassword),
+      hasTotp: Boolean(account.hasTotp),
+    };
+  return {
+    browsingEnabled: Boolean(agent?.enabledTools.includes('browser.task')),
+    sites: browserSiteIds.map((site) => {
+      const account = accounts.find((entry) => entry.site === site);
+      return {
+        site,
+        label: browserSites[site].label,
+        automationLabelHelp: browserSites[site].automationLabelHelp,
+        account: withSecrets(account),
+      };
+    }),
+    addedSites: added.map((site) => ({
+      ...site,
+      account: withSecrets(accounts.find((entry) => entry.site === site.domain)),
+    })),
+    openWeb: Boolean(agent?.openWeb),
+    steps: steps.map((step) => ({ ...step, hasScreenshot: Boolean(step.hasScreenshot) })),
+    liveConfigured: Boolean(env().WORKER_INTERNAL_URL && env().ORBIT_ENCRYPTION_KEY),
+    storageReady: storageConfigured(),
+  };
+}
+
+/** A step's screenshot for an authenticated route handler. */
+export async function browserStepScreenshot(agentId: string, stepId: string) {
+  const [step] = await db()
+    .select({ key: browserSteps.screenshotKey })
+    .from(browserSteps)
+    .where(and(eq(browserSteps.agentId, agentId), eq(browserSteps.id, stepId)));
+  if (!step?.key || !storageConfigured()) return undefined;
+  return (await getObject(step.key))?.body;
+}

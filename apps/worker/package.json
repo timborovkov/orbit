@@ -1,0 +1,16 @@
+{
+  "name": "@orbit/worker",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "dev": "bun --watch src/index.ts",
+    "start": "bun src/index.ts",
+    "typecheck": "bun check --no-script"
+  },
+  "devDependencies": {
+    "typescript": "7.1.2"
+  },
+  "dependencies": {
+    "@sentry/bun": "^11.28.0"
+  }
+}

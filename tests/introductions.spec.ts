@@ -1,0 +1,386 @@
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+
+import AxeBuilder from '@axe-core/playwright';
+import { expect, type Page, test } from '@playwright/test';
+import postgres from 'postgres';
+
+import { DEMO_AGENTS, DEMO_CONFIGS, DEMO_RUNS, DEMO_SOURCE_EVENTS } from '@/lib/seed/ids';
+
+import { openAccessSection, openWorkspaceTab } from './workspace-nav';
+
+const databaseUrl = 'postgres://orbit:orbit_dev@localhost:5432/orbit_test';
+
+function seedDemo() {
+  execFileSync('bun', ['run', 'db:seed:demo', '--reset'], {
+    env: { ...process.env, NODE_ENV: 'test', DATABASE_URL: databaseUrl },
+  });
+}
+
+async function signIn(page: Page) {
+  await page.goto('/people/introductions');
+  await expect(page).toHaveURL(/\/login/);
+  await page.getByLabel(/^Email/).fill('admin@example.com');
+  await page.getByLabel(/^Password/).fill('test-only-password-123456');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
+}
+
+test('Scout setup, private opt-in and People linking continue the same proposal', async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(60_000);
+  page.setDefaultTimeout(10_000);
+  seedDemo();
+  const scout = DEMO_AGENTS.scout;
+  const email = `tim-${randomUUID()}@example.test`;
+  const founderEmail = `ada-${randomUUID()}@example.test`;
+  const rationale =
+    'Ada is building an agent platform in Helsinki and Tim connects Nordic builders.';
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await signIn(page);
+
+  await page.goto('/people');
+  await page.locator('summary').filter({ hasText: 'Add internal contact' }).click();
+  await page.getByLabel('Display name').fill('Tim Browser Fixture');
+  await page.getByRole('textbox', { name: 'Email address', exact: true }).fill(email);
+  await page.getByLabel('I confirm this email address belongs to this person.').check();
+  await page.getByRole('button', { name: 'Add internal contact', exact: true }).last().click();
+  await expect(page.getByText(email, { exact: true })).toBeVisible();
+
+  await page.goto(`/agents/${scout}?tab=access&access=consent`);
+  const settings = page.getByRole('region', { name: 'Introduction recipient' });
+  await settings.getByRole('combobox', { name: 'Person and confirmed email' }).click();
+  await page.getByRole('option', { name: `Tim Browser Fixture · ${email}` }).click();
+  await settings.getByRole('button', { name: 'Assign recipient', exact: true }).click();
+  await expect(settings.getByRole('link', { name: 'Tim Browser Fixture' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Enable introduction proposals' })).toBeVisible();
+
+  const store = postgres(databaseUrl);
+  const proposalId = randomUUID();
+  try {
+    // The PostgreSQL acceptance test generates the same proposal through the worker with stubbed inference.
+    await store.begin(async (tx) => {
+      const [founder] = await tx`
+        select event.id, event.text, identity.person_id, identity.revision, identity.id as identity_id
+        from source_events event join person_identities identity on identity.id = event.person_identity_id
+        where event.agent_id = ${scout} and event.provider_event_id = '9000063'`;
+      const [recipient] = await tx`
+        select assignment.id, assignment.person_id, identity.id as identity_id, identity.revision
+        from agent_introduction_recipients assignment join person_identities identity on identity.id = assignment.identity_id
+        where assignment.agent_id = ${scout}`;
+      const [run] = await tx`
+        insert into simulation_runs (agent_id, configuration_id, origin, channel, status, input, actor, expires_at, result)
+        values (${scout}, ${DEMO_CONFIGS.scoutV1}, 'discovery', 'x', 'completed', ${founder.text},
+          'orbit-demo-seed', now(), ${tx.json({ steps: [], actions: [], error: null })})
+        returning id`;
+      await tx`update source_events set run_id = ${run.id} where id = ${founder.id}`;
+      await tx`insert into action_intents (id, agent_id, run_id, action_type, decision, idempotency_key)
+        values (${proposalId}, ${scout}, ${run.id}, 'people.introduce', 'allow', ${`orbit-demo:${proposalId}`})`;
+      const first = {
+        name: 'Ada Founder',
+        blurb: 'Builds an evaluation platform.',
+        sourceKind: 'event',
+        sourceId: founder.id,
+        identityId: founder.identity_id,
+        identityRevision: founder.revision,
+      };
+      const second = {
+        name: 'Tim Browser Fixture',
+        blurb: 'Connects Nordic agent builders.',
+        sourceKind: 'assignment',
+        sourceId: recipient.id,
+        identityId: recipient.identity_id,
+        identityRevision: recipient.revision,
+      };
+      await tx`insert into introduction_proposals
+          (id, agent_id, run_id, first_person_id, second_person_id, first_disclosure, second_disclosure, rationale, disclosure_version)
+        values (${proposalId}, ${scout}, ${run.id}, ${founder.person_id}, ${recipient.person_id},
+          ${tx.json(first)}, ${tx.json(second)}, ${rationale}, 2)`;
+    });
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    const proposalUrl = `/people/introductions/${proposalId}`;
+    await page.goto(proposalUrl);
+    await expect(page.getByText('Awaiting founder email', { exact: true })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Original X post' })).toContainText(
+      'platform in Helsinki',
+    );
+    await expect(page.getByRole('link', { name: 'View original X post' })).toHaveAttribute(
+      'href',
+      'https://x.com/i/web/status/9000063',
+    );
+    await expect(page.getByRole('link', { name: 'View original X post' })).toHaveAttribute(
+      'target',
+      '_blank',
+    );
+    await expect(page.getByText(rationale)).toBeVisible();
+    const ada = page.getByRole('region', { name: 'Ada Founder' });
+    await ada.getByRole('combobox', { name: 'Decision' }).click();
+    await expect(page.getByRole('option', { name: 'Agreed', exact: true })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Copy private opt-in message' }).click();
+    await expect(page.getByText('Copied', { exact: true })).toBeVisible();
+    const message = await page.evaluate(() => navigator.clipboard.readText());
+    expect(message).toContain('open to an email introduction to Tim Browser Fixture');
+    expect(message).toContain('scout-intro@inbound.example.test');
+    expect(message).not.toContain(email);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+    expect(
+      (await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze())
+        .violations,
+    ).toEqual([]);
+
+    await page.getByRole('link', { name: 'Link eligible email' }).click();
+    await page.getByLabel('Founder email address').fill(founderEmail);
+    await page
+      .getByLabel('Reason for linking')
+      .fill('Ada replied privately and sent email from this address.');
+    await page.getByRole('button', { name: 'Link email and return' }).click();
+    await expect(page.locator('form').getByRole('alert')).toContainText('matching inbound email');
+    const [thread] =
+      await store`insert into email_threads (agent_id) values (${scout}) returning id`;
+    await store`insert into email_messages (agent_id, resend_email_id, event, sender, subject, received_at, thread_id)
+      values (${scout}, ${randomUUID()}, '{}', ${`Ada Founder <${founderEmail}>`}, 'Synthetic opt-in reply', now(), ${thread.id})`;
+    await page.getByRole('button', { name: 'Link email and return' }).click();
+    await expect(page).toHaveURL(new RegExp(`${proposalUrl}$`));
+    await expect(page.getByText(`To ${founderEmail}, ${email}`)).toBeVisible();
+    await expect(page.getByText('Waiting for consent', { exact: true })).toBeVisible();
+    expect(await store`select id from simulation_runs where agent_id = ${scout}`).toHaveLength(1);
+
+    for (const name of ['Ada Founder', 'Tim Browser Fixture']) {
+      const party = page.getByRole('region', { name });
+      await party
+        .getByLabel('Evidence reference')
+        .fill('Agreed to this exact email and both addresses.');
+      await party.getByRole('combobox', { name: 'Decision' }).click();
+      await page.getByRole('option', { name: 'Agreed', exact: true }).click();
+      await party.getByRole('button', { name: 'Record decision' }).click();
+      await expect(party.getByRole('button', { name: 'Record revocation' })).toBeVisible();
+      await expect(party.getByText('Agreed', { exact: true })).toBeVisible();
+    }
+    await expect(page.getByText('Ready for review', { exact: true })).toBeVisible();
+    const accessUrl = `/agents/${scout}?tab=access&access=consent`;
+    await page.goto(accessUrl);
+    const recipientLink = settings.getByRole('link', { name: 'Tim Browser Fixture' });
+    const recipientPath = await recipientLink.getAttribute('href');
+    expect(recipientPath).toMatch(/^\/people\/[a-f0-9-]{36}#person-identities$/);
+    await page.goto(recipientPath!);
+    await page.getByRole('button', { name: 'Revoke email confirmation' }).click();
+    await expect(page.getByText('Confirmed internal email', { exact: true })).toHaveCount(0);
+    await page.goto(accessUrl);
+    await expect(settings.getByText(/selected email confirmation changed/)).toBeVisible();
+
+    await expect(recipientLink).toHaveAttribute('href', recipientPath!);
+    await page.goto(recipientPath!);
+    await page.locator('summary').filter({ hasText: 'Confirm internal email' }).click();
+    const replacement = `tim-replacement-${randomUUID()}@example.test`;
+    await page.getByRole('textbox', { name: 'Email address', exact: true }).fill(replacement);
+    await page.getByLabel('I confirm this email address belongs to this person.').check();
+    await page.getByRole('button', { name: 'Confirm email', exact: true }).click();
+    await expect(page.getByText('Confirmed internal email', { exact: true })).toBeVisible();
+    await page.goto(accessUrl);
+    await settings.getByRole('combobox', { name: 'Person and confirmed email' }).click();
+    await page.getByRole('option', { name: `Tim Browser Fixture · ${replacement}` }).click();
+    await settings.getByRole('button', { name: 'Save recipient change' }).click();
+    await expect(settings.getByText(replacement, { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+    await settings.getByRole('button', { name: 'Remove recipient' }).click();
+    await expect(
+      settings.getByRole('button', { name: 'Assign recipient', exact: true }),
+    ).toBeVisible();
+    await page.goto(proposalUrl);
+    await expect(page.getByText(/introduction recipient was removed or changed/)).toBeVisible();
+    await page.getByRole('link', { name: 'View in Approvals' }).click();
+    await expect(page.getByText(/introduction recipient was removed or changed/)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Approve', exact: true })).toBeDisabled();
+
+    await page.goto(proposalUrl);
+    const dismiss = page.getByRole('button', { name: 'Dismiss proposal', exact: true });
+    await dismiss.click();
+    const dialog = page.getByRole('alertdialog', { name: 'Dismiss this proposal?' });
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dismiss).toBeFocused();
+    await dismiss.click();
+    await dialog.getByRole('button', { name: 'Dismiss proposal', exact: true }).click();
+    await expect(page.getByText('Dismissed', { exact: true })).toBeVisible();
+    await expect(page.getByText(/Dismissed by admin@example.com/)).toBeVisible();
+    await expect(ada.getByText('Agreed', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Record revocation' })).toHaveCount(0);
+    await page.getByRole('link', { name: 'Back to Introductions' }).click();
+    await expect(
+      page.getByRole('link', { name: /Ada Founder and Tim Browser Fixture.*Dismissed/ }),
+    ).toBeVisible();
+  } finally {
+    await store.end();
+  }
+});
+
+test('Maya’s introduction waits for both people and revocation blocks an approved draft', async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  seedDemo();
+  const store = postgres(databaseUrl);
+  let originalPostHref: string;
+  try {
+    const [post] = await store.begin(async (tx) => {
+      await tx`
+        update simulation_runs set origin = 'discovery', channel = 'x'
+        where id = ${DEMO_RUNS.mayaSucceeded}
+      `;
+      return tx<{ provider_event_id: string }[]>`
+        update source_events set run_id = ${DEMO_RUNS.mayaSucceeded}
+        where id = ${DEMO_SOURCE_EVENTS.mayaAlex}
+        returning provider_event_id
+      `;
+    });
+    originalPostHref = `https://x.com/i/web/status/${post.provider_event_id}`;
+  } finally {
+    await store.end();
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await signIn(page);
+
+  await page.goto('/people');
+  await page.getByRole('link', { name: 'Introductions', exact: true }).click();
+  await page.getByRole('link', { name: /Alex Chen and Priya Patel/ }).click();
+  await expect(page.getByRole('heading', { name: 'Alex Chen and Priya Patel' })).toBeVisible();
+  await expect(page.getByText('Waiting for consent', { exact: true })).toBeVisible();
+
+  const alex = page.getByRole('region', { name: 'Alex Chen' });
+  const priya = page.getByRole('region', { name: 'Priya Patel' });
+  await expect(alex.getByText('Would share with Priya Patel')).toBeVisible();
+  await expect(priya.getByText('Would share with Alex Chen')).toBeVisible();
+  await alex.getByLabel('Evidence reference').fill('Alex agreed to the displayed disclosure.');
+  await alex.getByRole('combobox', { name: 'Decision' }).click();
+  await page.getByRole('option', { name: 'Agreed', exact: true }).click();
+  await alex.getByRole('button', { name: 'Record decision' }).click();
+  await expect(alex.getByRole('button', { name: 'Record revocation' })).toBeVisible();
+  await expect(alex.getByText('Agreed', { exact: true })).toBeVisible();
+  await expect(priya.getByText('Awaiting decision', { exact: true })).toBeVisible();
+  await expect(page.getByText('Waiting for consent', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Introduction draft' })).toHaveCount(0);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await priya.getByLabel('Evidence reference').fill('Priya agreed to the displayed disclosure.');
+  await priya.getByRole('combobox', { name: 'Decision' }).click();
+  await page.getByRole('option', { name: 'Agreed', exact: true }).click();
+  await priya.getByRole('button', { name: 'Record decision' }).click();
+  await expect(page.getByText('Ready for review', { exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Introduction draft' })).toContainText(
+    'Hello Alex Chen and Priya Patel',
+  );
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(
+    (await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze())
+      .violations,
+  ).toEqual([]);
+
+  await page.getByRole('link', { name: 'View in Approvals' }).click();
+  const draft = page
+    .locator('li.approvals-card')
+    .filter({ hasText: 'Hello Alex Chen and Priya Patel' });
+  const originalPost = { name: /^View original post on X/ };
+  await expect(draft.getByRole('link', originalPost)).toHaveAttribute('href', originalPostHref);
+  await expect(draft.getByRole('link', originalPost)).toHaveAttribute('target', '_blank');
+  await expect(draft.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
+  await draft.getByRole('button', { name: 'Approve', exact: true }).click();
+  await expect(draft.getByText('approved', { exact: true })).toBeVisible();
+  await draft.getByRole('link', { name: 'View disclosure and consent' }).click();
+  await expect(page.getByText('Approved draft', { exact: true })).toBeVisible();
+
+  await alex.getByLabel('Evidence reference').fill('Alex withdrew permission after approval.');
+  await alex.getByRole('button', { name: 'Record revocation' }).click();
+  await expect(page.getByText('Blocked', { exact: true })).toBeVisible();
+  await expect(alex.getByText('Revoked', { exact: true })).toBeVisible();
+  await expect(priya.getByText('Agreed', { exact: true })).toBeVisible();
+  await expect(page.getByText('Administrator approved the draft.')).toBeVisible();
+
+  const rationale = page.getByRole('region', { name: 'Why this match' });
+  await expect(rationale).toContainText('Proposed by Maya');
+  await rationale.getByRole('link', { name: 'View run', exact: true }).click();
+  await openWorkspaceTab(page, 'Access');
+  await openAccessSection(page, 'Consent');
+  const revokeGrant = page.getByRole('button', { name: 'Disable introduction proposals' });
+  const grant = page.getByRole('button', { name: 'Enable introduction proposals' });
+  await revokeGrant.click();
+  await expect(grant).toBeVisible();
+  await grant.click();
+  await expect(revokeGrant).toBeVisible();
+  await page.goto(`/agents/${DEMO_AGENTS.maya}?tab=approvals`);
+  const proposalReview = page
+    .getByRole('region', { name: 'Proposal review' })
+    .getByRole('listitem')
+    .filter({ has: page.getByRole('link', { name: 'View disclosure and consent' }) });
+  await expect(proposalReview.getByRole('link', originalPost)).toHaveAttribute(
+    'href',
+    originalPostHref,
+  );
+});
+
+test('the same visible addresses, subject and body appear in consent and read-only approval', async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  seedDemo();
+  const store = postgres(databaseUrl);
+  const addresses = ['alex-introduction@example.test', 'priya-introduction@example.test'];
+  let proposalId: string;
+  try {
+    const [proposal] = await store<
+      { id: string; agent_id: string; first_person_id: string; second_person_id: string }[]
+    >`
+      select id, agent_id, first_person_id, second_person_id from introduction_proposals
+      where rationale = 'Alex’s evaluation experience fits Priya’s current support project.'
+    `;
+    proposalId = proposal.id;
+    const [thread] =
+      await store`insert into email_threads (agent_id) values (${proposal.agent_id}) returning id`;
+    for (const [i, personId] of [proposal.first_person_id, proposal.second_person_id].entries()) {
+      const [message] = await store`
+        insert into email_messages (agent_id, resend_email_id, event, sender, subject, received_at, thread_id)
+        values (${proposal.agent_id}, ${randomUUID()}, '{}', ${addresses[i]}, 'Synthetic introduction evidence', now(), ${thread.id})
+        returning person_identity_id
+      `;
+      await store`update person_identities set person_id = ${personId} where id = ${message.person_identity_id}`;
+    }
+    await store`update introduction_proposals set disclosure_version = 2 where id = ${proposal.id}`;
+  } finally {
+    await store.end();
+  }
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page);
+  await page.goto(`/people/introductions/${proposalId}`);
+  const to = `To ${addresses.join(', ')}`;
+  const subject = 'Subject Introduction: Alex Chen and Priya Patel';
+  await expect(page.getByText(to, { exact: true })).toBeVisible();
+  await expect(page.getByText(subject, { exact: true })).toBeVisible();
+  await expect(page.getByText('Both participants will see both email addresses.')).toBeVisible();
+  const body = await page.locator('blockquote').textContent();
+  expect(body).toContain('Hello Alex Chen and Priya Patel');
+
+  for (const name of ['Alex Chen', 'Priya Patel']) {
+    const party = page.getByRole('region', { name });
+    await party.getByLabel('Evidence reference').fill(`${name} agreed to the email preview.`);
+    await party.getByRole('combobox', { name: 'Decision' }).click();
+    await page.getByRole('option', { name: 'Agreed', exact: true }).click();
+    await party.getByRole('button', { name: 'Record decision' }).click();
+    await expect(party.getByRole('button', { name: 'Record revocation' })).toBeVisible();
+    await expect(party.getByText('Agreed', { exact: true })).toBeVisible();
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.getByRole('link', { name: 'View in Approvals' }).click();
+  const draft = page.locator('li.approvals-card').filter({ hasText: to });
+  await expect(draft.getByText(subject, { exact: true })).toBeVisible();
+  expect(await draft.locator('blockquote').textContent()).toBe(body);
+  await expect(draft.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
+  await expect(draft.getByRole('button', { name: 'Approve', exact: true })).toBeDisabled();
+});

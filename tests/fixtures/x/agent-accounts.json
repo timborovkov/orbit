@@ -1,0 +1,22 @@
+{
+  "accounts": {
+    "fixture-token-lantern": { "id": "50101", "username": "orbit_lantern" },
+    "fixture-token-compass": { "id": "50102", "username": "orbit_compass" },
+    "fixture-token-replacement": { "id": "50103", "username": "orbit_spare" }
+  },
+  "mention": {
+    "id": "50201",
+    "text": "@orbit_compass Could you share a pointer on using public changelogs?",
+    "author_id": "12001",
+    "conversation_id": "50200",
+    "in_reply_to_user_id": "50102",
+    "entities": { "mentions": [{ "id": "50102", "username": "orbit_compass" }] }
+  },
+  "author": {
+    "id": "12001",
+    "username": "fixture_writer",
+    "name": "Fixture Writer",
+    "protected": false
+  },
+  "postDraft": "A useful changelog explains what changed, when it shipped, and who benefits."
+}

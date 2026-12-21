@@ -1,0 +1,7 @@
+bun.lock
+.next
+node_modules
+
+architecture.md
+
+apps/web/next-env.d.ts
