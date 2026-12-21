@@ -80,7 +80,7 @@ export async function refreshStaleCollation(
         SELECT datname AS name, datcollversion AS recorded,
           pg_database_collation_actual_version(oid) AS actual
         FROM pg_database
-        WHERE datname IN (current_database(), 'template1')
+        WHERE datname IN (current_database(), 'template1', 'postgres')
           AND datcollversion IS DISTINCT FROM pg_database_collation_actual_version(oid)
           AND datcollversion IS NOT NULL
           AND pg_database_collation_actual_version(oid) IS NOT NULL`;
@@ -104,13 +104,14 @@ export async function refreshStaleCollation(
         await conn`ALTER DATABASE ${conn(own.name)} REFRESH COLLATION VERSION`;
         log(`collation version of ${own.name} is now ${own.actual}.`);
       }
-      // New databases copy template1, so it should not keep the stale version either.
-      const template = stale.find((entry) => entry.name === 'template1');
-      if (template) {
+      // New databases copy template1, and health checks connect to postgres. Both hold no
+      // Orbit data to rebuild, so recording the new version stops their warnings.
+      for (const other of stale) {
+        if (other.name === database?.name) continue;
         try {
-          await conn`ALTER DATABASE template1 REFRESH COLLATION VERSION`;
+          await conn`ALTER DATABASE ${conn(other.name)} REFRESH COLLATION VERSION`;
         } catch (error) {
-          log(`could not refresh template1: ${String(error)}`);
+          log(`could not refresh ${other.name}: ${String(error)}`);
         }
       }
       return own ? 'refreshed' : 'current';
