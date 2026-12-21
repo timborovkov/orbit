@@ -982,3 +982,35 @@ test('the MCP SDK client uses a client ID metadata URL instead of registering', 
   expect((await connected.listTools()).tools.map((tool) => tool.name)).toContain('list_agents');
   await connected.close();
 });
+
+test('a native metadata document client signs in on any loopback port', async () => {
+  const url = documentUrl('native');
+  serveDocument(url, { redirect_uris: ['http://localhost/callback'] });
+  const local = 'http://localhost:52004/callback';
+  const { verifier, challenge } = pkce();
+  const validate = (extra: Record<string, string>) =>
+    validateAuthorizationRequest(authorizationParams(url, challenge, extra), appUrl, withFetch);
+
+  const validation = await validate({ redirect_uri: local });
+  if (validation.kind !== 'ok') throw new Error(`Unexpected ${validation.kind}`);
+  expect(validation.request).toMatchObject({
+    publisherHost: 'tools.example',
+    redirectHost: 'localhost:52004',
+    redirectIsLocal: true,
+  });
+  const target = await approveAuthorization(
+    admin,
+    validation.request,
+    { name: `Native ${tag}`, scope: 'read' },
+    appUrl,
+  );
+  const code = new URL(target).searchParams.get('code') ?? '';
+  expect(target.startsWith(`${local}?`)).toBe(true);
+  expect((await exchange(url, code, verifier, local)).response.status).toBe(200);
+
+  // Approved, but an error still never reaches a port the client did not list.
+  const unlisted = await validate({ redirect_uri: local, scope: 'openid' });
+  expect(unlisted.kind).toBe('invalid');
+  const listed = await validate({ redirect_uri: 'http://localhost/callback', scope: 'openid' });
+  expect(listed.kind).toBe('redirect');
+});

@@ -9,6 +9,7 @@ import { db } from '@/lib/db';
 import {
   cleanDisplayName,
   isCodeChallenge,
+  isLoopbackRedirect,
   isMetadataDocumentClientId,
   mcpResourceUrl,
   OAUTH_CODE_SECONDS,
@@ -34,6 +35,8 @@ export type AuthorizationRequest = {
   publisherHost: string | null;
   redirectUri: string;
   redirectHost: string;
+  /** The code goes to an app on the administrator's computer, which no publisher can vouch for. */
+  redirectIsLocal: boolean;
   codeChallenge: string;
   state: string | undefined;
   scope: Scope;
@@ -114,9 +117,10 @@ export async function validateAuthorizationRequest(
 
   const state = one('state');
   // Anyone can register a client, so an error sent to one nobody approved would make Orbit's
-  // address an open redirect (RFC 9700 §4.11.2). Those errors stay on the page.
+  // address an open redirect (RFC 9700 §4.11.2). Those errors stay on the page. So do errors for
+  // a loopback port the client did not list: anyone could aim one at a port on a visitor's machine.
   const fail = async (error: string, description: string): Promise<Validation> =>
-    (await wasAuthorized(clientId))
+    client.redirectUris.includes(redirectUri) && (await wasAuthorized(clientId))
       ? {
           kind: 'redirect',
           url: oauthRedirectUrl(redirectUri, {
@@ -151,6 +155,7 @@ export async function validateAuthorizationRequest(
       publisherHost: isDocument ? new URL(clientId).host : null,
       redirectUri,
       redirectHost: redirectDisplayHost(redirectUri),
+      redirectIsLocal: isLoopbackRedirect(redirectUri),
       codeChallenge,
       state,
       scope,

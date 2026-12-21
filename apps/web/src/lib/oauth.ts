@@ -250,6 +250,11 @@ export function redirectDisplayHost(redirectUri: string) {
   return url.host || url.protocol.replace(/:$/, '');
 }
 
+/** Whether the redirect goes to an app on the administrator's own computer. */
+export function isLoopbackRedirect(redirectUri: string) {
+  return loopbackHosts.has(new URL(redirectUri).hostname);
+}
+
 const CODE_CHALLENGE = /^[A-Za-z0-9_-]{43}$/;
 const CODE_VERIFIER = /^[A-Za-z0-9._~-]{43,128}$/;
 

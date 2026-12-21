@@ -831,6 +831,17 @@ html:has(.console-bar) {
   padding-top: 10px;
   border-top: 1px solid var(--border);
 }
+.consent-local-warning {
+  display: flex;
+  gap: 8px;
+  margin: 4px 0;
+  line-height: 1.45;
+}
+.consent-local-warning svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--danger);
+}
 .consent-form {
   display: grid;
   gap: 20px;
