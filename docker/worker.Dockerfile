@@ -1,4 +1,4 @@
-FROM oven/bun:1.4.5-debian
+FROM oven/bun:1.5.0-debian
 # Agents' own browsers run headless Chromium from Debian; playwright-core drives it.
 RUN apt-get update \
   && apt-get install -y --no-install-recommends chromium fonts-liberation fonts-noto-color-emoji \
@@ -18,4 +18,5 @@ COPY --chown=bun:bun apps/web/tsconfig.json apps/web/tsconfig.json
 COPY --chown=bun:bun scripts/migrate.ts ./scripts/migrate.ts
 COPY --chown=bun:bun apps/web/drizzle ./apps/web/drizzle
 USER bun
-CMD ["bun", "--no-env-file", "apps/worker/src/index.ts"]
+# Sentry instruments the libraries the entry imports statically only when preloaded (Bun 1.4.6+).
+CMD ["bun", "--no-env-file", "--preload", "./apps/worker/src/instrument.ts", "apps/worker/src/index.ts"]
