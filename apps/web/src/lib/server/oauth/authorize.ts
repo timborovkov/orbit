@@ -17,6 +17,7 @@ import {
   oauthRedirectUrl,
   parseRequestedScope,
   redirectDisplayHost,
+  redirectUriAllowed,
 } from '@/lib/oauth';
 import { type Scope, SCOPES } from '@/lib/principal';
 import { audit, oauthClients, oauthCodes, oauthGrants } from '@/lib/schema';
@@ -105,7 +106,7 @@ export async function validateAuthorizationRequest(
     };
   if (!redirectUri || params.getAll('redirect_uri').length > 1)
     return { kind: 'invalid', message: 'The request does not include a redirect URI.' };
-  if (!client.redirectUris.includes(redirectUri))
+  if (!redirectUriAllowed(redirectUri, client.redirectUris))
     return {
       kind: 'invalid',
       message: 'The redirect URI is not one the client registered or published.',
