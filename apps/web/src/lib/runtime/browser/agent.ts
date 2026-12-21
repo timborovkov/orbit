@@ -136,6 +136,10 @@ export async function runBrowserAgent(options: {
   signal: AbortSignal;
   account?: BrowserAccount;
   approvedText?: string;
+  /** Runs before each model call; throwing (for example BudgetError) stops the work there. */
+  beforeCall?: () => Promise<void>;
+  /** Runs after each model call with its billed cost when the provider reported it. */
+  afterCall?: (costMicros: number | undefined) => void;
   fetchImpl?: typeof fetch;
 }): Promise<BrowserAgentResult> {
   const { session, mode, signal, account } = options;
@@ -371,6 +375,11 @@ export async function runBrowserAgent(options: {
       temperature: options.profile.temperature,
       maxRetries: 0,
       abortSignal: signal,
+      prepareStep: async () => {
+        await options.beforeCall?.();
+        return undefined;
+      },
+      onStepFinish: (step) => options.afterCall?.(costMicrosFromSteps([step])),
     });
   } catch (error) {
     if (APICallError.isInstance(error))
