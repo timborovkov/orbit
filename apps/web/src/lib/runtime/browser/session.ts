@@ -372,13 +372,56 @@ function formTarget(locator: ReturnType<Page['locator']>) {
         (node instanceof HTMLInputElement && (node.type === 'submit' || node.type === 'image'));
       if (!submits || !node.form) return null;
       // `formAction` falls back to the page's own URL when the control sets none.
-      if (node.hasAttribute('formaction')) return node.formAction;
-      return node.form.hasAttribute('action') && node.form.getAttribute('action')?.trim()
-        ? node.form.action
-        : null;
+      const target = node.hasAttribute('formaction')
+        ? node.formAction
+        : node.form.getAttribute('action')?.trim()
+          ? node.form.action
+          : null;
+      // A `javascript:` action, as server-action forms render, names no request.
+      return target && /^https?:/i.test(target) ? target : null;
     })
     .catch(() => null);
 }
+
+/** Mark how the next form submission goes: natively, or stopped by a script that sends it. */
+function watchSubmit(page: Page) {
+  return page
+    .evaluate(() => {
+      const scope = window as Window & { __orbitSubmit?: string; __orbitSubmitWatch?: boolean };
+      scope.__orbitSubmit = undefined;
+      if (scope.__orbitSubmitWatch) return;
+      scope.__orbitSubmitWatch = true;
+      // Registered last on window, so it runs after the page's own submit handlers.
+      window.addEventListener('submit', (event) => {
+        scope.__orbitSubmit = event.defaultPrevented ? 'script' : 'native';
+      });
+    })
+    .catch(() => undefined);
+}
+
+/** A GraphQL request whose every operation is a query: a read the site sends as a POST. */
+function graphQLRead(request: Request) {
+  const body = request.postData();
+  if (!body) return false;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return false;
+  }
+  const operations = Array.isArray(parsed) ? parsed : [parsed];
+  return (
+    operations.length > 0 &&
+    operations.every((operation) => {
+      const query = (operation as { query?: unknown } | null)?.query;
+      if (typeof query !== 'string') return false;
+      const text = query.replace(/#[^\n]*/g, ' ').trim();
+      return /^(?:query\b|fragment\b|\{)/.test(text) && !/\b(?:mutation|subscription)\b/.test(text);
+    })
+  );
+}
+
+const logInPath = /\/(?:log-?in|sign-?in|signin|auth|session\/new)(?:[/?#.]|$)/i;
 
 async function sessionScope(agentId: string, site: BrowserSiteRules) {
   const sites = await loadAgentBrowserSites(agentId);
@@ -419,6 +462,8 @@ export class BrowserSession {
   private blockedWrites = 0;
   /** Set when the last check found that full control may not change the site right now. */
   private writesStopped = false;
+  /** Full control: rechecks the pause, the agent and the write mode between inputs. */
+  private stopWatch?: ReturnType<typeof setInterval>;
   /** Ask first: the form the approved control submits, when it has one. */
   private armedTarget: string | null = null;
   /** The one request a submission let through; its response is the action's result. */
@@ -530,6 +575,11 @@ export class BrowserSession {
       context.on('response', (response) => void opened.noteRecipient(response.url(), response));
       page.on('download', (download) => void download.cancel());
       open.set(agentId, opened);
+      if (opened.fullControl) {
+        // Pages write on their own and on scroll, so a pause must not wait for the next click.
+        opened.stopWatch = setInterval(() => void opened.refreshStop(), 5_000);
+        void opened.refreshStop();
+      }
       return opened;
     } catch (error) {
       clearInterval(lease.renew);
@@ -570,7 +620,7 @@ export class BrowserSession {
       // Log-in checks such as CAPTCHAs may write to their own hosts; nothing else leaves.
       else if (write && !onRulesDomain(this.site, url) && !this.logInWrites())
         return route.abort('blockedbyclient');
-    } else if (write && !this.writeAllowed(request)) return route.abort('blockedbyclient');
+    } else if (write && !(await this.writeAllowed(request))) return route.abort('blockedbyclient');
     return route.continue();
   }
 
@@ -607,7 +657,7 @@ export class BrowserSession {
    * first sends one request while Orbit clicks the approved control; full control writes from
    * browsing sessions. The open web never writes.
    */
-  private writeAllowed(request: Request) {
+  private async writeAllowed(request: Request) {
     const url = request.url();
     if (this.site.key === OPEN_WEB) return false;
     if (this.logInWrites()) return true;
@@ -619,8 +669,10 @@ export class BrowserSession {
       // agent's changes. Those during its input are, within the hourly limit. Once a pause,
       // a stopped agent or a changed write mode is seen, the page writes nothing to the site.
       if (!own) return true;
+      // A GraphQL query reads, though it is sent as a POST.
+      if (graphQLRead(request)) return true;
       if (!this.counting) return !this.writesStopped;
-      if (this.writeBudget <= 0) {
+      if (this.writesStopped || this.writeBudget <= 0) {
         this.blockedWrites++;
         return false;
       }
@@ -633,8 +685,12 @@ export class BrowserSession {
       // A beacon is the page reporting the click, never the action.
       if (request.resourceType() === 'ping') return false;
       if (this.publishes >= 1) return false;
-      // A control in a form sends to the form's target; anything else is the page's own.
-      if (this.armedTarget && !samePage(url, this.armedTarget)) return false;
+      // A control in a form sends to the form's target, unless a script stopped the form's own
+      // submission and sends the action itself; anything else is the page's own.
+      if (this.armedTarget && !samePage(url, this.armedTarget)) {
+        if (request.isNavigationRequest() || !(await this.submitScripted())) return false;
+        if (this.publishes >= 1) return false;
+      }
       this.publishes++;
       this.publishedRequest = request;
       return true;
@@ -661,13 +717,18 @@ export class BrowserSession {
     return writes;
   }
 
+  private submitScripted() {
+    return this.page
+      .evaluate(() => (window as Window & { __orbitSubmit?: string }).__orbitSubmit === 'script')
+      .catch(() => false);
+  }
+
   /**
-   * Run an input the agent asked for. In full control, its requests to the site are changes:
-   * allowed within the site's current writes-per-hour limit, and only while the site still
-   * allows full control, the agent is live and outbound actions are not paused.
+   * Whether full control may change the site now, and how many changes are left this hour:
+   * only while the site still allows full control, the agent is live and outbound actions are
+   * not paused.
    */
-  private async acting(run: () => Promise<void>) {
-    if (!this.fullControl) return run();
+  private async writeState() {
     const [[used], [control], [agent], [current]] = await Promise.all([
       db()
         .select({
@@ -696,19 +757,48 @@ export class BrowserSession {
           ),
         ),
     ]);
-    if ((control?.paused ?? true) || agent?.lifecycle !== 'live') {
-      this.writeBudget = 0;
+    if ((control?.paused ?? true) || agent?.lifecycle !== 'live')
+      return {
+        stopped: true,
+        budget: 0,
+        reason:
+          'Outbound actions are paused or the agent is not live, so changes to the site are blocked. Finish with what you found.',
+      };
+    if (current?.writeMode !== 'full')
+      return {
+        stopped: true,
+        budget: 0,
+        reason: `${this.site.label} no longer allows this agent to make changes. Finish with what you found.`,
+      };
+    return {
+      stopped: false,
+      budget: Math.max(0, current.writesPerHour - (used?.count ?? 0)),
+      reason: `This agent made ${current.writesPerHour} changes on ${this.site.label} in the last hour. Finish, and act again later.`,
+    };
+  }
+
+  /** Recheck whether full control may still change the site; a failed check stops writes. */
+  private async refreshStop() {
+    if (!this.fullControl || this.closed) return;
+    const state = await this.writeState().catch(() => null);
+    this.writesStopped = state?.stopped ?? true;
+    if (this.writesStopped)
       this.budgetReason =
-        'Outbound actions are paused or the agent is not live, so changes to the site are blocked. Finish with what you found.';
-    } else if (current?.writeMode !== 'full') {
-      this.writeBudget = 0;
-      this.budgetReason = `${this.site.label} no longer allows this agent to make changes. Finish with what you found.`;
-    } else {
-      this.writeBudget = Math.max(0, current.writesPerHour - (used?.count ?? 0));
-      this.budgetReason = `This agent made ${current.writesPerHour} changes on ${this.site.label} in the last hour. Finish, and act again later.`;
-    }
-    this.writesStopped =
-      (control?.paused ?? true) || agent?.lifecycle !== 'live' || current?.writeMode !== 'full';
+        state?.reason ??
+        'Orbit could not check whether changes are allowed. Finish with what you found.';
+  }
+
+  /**
+   * Run an input the agent asked for. In full control, its requests to the site are changes,
+   * within the site's current writes-per-hour limit. A quiet input, such as Escape, has its
+   * refused changes dropped without failing the step.
+   */
+  private async acting(run: () => Promise<void>, quiet = false) {
+    if (!this.fullControl) return run();
+    const state = await this.writeState();
+    this.writeBudget = state.budget;
+    this.budgetReason = state.reason;
+    this.writesStopped = state.stopped;
     this.blockedWrites = 0;
     this.counting = true;
     try {
@@ -716,7 +806,7 @@ export class BrowserSession {
     } finally {
       this.counting = false;
     }
-    if (this.blockedWrites) throw new BrowserSessionError(this.budgetReason);
+    if (this.blockedWrites && !quiet) throw new BrowserSessionError(this.budgetReason);
   }
 
   get published() {
@@ -731,6 +821,7 @@ export class BrowserSession {
       );
     if (!url || !this.mayOpen(url))
       throw new BrowserSessionError(`Only ${this.site.label} pages can be opened.`);
+    await this.refreshStop();
     await this.page.goto(url.href, { waitUntil: 'domcontentloaded', timeout: 30_000 });
     await this.settle();
   }
@@ -820,6 +911,7 @@ export class BrowserSession {
         error: `Open @${plan.handle}’s profile first, so Orbit can confirm who receives this.`,
       };
     this.armedTarget = this.site.builtIn ? null : await formTarget(locator);
+    if (this.armedTarget) await watchSubmit(this.page);
     this.armed = true;
     try {
       const response = this.page.waitForResponse(
@@ -845,12 +937,33 @@ export class BrowserSession {
       const result = await response;
       const body: unknown = await result.json().catch(() => null);
       await this.settle();
-      // A form post that redirects (Post/Redirect/Get) was accepted.
       const status = result.status();
-      return { sent: true, ok: result.ok() || (status >= 300 && status < 400), status, body };
+      let ok = result.ok();
+      if (status >= 300 && status < 400) {
+        // A form post that redirects (Post/Redirect/Get) was accepted, unless the site sent it
+        // elsewhere or to its log-in, as it does when the session expired.
+        const location = URL.parse((await result.headerValue('location')) ?? '', result.url());
+        ok =
+          location !== null &&
+          onRulesDomain(this.site, location) &&
+          !this.isLogInPage(location) &&
+          !(await this.page
+            .locator('input[type="password"]')
+            .first()
+            .isVisible()
+            .catch(() => false));
+      }
+      return { sent: true, ok, status, body };
     } finally {
       this.armed = false;
     }
+  }
+
+  private isLogInPage(url: URL) {
+    return (
+      (this.site.login !== null && samePage(url.href, this.site.login)) ||
+      logInPath.test(url.pathname)
+    );
   }
 
   /** Remember X's id for the approved account when the site looks the profile up. */
@@ -988,8 +1101,9 @@ export class BrowserSession {
       await this.page.waitForTimeout(300);
       await this.settle();
     };
-    // Any key can submit or blur a field that saves, so each press counts its changes.
-    await this.acting(press);
+    // Any key can submit or blur a field that saves, so each press counts its changes. Escape
+    // only closes things: what it would send past the limit is dropped without failing.
+    await this.acting(press, key === 'Escape');
   }
 
   private focusedField() {
@@ -1000,6 +1114,7 @@ export class BrowserSession {
   }
 
   async scroll(direction: 'down' | 'up') {
+    await this.refreshStop();
     await this.page.mouse.wheel(0, direction === 'down' ? 800 : -800);
     await this.page.waitForTimeout(800);
   }
@@ -1082,6 +1197,7 @@ export class BrowserSession {
     if (this.closed) return;
     this.closed = true;
     clearInterval(this.lease.renew);
+    clearInterval(this.stopWatch);
     try {
       // The open web started without the agent's sign-ins; saving it would drop them.
       if (save && this.site.key !== OPEN_WEB) {

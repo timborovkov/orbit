@@ -99,6 +99,28 @@ const pages: Record<string, Record<string, string>> = {
     '/prg': `<!doctype html><title>Thread</title>
 <form method="post" action="/prg-post"><input aria-label="Reply text" name="text">
 <button>Reply</button></form>`,
+    // A form that names an action, but whose script stops it and posts to an API instead.
+    '/react-form': `<!doctype html><title>Thread</title>
+<form method="post" action="/posts" onsubmit="event.preventDefault();
+  fetch('/api/posts', { method: 'POST', body: 'text=hi' })">
+<input aria-label="Reply text" name="text"><button>Reply</button></form>`,
+    // A server-action form: its action is script, never a URL.
+    '/action-form': `<!doctype html><title>Thread</title>
+<form action="javascript:void 0" onsubmit="event.preventDefault();
+  fetch('/action-form', { method: 'POST', body: 'text=hi' })">
+<input aria-label="Reply text" name="text"><button>Reply</button></form>`,
+    // A form whose post finds the session expired and is sent to log in.
+    '/expired': `<!doctype html><title>Thread</title>
+<form method="post" action="/expired-post"><input aria-label="Reply text" name="text">
+<button>Reply</button></form>`,
+    '/login': `<!doctype html><title>Log in</title><input type="password" aria-label="Password">`,
+    // Search over GraphQL as the agent types, and a dialog that reports being closed.
+    '/graphql': `<!doctype html><title>Search</title>
+<input aria-label="Search" oninput="fetch('/graphql', { method: 'POST',
+  body: JSON.stringify({ query: 'query Search($q: String) { search(q: $q) { id } }', variables: { q: this.value } }) })">
+<script>document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') fetch('/telemetry', { method: 'POST', body: 'e=close' });
+});</script>`,
     // Typing saves a draft, and one click sends two changes.
     '/autosave': `<!doctype html><title>Draft</title>
 <input aria-label="Draft" oninput="fetch('/autosave', { method: 'POST', body: this.value })">
@@ -197,6 +219,8 @@ beforeAll(async () => {
         return Response.json({ comment: 'posted' });
       if (host === 'example.com' && url.pathname === '/prg-post')
         return new Response(null, { status: 303, headers: { location: '/prg' } });
+      if (host === 'example.com' && url.pathname === '/expired-post')
+        return new Response(null, { status: 302, headers: { location: '/login?next=/expired' } });
       if (url.pathname.includes('CreateTweet'))
         return Response.json({
           data: { create_tweet: { tweet_results: { result: { rest_id: '999' } } } },
@@ -978,6 +1002,113 @@ test('full control stops the page writing once a pause or a new write mode is se
     expect(writes('/vote')).toEqual([]);
     // From then on, requests the page sends on its own do not change the site either.
     expect(await pagePost(session, '/events')).toBe('blocked');
+  } finally {
+    await session.close();
+  }
+});
+
+test('ask first publishes a form whose script sends it elsewhere, but not a native one', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'ask');
+  for (const path of ['/react-form', '/action-form']) {
+    const approved = plan({
+      site: 'example.com',
+      kind: 'action',
+      target: `https://example.com${path}`,
+      summary: 'Reply on the thread.',
+      text: 'hi',
+    });
+    const session = await open(agentId, 'example.com', 'submit', approved);
+    try {
+      received.length = 0;
+      await session.goto(`https://example.com${path}`);
+      const result = await session.publish(await control(session, 'Reply'));
+      expect(result).toMatchObject({ sent: true, ok: true });
+      expect(received.filter((request) => request.method === 'POST')).toHaveLength(1);
+    } finally {
+      await session.close();
+    }
+  }
+  // The forum's form submits natively: the script's tracking post is not the action.
+  const approved = plan({
+    site: 'example.com',
+    kind: 'action',
+    target: 'https://example.com/',
+    summary: 'Reply on the thread.',
+    text: 'hi',
+  });
+  const session = await open(agentId, 'example.com', 'submit', approved);
+  try {
+    received.length = 0;
+    await session.goto('https://example.com/');
+    const result = await session.publish(await control(session, 'Reply'));
+    expect(result).toMatchObject({ sent: true, ok: true });
+    expect(writes('/track')).toEqual([]);
+    expect(writes('/comment')).toHaveLength(1);
+  } finally {
+    await session.close();
+  }
+});
+
+test('ask first does not count a post redirected to log in as sent', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'ask');
+  const approved = plan({
+    site: 'example.com',
+    kind: 'action',
+    target: 'https://example.com/expired',
+    summary: 'Reply on the thread.',
+    text: 'hi',
+  });
+  const session = await open(agentId, 'example.com', 'submit', approved);
+  try {
+    await session.goto('https://example.com/expired');
+    const result = await session.publish(await control(session, 'Reply'));
+    expect(result).toMatchObject({ sent: true, ok: false, status: 302 });
+  } finally {
+    await session.close();
+  }
+});
+
+test('full control stops page writes after a pause without the agent clicking', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'full');
+  const session = await open(agentId, 'example.com', 'task');
+  try {
+    await session.goto('https://example.com/');
+    expect(await pagePost(session, '/seen')).toBe('sent');
+    await sql`update controls set paused = true where id = 1`;
+    // Scrolling checks again, as an infinite feed writes while the agent only scrolls.
+    await session.scroll('down');
+    expect(await pagePost(session, '/seen')).toBe('blocked');
+    await sql`update controls set paused = false where id = 1`;
+    await session.scroll('down');
+    expect(await pagePost(session, '/seen')).toBe('sent');
+    // Between steps, the regular check finds the pause too.
+    await sql`update controls set paused = true where id = 1`;
+    await Bun.sleep(5500);
+    expect(await pagePost(session, '/seen')).toBe('blocked');
+  } finally {
+    await sql`update controls set paused = false where id = 1`;
+    await session.close();
+  }
+}, 20_000);
+
+test('full control does not count GraphQL reads, and Escape never fails on the limit', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'full', 1);
+  const session = await open(agentId, 'example.com', 'task');
+  try {
+    received.length = 0;
+    await session.goto('https://example.com/graphql');
+    await session.typeText(await control(session, 'Search'), 'orbit');
+    await session.typeText(await control(session, 'Search'), 'agents');
+    expect(writes('/graphql').length).toBeGreaterThan(0);
+    expect(session.takeWrites()).toBe(0);
+    await session.record('type text', { writes: 1 });
+    // The hour's one change is used: Escape still closes things, and what it sends is dropped.
+    await session.press('Escape');
+    expect(writes('/telemetry')).toEqual([]);
   } finally {
     await session.close();
   }
