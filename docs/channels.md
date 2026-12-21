@@ -32,6 +32,12 @@ cursor, post formatting and reciprocal identity-claim checks.
    the send attempt durably before calling the API and retry confirmed
    rejections only. The shared dispatcher writes the outcome and usage to
    PostgreSQL. See [X replies](x-discovery-replies.md).
+5. `send` runs inside the dispatch transaction, which holds the agent lock and
+   the global pause row. Work that takes more than a few seconds, such as a
+   browser session, must not happen there. Give the action a `dispatch` handler
+   that prepares outside the transaction and then calls `processOutboundJob`
+   with an override whose `send` makes only the final write, as
+   [browser submissions](../apps/web/src/lib/runtime/browser/submit.ts) do.
 
 The source event links to History and supports People, evaluation cases, and
 agent-owned memory evidence. Replays use the saved case input and never

@@ -303,7 +303,7 @@ views shows them in a second row. Inbox holds Approvals, X Reply Review,
 Email, X DMs and Follow-ups. Leave a channel view out of the navigation while
 that channel is off and holds nothing to review; links still open it, and it
 shows in the row while open. Email is set up from its own view, so the Overview
-and the Email reply routine link there. Activity holds History and Following. Badge an
+and the Email reply routine link there. Activity holds History, Following and Browser. Badge an
 area only with counts that wait on the administrator. Returning to an area reopens the view last used
 there. Save evaluation cases from History or Email and open comparisons from
 global Evaluations.
@@ -544,6 +544,36 @@ are never editable. Email work participates in the workspace’s pending-state r
 
 Playwright verified admin mailbox controls, thread navigation, draft review,
 send-outcome rendering, and the mobile layout in both themes at 1440px and 390px.
+
+### Browser
+
+The Browser view under Activity follows the Routines pattern in a 54rem column.
+A notice at the top names any site waiting for a human check and links to Live
+view. An Access panel holds two rows, Browsing and Read the open web, each with
+an On/Off state label and one outline Turn on/Turn off button.
+
+Sites lists one collapsible card per site: X and Reddit first, then added
+domains, then Add a site, which opens when there are no added sites. A
+collapsed card shows a mark, the name, a line with the handle or the write mode
+and hourly limit, and state labels: sign-in state, No log-in, and Not labelled
+as automated. Attention states (Needs you, Sign-in failed, Failed, not
+labelled) use the violet selection tint; Signed in adds a dot; a card whose
+site needs a human check opens by default. An added site's card holds its
+settings form, then a Log-in section with the optional account form. Each form
+has one footer: Remove on the left as a danger outline, Save on the right.
+Passwords and authenticator keys are write-only: the form shows whether one is
+stored, never its value.
+
+Live view shows the latest frame while a session runs. Take over opens an
+administrator session on that site; the frame becomes a click target and
+typing, keys, scroll and Hand back sit below it. Hand back resets the account
+status so the next run re-checks the login. Live view and Recent steps are
+panels below Sites. Recent steps shows one row per step: the time in mono, the
+action with its site and purpose, then links to the page, the screenshot while
+it is retained, and the run.
+
+Configuration’s model editor has a Browser row that defaults to the Main model;
+Choose a browser model sets a separate profile for browser sub-runs.
 
 ### Access
 

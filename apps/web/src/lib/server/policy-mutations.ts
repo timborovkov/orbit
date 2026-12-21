@@ -105,6 +105,16 @@ export function persistFeedGrant(actor: string, agentId: string, enabled: boolea
   return persistAgentToolGrant(actor, agentId, 'social.feed', enabled, 'Feed permission saved.');
 }
 
+export function persistBrowserTaskGrant(actor: string, agentId: string, enabled: boolean) {
+  return persistAgentToolGrant(
+    actor,
+    agentId,
+    'browser.task',
+    enabled,
+    'Browsing permission saved.',
+  );
+}
+
 export async function persistCommitmentGrant(
   actor: string,
   agentId: string,

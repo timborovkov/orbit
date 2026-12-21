@@ -692,7 +692,8 @@ export async function simulate(
           !hasTregTools &&
           !retrievalTools.x_follow &&
           !retrievalTools.x_unfollow &&
-          !retrievalTools.social_feed
+          !retrievalTools.social_feed &&
+          !retrievalTools.browser_task
             ? Math.min(options.maxToolSteps ?? 1, 1)
             : options.maxToolSteps;
         if (options.adminChatPrompt) {

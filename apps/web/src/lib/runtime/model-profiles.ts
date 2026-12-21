@@ -46,7 +46,12 @@ const overrideSchema = profileSchema.partial().extend({
   presencePenalty: profileSchema.shape.presencePenalty.nullish(),
 });
 export const modelProfilesSchema = z.strictObject({
-  defaults: z.strictObject({ evaluator: profileSchema, main: profileSchema }),
+  defaults: z.strictObject({
+    evaluator: profileSchema,
+    main: profileSchema,
+    /** Drives browser sessions; the main model is used when it is not set. */
+    browser: profileSchema.optional(),
+  }),
   overrides: z
     .record(
       z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/),
@@ -126,4 +131,12 @@ export function compactModelProfiles(profiles: ModelProfiles): ModelProfiles {
     }),
   );
   return { ...profiles, overrides };
+}
+
+/** The model that drives browser sessions: the browser default, else the main model. */
+export function resolveBrowserModelProfile(profiles: ModelProfiles): ResolvedModelProfile {
+  const browser = profiles.defaults.browser;
+  return browser
+    ? { ...browser, maxOutputTokens: browser.maxOutputTokens ?? defaultOutputTokens }
+    : resolveModelProfile(profiles, 'main');
 }

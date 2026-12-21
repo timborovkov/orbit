@@ -1,0 +1,1538 @@
+import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import postgres from 'postgres';
+
+import { planBrowserSubmit } from '@/lib/browser/submit';
+import { runBrowserAgent } from '@/lib/runtime/browser/agent';
+import { startEgressProxy } from '@/lib/runtime/browser/egress';
+import {
+  BrowserBusyError,
+  BrowserSession,
+  BrowserSessionError,
+  useTestBrowserNetwork,
+} from '@/lib/runtime/browser/session';
+import {
+  loadBrowserAccount,
+  loadBrowserProfile,
+  resolveBrowserSite,
+  saveBrowserProfile,
+} from '@/lib/runtime/browser/store';
+import { removeBrowserAccount } from '@/lib/server/browser-mutations';
+
+// Real Chromium, the real session guards and real PostgreSQL. X and Reddit are local HTTPS
+// fixtures reached through a test egress proxy; `received` is what actually got to the "site".
+const databaseUrl =
+  process.env.TEST_DATABASE_URL ?? 'postgres://orbit:orbit_dev@127.0.0.1:5432/orbit_test';
+if (!new URL(databaseUrl).pathname.endsWith('/orbit_test')) throw new Error('Use orbit_test.');
+process.env.DATABASE_URL = databaseUrl;
+process.env.ORBIT_ENCRYPTION_KEY ??= 'a'.repeat(64);
+const sql = postgres(databaseUrl);
+const actor = 'browser-session-fixture@example.test';
+const agents: string[] = [];
+const received: { method: string; host: string; path: string; body: string }[] = [];
+let certDir = '';
+let fixture: ReturnType<typeof Bun.serve> | undefined;
+let proxy: { url: string; close: () => void } | undefined;
+/** The global outbound pause before these tests; full control needs it released. */
+let pausedBefore: boolean | undefined;
+
+const statusPage = (id: string) => `<!doctype html><title>Post ${id}</title>
+<article data-testid="tweet"><p data-testid="tweetText">Post ${id}</p></article>
+<textarea aria-label="Post your reply"></textarea>
+<button data-testid="tweetButton" onclick="reply()">Reply</button>
+<button data-testid="like" onclick="like()">Like</button>
+<button data-testid="retweet" onclick="call('CreateRetweet', { tweet_id: '${id}' })">Repost</button>
+<script>
+const call = (op, variables) => fetch('/i/api/graphql/q1/' + op, {
+  method: 'POST', headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ variables }) });
+function reply() {
+  call('CreateTweet', { tweet_text: document.querySelector('textarea').value,
+    reply: { in_reply_to_tweet_id: '${id}' } });
+}
+function like() { call('FavoriteTweet', { tweet_id: '${id}' }); }
+</script>`;
+
+/** A profile loads its account id the way X does, and offers Follow and a message box. */
+const profilePage = (handle: string, id: string) => `<!doctype html><title>@${handle}</title>
+<h1>@${handle}</h1>
+<button data-testid="${id}-follow" onclick="fetch('/i/api/1.1/friendships/create.json',
+{method:'POST',body:'user_id=${id}'})">Follow</button>
+${dmComposer(id)}
+<script>fetch('/i/api/graphql/u1/UserByScreenName?variables=' +
+  encodeURIComponent(JSON.stringify({ screen_name: '${handle}' })));</script>`;
+
+const dmComposer = (recipient: string) => `<textarea aria-label="Start a new message"></textarea>
+<button data-testid="dmComposerSendButton" onclick="fetch('/i/api/1.1/dm/new2.json', {
+  method: 'POST', headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ conversation_id: '7-${recipient}',
+    text: document.querySelector('textarea').value }) })">Send</button>`;
+
+/** An added forum: a vote button that writes, and an analytics beacon to a third party. */
+const forumPage = (title: string) => `<!doctype html><title>${title}</title>
+<h1>${title}</h1>
+<input aria-label="Comment">
+<input type="password" aria-label="Password">
+<button onclick="fetch('/vote', { method: 'POST', body: 'id=1' })">Upvote</button>
+<button onclick="fetch('https://iana.org/collect', { method: 'POST', body: 'e=vote', mode: 'no-cors' })">Track</button>
+<form method="post" action="/comment" onsubmit="fetch('/track', { method: 'POST', body: 'e=reply' })">
+<input aria-label="Reply text" name="text"><button>Reply</button></form>
+<script>document.cookie = 'forum_session=1; path=/; max-age=3600';</script>`;
+
+const pages: Record<string, Record<string, string>> = {
+  'example.com': {
+    '/': forumPage('Forum'),
+    '/u/other_agent': forumPage('Another agent'),
+    '/thread/2': forumPage('Another thread'),
+    // A script-driven form: no action of its own, it posts to an API.
+    '/js-form': `<!doctype html><title>Thread</title>
+<form onsubmit="event.preventDefault(); fetch('/api/posts', { method: 'POST', body: 'text=hi' })
+  .then((r) => r.json()).then(() => document.title = 'Posted')">
+<input aria-label="Reply text" name="text"><button>Reply</button></form>`,
+    // A control outside any form that reports the click before it acts.
+    '/js-button': `<!doctype html><title>Thread</title>
+<div role="button" onclick="navigator.sendBeacon('/beacon', 'e=like');
+  setTimeout(() => fetch('/api/like', { method: 'POST', body: 'id=1' }), 50)">Like</div>`,
+    // A log-in step that asks for the code the site emailed.
+    '/verify': `<!doctype html><title>Verify</title>
+<form method="post" action="/verify-post"><input aria-label="Code" name="code">
+<button>Verify</button></form>`,
+    // A traditional form that answers its post with a redirect.
+    '/prg': `<!doctype html><title>Thread</title>
+<form method="post" action="/prg-post"><input aria-label="Reply text" name="text">
+<button>Reply</button></form>`,
+    // A form that names an action, but whose script stops it and posts to an API instead.
+    '/react-form': `<!doctype html><title>Thread</title>
+<form method="post" action="/posts" onsubmit="event.preventDefault();
+  fetch('/api/posts', { method: 'POST', body: 'text=hi' })">
+<input aria-label="Reply text" name="text"><button>Reply</button></form>`,
+    // The same, with a handler that also stops the event spreading.
+    '/stop-form': `<!doctype html><title>Thread</title>
+<form method="post" action="/posts" onsubmit="event.preventDefault(); event.stopPropagation();
+  fetch('/api/posts', { method: 'POST', body: 'text=hi' })">
+<input aria-label="Reply text" name="text"><button>Reply</button></form>`,
+    // A GraphQL site: the click refetches with a query, then sends the mutation.
+    '/gql-like': `<!doctype html><title>Thread</title>
+<div role="button" onclick="fetch('/graphql', { method: 'POST', headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ query: 'query Viewer { viewer { id } }' }) });
+  setTimeout(() => fetch('/graphql', { method: 'POST', headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ query: 'mutation Like { like(id: 1) { id } }' }) }), 50)">Like</div>`,
+    // A persisted-query site: neither request names its operation's kind.
+    '/apq-like': `<!doctype html><title>Thread</title>
+<div role="button" onclick="fetch('/graphql', { method: 'POST', headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ operationName: 'Viewer', extensions: { persistedQuery: { sha256Hash: 'a' } } }) });
+  setTimeout(() => fetch('/graphql', { method: 'POST', headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ operationName: 'LikePost', extensions: { persistedQuery: { sha256Hash: 'b' } } }) }), 50)">Like</div>`,
+    // A read-only GraphQL page: its content loads with a query.
+    '/gql-thread': `<!doctype html><title>Thread</title><main id="posts">Loading</main>
+<script>fetch('/api/graphql', { method: 'POST', headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ query: 'query Thread { posts { id } }' }) })
+  .then((r) => r.json()).then(() => { document.getElementById('posts').textContent = 'First post'; });</script>`,
+    // A server-action form: its action is script, never a URL.
+    '/action-form': `<!doctype html><title>Thread</title>
+<form action="javascript:void 0" onsubmit="event.preventDefault();
+  fetch('/action-form', { method: 'POST', body: 'text=hi' })">
+<input aria-label="Reply text" name="text"><button>Reply</button></form>`,
+    // A form whose post finds the session expired and is sent to log in.
+    '/expired': `<!doctype html><title>Thread</title>
+<form method="post" action="/expired-post"><input aria-label="Reply text" name="text">
+<button>Reply</button></form>`,
+    '/login': `<!doctype html><title>Log in</title><input type="password" aria-label="Password">`,
+    // Search over GraphQL as the agent types, and a dialog that reports being closed.
+    '/graphql': `<!doctype html><title>Search</title>
+<input aria-label="Search" oninput="fetch('/graphql', { method: 'POST',
+  body: JSON.stringify({ query: 'query Search($q: String) { search(q: $q) { id } }', variables: { q: this.value } }) })">
+<script>document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') fetch('/telemetry', { method: 'POST', body: 'e=close' });
+});</script>`,
+    // Typing saves a draft, and one click sends two changes.
+    '/autosave': `<!doctype html><title>Draft</title>
+<input aria-label="Draft" oninput="fetch('/autosave', { method: 'POST', body: this.value })">
+<button onclick="fetch('/vote', { method: 'POST' }); fetch('/vote', { method: 'POST' })">Double vote</button>`,
+  },
+  'example.org': { '/': forumPage('Other site') },
+  'example.net': {
+    '/': `<!doctype html><title>Open page</title>
+<input type="text" aria-label="Email">
+<button onclick="fetch('/subscribe', { method: 'POST', body: 'e=1' })">Subscribe</button>
+<script>document.cookie = 'tracker=1; path=/; max-age=3600';</script>`,
+  },
+  'x.com': {
+    '/alice': profilePage('alice', '11'),
+    '/bob': profilePage('bob', '22'),
+    // The inbox lists @alice, but its open conversation is with bob.
+    '/messages': `<!doctype html><title>Messages</title>
+<ul><li>@alice · Thanks for the intro</li><li>@bob · See you there</li></ul>${dmComposer('22')}`,
+    '/i/flow/login': `<!doctype html><title>Log in</title>
+<input type="search" aria-label="Search query">
+<input type="text" aria-label="Phone, email, or username" autocomplete="username">
+<input type="password" aria-label="Password" autocomplete="current-password">`,
+    '/home': '<!doctype html><title>Home</title><a href="/compose/post">Post</a>',
+    '/alice/status/100': statusPage('100'),
+    '/bob/status/200': statusPage('200'),
+    '/settings/profile': `<!doctype html><title>Profile</title>
+<input aria-label="Bio"><button onclick="fetch('/i/api/1.1/account/update_profile.json',
+{method:'POST',body:'description=hijacked'})">Save</button>`,
+  },
+  'www.reddit.com': {
+    '/r/test/comments/abc123/title/': `<!doctype html><title>Reddit post</title>
+<shreddit-post id="t3_abc123" permalink="/r/test/comments/abc123/title/" author="carol"
+  post-title="A post"></shreddit-post>
+<script>
+customElements.define('shreddit-post', class extends HTMLElement {
+  constructor() {
+    super();
+    const root = this.attachShadow({ mode: 'open' });
+    root.innerHTML = '<button aria-label="Upvote">Upvote</button>' +
+      '<button aria-label="Downvote">Downvote</button>';
+    root.querySelectorAll('button').forEach((button, index) => {
+      button.onclick = () => fetch('/svc/shreddit/vote', {
+        method: 'POST', body: new URLSearchParams({ id: this.id, dir: index ? '-1' : '1' }) });
+    });
+  }
+});
+</script>`,
+  },
+};
+
+beforeAll(async () => {
+  certDir = mkdtempSync(join(tmpdir(), 'orbit-browser-fixture-'));
+  const openssl = Bun.spawnSync([
+    'openssl',
+    'req',
+    '-x509',
+    '-newkey',
+    'rsa:2048',
+    '-nodes',
+    '-days',
+    '1',
+    '-subj',
+    '/CN=x.com',
+    '-addext',
+    'subjectAltName=DNS:x.com,DNS:*.x.com,DNS:reddit.com,DNS:*.reddit.com,DNS:example.com,DNS:example.org,DNS:example.net,DNS:iana.org',
+    '-keyout',
+    join(certDir, 'key.pem'),
+    '-out',
+    join(certDir, 'cert.pem'),
+  ]);
+  if (openssl.exitCode !== 0) throw new Error(openssl.stderr.toString());
+  fixture = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    tls: {
+      cert: readFileSync(join(certDir, 'cert.pem'), 'utf8'),
+      key: readFileSync(join(certDir, 'key.pem'), 'utf8'),
+    },
+    async fetch(request) {
+      const url = new URL(request.url);
+      const host = (request.headers.get('host') ?? '').replace(/:\d+$/, '');
+      received.push({
+        method: request.method,
+        host,
+        path: url.pathname,
+        body: request.method === 'GET' ? '' : await request.text(),
+      });
+      const page = pages[host]?.[url.pathname];
+      if (page) return new Response(page, { headers: { 'content-type': 'text/html' } });
+      if (url.pathname.endsWith('/UserByScreenName')) {
+        const { screen_name } = JSON.parse(url.searchParams.get('variables') ?? '{}');
+        const ids: Record<string, string> = { alice: '11', bob: '22' };
+        return Response.json({ data: { user: { result: { rest_id: ids[screen_name] } } } });
+      }
+      if (host === 'example.com' && url.pathname === '/comment')
+        return Response.json({ comment: 'posted' });
+      if (host === 'example.com' && url.pathname === '/verify-post')
+        return new Response(null, { status: 303, headers: { location: '/verify' } });
+      if (host === 'example.com' && url.pathname === '/prg-post')
+        return new Response(null, { status: 303, headers: { location: '/prg' } });
+      if (host === 'example.com' && url.pathname === '/expired-post')
+        return new Response(null, { status: 302, headers: { location: '/login?next=/expired' } });
+      if (url.pathname.includes('CreateTweet'))
+        return Response.json({
+          data: { create_tweet: { tweet_results: { result: { rest_id: '999' } } } },
+        });
+      return Response.json({ ok: true });
+    },
+  });
+  const port = fixture.port!;
+  proxy = await startEgressProxy((host, requested) =>
+    Promise.resolve(
+      requested === 443 &&
+        (host === 'x.com' ||
+          host.endsWith('reddit.com') ||
+          ['example.com', 'example.org', 'example.net', 'iana.org'].includes(host))
+        ? [{ host: '127.0.0.1', port }]
+        : null,
+    ),
+  );
+  await useTestBrowserNetwork({ proxy: proxy.url });
+  pausedBefore = (await sql`select paused from controls where id = 1`)[0]?.paused;
+  await sql`insert into controls (id, paused) values (1, false)
+    on conflict (id) do update set paused = false`;
+});
+
+afterAll(async () => {
+  if (pausedBefore === undefined) await sql`delete from controls where id = 1`;
+  else await sql`update controls set paused = ${pausedBefore} where id = 1`;
+  await useTestBrowserNetwork(undefined);
+  proxy?.close();
+  await fixture?.stop(true);
+  rmSync(certDir, { recursive: true, force: true });
+  for (const id of agents) {
+    await sql`delete from browser_steps where agent_id = ${id}`;
+    await sql`delete from browser_leases where agent_id = ${id}`;
+    await sql`delete from browser_profiles where agent_id = ${id}`;
+    await sql`delete from browser_accounts where agent_id = ${id}`;
+    await sql`delete from agents where id = ${id}`;
+  }
+  await sql`delete from audit where actor = ${actor}`;
+  await sql.end();
+});
+
+async function agent() {
+  const id = randomUUID();
+  agents.push(id);
+  await sql`insert into agents (id, name, mission, lifecycle)
+    values (${id}, ${'Browser fixture ' + id}, 'Test the browser.', 'live')`;
+  return id;
+}
+
+async function account(agentId: string, site: 'x' | 'reddit') {
+  await sql`insert into browser_accounts (agent_id, site, username, handle, encrypted_password)
+    values (${agentId}, ${site}, ${'fixture-' + site}, ${'fixture_' + site}, 'unused')`;
+}
+
+async function open(
+  agentId: string,
+  key: string,
+  purpose: 'task' | 'submit',
+  submission?: Parameters<typeof BrowserSession.open>[0]['submission'],
+  mayWrite = true,
+) {
+  const site = await resolveBrowserSite(agentId, key);
+  if (!site) throw new Error(`${key} is not one of the agent's sites.`);
+  return BrowserSession.open({
+    agentId,
+    site,
+    purpose,
+    holder: `test:${randomUUID()}`,
+    signal: new AbortController().signal,
+    waitMs: 2000,
+    submission,
+    mayWrite,
+  });
+}
+
+async function addedSite(
+  agentId: string,
+  domain: string,
+  writeMode: 'read' | 'ask' | 'full',
+  writesPerHour = 10,
+) {
+  await sql`insert into browser_sites (agent_id, domain, home_url, write_mode, writes_per_hour)
+    values (${agentId}, ${domain}, ${`https://${domain}/`}, ${writeMode}, ${writesPerHour})`;
+}
+
+async function control(session: BrowserSession, label: string) {
+  const page = await session.observe();
+  const element = page.elements.find((entry) => entry.label === label);
+  if (!element) throw new Error(`No ${label} control.`);
+  return element.ref;
+}
+
+function plan(input: Parameters<typeof planBrowserSubmit>[0]) {
+  const parsed = planBrowserSubmit(input);
+  if (!('plan' in parsed)) throw new Error(parsed.error);
+  return parsed.plan;
+}
+
+const writes = (path: string) =>
+  received.filter((request) => request.method !== 'GET' && request.path.includes(path));
+
+/** A request the page itself sends, as a site script would. */
+async function pagePost(session: BrowserSession, url: string, body = '{}') {
+  return session.page.evaluate(
+    async ([target, payload]) => {
+      try {
+        await fetch(target, { method: 'POST', body: payload, mode: 'no-cors' });
+        return 'sent';
+      } catch {
+        return 'blocked';
+      }
+    },
+    [url, body] as const,
+  );
+}
+
+test('browsing reads the site but never publishes', async () => {
+  const agentId = await agent();
+  const session = await open(agentId, 'x', 'task');
+  try {
+    received.length = 0;
+    await session.goto('https://x.com/alice/status/100');
+    const page = await session.observe();
+    expect(page.posts.map(({ id }) => id)).toEqual([]);
+    const reply = page.elements.find(({ testId }) => testId === 'tweetButton')!;
+    expect(reply.label).toBe('Reply');
+    await expect(session.click(reply.ref)).rejects.toBeInstanceOf(BrowserSessionError);
+    // A page script that tries anyway is stopped before the request leaves the browser.
+    expect(await pagePost(session, '/i/api/graphql/q1/CreateTweet')).toBe('blocked');
+    expect(await pagePost(session, '/i/api/graphql/q1/FavoriteTweet')).toBe('blocked');
+    expect(
+      await session.page.evaluate(() =>
+        fetch('/i/api/graphql/q2/HomeTimeline').then((response) => response.status),
+      ),
+    ).toBe(200);
+    expect(writes('CreateTweet')).toEqual([]);
+    expect(writes('FavoriteTweet')).toEqual([]);
+    expect(received.some(({ path }) => path.endsWith('/HomeTimeline'))).toBe(true);
+  } finally {
+    await session.close(false);
+  }
+}, 60_000);
+
+test('browsing cannot change the agent’s own account', async () => {
+  const agentId = await agent();
+  const session = await open(agentId, 'x', 'task');
+  try {
+    received.length = 0;
+    await session.goto('https://x.com/settings/profile');
+    expect(await pagePost(session, '/i/api/1.1/account/update_profile.json', 'description=x')).toBe(
+      'blocked',
+    );
+    expect(await pagePost(session, '/i/api/1.1/account/settings.json', 'protected=true')).toBe(
+      'blocked',
+    );
+    expect(await pagePost(session, '/i/api/graphql/q3/UpdateProfile')).toBe('blocked');
+    const save = (await session.observe()).elements.find(({ label }) => label === 'Save')!;
+    await expect(session.click(save.ref)).rejects.toBeInstanceOf(BrowserSessionError);
+    expect(received.filter(({ method }) => method !== 'GET')).toEqual([]);
+  } finally {
+    await session.close(false);
+  }
+}, 60_000);
+
+test('a session on one site cannot write to or open another site', async () => {
+  const agentId = await agent();
+  const session = await open(agentId, 'x', 'task');
+  try {
+    received.length = 0;
+    await session.goto('https://x.com/home');
+    expect(await pagePost(session, 'https://www.reddit.com/svc/shreddit/vote', 'id=t3_1')).toBe(
+      'blocked',
+    );
+    await expect(
+      session.page.goto('https://www.reddit.com/r/test/comments/abc123/title/'),
+    ).rejects.toThrow();
+    expect(received.filter(({ host }) => host.endsWith('reddit.com'))).toEqual([]);
+  } finally {
+    await session.close(false);
+  }
+}, 60_000);
+
+test('an approved reply is published once, on the approved post only', async () => {
+  const agentId = await agent();
+  const approved = plan({
+    site: 'x',
+    kind: 'reply',
+    target: 'https://x.com/alice/status/100',
+    text: 'Approved reply',
+  });
+  const session = await open(agentId, 'x', 'submit', approved);
+  try {
+    received.length = 0;
+    await session.goto('https://x.com/alice/status/100');
+    let page = await session.observe();
+    const box = page.elements.find(({ label }) => label === 'Post your reply')!;
+    await session.typeApproved(box.ref, 'Approved reply');
+    page = await session.observe();
+    const reply = page.elements.find(({ testId }) => testId === 'tweetButton')!;
+    // The browser model may not click it; Orbit does, once, after its final checks.
+    await expect(session.click(reply.ref)).rejects.toBeInstanceOf(BrowserSessionError);
+    const published = await session.publish(reply.ref);
+    expect(published).toMatchObject({ sent: true, ok: true, status: 200 });
+    expect(await session.publish(reply.ref)).toMatchObject({ sent: false });
+    expect(await pagePost(session, '/i/api/graphql/q1/CreateTweet')).toBe('blocked');
+    const sent = writes('CreateTweet');
+    expect(sent).toHaveLength(1);
+    expect(JSON.parse(sent[0].body)).toEqual({
+      variables: { tweet_text: 'Approved reply', reply: { in_reply_to_tweet_id: '100' } },
+    });
+  } finally {
+    await session.close(false);
+  }
+}, 60_000);
+
+test('an approved reply is not published under a different post', async () => {
+  const agentId = await agent();
+  const approved = plan({
+    site: 'x',
+    kind: 'reply',
+    target: 'https://x.com/alice/status/100',
+    text: 'Approved reply',
+  });
+  const session = await open(agentId, 'x', 'submit', approved);
+  try {
+    received.length = 0;
+    // The browser model wandered to another post, by mistake or because a page told it to.
+    await session.goto('https://x.com/bob/status/200');
+    let page = await session.observe();
+    const box = page.elements.find(({ label }) => label === 'Post your reply')!;
+    await session.typeApproved(box.ref, 'Approved reply');
+    page = await session.observe();
+    const reply = page.elements.find(({ testId }) => testId === 'tweetButton')!;
+    expect(await session.publish(reply.ref)).toMatchObject({ sent: false });
+    expect(writes('CreateTweet')).toEqual([]);
+  } finally {
+    await session.close(false);
+  }
+}, 60_000);
+
+test('controls inside shadow DOM are observed and an approved upvote reaches the site', async () => {
+  const agentId = await agent();
+  const approved = plan({
+    site: 'reddit',
+    kind: 'like',
+    target: 'https://www.reddit.com/r/test/comments/abc123/title/',
+  });
+  const session = await open(agentId, 'reddit', 'submit', approved);
+  try {
+    received.length = 0;
+    await session.goto(approved.url);
+    const page = await session.observe();
+    const upvote = page.elements.find(({ label }) => label === 'Upvote');
+    expect(upvote).toBeDefined();
+    expect(page.posts).toMatchObject([{ id: 't3_abc123', authorHandle: 'carol' }]);
+    expect(await session.publish(upvote!.ref)).toMatchObject({ sent: true, ok: true });
+    expect(writes('/svc/shreddit/vote').map(({ body }) => body)).toEqual(['id=t3_abc123&dir=1']);
+  } finally {
+    await session.close(false);
+  }
+}, 60_000);
+
+test('one agent has one browser session at a time', async () => {
+  const agentId = await agent();
+  const first = await open(agentId, 'x', 'task');
+  try {
+    await expect(open(agentId, 'x', 'task')).rejects.toBeInstanceOf(BrowserBusyError);
+  } finally {
+    await first.close(false);
+  }
+  const second = await open(agentId, 'x', 'task');
+  await second.close(false);
+}, 60_000);
+
+const cookie = (name: string, domain: string) => ({
+  name,
+  value: 'fixture',
+  domain,
+  path: '/',
+  secure: true,
+  sameSite: 'Lax' as const,
+  expires: Math.floor(Date.now() / 1000) + 3600,
+});
+
+test('removing one site’s account signs the agent out of that site only', async () => {
+  const agentId = await agent();
+  await account(agentId, 'x');
+  await account(agentId, 'reddit');
+  const session = await open(agentId, 'x', 'task');
+  await session.page
+    .context()
+    .addCookies([cookie('auth_token', '.x.com'), cookie('reddit_session', '.reddit.com')]);
+  await session.close(true);
+  expect((await loadBrowserProfile(agentId))?.cookies?.map(({ name }) => name).sort()).toEqual([
+    'auth_token',
+    'reddit_session',
+  ]);
+  expect(await removeBrowserAccount(actor, agentId, 'x')).toMatchObject({
+    message: expect.any(String),
+  });
+  expect((await loadBrowserProfile(agentId))?.cookies?.map(({ name }) => name)).toEqual([
+    'reddit_session',
+  ]);
+}, 60_000);
+
+test('removing an account while its session is open still signs the agent out', async () => {
+  const agentId = await agent();
+  await account(agentId, 'x');
+  await account(agentId, 'reddit');
+  const session = await open(agentId, 'x', 'task');
+  await session.page
+    .context()
+    .addCookies([cookie('auth_token', '.x.com'), cookie('reddit_session', '.reddit.com')]);
+  await session.saveProfile();
+  await removeBrowserAccount(actor, agentId, 'x');
+  // The task finishes after the removal and saves what its browser still holds.
+  await session.close(true);
+  expect((await loadBrowserProfile(agentId))?.cookies?.map(({ name }) => name)).toEqual([
+    'reddit_session',
+  ]);
+}, 60_000);
+
+test('an approved like cannot be published as a repost, a reply or a downvote', async () => {
+  const agentId = await agent();
+  const like = plan({ site: 'x', kind: 'like', target: 'https://x.com/alice/status/100' });
+  const session = await open(agentId, 'x', 'submit', like);
+  try {
+    received.length = 0;
+    await session.goto(like.url);
+    const page = await session.observe();
+    const repost = page.elements.find(({ testId }) => testId === 'retweet')!;
+    const reply = page.elements.find(({ testId }) => testId === 'tweetButton')!;
+    expect(await session.publish(repost.ref)).toMatchObject({ sent: false });
+    expect(await session.publish(reply.ref)).toMatchObject({ sent: false });
+    expect(writes('CreateRetweet')).toEqual([]);
+    expect(writes('CreateTweet')).toEqual([]);
+  } finally {
+    await session.close(false);
+  }
+  const upvote = plan({
+    site: 'reddit',
+    kind: 'like',
+    target: 'https://www.reddit.com/r/test/comments/abc123/title/',
+  });
+  const reddit = await open(agentId, 'reddit', 'submit', upvote);
+  try {
+    received.length = 0;
+    await reddit.goto(upvote.url);
+    const downvote = (await reddit.observe()).elements.find(({ label }) => label === 'Downvote')!;
+    expect(await reddit.publish(downvote.ref)).toMatchObject({ sent: false });
+    expect(writes('/svc/shreddit/vote')).toEqual([]);
+  } finally {
+    await reddit.close(false);
+  }
+}, 90_000);
+
+test('an approved message goes only to the approved person', async () => {
+  const agentId = await agent();
+  const message = plan({ site: 'x', kind: 'dm', target: 'alice', text: 'Hello Alice' });
+  const session = await open(agentId, 'x', 'submit', message);
+  try {
+    received.length = 0;
+    await session.goto(message.url);
+    // The inbox names @alice, but its open conversation is someone else's.
+    await session.goto('https://x.com/messages');
+    let page = await session.observe();
+    let box = page.elements.find(({ label }) => label === 'Start a new message')!;
+    await session.typeApproved(box.ref, 'Hello Alice');
+    page = await session.observe();
+    let send = page.elements.find(({ testId }) => testId === 'dmComposerSendButton')!;
+    expect(await session.publish(send.ref)).toMatchObject({ sent: false });
+    expect(writes('dm/new2')).toEqual([]);
+    await session.goto(message.url);
+    page = await session.observe();
+    box = page.elements.find(({ label }) => label === 'Start a new message')!;
+    await session.typeApproved(box.ref, 'Hello Alice');
+    page = await session.observe();
+    send = page.elements.find(({ testId }) => testId === 'dmComposerSendButton')!;
+    expect(await session.publish(send.ref)).toMatchObject({ sent: true, ok: true });
+    expect(writes('dm/new2').map(({ body }) => JSON.parse(body))).toEqual([
+      { conversation_id: '7-11', text: 'Hello Alice' },
+    ]);
+  } finally {
+    await session.close(false);
+  }
+}, 90_000);
+
+test('stored log-in values are typed only into the field they belong in', async () => {
+  const agentId = await agent();
+  const session = await open(agentId, 'x', 'task');
+  try {
+    await session.goto('https://x.com/i/flow/login');
+    const page = await session.observe();
+    const field = (label: string) => page.elements.find((element) => element.label === label)!;
+    const search = field('Search query');
+    const username = field('Phone, email, or username');
+    const password = field('Password');
+    await expect(session.typeSecret(search.ref, 'secret', 'password')).rejects.toBeInstanceOf(
+      BrowserSessionError,
+    );
+    await expect(session.typeSecret(search.ref, 'name', 'username')).rejects.toBeInstanceOf(
+      BrowserSessionError,
+    );
+    await expect(session.typeSecret(username.ref, 'secret', 'password')).rejects.toBeInstanceOf(
+      BrowserSessionError,
+    );
+    await session.typeSecret(username.ref, 'fixture-x', 'username');
+    await session.typeSecret(password.ref, 'secret', 'password');
+    expect(await session.page.inputValue('input[type=search]')).toBe('');
+    expect(await session.page.inputValue('input[type=password]')).toBe('secret');
+  } finally {
+    await session.close(false);
+  }
+}, 60_000);
+
+test('the browser model runs without forced tool choice and keeps a plain-text ending', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'read');
+  const bodies: { tool_choice?: unknown }[] = [];
+  // OpenRouter has no endpoint for forced tool choice on models that reject it, current Claude
+  // models among them, and answers 404 as below.
+  const model = (message: Record<string, unknown>) =>
+    Response.json({
+      id: randomUUID(),
+      object: 'chat.completion',
+      created: 0,
+      model: 'test/model',
+      choices: [{ index: 0, message: { role: 'assistant', ...message }, finish_reason: 'stop' }],
+      usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+    });
+  const replies = [
+    model({
+      content: null,
+      tool_calls: [
+        {
+          id: 'call_1',
+          type: 'function',
+          function: {
+            name: 'finish',
+            arguments: JSON.stringify({ status: 'done', summary: 'Read it.', findings: 'Upvote' }),
+          },
+        },
+      ],
+    }),
+    model({ content: 'The page lists one post.' }),
+  ];
+  const fetchImpl = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body)) as { tool_choice?: unknown };
+    bodies.push(body);
+    if (body.tool_choice === 'required')
+      return Response.json(
+        {
+          error: {
+            code: 404,
+            message: "No endpoints found that support the provided 'tool_choice' value.",
+          },
+        },
+        { status: 404 },
+      );
+    return replies.shift()!;
+  }) as typeof fetch;
+  for (const expected of [
+    { status: 'done', summary: 'Read it.', findings: 'Upvote' },
+    {
+      status: 'failed',
+      summary: 'The browser model stopped without calling finish.',
+      findings: 'The page lists one post.',
+    },
+  ]) {
+    const session = await open(agentId, 'example.com', 'task');
+    try {
+      await session.goto('https://example.com/');
+      const result = await runBrowserAgent({
+        session,
+        mode: 'task',
+        goal: 'Read the front page.',
+        apiKey: 'test',
+        profile: { modelId: 'test/model', maxOutputTokens: 1000 },
+        maxSteps: 5,
+        signal: new AbortController().signal,
+        fetchImpl,
+      });
+      expect(result).toMatchObject(expected);
+    } finally {
+      await session.close(false);
+    }
+  }
+  expect(bodies.map((body) => body.tool_choice)).toEqual(['auto', 'auto']);
+}, 30_000);
+
+test('the browser model’s actions in one turn run in order and log their own changes', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'full');
+  const session = await open(agentId, 'example.com', 'task');
+  try {
+    await session.goto('https://example.com/prg');
+    const page = await session.observe();
+    const ref = (label: string) => page.elements.find((entry) => entry.label === label)!.ref;
+    const call = (id: string, name: string, input: Record<string, unknown>) => ({
+      id,
+      type: 'function',
+      function: { name, arguments: JSON.stringify(input) },
+    });
+    const turns = [
+      // Typing takes longer than a click, so run together the click would post an empty form.
+      [
+        call('a', 'type_text', { ref: ref('Reply text'), text: 'Typed first.' }),
+        call('b', 'click', { ref: ref('Reply') }),
+      ],
+      [call('c', 'finish', { status: 'done', summary: 'Posted.' })],
+    ];
+    const fetchImpl = (async () =>
+      Response.json({
+        id: randomUUID(),
+        object: 'chat.completion',
+        created: 0,
+        model: 'test/model',
+        choices: [
+          {
+            index: 0,
+            message: { role: 'assistant', content: null, tool_calls: turns.shift() },
+            finish_reason: 'tool_calls',
+          },
+        ],
+        usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+      })) as unknown as typeof fetch;
+    received.length = 0;
+    const result = await runBrowserAgent({
+      session,
+      mode: 'task',
+      goal: 'Reply on the thread.',
+      apiKey: 'test',
+      profile: { modelId: 'test/model', maxOutputTokens: 1000 },
+      maxSteps: 5,
+      signal: new AbortController().signal,
+      fetchImpl,
+    });
+    expect(result.status).toBe('done');
+    expect(writes('/prg-post').map((request) => request.body)).toEqual(['text=Typed+first.']);
+    const steps = await sql`select action, detail from browser_steps
+      where agent_id = ${agentId} and action in ('type text', 'click') order by step`;
+    expect(steps.map((row) => [row.action, row.detail.writes ?? 0])).toEqual([
+      ['type text', 0],
+      ['click', 1],
+    ]);
+  } finally {
+    await session.close(false);
+  }
+}, 30_000);
+
+/** A fake OpenRouter that answers each request with the next turn's tool calls. */
+function scriptedModel(turns: { name: string; input: Record<string, unknown> }[][]) {
+  return (async () =>
+    Response.json({
+      id: randomUUID(),
+      object: 'chat.completion',
+      created: 0,
+      model: 'test/model',
+      choices: [
+        {
+          index: 0,
+          message: {
+            role: 'assistant',
+            content: null,
+            tool_calls: (turns.shift() ?? []).map(({ name, input }) => ({
+              id: randomUUID(),
+              type: 'function',
+              function: { name, arguments: JSON.stringify(input) },
+            })),
+          },
+          finish_reason: 'tool_calls',
+        },
+      ],
+      usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+    })) as unknown as typeof fetch;
+}
+
+test('after ready, the page stays as handed over and a later finish cannot cancel it', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'ask');
+  const session = await open(agentId, 'example.com', 'submit');
+  try {
+    await session.goto('https://example.com/');
+    const reply = await control(session, 'Reply');
+    const upvote = await control(session, 'Upvote');
+    received.length = 0;
+    const result = await runBrowserAgent({
+      session,
+      mode: 'submit',
+      goal: 'Reply on the thread.',
+      apiKey: 'test',
+      profile: { modelId: 'test/model', maxOutputTokens: 1000 },
+      maxSteps: 5,
+      signal: new AbortController().signal,
+      // One turn: hand over Reply, then try to click something else and give up.
+      fetchImpl: scriptedModel([
+        [
+          { name: 'ready', input: { ref: reply } },
+          { name: 'click', input: { ref: upvote } },
+          { name: 'finish', input: { status: 'failed', summary: 'Changed my mind.' } },
+        ],
+      ]),
+    });
+    expect(result.readyRef).toBe(reply);
+    expect(result.status).toBe('done');
+    const steps = await sql`select action from browser_steps
+      where session_id = ${session.sessionId} order by step`;
+    expect(steps.map((row) => row.action)).not.toContain('click');
+    expect(steps.map((row) => row.action)).not.toContain('finish');
+    expect(received.filter((request) => request.method !== 'GET')).toEqual([]);
+  } finally {
+    await session.close(false);
+  }
+}, 30_000);
+
+test('after finish, a ready or another step in the same turn is refused', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'ask');
+  const session = await open(agentId, 'example.com', 'submit');
+  try {
+    await session.goto('https://example.com/');
+    const reply = await control(session, 'Reply');
+    const upvote = await control(session, 'Upvote');
+    received.length = 0;
+    const result = await runBrowserAgent({
+      session,
+      mode: 'submit',
+      goal: 'Reply on the thread.',
+      apiKey: 'test',
+      profile: { modelId: 'test/model', maxOutputTokens: 1000 },
+      maxSteps: 5,
+      signal: new AbortController().signal,
+      fetchImpl: scriptedModel([
+        [
+          { name: 'finish', input: { status: 'failed', summary: 'The thread is locked.' } },
+          { name: 'ready', input: { ref: reply } },
+          { name: 'click', input: { ref: upvote } },
+        ],
+      ]),
+    });
+    expect(result.status).toBe('failed');
+    expect(result.readyRef).toBeUndefined();
+    const steps = await sql`select action from browser_steps
+      where session_id = ${session.sessionId} order by step`;
+    expect(steps.map((row) => row.action)).not.toContain('ready');
+    expect(steps.map((row) => row.action)).not.toContain('click');
+    expect(received.filter((request) => request.method !== 'GET')).toEqual([]);
+  } finally {
+    await session.close(false);
+  }
+}, 30_000);
+
+test('an emailed log-in code is typed before the next action in the same turn', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'read');
+  await sql`insert into browser_accounts (agent_id, site, username, handle, encrypted_password)
+    values (${agentId}, 'example.com', 'fixture-forum', 'fixture_forum', 'unused')`;
+  const [thread] = await sql`insert into email_threads (agent_id) values (${agentId}) returning id`;
+  await sql`insert into email_messages (agent_id, thread_id, resend_email_id, event, received_at, sender, subject, body)
+    values (${agentId}, ${thread.id}, ${randomUUID()}, '{}', now(), 'noreply@example.com',
+      'Your verification code', 'Your code is 482913.')`;
+  const site = (await resolveBrowserSite(agentId, 'example.com'))!;
+  const session = await BrowserSession.open({
+    agentId,
+    site,
+    purpose: 'login',
+    holder: `test:${randomUUID()}`,
+    signal: new AbortController().signal,
+    waitMs: 2000,
+  });
+  try {
+    await session.goto('https://example.com/verify');
+    const code = await control(session, 'Code');
+    const verify = await control(session, 'Verify');
+    received.length = 0;
+    await runBrowserAgent({
+      session,
+      mode: 'login',
+      goal: 'Log in.',
+      apiKey: 'test',
+      profile: { modelId: 'test/model', maxOutputTokens: 1000 },
+      maxSteps: 3,
+      signal: new AbortController().signal,
+      account: await loadBrowserAccount(agentId, 'example.com'),
+      fetchImpl: scriptedModel([
+        [
+          { name: 'type_secret', input: { ref: code, secret: 'emailed_code' } },
+          { name: 'click', input: { ref: verify } },
+        ],
+        [{ name: 'finish', input: { status: 'done', summary: 'Verified.' } }],
+      ]),
+    });
+    expect(writes('/verify-post').map((request) => request.body)).toEqual(['code=482913']);
+  } finally {
+    await session.close(false);
+  }
+}, 30_000);
+
+test('a read-only added site is browsed but never written to', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'read');
+  const session = await open(agentId, 'example.com', 'task');
+  try {
+    received.length = 0;
+    await session.goto('https://example.com/');
+    expect(session.canWrite).toBe(false);
+    await session.click(await control(session, 'Upvote'));
+    await session.click(await control(session, 'Track'));
+    await session.settle();
+    expect(await pagePost(session, '/vote')).toBe('blocked');
+    await expect(session.typeText(await control(session, 'Comment'), 'hi')).rejects.toBeInstanceOf(
+      BrowserSessionError,
+    );
+    expect(writes('/vote')).toEqual([]);
+    expect(writes('/collect')).toEqual([]);
+    expect(received.some(({ host, path }) => host === 'example.com' && path === '/')).toBe(true);
+  } finally {
+    await session.close();
+  }
+});
+
+test('full control writes on its own site and stops at the hourly limit', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'full', 2);
+  const session = await open(agentId, 'example.com', 'task');
+  try {
+    received.length = 0;
+    await session.goto('https://example.com/');
+    expect(session.canWrite).toBe(true);
+    await session.typeText(await control(session, 'Comment'), 'Thanks for this.');
+    await expect(
+      session.typeText(await control(session, 'Password'), 'not a password'),
+    ).rejects.toBeInstanceOf(BrowserSessionError);
+    await session.click(await control(session, 'Upvote'));
+    await session.settle();
+    expect(writes('/vote')).toHaveLength(1);
+    expect(session.takeWrites()).toBe(1);
+    // Requests the page sends on its own, such as analytics, are not the agent's changes.
+    expect(await pagePost(session, '/events')).toBe('sent');
+    expect(session.takeWrites()).toBe(0);
+    await session.record('click', { writes: 2 });
+    // Two changes in the last hour: the next one is refused, and the agent is told why.
+    await expect(session.click(await control(session, 'Upvote'))).rejects.toThrow(
+      'made 2 changes on example.com in the last hour',
+    );
+    expect(writes('/vote')).toHaveLength(1);
+  } finally {
+    await session.close();
+  }
+});
+
+test('full control only reads while outbound actions are paused or the run may not write', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'full');
+  const playground = await open(agentId, 'example.com', 'task', undefined, false);
+  try {
+    received.length = 0;
+    await playground.goto('https://example.com/');
+    expect(playground.canWrite).toBe(false);
+    await playground.click(await control(playground, 'Upvote'));
+    await playground.settle();
+    expect(writes('/vote')).toEqual([]);
+  } finally {
+    await playground.close();
+  }
+  const session = await open(agentId, 'example.com', 'task');
+  try {
+    await session.goto('https://example.com/');
+    await sql`update controls set paused = true where id = 1`;
+    await expect(session.click(await control(session, 'Upvote'))).rejects.toThrow(
+      'Outbound actions are paused',
+    );
+    await sql`update controls set paused = false where id = 1`;
+    await sql`update agents set lifecycle = 'shadow' where id = ${agentId}`;
+    await expect(session.click(await control(session, 'Upvote'))).rejects.toThrow('not live');
+    expect(writes('/vote')).toEqual([]);
+  } finally {
+    await sql`update controls set paused = false where id = 1`;
+    await session.close();
+  }
+});
+
+test('ask first sends exactly one write, for the approved page, when Orbit clicks', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'ask');
+  const approved = plan({
+    site: 'example.com',
+    kind: 'action',
+    target: 'https://example.com/',
+    summary: 'Upvote the welcome thread.',
+  });
+  const browsing = await open(agentId, 'example.com', 'task');
+  try {
+    received.length = 0;
+    await browsing.goto('https://example.com/');
+    await browsing.click(await control(browsing, 'Upvote'));
+    await browsing.settle();
+    expect(writes('/vote')).toEqual([]);
+  } finally {
+    await browsing.close();
+  }
+  const session = await open(agentId, 'example.com', 'submit', approved);
+  try {
+    await session.goto('https://example.com/');
+    expect(await pagePost(session, '/vote')).toBe('blocked');
+    const result = await session.publish(await control(session, 'Upvote'));
+    expect(result.sent).toBe(true);
+    expect(writes('/vote')).toHaveLength(1);
+    // The one write is spent: the page cannot send another.
+    expect(await pagePost(session, '/vote')).toBe('blocked');
+    expect((await session.publish(await control(session, 'Upvote'))).sent).toBe(false);
+    expect(writes('/vote')).toHaveLength(1);
+  } finally {
+    await session.close();
+  }
+});
+
+test('ask first sends only the approved form’s request, and only on the approved page', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'ask');
+  const approved = plan({
+    site: 'example.com',
+    kind: 'action',
+    target: 'https://example.com/',
+    summary: 'Reply on the welcome thread.',
+    text: 'Welcome!',
+  });
+  const session = await open(agentId, 'example.com', 'submit', approved);
+  try {
+    received.length = 0;
+    // Another page of the site is not the approved one.
+    await session.goto('https://example.com/thread/2');
+    expect(await session.publish(await control(session, 'Reply'))).toEqual({
+      sent: false,
+      error: 'The prepared action does not match the approved target.',
+    });
+    await session.goto('https://example.com/');
+    await session.typeApproved(await control(session, 'Reply text'), 'Welcome!');
+    // The page's own beacon fires first; only the form's request is the action.
+    const result = await session.publish(await control(session, 'Reply'));
+    expect(result).toMatchObject({ sent: true, ok: true, body: { comment: 'posted' } });
+    expect(writes('/comment')).toHaveLength(1);
+    expect(writes('/track')).toEqual([]);
+  } finally {
+    await session.close();
+  }
+});
+
+test('the open web is read-only, cannot open the agent’s sites and keeps no cookies', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'full');
+  await sql`update agents set browser_open_web = true where id = ${agentId}`;
+  const forum = await open(agentId, 'example.com', 'task');
+  try {
+    await forum.goto('https://example.com/');
+    // A full-control site may open public pages, but writes nothing and types no secret there.
+    await forum.goto('https://example.net/');
+    await forum.click(await control(forum, 'Subscribe'));
+    await expect(
+      forum.typeSecret(await control(forum, 'Email'), 'me', 'username'),
+    ).rejects.toBeInstanceOf(BrowserSessionError);
+  } finally {
+    await forum.close();
+  }
+  const web = await open(agentId, 'web', 'task');
+  try {
+    received.length = 0;
+    // The open web starts without the agent's sign-ins, and no frame opens its sites.
+    expect(await web.page.context().cookies()).toEqual([]);
+    await web.goto('https://example.net/');
+    await web.page.evaluate(() => {
+      const frame = document.createElement('iframe');
+      frame.src = 'https://example.com/';
+      document.body.append(frame);
+    });
+    await web.page.waitForTimeout(500);
+    expect(received.some(({ host }) => host === 'example.com')).toBe(false);
+    await web.click(await control(web, 'Subscribe'));
+    await web.settle();
+    expect(await pagePost(web, '/subscribe')).toBe('blocked');
+    await expect(web.goto('https://example.com/')).rejects.toThrow('another of this agent');
+    await expect(web.goto('https://x.com/home')).rejects.toBeInstanceOf(BrowserSessionError);
+    await expect(
+      web.typeSecret(await control(web, 'Email'), 'me', 'username'),
+    ).rejects.toBeInstanceOf(BrowserSessionError);
+  } finally {
+    await web.close();
+  }
+  expect(writes('/subscribe')).toEqual([]);
+  const domains = ((await loadBrowserProfile(agentId))?.cookies ?? []).map(({ domain }) => domain);
+  expect(domains).toContain('example.com');
+  expect(domains.some((domain) => domain.includes('example.net'))).toBe(false);
+});
+
+test('an added site cannot open or write to the agent’s other sites', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'full');
+  await addedSite(agentId, 'example.org', 'full');
+  const session = await open(agentId, 'example.com', 'task');
+  try {
+    received.length = 0;
+    await session.goto('https://example.com/');
+    await expect(session.goto('https://example.org/')).rejects.toThrow('another of this agent');
+    expect(await pagePost(session, 'https://example.org/vote')).toBe('blocked');
+    expect(writes('/vote')).toEqual([]);
+  } finally {
+    await session.close();
+  }
+});
+
+test('full control does not write on a page of another Orbit agent’s account', async () => {
+  const agentId = await agent();
+  const otherAgent = await agent();
+  await addedSite(agentId, 'example.com', 'full');
+  await addedSite(otherAgent, 'example.com', 'read');
+  await sql`insert into browser_accounts (agent_id, site, username, handle, encrypted_password)
+    values (${otherAgent}, 'example.com', 'other', 'other_agent', 'unused')`;
+  const session = await open(agentId, 'example.com', 'task');
+  try {
+    received.length = 0;
+    await session.goto('https://example.com/u/other_agent');
+    await session.click(await control(session, 'Upvote'));
+    await session.settle();
+    expect(writes('/vote')).toEqual([]);
+    await session.goto('https://example.com/');
+    await session.click(await control(session, 'Upvote'));
+    await session.settle();
+    expect(writes('/vote')).toHaveLength(1);
+  } finally {
+    await session.close();
+  }
+});
+
+test('a subdomain site keeps the sign-in its parent domain sets, and nothing else', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'forum.example.com', 'read');
+  const cookie = (name: string, domain: string) => ({
+    name,
+    value: '1',
+    domain,
+    path: '/',
+    expires: -1,
+    httpOnly: true,
+    secure: true,
+    sameSite: 'Lax' as const,
+  });
+  await saveBrowserProfile(agentId, {
+    cookies: [
+      cookie('session', '.example.com'),
+      cookie('forum', 'forum.example.com'),
+      cookie('other', 'shop.example.org'),
+    ],
+    origins: [],
+  });
+  const names = ((await loadBrowserProfile(agentId))?.cookies ?? []).map(({ name }) => name);
+  expect(names.sort()).toEqual(['forum', 'session']);
+});
+
+test('ask first publishes a script-driven form on the approved page, extra query or not', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'ask');
+  const approved = plan({
+    site: 'example.com',
+    kind: 'action',
+    target: 'https://example.com/js-form',
+    summary: 'Reply on the thread.',
+    text: 'hi',
+  });
+  const session = await open(agentId, 'example.com', 'submit', approved);
+  try {
+    received.length = 0;
+    // The site adds a parameter when the reply box opens: still the approved page.
+    await session.goto('https://example.com/js-form?reply=1');
+    const result = await session.publish(await control(session, 'Reply'));
+    expect(result).toMatchObject({ sent: true, ok: true });
+    expect(writes('/api/posts')).toHaveLength(1);
+  } finally {
+    await session.close();
+  }
+});
+
+test('ask first does not take a click beacon for the action', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'ask');
+  const approved = plan({
+    site: 'example.com',
+    kind: 'action',
+    target: 'https://example.com/js-button',
+    summary: 'Like the thread.',
+  });
+  const session = await open(agentId, 'example.com', 'submit', approved);
+  try {
+    received.length = 0;
+    await session.goto('https://example.com/js-button');
+    const result = await session.publish(await control(session, 'Like'));
+    expect(result).toMatchObject({ sent: true, ok: true });
+    expect(writes('/beacon')).toEqual([]);
+    expect(writes('/api/like')).toHaveLength(1);
+  } finally {
+    await session.close();
+  }
+});
+
+test('ask first counts a form post that redirects as sent', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'ask');
+  const approved = plan({
+    site: 'example.com',
+    kind: 'action',
+    target: 'https://example.com/prg',
+    summary: 'Reply on the thread.',
+    text: 'hi',
+  });
+  const session = await open(agentId, 'example.com', 'submit', approved);
+  try {
+    received.length = 0;
+    await session.goto('https://example.com/prg');
+    await session.typeApproved(await control(session, 'Reply text'), 'hi');
+    const result = await session.publish(await control(session, 'Reply'));
+    expect(result).toMatchObject({ sent: true, ok: true, status: 303 });
+    expect(writes('/prg-post')).toHaveLength(1);
+  } finally {
+    await session.close();
+  }
+});
+
+test('full control counts what typing saves, and keeps changes a refused click made', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'full', 2);
+  const session = await open(agentId, 'example.com', 'task');
+  try {
+    received.length = 0;
+    await session.goto('https://example.com/autosave');
+    await session.typeText(await control(session, 'Draft'), 'Hello');
+    expect(writes('/autosave').length).toBeGreaterThan(0);
+    expect(session.takeWrites()).toBe(writes('/autosave').length);
+    await session.record('type text', { writes: 1 });
+    // One change left: the click's first request goes, its second is refused, and the one
+    // that went is still counted.
+    await expect(session.click(await control(session, 'Double vote'))).rejects.toThrow(
+      'in the last hour',
+    );
+    expect(writes('/vote')).toHaveLength(1);
+    expect(session.takeWrites()).toBe(1);
+  } finally {
+    await session.close();
+  }
+});
+
+test('full control stops the page writing once a pause or a new write mode is seen', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'full');
+  const session = await open(agentId, 'example.com', 'task');
+  try {
+    await session.goto('https://example.com/');
+    await sql`update browser_sites set write_mode = 'read' where agent_id = ${agentId}`;
+    received.length = 0;
+    await expect(session.click(await control(session, 'Upvote'))).rejects.toThrow(
+      'no longer allows this agent to make changes',
+    );
+    expect(writes('/vote')).toEqual([]);
+    // From then on, requests the page sends on its own do not change the site either.
+    expect(await pagePost(session, '/events')).toBe('blocked');
+  } finally {
+    await session.close();
+  }
+});
+
+test('ask first publishes a form whose script stops it and sends the action itself', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'ask');
+  for (const path of ['/react-form', '/stop-form', '/action-form']) {
+    const approved = plan({
+      site: 'example.com',
+      kind: 'action',
+      target: `https://example.com${path}`,
+      summary: 'Reply on the thread.',
+      text: 'hi',
+    });
+    const session = await open(agentId, 'example.com', 'submit', approved);
+    try {
+      received.length = 0;
+      await session.goto(`https://example.com${path}`);
+      const result = await session.publish(await control(session, 'Reply'));
+      expect(result).toMatchObject({ sent: true, ok: true });
+      expect(received.filter((request) => request.method === 'POST')).toHaveLength(1);
+    } finally {
+      await session.close();
+    }
+  }
+}, 20_000);
+
+test('ask first takes a native form’s own post, not its script’s tracking post', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'ask');
+  const approved = plan({
+    site: 'example.com',
+    kind: 'action',
+    target: 'https://example.com/',
+    summary: 'Reply on the thread.',
+    text: 'hi',
+  });
+  const session = await open(agentId, 'example.com', 'submit', approved);
+  try {
+    received.length = 0;
+    await session.goto('https://example.com/');
+    const result = await session.publish(await control(session, 'Reply'));
+    expect(result).toMatchObject({ sent: true, ok: true });
+    expect(writes('/track')).toEqual([]);
+    expect(writes('/comment')).toHaveLength(1);
+  } finally {
+    await session.close();
+  }
+});
+
+test('ask first does not count a post redirected to log in as sent', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'ask');
+  const approved = plan({
+    site: 'example.com',
+    kind: 'action',
+    target: 'https://example.com/expired',
+    summary: 'Reply on the thread.',
+    text: 'hi',
+  });
+  const session = await open(agentId, 'example.com', 'submit', approved);
+  try {
+    await session.goto('https://example.com/expired');
+    const result = await session.publish(await control(session, 'Reply'));
+    expect(result).toMatchObject({ sent: true, ok: false, status: 302 });
+  } finally {
+    await session.close();
+  }
+});
+
+test('full control stops page writes after a pause without the agent clicking', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'full');
+  const session = await open(agentId, 'example.com', 'task');
+  try {
+    await session.goto('https://example.com/');
+    expect(await pagePost(session, '/seen')).toBe('sent');
+    await sql`update controls set paused = true where id = 1`;
+    // Scrolling checks again, as an infinite feed writes while the agent only scrolls.
+    await session.scroll('down');
+    expect(await pagePost(session, '/seen')).toBe('blocked');
+    await sql`update controls set paused = false where id = 1`;
+    await session.scroll('down');
+    expect(await pagePost(session, '/seen')).toBe('sent');
+    // Between steps, the regular check finds the pause too.
+    await sql`update controls set paused = true where id = 1`;
+    await Bun.sleep(5500);
+    expect(await pagePost(session, '/seen')).toBe('blocked');
+  } finally {
+    await sql`update controls set paused = false where id = 1`;
+    await session.close();
+  }
+}, 20_000);
+
+test('ask first takes the GraphQL mutation for the action, not the query before it', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'ask');
+  const approved = plan({
+    site: 'example.com',
+    kind: 'action',
+    target: 'https://example.com/gql-like',
+    summary: 'Like the thread.',
+  });
+  const session = await open(agentId, 'example.com', 'submit', approved);
+  try {
+    received.length = 0;
+    await session.goto('https://example.com/gql-like');
+    const result = await session.publish(await control(session, 'Like'));
+    expect(result).toMatchObject({ sent: true, ok: true });
+    const sent = writes('/graphql').map(({ body }) => body);
+    expect(sent.some((body) => body.includes('query Viewer'))).toBe(true);
+    expect(sent.filter((body) => body.includes('mutation Like'))).toHaveLength(1);
+  } finally {
+    await session.close();
+  }
+});
+
+test('ask first does not report an action as sent when the click sent two changes', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'ask');
+  const approved = plan({
+    site: 'example.com',
+    kind: 'action',
+    target: 'https://example.com/apq-like',
+    summary: 'Like the thread.',
+  });
+  const session = await open(agentId, 'example.com', 'submit', approved);
+  try {
+    received.length = 0;
+    await session.goto('https://example.com/apq-like');
+    const result = await session.publish(await control(session, 'Like'));
+    expect(result).toMatchObject({ sent: true, ok: false });
+    expect(writes('/graphql')).toHaveLength(1);
+  } finally {
+    await session.close();
+  }
+});
+
+test('read-only sites and the open web load content with GraphQL queries, and only that', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'read');
+  const session = await open(agentId, 'example.com', 'task');
+  try {
+    await session.goto('https://example.com/gql-thread');
+    await session.page.getByText('First post').waitFor({ timeout: 3000 });
+    expect(await pagePost(session, '/graphql', JSON.stringify({ query: 'mutation M { a }' }))).toBe(
+      'blocked',
+    );
+    expect(await pagePost(session, '/vote')).toBe('blocked');
+  } finally {
+    await session.close();
+  }
+});
+
+test('only a GraphQL endpoint’s queries pass as reads while writes are stopped', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'full');
+  const session = await open(agentId, 'example.com', 'task');
+  try {
+    await session.goto('https://example.com/');
+    await sql`update controls set paused = true where id = 1`;
+    await session.scroll('down');
+    const ticket = JSON.stringify({ query: 'query regarding refund' });
+    expect(await pagePost(session, '/api/tickets', ticket)).toBe('blocked');
+    expect(await pagePost(session, '/graphql', JSON.stringify({ query: 'query Q { a }' }))).toBe(
+      'sent',
+    );
+    expect(await pagePost(session, '/graphql', JSON.stringify({ query: 'mutation M { a }' }))).toBe(
+      'blocked',
+    );
+  } finally {
+    await sql`update controls set paused = false where id = 1`;
+    await session.close();
+  }
+});
+
+test('full control does not count GraphQL reads, and Escape never fails on the limit', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'full', 1);
+  const session = await open(agentId, 'example.com', 'task');
+  try {
+    received.length = 0;
+    await session.goto('https://example.com/graphql');
+    await session.typeText(await control(session, 'Search'), 'orbit');
+    await session.typeText(await control(session, 'Search'), 'agents');
+    expect(writes('/graphql').length).toBeGreaterThan(0);
+    expect(session.takeWrites()).toBe(0);
+    await session.record('type text', { writes: 1 });
+    // The hour's one change is used: Escape still closes things, and what it sends is dropped.
+    await session.press('Escape');
+    expect(writes('/telemetry')).toEqual([]);
+  } finally {
+    await session.close();
+  }
+});
+
+test('removing a subdomain site’s account keeps the parent domain’s cookies', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'forum.example.com', 'read');
+  await sql`insert into browser_accounts (agent_id, site, username, handle, encrypted_password)
+    values (${agentId}, 'forum.example.com', 'fixture-forum', 'fixture_forum', 'unused')`;
+  const cookie = (name: string, domain: string) => ({
+    name,
+    value: '1',
+    domain,
+    path: '/',
+    expires: -1,
+    httpOnly: true,
+    secure: true,
+    sameSite: 'Lax' as const,
+  });
+  await saveBrowserProfile(agentId, {
+    cookies: [cookie('session', '.example.com'), cookie('forum', 'forum.example.com')],
+    origins: [],
+  });
+  await removeBrowserAccount(actor, agentId, 'forum.example.com');
+  const names = ((await loadBrowserProfile(agentId))?.cookies ?? []).map(({ name }) => name);
+  expect(names).toEqual(['session']);
+});

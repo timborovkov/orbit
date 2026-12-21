@@ -55,6 +55,12 @@ const destinations = [
     ['email', 'Email', 'Operations', 'inbox threads replies'],
     ['follow-ups', 'Follow-ups', 'Operations', 'reminders commitments due'],
     ['following', 'Following', 'Operations', 'X followers follow back relationships'],
+    [
+      'browser',
+      'Browser',
+      'Operations',
+      'browser accounts Reddit X sign-in password authenticator live view takeover screenshots',
+    ],
     ['history', 'History', 'Operations', 'run logs replay failures'],
     ['approvals', 'Approvals', 'Operations', 'review pending proposals'],
   ].map(([tab, title, context, terms]) => ({ tab, title, context, terms, section: '' })),

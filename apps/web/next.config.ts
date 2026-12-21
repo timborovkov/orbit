@@ -32,6 +32,8 @@ const nextConfig: NextConfig = {
     '@opentelemetry/sdk-trace-base',
     '@opentelemetry/context-async-hooks',
     '@opentelemetry/exporter-trace-otlp-http',
+    // Only the worker drives Chromium; the web service never loads it.
+    'playwright-core',
   ],
 };
 

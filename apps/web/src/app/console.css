@@ -2346,3 +2346,299 @@ input[type='checkbox']:not([aria-hidden='true']):disabled {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+
+/* Live browser frames keep the worker viewport's aspect ratio and never overflow phones. */
+.browser-workbench {
+  display: grid;
+  max-width: 54rem;
+  gap: 28px;
+}
+.browser-workbench .editor-section-heading {
+  margin-bottom: 0;
+}
+.browser-notice {
+  margin: 0;
+  padding: 12px 16px;
+  border: 1px solid color-mix(in srgb, var(--workspace-accent) 35%, var(--border));
+  border-radius: 8px;
+  background: var(--workspace-selection);
+  font-size: 0.8125rem;
+}
+.browser-notice a {
+  color: var(--workspace-accent);
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.browser-panel {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.browser-panel-title {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.browser-panel > .browser-panel-title {
+  padding: 14px 20px;
+  border-block-end: 1px solid var(--border);
+}
+.browser-panel-heading {
+  display: grid;
+  gap: 4px;
+  padding: 14px 20px;
+  border-block-end: 1px solid var(--border);
+}
+.browser-panel-heading p,
+.browser-section-heading p {
+  margin: 0;
+  font-size: 0.8125rem;
+}
+.browser-panel-body {
+  margin: 0;
+  padding: 16px 20px;
+}
+.browser-setting + .browser-setting {
+  border-block-start: 1px solid var(--border);
+}
+.browser-setting .workspace-form {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 20px;
+}
+.browser-setting .workspace-form > fieldset {
+  flex: 1;
+}
+.browser-setting .workspace-form-footer {
+  margin: 0;
+}
+.browser-setting .workspace-form-footer .button {
+  min-height: 36px;
+}
+.browser-setting-text p {
+  margin: 0;
+}
+.browser-setting-text p:first-child {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8125rem;
+}
+.browser-setting-text strong {
+  font-weight: 500;
+}
+.browser-setting-text .muted {
+  margin-top: 2px;
+  font-size: 0.8125rem;
+}
+.browser-section {
+  display: grid;
+  gap: 12px;
+}
+.browser-section-heading {
+  display: grid;
+  gap: 4px;
+}
+.browser-section-heading h3 {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.browser-sites {
+  max-width: none;
+}
+.browser-site-summary {
+  padding: 12px 16px;
+}
+.browser-site-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--subtle);
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+.browser-site-name {
+  display: grid;
+  min-width: 0;
+}
+.browser-site-name h4 {
+  overflow: hidden;
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.browser-site-name .muted {
+  font-size: 0.75rem;
+}
+.browser-site-states {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-inline-start: auto;
+}
+.browser-site-summary > svg {
+  flex: none;
+  color: var(--muted);
+}
+.state-label[data-tone='ok'] {
+  color: var(--ink);
+}
+.state-label[data-tone='ok']::before {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  content: '';
+}
+.state-label[data-tone='attention'] {
+  border-color: color-mix(in srgb, var(--workspace-accent) 35%, var(--border));
+  background: var(--workspace-selection);
+  color: var(--workspace-accent);
+}
+.browser-site-body {
+  display: grid;
+  gap: 20px;
+  padding: 20px;
+}
+.browser-site-status {
+  margin: 0;
+  font-size: 0.8125rem;
+}
+.browser-site-login {
+  display: grid;
+  gap: 4px;
+  padding-block-start: 20px;
+  border-block-start: 1px solid var(--border);
+}
+.browser-site-login h5 {
+  margin: 0;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+.browser-site-login > .muted {
+  margin: 0 0 12px;
+  font-size: 0.8125rem;
+}
+.browser-site-body .workspace-form > fieldset {
+  padding: 0;
+}
+.browser-site-body .workspace-form-footer {
+  margin-top: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+.browser-site-body [data-slot='field'][data-orientation='horizontal'] {
+  align-items: flex-start;
+}
+.browser-site-body [data-slot='field'][data-orientation='horizontal'] > button:first-child {
+  margin-top: 2px;
+}
+.browser-site-name + svg {
+  margin-inline-start: auto;
+}
+.browser-form > [role='status'],
+.browser-form > .form-error {
+  margin-top: 12px;
+}
+.browser-form-footer {
+  margin-top: 20px;
+}
+.browser-form-footer > [data-slot='button']:first-child:not(:last-child) {
+  margin-inline-end: auto;
+}
+.browser-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.browser-steps li {
+  display: grid;
+  grid-template-columns: 11.5rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 20px;
+  font-size: 0.8125rem;
+}
+.browser-steps li + li {
+  border-block-start: 1px solid var(--border);
+}
+.browser-step-time {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+}
+.browser-step-what {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  min-width: 0;
+}
+.browser-step-what strong {
+  font-weight: 500;
+}
+.browser-step-what .muted {
+  font-size: 0.75rem;
+}
+.browser-step-links {
+  display: flex;
+  gap: 12px;
+}
+@media (max-width: 640px) {
+  .browser-setting .workspace-form {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .browser-setting .workspace-form-footer {
+    justify-content: flex-start;
+  }
+  .browser-site-summary {
+    flex-wrap: wrap;
+  }
+  .browser-site-summary > svg {
+    margin-inline-start: auto;
+  }
+  .browser-site-states {
+    order: 4;
+    justify-content: flex-start;
+    width: 100%;
+    margin-inline-start: 44px;
+  }
+  .browser-steps li {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+}
+.browser-live-frame {
+  display: block;
+  width: 100%;
+  max-width: 960px;
+  aspect-ratio: 1280 / 900;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--subtle);
+  padding: 0;
+}
+.browser-live-frame img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+button.browser-live-frame {
+  cursor: crosshair;
+}

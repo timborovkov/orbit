@@ -122,6 +122,26 @@ Use the web service's public `APP_URL` when registering the callback URI.
 See [X agent accounts](x-agent-accounts.md) for setup and
 [X replies](x-discovery-replies.md) for authorization and fixture checks.
 
+## Agent browsers
+
+The worker image installs Debian's Chromium and sets `BROWSER_EXECUTABLE_PATH`.
+Each open session costs a few hundred MB of worker memory, so raise
+`BROWSER_MAX_SESSIONS` (default 2) only with the worker's memory limit. Signed-in
+profiles live encrypted in PostgreSQL under `ORBIT_ENCRYPTION_KEY`; rotating that
+key signs every agent out.
+
+Live view and takeover go from the web service to the worker over Railway's
+private network. Set `BROWSER_LIVE_PORT` on the worker (it listens on `::`,
+which private networking needs) and `WORKER_INTERNAL_URL` on web, for example
+`http://${{worker.RAILWAY_PRIVATE_DOMAIN}}:8090`. Never give the worker a public
+domain: the port trusts any request carrying a token signed with the shared
+encryption key, so both services need the same key. Without these variables
+agents still browse; the Browser tab only loses the live view.
+
+Sites see every agent behind the worker's outbound IP. A Railway static outbound
+IP keeps that address stable, which avoids repeated sign-in checks; Orbit adds
+no per-agent proxies.
+
 ## Email (inbound and approved outbound replies)
 
 Inbound and outbound email schema lives in `apps/web/drizzle/0014_inbound_email.sql`

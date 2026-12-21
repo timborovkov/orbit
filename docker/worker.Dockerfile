@@ -1,4 +1,9 @@
 FROM oven/bun:1.4.5-debian
+# Agents' own browsers run headless Chromium from Debian; playwright-core drives it.
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends chromium fonts-liberation fonts-noto-color-emoji \
+  && rm -rf /var/lib/apt/lists/*
+ENV BROWSER_EXECUTABLE_PATH=/usr/bin/chromium
 WORKDIR /app
 COPY --chown=bun:bun package.json bun.lock ./
 COPY --chown=bun:bun apps/web/package.json apps/web/package.json

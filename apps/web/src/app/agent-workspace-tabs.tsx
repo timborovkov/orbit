@@ -84,6 +84,7 @@ export function AgentWorkspaceTabs({
   inboxPresence,
   recentFailures,
   replyReview,
+  browser,
   emailPage,
   today,
   focusRunId,
@@ -129,6 +130,7 @@ export function AgentWorkspaceTabs({
   inboxPresence: { email: boolean; dms: boolean; replyReviews: boolean };
   recentFailures: number;
   replyReview: React.ReactNode;
+  browser: React.ReactNode;
   emailPage: number;
   today: string;
   focusRunId?: string;
@@ -199,6 +201,7 @@ export function AgentWorkspaceTabs({
         },
         historyTab({ id, history, versions, activityEvents, webResearch, focusRunId, renderedAt }),
         followingTab(id, followingPage, xAccount, current),
+        { id: 'browser', area: 'Activity', label: 'Browser', content: browser },
         {
           id: 'knowledge',
           area: 'Knowledge',

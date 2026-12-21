@@ -6,6 +6,7 @@ import { db, type Tx } from '@/lib/db';
 import { authorizeAction, type CandidateAction, type PolicyContext } from '@/lib/policy/gateway';
 import { proposalTypes } from '@/lib/policy/scopes';
 import { lockApprovalAgent } from '@/lib/runtime/approval-work';
+import { browserReplyExists } from '@/lib/runtime/browser/submit';
 import { extractEmailAddress } from '@/lib/runtime/email/headers';
 import { emailIntroductionReviewFailure } from '@/lib/runtime/email/introduction';
 import { startIntroductionWork } from '@/lib/runtime/introductions/flow';
@@ -103,6 +104,8 @@ async function bind(
     if (x.restriction) return { error: x.restriction };
     const block = await discoveryRunBlockReason(tx, agentId, source);
     if (block) return { error: block };
+    if (await browserReplyExists(tx, agentId, x.postId))
+      return { error: 'This agent already replied to this post from its browser.' };
     return {
       candidate: {
         ...candidate,

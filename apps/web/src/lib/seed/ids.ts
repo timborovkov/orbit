@@ -163,3 +163,11 @@ export const DEMO_EVAL_REPLAY_RUN_IDS = Object.values(DEMO_EVAL_REPLAY_RUNS);
 export function isDemoAgentId(id: string): boolean {
   return (DEMO_AGENT_IDS as readonly string[]).includes(id);
 }
+
+/** Browser accounts and step history owned by the demo seed (a980). */
+export const DEMO_BROWSER = {
+  scoutX: '00000000-0000-4000-a980-000000000001',
+  mayaReddit: '00000000-0000-4000-a980-000000000002',
+  scoutSite: '00000000-0000-4000-a980-000000000003',
+  session: '00000000-0000-4000-a980-000000000010',
+} as const;

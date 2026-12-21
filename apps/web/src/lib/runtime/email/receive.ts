@@ -4,6 +4,7 @@ import { db, type Tx } from '@/lib/db';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
 import { activeJobClaim } from '@/lib/queue/jobs';
 import type { JobRecord } from '@/lib/queue/types';
+import { browserLoginEmailSkip } from '@/lib/runtime/browser/codes';
 import { extractEmailAddress, receivedEmailSender } from '@/lib/runtime/email/headers';
 import type { fetchReceivedEmail } from '@/lib/runtime/email/provider';
 import { EMAIL_ACTOR, EMAIL_RECEIVE_JOB } from '@/lib/runtime/email/settings';
@@ -286,6 +287,7 @@ export async function processEmailReceiveJob(
       skipReason = `Agent is ${agent.lifecycle}.`;
     if (!skipReason && !message.configurationId)
       skipReason = 'The saved configuration is unavailable.';
+    if (!skipReason) skipReason = await browserLoginEmailSkip(tx, agentId, message);
     if (!skipReason) {
       const sender = extractEmailAddress(message.sender);
       if (sender)

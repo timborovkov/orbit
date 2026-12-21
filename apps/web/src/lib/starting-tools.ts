@@ -4,6 +4,8 @@ export const startingTools: Record<string, string> = {
   ...tregOperations,
   'email.introduction': 'Email an agreed introduction',
   'social.feed': 'Scroll the connected social account’s home feed',
+  'browser.task': 'Use its own browser on the sites you add',
+  'browser.submit': 'Post, reply or act on a site from its own browser, after checks',
   'web.search': 'Web search',
   'web.read': 'Read a web page',
   'web.crawl': 'Crawl a website',

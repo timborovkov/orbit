@@ -1,0 +1,286 @@
+import { desc, eq } from 'drizzle-orm';
+
+import { type BrowserSiteKey, normalizeHandle, OPEN_WEB } from '@/lib/browser/sites';
+import type { BrowserSubmitPlan } from '@/lib/browser/submit';
+import { BudgetError } from '@/lib/budgets';
+import { db } from '@/lib/db';
+import { reserveRequestQuota } from '@/lib/policy/gateway';
+import { activeConfiguration } from '@/lib/runtime/active-configuration';
+import {
+  type BrowserAgentResult,
+  looksLoggedIn,
+  runBrowserAgent,
+} from '@/lib/runtime/browser/agent';
+import {
+  BrowserBusyError,
+  BrowserSession,
+  BrowserSessionError,
+  type ObservedSitePost,
+} from '@/lib/runtime/browser/session';
+import {
+  loadBrowserAccount,
+  resolveBrowserSite,
+  setBrowserAccountStatus,
+} from '@/lib/runtime/browser/store';
+import { configSchema } from '@/lib/runtime/config';
+import { resolveBrowserModelProfile } from '@/lib/runtime/model-profiles';
+import { openRouterInference, settleRateLimit } from '@/lib/runtime/openrouter';
+import { resolveOpenRouterApiKey } from '@/lib/runtime/openrouter-key';
+import { configurations, credentials, sourceEvents } from '@/lib/schema';
+
+export const BROWSER_PROVIDER = 'browser';
+export const BROWSER_TASK = 'browser.task';
+export const BROWSER_SUBMIT = 'browser.submit';
+
+export type BrowserWorkOutcome = {
+  status: 'done' | 'failed' | 'challenge' | 'needs_login' | 'unavailable' | 'busy';
+  summary: string;
+  findings?: string;
+  providerUrl?: string;
+  posts: ObservedSitePost[];
+  published: number;
+};
+
+async function modelFor(agentId: string) {
+  const [[config], [credential]] = await Promise.all([
+    db()
+      .select({ config: configurations.config })
+      .from(configurations)
+      .where(activeConfiguration(agentId))
+      .orderBy(desc(configurations.version))
+      .limit(1),
+    db()
+      .select({ encryptedKey: credentials.encryptedKey })
+      .from(credentials)
+      .where(eq(credentials.agentId, agentId)),
+  ]);
+  if (!config) throw new BrowserSessionError('The agent has no saved configuration.');
+  const profile = resolveBrowserModelProfile(configSchema.parse(config.config).models);
+  return { profile, apiKey: resolveOpenRouterApiKey(agentId, credential?.encryptedKey).apiKey };
+}
+
+/** Playwright's errors for a slow, failing or closed page: the site's problem, not Orbit's. */
+function isPageError(error: unknown) {
+  return (
+    error instanceof Error &&
+    (error.name === 'TimeoutError' ||
+      /Target (?:page, context or browser )?(?:has been )?closed|net::ERR_|Navigation failed|frame was detached/i.test(
+        error.message,
+      ))
+  );
+}
+
+/** Record posts the agent saw so they appear in Conversations and People like the API path's. */
+async function recordSeenPosts(
+  agentId: string,
+  site: BrowserSiteKey,
+  posts: readonly ObservedSitePost[],
+  runId: string | null,
+) {
+  if (!posts.length) return;
+  await db()
+    .insert(sourceEvents)
+    .values(
+      posts.slice(0, 50).map((post) => ({
+        agentId,
+        provider: BROWSER_PROVIDER,
+        providerEventId: `${site}:${post.id}`,
+        accountId: site,
+        payload: { kind: 'browser-post', site, url: post.url },
+        text: post.text,
+        authorId: `${site}:${normalizeHandle(post.authorHandle)}`,
+        authorUsername: post.authorHandle,
+        authorName: post.authorName ?? null,
+        providerCreatedAt: post.createdAt ? new Date(post.createdAt) : null,
+        runId,
+      })),
+    )
+    .onConflictDoNothing();
+}
+
+/**
+ * One piece of browser work for an agent: hold its session, log in on its own when needed, run
+ * the browser model and save the profile. Usage is reserved and settled like other model calls.
+ */
+export async function performBrowserWork(options: {
+  agentId: string;
+  /** x, reddit, one of the agent's added domains, or web for the open web. */
+  site: BrowserSiteKey;
+  mode: 'task' | 'submit';
+  goal: string;
+  approvedText?: string;
+  /** Submit mode: the approved action; the session publishes only for its target. */
+  submission?: BrowserSubmitPlan;
+  runId?: string | null;
+  intentId?: string | null;
+  holder: string;
+  /**
+   * Whether a full-control site may be changed: the run is a real one for a live agent. The
+   * session also checks the global outbound pause and the agent's lifecycle before each change.
+   */
+  mayWrite?: boolean;
+  maxSteps: number;
+  signal: AbortSignal;
+  requiredTool: string;
+  /**
+   * Submit mode: called with the prepared session before it closes, outside any transaction.
+   * The caller runs its final checks and clicks the prepared control through `publish`.
+   */
+  onReady?: (publish: () => ReturnType<BrowserSession['publish']>) => Promise<void>;
+  fetchImpl?: typeof fetch;
+}): Promise<BrowserWorkOutcome> {
+  const { agentId, signal } = options;
+  const empty = { posts: [], published: 0 };
+  const site = await resolveBrowserSite(agentId, options.site);
+  if (!site)
+    return {
+      ...empty,
+      status: 'unavailable',
+      summary:
+        options.site === OPEN_WEB
+          ? 'This agent may not read the open web. An administrator can allow it in the Browser tab.'
+          : `${options.site} is not one of this agent’s sites.`,
+    };
+  // Built-in sites need the agent's own account; added sites log in only when one is stored.
+  const account = site.key === OPEN_WEB ? undefined : await loadBrowserAccount(agentId, site.key);
+  if (!account && site.builtIn)
+    return {
+      ...empty,
+      status: 'unavailable',
+      summary: `This agent has no ${site.label} account in Orbit.`,
+    };
+  if (account?.status === 'challenge')
+    return {
+      ...empty,
+      status: 'challenge',
+      summary: `${site.label} asked for a check only an administrator can complete. It is waiting in the Browser tab.`,
+    };
+  const { profile, apiKey } = await modelFor(agentId);
+  const providerCalls = options.maxSteps * 2 + 1;
+  const quote = await openRouterInference(apiKey, options.fetchImpl).quote?.(
+    profile.modelId,
+    signal,
+    { requireTools: true, plannerLoop: true, profile },
+  );
+  const settle = await reserveRequestQuota(
+    agentId,
+    quote && quote.upperBoundMicros * providerCalls,
+    { providerCalls, signal, requiredTool: options.requiredTool },
+  );
+  let spent = 0;
+  let calls = 0;
+  const charge = (result: BrowserAgentResult) => {
+    spent += result.costMicros ?? (quote?.upperBoundMicros ?? 0) * result.providerCalls;
+    calls += result.providerCalls;
+  };
+  let session: BrowserSession | undefined;
+  let save = false;
+  try {
+    session = await BrowserSession.open({
+      agentId,
+      site,
+      purpose: options.mode,
+      holder: options.holder,
+      signal,
+      runId: options.runId,
+      intentId: options.intentId,
+      submission: options.submission,
+      mayWrite: options.mayWrite,
+    });
+    // The open web has no home: the agent opens the pages it needs.
+    if (site.home) await session.goto(site.home);
+    let page = await session.observe();
+    await session.record(site.home ? 'open home' : 'start');
+    save = true;
+    if (account && !looksLoggedIn(site, page, account)) {
+      const opened = session;
+      const login = await opened.duringLogin(() =>
+        runBrowserAgent({
+          session: opened,
+          mode: 'login',
+          goal: `Log in to ${site.label} as ${account.username}. Start from ${site.login ?? site.home}.`,
+          apiKey,
+          profile,
+          maxSteps: options.maxSteps,
+          signal,
+          account,
+          fetchImpl: options.fetchImpl,
+        }),
+      );
+      charge(login);
+      if (site.home) await session.goto(site.home);
+      page = await session.observe();
+      if (!looksLoggedIn(site, page, account)) {
+        const challenged = login.status === 'challenge' || page.challenge;
+        await setBrowserAccountStatus(
+          account.id,
+          challenged ? 'challenge' : 'needs_login',
+          login.summary,
+        );
+        return {
+          ...empty,
+          status: challenged ? 'challenge' : 'needs_login',
+          summary: challenged
+            ? `${site.label} asked for a human check. An administrator can take over in the Browser tab.`
+            : `Log-in did not complete: ${login.summary}`,
+        };
+      }
+      // Save right after a successful log-in so a later failure does not lose it.
+      await session.saveProfile();
+    }
+    if (account) await setBrowserAccountStatus(account.id, 'active', null);
+    const result = await runBrowserAgent({
+      session,
+      mode: options.mode,
+      goal: options.goal,
+      approvedText: options.approvedText,
+      apiKey,
+      profile,
+      maxSteps: options.maxSteps,
+      signal,
+      account,
+      fetchImpl: options.fetchImpl,
+    });
+    charge(result);
+    if (result.status === 'challenge' && account)
+      await setBrowserAccountStatus(account.id, 'challenge', result.summary);
+    await recordSeenPosts(agentId, site.key, result.posts, options.runId ?? null);
+    const ready = result.readyRef;
+    if (options.mode === 'submit' && ready === undefined && result.status === 'done')
+      return { ...empty, status: 'failed', summary: 'The action was not prepared for publishing.' };
+    // Only a handover that ended as done is published.
+    if (options.mode === 'submit' && ready !== undefined && result.status === 'done') {
+      const prepared = session;
+      await options.onReady?.(() => prepared.publish(ready));
+      await session.record('publish', { published: session.published }).catch(() => undefined);
+    }
+    return {
+      status: result.status,
+      summary: result.summary,
+      findings: result.findings,
+      providerUrl: result.providerUrl,
+      posts: result.posts,
+      published: session.published,
+    };
+  } catch (error) {
+    await settleRateLimit(error, (micros, extra) => {
+      spent += micros;
+      calls += extra;
+      return Promise.resolve();
+    }).catch(() => undefined);
+    if (error instanceof BrowserBusyError)
+      return { ...empty, status: 'busy', summary: error.message };
+    if (error instanceof BrowserSessionError || error instanceof BudgetError)
+      return { ...empty, status: 'failed', summary: error.message };
+    if (!signal.aborted && isPageError(error))
+      return {
+        ...empty,
+        status: 'failed',
+        summary: `${site.label} did not respond in time or the page closed. Try again later.`,
+      };
+    throw error;
+  } finally {
+    await session?.close(save).catch(() => undefined);
+    await settle(spent, Math.max(1, calls));
+  }
+}
