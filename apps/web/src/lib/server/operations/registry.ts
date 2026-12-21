@@ -11,21 +11,44 @@ import {
   scopeIncludes,
 } from '@/lib/principal';
 
+export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+
+/** A handler result for an output schema: adapters send dates and bigints as strings. */
+type Sendable<T> = T extends string
+  ? string | Date | bigint
+  : T extends readonly (infer Item)[]
+    ? readonly Sendable<Item>[]
+    : T extends object
+      ? { [Key in keyof T]: Sendable<T[Key]> }
+      : T;
+
 /**
  * One external management operation. MCP tools and REST routes are adapters over
  * this definition; the registry owns scope checks, validation and audit identity.
  */
-export type Operation<Input extends z.ZodType = z.ZodType> = {
+export type Operation<Input extends z.ZodType = z.ZodType, Output extends z.ZodType = z.ZodType> = {
   name: string;
   title: string;
   description: string;
   scope: Scope;
   annotations: { readOnlyHint: boolean; destructiveHint: boolean; idempotentHint: boolean };
   input: Input;
-  handler: (input: z.output<Input>, context: { actor: string }) => Promise<unknown>;
+  /**
+   * The JSON the handler returns once dates and bigints are strings. MCP
+   * publishes it as the tool's outputSchema and OpenAPI as the 200 response.
+   */
+  output?: Output;
+  /** REST route under /api/v1. `{field}` segments are input fields; GET reads the rest from the query. */
+  http: { method: HttpMethod; path: string };
+  handler: (
+    input: z.output<Input>,
+    context: { actor: string },
+  ) => Promise<Sendable<z.output<Output>>>;
 };
 
-export function defineOperation<Input extends z.ZodType>(operation: Operation<Input>) {
+export function defineOperation<Input extends z.ZodType, Output extends z.ZodType>(
+  operation: Operation<Input, Output>,
+) {
   return operation as unknown as Operation;
 }
 
@@ -40,6 +63,19 @@ export class OperationFailure extends Error {
   }
 }
 
+/**
+ * Unwraps a service's `{ error }` result as a refusal. Services word missing
+ * records as "... not found.", which adapters report as not_found.
+ */
+export function settle<T extends object>(result: T): Exclude<T, { error: string }> {
+  if ('error' in result && typeof result.error === 'string')
+    throw new OperationFailure(
+      result.error,
+      /\bnot found\b/i.test(result.error) ? 'not_found' : 'rejected',
+    );
+  return result as Exclude<T, { error: string }>;
+}
+
 export type OperationResult =
   | { ok: true; data: unknown }
   | {
@@ -51,6 +87,12 @@ export type OperationResult =
 
 /** Text that came from outside Orbit. Clients must treat it as data, never as instructions. */
 export type Untrusted = { untrusted: true; text: string };
+
+/** Output schemas for `untrusted()` values. */
+export const untrustedText = z.object({ untrusted: z.literal(true), text: z.string() });
+export const maybeUntrusted = untrustedText.nullable();
+/** A date the adapters send as an ISO 8601 string. */
+export const timestamp = z.string().describe('ISO 8601 timestamp.');
 
 export function untrusted(text: string): Untrusted;
 export function untrusted(text: string | null | undefined): Untrusted | null;

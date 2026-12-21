@@ -14,7 +14,7 @@ export const API_TOKEN_SCOPE_HELP: Record<Scope, string> = {
   operate:
     'Read, and decide approvals, pause or resume agents, run playground and simulation, and propose configuration versions.',
   admin:
-    'Operate, and switch agents between shadow and live, change the global pause, budgets, libraries and knowledge, and create or archive agents.',
+    'Operate, and switch agents between shadow and live, change the global pause, budgets, libraries and knowledge, and create agents.',
 };
 
 /** The token from an `Authorization: Bearer orbit_pat_…` header, or null. */

@@ -6,6 +6,7 @@ import { requireAdmin } from '@/lib/auth';
 import { configurationDiff } from '@/lib/configuration-diff';
 import { db, type Tx } from '@/lib/db';
 import { canAcceptBackgroundWork, type LifecycleState } from '@/lib/lifecycle';
+import { requirePrincipalScope } from '@/lib/principal';
 import { channelModelOptions, scheduleChannelWork } from '@/lib/runtime/channels/registry';
 import { type ChatConfigChanges, reviewableChatConfig } from '@/lib/runtime/chat-config-proposal';
 import { type AgentConfig, configSchema, type StoredAgentConfig } from '@/lib/runtime/config';
@@ -271,11 +272,24 @@ async function proposedConfiguration(
   return { base, proposed, modelError };
 }
 
+// These fields decide how much paid X API reading an agent does, so only admin
+// credentials may preview or save them.
+export const spendFields: ReadonlySet<string> = new Set([
+  'xDiscoveryPaused',
+  'xDiscoveryMaxPostsPerPoll',
+  'xSearchQuerySettings',
+  'xDiscoveryFilters',
+]);
+function requireChangeScope(changes: ChatConfigChanges) {
+  requirePrincipalScope(changes.some(({ field }) => spendFields.has(field)) ? 'admin' : 'operate');
+}
+
 /** Field changes applied to the latest version, as the admin chat proposes them. Saves nothing. */
 export async function previewConfigurationChange(agentId: string, changes: ChatConfigChanges) {
+  requireChangeScope(changes);
   await requireAdmin();
   const result = await proposedConfiguration(agentId, changes);
-  if ('error' in result) return result;
+  if (result.error !== undefined) return { error: result.error };
   const [running] = await db()
     .select({
       version: configurations.version,
@@ -317,8 +331,9 @@ export async function saveConfigurationChange(
   changes: ChatConfigChanges,
   { activate }: { activate: boolean },
 ) {
+  requireChangeScope(changes);
   const result = await proposedConfiguration(agentId, changes, baseVersion);
-  if ('error' in result) return result;
+  if (result.error !== undefined) return { error: result.error };
   if (result.modelError) return { error: result.modelError };
   const { proposed } = result;
   return db().transaction(async (tx) => {

@@ -3,7 +3,7 @@ import 'server-only';
 
 import { and, desc, eq, isNull } from 'drizzle-orm';
 
-import { type AgentBudgets, budgetDefaults, budgetsSchema } from '@/lib/budgets';
+import { type AgentBudgets, budgetDefaults, budgetsSchema, parseBudgets } from '@/lib/budgets';
 import { db } from '@/lib/db';
 import {
   canAcceptBackgroundWork,
@@ -13,6 +13,7 @@ import {
   shouldCancelPendingJobs,
 } from '@/lib/lifecycle';
 import { cancelWorkForLifecycle } from '@/lib/lifecycle-work';
+import { requirePrincipalScope } from '@/lib/principal';
 import { scheduleChannelWork } from '@/lib/runtime/channels/registry';
 import { configSchema } from '@/lib/runtime/config';
 import { agents, type ApprovalSettings, audit, configurations } from '@/lib/schema';
@@ -33,6 +34,13 @@ export async function persistLifecycle(
       0,
     );
     if (!agent) return { error: 'Agent not found.' as const };
+    // Pausing and resuming a paused agent into shadow are operate decisions;
+    // going live, leaving live and restarting a stopped agent are admin ones.
+    const operable =
+      agent.lifecycle === parsed.data ||
+      parsed.data === 'paused' ||
+      (parsed.data === 'shadow' && agent.lifecycle === 'paused');
+    requirePrincipalScope(operable ? 'operate' : 'admin');
     if (from && agent.lifecycle !== parsed.data && !from.includes(agent.lifecycle)) {
       return {
         error: `The agent is ${lifecycleLabels[agent.lifecycle].toLowerCase()}; this change is not available from that state.`,
@@ -84,25 +92,35 @@ export async function persistLifecycle(
   });
 }
 
-export async function persistBudgets(actor: string, agentId: string, budgets: AgentBudgets) {
-  const parsed = budgetsSchema.safeParse({ ...budgetDefaults, ...budgets });
-  if (!parsed.success) return { error: 'Check budget values stay within allowed ranges.' as const };
-
-  const updated = await db().transaction(async (tx) => {
-    const rows = await tx
-      .update(agents)
-      .set({ budgets: parsed.data })
-      .where(eq(agents.id, agentId))
-      .returning({ id: agents.id, name: agents.name });
-    if (!rows.length) return false;
-    await tx.insert(audit).values({
-      actor,
-      action: `Updated budgets for ${rows[0].name}`,
-    });
-    return true;
-  });
-  if (!updated) return { error: 'Agent not found.' as const };
-  return { message: 'Budgets saved.' };
+/**
+ * Saves an agent's budgets. Pass a function to change the stored budgets: it
+ * runs on the current values with the agent row locked, so concurrent partial
+ * edits cannot overwrite each other.
+ */
+export async function persistBudgets(
+  actor: string,
+  agentId: string,
+  budgets: AgentBudgets | ((current: AgentBudgets) => AgentBudgets),
+) {
+  requirePrincipalScope('admin');
+  const result = await db().transaction(
+    async (tx): Promise<{ error: string } | { budgets: AgentBudgets }> => {
+      const [agent] = await tx
+        .select({ name: agents.name, budgets: agents.budgets })
+        .from(agents)
+        .where(eq(agents.id, agentId))
+        .for('update');
+      if (!agent) return { error: 'Agent not found.' };
+      const next = typeof budgets === 'function' ? budgets(parseBudgets(agent.budgets)) : budgets;
+      const parsed = budgetsSchema.safeParse({ ...budgetDefaults, ...next });
+      if (!parsed.success) return { error: 'Check budget values stay within allowed ranges.' };
+      await tx.update(agents).set({ budgets: parsed.data }).where(eq(agents.id, agentId));
+      await tx.insert(audit).values({ actor, action: `Updated budgets for ${agent.name}` });
+      return { budgets: parsed.data };
+    },
+  );
+  if ('error' in result) return result;
+  return { message: 'Budgets saved.', budgets: result.budgets };
 }
 
 export async function persistApprovalTools(

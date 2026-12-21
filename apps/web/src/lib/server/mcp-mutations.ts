@@ -12,6 +12,7 @@ import {
   mcpToolIsReadOnly,
   normalizeMcpAllowlist,
 } from '@/lib/mcp-allowlist';
+import { requirePrincipalScope } from '@/lib/principal';
 import { mcpEndpointHeaderError, mcpHeadersFromRows, sameMcpEndpoint } from '@/lib/runtime/mcp';
 import { encryptSecret } from '@/lib/runtime/secrets';
 import {
@@ -84,6 +85,7 @@ export async function persistMcpConnection(
   connectionId?: string,
   clearHeaders = false,
 ) {
+  requirePrincipalScope('admin');
   return await db().transaction(async (tx) => {
     const headers = clearHeaders ? undefined : mcpHeadersFromRows(input.headers);
     if (connectionId) {
@@ -182,6 +184,7 @@ export async function persistMcpConnection(
 }
 
 export async function deleteMcpConnection(actor: string, connectionId: string) {
+  requirePrincipalScope('admin');
   return await db().transaction(async (tx) => {
     const row = (
       await tx
@@ -195,18 +198,40 @@ export async function deleteMcpConnection(actor: string, connectionId: string) {
   });
 }
 
+/**
+ * Replaces an agent's MCP attachments and tool grants. The browser passes the
+ * connection revisions it showed, and a changed connection is refused. An API
+ * client passes a function to change the current grants instead: it runs with
+ * the agent row locked, so concurrent attach and detach calls each keep the
+ * other's change, and every granted tool is still checked as read-only.
+ */
 export async function persistAgentMcpConnections(
   actor: string,
   agentId: string,
-  selections: (AgentMcpSelection & { revision: string })[],
+  selections:
+    | (AgentMcpSelection & { revision: string })[]
+    | ((current: AgentMcpSelection[]) => AgentMcpSelection[]),
 ) {
-  const unique = new Map(selections.map((selection) => [selection.connectionId, selection]));
+  requirePrincipalScope('admin');
   return await db().transaction(async (tx) => {
     // Serialize concurrent attachment replaces so two empty→insert saves cannot union.
     const agent = (
       await tx.select({ id: agents.id }).from(agents).where(eq(agents.id, agentId)).for('update')
     ).at(0);
     if (!agent) return { error: 'Agent not found.' };
+    const next: (AgentMcpSelection & { revision?: string })[] =
+      typeof selections === 'function'
+        ? selections(
+            await tx
+              .select({
+                connectionId: agentMcpConnections.connectionId,
+                toolNames: agentMcpConnections.toolNames,
+              })
+              .from(agentMcpConnections)
+              .where(eq(agentMcpConnections.agentId, agentId)),
+          )
+        : selections;
+    const unique = new Map(next.map((selection) => [selection.connectionId, selection]));
     if (unique.size) {
       const found = await tx
         .select({
@@ -223,7 +248,9 @@ export async function persistAgentMcpConnections(
         const allowlist = normalizeMcpAllowlist(connection.allowlist);
         const selection = unique.get(connection.id);
         if (
-          selection?.revision !== connection.updatedAt.toISOString() ||
+          !selection ||
+          (selection.revision !== undefined &&
+            selection.revision !== connection.updatedAt.toISOString()) ||
           selection.toolNames.some((name) => !mcpToolIsReadOnly(allowlist, name))
         ) {
           return {

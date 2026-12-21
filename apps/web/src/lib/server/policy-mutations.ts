@@ -7,6 +7,7 @@ import { db } from '@/lib/db';
 import { recipientConsentFailure } from '@/lib/policy/consent';
 import { evaluateCandidate, loadPolicyContext } from '@/lib/policy/gateway';
 import type { ConsentScope } from '@/lib/policy/scopes';
+import { requirePrincipalScope } from '@/lib/principal';
 import {
   expireApproval,
   lockApprovalAgent,
@@ -151,6 +152,7 @@ export async function reviewProposedAction(
     note?: string | null;
   } = {},
 ): Promise<ReviewResult> {
+  requirePrincipalScope('operate');
   const result = await db().transaction(async (tx) => {
     const agent = await lockApprovalAgent(tx, agentId);
     if (!agent) return { error: 'Agent not found.' };

@@ -5,6 +5,7 @@ import { eq } from 'drizzle-orm';
 import { budgetDefaults } from '@/lib/budgets';
 import { db } from '@/lib/db';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
+import { requirePrincipalScope } from '@/lib/principal';
 import { scheduleChannelWork } from '@/lib/runtime/channels/registry';
 import { configSchema } from '@/lib/runtime/config';
 import {
@@ -24,6 +25,7 @@ export async function createAgentFromTemplate(
   templateId: string,
   data: { name: string; mission: string },
 ) {
+  requirePrincipalScope('admin');
   const agentId = await db().transaction(async (tx) => {
     const [template] = await tx
       .select()
