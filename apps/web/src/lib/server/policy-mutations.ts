@@ -260,6 +260,7 @@ export async function reviewProposedAction(
         intent.actionType,
         intent.recipients,
         ctx.consentRequiredTools,
+        payload,
       );
       const policy = evaluateCandidate(
         ctx,

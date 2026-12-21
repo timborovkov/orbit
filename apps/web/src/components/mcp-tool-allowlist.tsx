@@ -23,15 +23,23 @@ export function McpToolAllowlist({
   const [toolDraft, setToolDraft] = useState('');
   const [fetching, startFetch] = useTransition();
   const selectedTools = new Set(editor.tools.map((tool) => tool.name));
-  const discoveredTools = new Set(editor.discovered);
-  const availableDiscovered = editor.discovered.filter((tool) => !selectedTools.has(tool));
+  const discovered = new Map(editor.discovered.map((tool) => [tool.name, tool]));
+  const availableDiscovered = editor.discovered.filter((tool) => !selectedTools.has(tool.name));
+  const changedTools = editor.tools.flatMap((tool) => {
+    const current = discovered.get(tool.name);
+    return tool.fingerprint && current && current.fingerprint !== tool.fingerprint ? [current] : [];
+  });
 
   function addTool(name: string) {
     const trimmed = name.trim();
     if (!trimmed) return;
     setEditor((previous) => {
       if (previous.tools.some((tool) => tool.name === trimmed)) return previous;
-      const next: McpAllowedTool = { name: trimmed, readOnly: false };
+      const next: McpAllowedTool = {
+        name: trimmed,
+        readOnly: false,
+        fingerprint: discovered.get(trimmed)?.fingerprint,
+      };
       return { ...previous, tools: [...previous.tools, next] };
     });
     setToolDraft('');
@@ -43,6 +51,14 @@ export function McpToolAllowlist({
       tools: previous.tools.map((tool) =>
         tool.name === name ? { ...tool, readOnly: !tool.readOnly } : tool,
       ),
+    }));
+  }
+
+  /** Approve the definition the server offers now. */
+  function acceptChange(name: string, fingerprint: string) {
+    setEditor((previous) => ({
+      ...previous,
+      tools: previous.tools.map((tool) => (tool.name === name ? { ...tool, fingerprint } : tool)),
     }));
   }
 
@@ -63,6 +79,12 @@ export function McpToolAllowlist({
       setEditor((previous) => ({
         ...previous,
         discovered: result.tools,
+        // A tool without an approved definition takes the one just fetched.
+        tools: previous.tools.map((tool) => ({
+          ...tool,
+          fingerprint:
+            tool.fingerprint ?? result.tools.find(({ name }) => name === tool.name)?.fingerprint,
+        })),
       }));
     });
   }
@@ -71,14 +93,14 @@ export function McpToolAllowlist({
     <Field className="form-section">
       <FieldLabel>Tool allowlist</FieldLabel>
       <FieldDescription>
-        Mark verified read-only tools here, then grant access to individual agents. New tools are
-        classified as mutating and cannot run.
+        Agents run read-only tools without approval, so mark a tool read-only only once you know it
+        changes nothing outside Orbit. New tools are mutating and cannot run.
       </FieldDescription>
       <div className="chip-editor">
         {!!editor.tools.length && (
           <div className="chip-list" role="group" aria-label="Selected tools">
             {editor.tools.map((tool) => {
-              const missing = discoveredTools.size > 0 && !discoveredTools.has(tool.name);
+              const missing = discovered.size > 0 && !discovered.has(tool.name);
               const effect = tool.readOnly ? 'Read-only' : 'Mutating';
               return (
                 <span
@@ -123,6 +145,27 @@ export function McpToolAllowlist({
             })}
           </div>
         )}
+        {changedTools.map((tool) => (
+          <div key={tool.name} className="chip-change" role="alert">
+            <div>
+              <strong>{tool.name} changed since you approved it</strong>
+              <p>{tool.description || 'The server gives no description.'}</p>
+              <p className="muted">Agents cannot use it until you accept the change and save.</p>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={pending}
+              aria-label={`Accept the change to ${tool.name}`}
+              onClick={() => {
+                acceptChange(tool.name, tool.fingerprint);
+              }}
+            >
+              Accept
+            </Button>
+          </div>
+        ))}
         <div className="chip-add-row">
           <Input
             aria-label="Tool name"
@@ -168,16 +211,17 @@ export function McpToolAllowlist({
           <div className="chip-list" role="group" aria-label="Available tools">
             {availableDiscovered.map((tool) => (
               <button
-                key={tool}
+                key={tool.name}
                 type="button"
                 className="chip chip-choice"
                 disabled={pending}
-                aria-label={`Add ${tool}`}
+                aria-label={`Add ${tool.name}`}
+                title={tool.description || undefined}
                 onClick={() => {
-                  addTool(tool);
+                  addTool(tool.name);
                 }}
               >
-                {tool}
+                {tool.name}
               </button>
             ))}
           </div>

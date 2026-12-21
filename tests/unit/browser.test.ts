@@ -207,14 +207,17 @@ test('published ids come from the site response', () => {
   expect(publishedId('ok')).toBeNull();
 });
 
-test('live tokens are per agent and expire', () => {
+test('live tokens are per agent, method and path, and expire', () => {
   const now = 1_800_000_000_000;
-  const token = browserLiveToken('agent-a', now);
-  expect(verifyBrowserLiveToken('agent-a', token, now + 30_000)).toBe(true);
-  expect(verifyBrowserLiveToken('agent-b', token, now)).toBe(false);
-  expect(verifyBrowserLiveToken('agent-a', token, now + 61_000)).toBe(false);
-  expect(verifyBrowserLiveToken('agent-a', `${now + 60_000}.forged`, now)).toBe(false);
-  expect(verifyBrowserLiveToken('agent-a', null, now)).toBe(false);
+  const frame = { agentId: 'agent-a', method: 'GET', path: 'frame' };
+  const token = browserLiveToken(frame, now);
+  expect(verifyBrowserLiveToken({ ...frame, path: 'takeover' }, token, now)).toBe(false);
+  expect(verifyBrowserLiveToken({ ...frame, method: 'POST' }, token, now)).toBe(false);
+  expect(verifyBrowserLiveToken(frame, token, now + 30_000)).toBe(true);
+  expect(verifyBrowserLiveToken({ ...frame, agentId: 'agent-b' }, token, now)).toBe(false);
+  expect(verifyBrowserLiveToken(frame, token, now + 61_000)).toBe(false);
+  expect(verifyBrowserLiveToken(frame, `${now + 60_000}.forged`, now)).toBe(false);
+  expect(verifyBrowserLiveToken(frame, null, now)).toBe(false);
 });
 
 test('takeover input is bounded', () => {

@@ -249,6 +249,7 @@ test('read tools never return credentials or secret-bearing fields', async () =>
     list_pending_approvals: [{}, { agentId }],
     list_agent_memory: [{ agentId }],
     list_knowledge_documents: [{ agentId }],
+    list_do_not_contact: [{}],
     get_outbound_pause: [{}],
   };
   const readOperations = operations.filter((operation) => operation.scope === 'read');

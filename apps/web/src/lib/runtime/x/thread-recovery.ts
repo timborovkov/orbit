@@ -3,7 +3,8 @@ import { z } from 'zod';
 
 import type { Tx } from '@/lib/db';
 import type { OutboundRow } from '@/lib/runtime/channels/types';
-import { markOutboundStatus, recordOutboundUsage } from '@/lib/runtime/outbound/dispatch';
+import { markOutboundStatus } from '@/lib/runtime/outbound/dispatch';
+import { recordOutboundUsage } from '@/lib/runtime/outbound/usage';
 import { schedulePublicationMetrics } from '@/lib/runtime/routines/metrics';
 import { getXUserToken } from '@/lib/runtime/x/oauth';
 import { parsePublication } from '@/lib/runtime/x/publication-input';

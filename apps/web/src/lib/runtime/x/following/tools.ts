@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { db } from '@/lib/db';
 import { authorizeAction } from '@/lib/policy/gateway';
 import { lockApprovalAgent } from '@/lib/runtime/approval-work';
+import { browserFollowExists } from '@/lib/runtime/browser/submit';
 import type { feedTools } from '@/lib/runtime/feeds/tool';
 import type { ObservedPost } from '@/lib/runtime/feeds/types';
 import { enqueueOutbound } from '@/lib/runtime/outbound/dispatch';
@@ -161,6 +162,8 @@ export function followingTools(
               )
             )
               return { error: 'Already followed or pending.' };
+            if (await browserFollowExists(tx, agentId, username))
+              return { error: 'Already followed or pending through the browser.' };
             const evidenceId =
               postId ??
               (xId.safeParse(source.providerEventId).success ? source.providerEventId : undefined);

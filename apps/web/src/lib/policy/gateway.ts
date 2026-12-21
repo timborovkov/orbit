@@ -45,6 +45,7 @@ import {
   controls,
   mcpConnections,
   type McpTransport,
+  outboundActions,
   policyDecisions,
   runMemoryEvidence,
   runs,
@@ -678,6 +679,7 @@ export async function authorizeAction(
             action.type,
             recipients,
             current.consentRequiredTools,
+            action.payload,
           );
     const mcp = action.type.startsWith('mcp:') && action.readOnly ? action.mcp : undefined;
     const grant =
@@ -775,7 +777,20 @@ export async function authorizeAction(
         .limit(1)
         .for('update')
     ).at(0);
-    if (existing) {
+    // A refusal by policy, such as during a pause, holds only while its cause does. A person's
+    // decision and anything already handed to delivery stay final.
+    const retry =
+      existing?.decision === 'deny' &&
+      evaluated.decision !== 'deny' &&
+      !existing.reviewStatus &&
+      !(
+        await tx
+          .select({ id: outboundActions.id })
+          .from(outboundActions)
+          .where(eq(outboundActions.intentId, existing.id))
+          .limit(1)
+      ).length;
+    if (existing && !retry) {
       if (evaluated.decision === 'deny' && existing.decision !== 'deny') {
         // Record the fresh policy outcome without rewriting the original human decision.
         await tx.insert(policyDecisions).values({
@@ -835,27 +850,32 @@ export async function authorizeAction(
       evaluated.decision === 'needs-approval' && current.approvalExpiresAfterHours
         ? new Date(Date.now() + current.approvalExpiresAfterHours * 60 * 60 * 1000)
         : null;
+    const values = {
+      agentId: ctx.agentId,
+      runId: ctx.runId ?? null,
+      actionType: action.type,
+      payload: action.payload ?? {},
+      recipients,
+      reviewStatus: evaluated.decision === 'needs-approval' ? ('pending' as const) : null,
+      reviewExpiresAt,
+      toolTargetRunId: action.toolTargetRunId,
+      toolStage:
+        action.toolStage ??
+        modelToolStage.getStore() ??
+        (action.preliminary ? 'evaluator' : 'main'),
+      idempotencyKey: intentKey,
+      decision: evaluated.decision,
+      reasons: evaluated.reasons,
+    } satisfies typeof actionIntents.$inferInsert;
     const intent = (
-      await tx
-        .insert(actionIntents)
-        .values({
-          agentId: ctx.agentId,
-          runId: ctx.runId ?? null,
-          actionType: action.type,
-          payload: action.payload ?? {},
-          recipients,
-          reviewStatus: evaluated.decision === 'needs-approval' ? 'pending' : null,
-          reviewExpiresAt,
-          toolTargetRunId: action.toolTargetRunId,
-          toolStage:
-            action.toolStage ??
-            modelToolStage.getStore() ??
-            (action.preliminary ? 'evaluator' : 'main'),
-          idempotencyKey: intentKey,
-          decision: evaluated.decision,
-          reasons: evaluated.reasons,
-        })
-        .returning()
+      existing
+        ? await tx
+            .update(actionIntents)
+            // Limits count from when an action was let through, not from when it was refused.
+            .set({ ...values, createdAt: new Date() })
+            .where(eq(actionIntents.id, existing.id))
+            .returning()
+        : await tx.insert(actionIntents).values(values).returning()
     ).at(0);
     if (!intent) throw new Error('Failed to persist action intent');
 

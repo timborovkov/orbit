@@ -19,6 +19,7 @@ export const orbitTestWebServer = {
     ORBIT_ADMIN_PASSWORD: 'test-only-password-123456',
     ORBIT_WORKER_ID: 'playwright-worker',
     KNOWLEDGE_EMBEDDING_STUB: 'true',
+    MCP_PRIVATE_HOSTS: 'localhost,127.0.0.1',
   },
 };
 

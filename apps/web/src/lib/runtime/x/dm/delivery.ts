@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 
 import type { Tx } from '@/lib/db';
+import { recordOptOut } from '@/lib/policy/do-not-contact';
 import type { ActionIntent, ChannelAction } from '@/lib/runtime/channels/types';
 import { DM_ACTION, dmFooter, dmPeer, dmReady } from '@/lib/runtime/x/dm/input';
 import { inspectDmThread } from '@/lib/runtime/x/dm/preflight';
@@ -67,10 +68,17 @@ export const prepareDmDelivery: ChannelAction['prepareDelivery'] = async (tx, ou
         AbortSignal.any([signal, AbortSignal.timeout(8000)]),
       );
       if (!check.ok) {
-        if (check.optOut)
+        if (check.optOut) {
           await tx.execute(
             sql`UPDATE x_dm_threads SET opted_out_event_id=${check.optOut} WHERE agent_id=${intent.agentId} AND id=${String(intent.payload.threadId)}`,
           );
+          await recordOptOut(tx, {
+            recipient: `x:${message.peer_id}`,
+            evidence: `X direct message ${check.optOut}`,
+            actor: 'system:x-dm',
+            agentId: intent.agentId,
+          });
+        }
         return check;
       }
       const outcome = await sendDm(token, message.conversation_id, message.draft, signal);

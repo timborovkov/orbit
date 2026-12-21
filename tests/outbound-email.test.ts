@@ -434,15 +434,15 @@ test('merging provisional threads retargets outbound without failing receive', a
   await sql`INSERT INTO email_messages(
     id,agent_id,resend_email_id,event,sender,subject,received_at,configuration_id,thread_id,body,message_id,in_reply_to,reference_ids
   ) VALUES
-    (${childA},${agent.id},${childA},'{}'::jsonb,'a@example.test','Re: Thread',now(),${agent.version},${threadA},
+    (${childA},${agent.id},${childA},'{}'::jsonb,'parent@example.test','Re: Thread',now(),${agent.version},${threadA},
       'first child',${`a-${childA}@example.test`},${[parentRfc]},${[parentRfc]}),
-    (${childB},${agent.id},${childB},'{}'::jsonb,'b@example.test','Re: Thread',now(),${agent.version},${threadB},
+    (${childB},${agent.id},${childB},'{}'::jsonb,'parent@example.test','Re: Thread',now(),${agent.version},${threadB},
       'second child',${`b-${childB}@example.test`},${[parentRfc]},${[parentRfc]})`;
 
   await sql`INSERT INTO action_intents(
     id,agent_id,action_type,recipients,review_status,payload,idempotency_key,decision,reasons
   ) VALUES(
-    ${intentId},${agent.id},'email.send',${sql.json(['b@example.test'])},'approved',
+    ${intentId},${agent.id},'email.send',${sql.json(['parent@example.test'])},'approved',
     ${sql.json({ draft: 'hi', emailMessageId: childB, threadId: threadB })},
     ${`email.send:${childB}`},'allow',${sql.json(['approved'])}
   )`;

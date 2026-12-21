@@ -17,6 +17,14 @@ const base = z.object({
       .regex(/^[a-fA-F0-9]{64}$/)
       .optional(),
   ),
+  // The key before the last rotation, while credentials it encrypted are still stored.
+  ORBIT_ENCRYPTION_KEY_PREVIOUS: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z
+      .string()
+      .regex(/^[a-fA-F0-9]{64}$/)
+      .optional(),
+  ),
   // The worker's private address for browser live view, e.g. http://worker.railway.internal:8090.
   WORKER_INTERNAL_URL: z.preprocess(
     (value) => (value === '' ? undefined : value),
@@ -77,5 +85,10 @@ export function parseEnv(input: Record<string, string | undefined>) {
     : { ...config, AUTH_DISABLED: false as const, observability };
 }
 export function env() {
-  return parseEnv(process.env);
+  const config = parseEnv(process.env);
+  // `next build` compiles this literal to 'production', so a built server refuses the bypass even
+  // when it is started with NODE_ENV=development.
+  if (process.env.NODE_ENV === 'production' && config.AUTH_DISABLED)
+    throw new Error('AUTH_DISABLED works only under next dev, never in a built server');
+  return config;
 }

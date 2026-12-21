@@ -284,7 +284,10 @@ export async function releaseBrowserLease(agentId: string, sessionId: string) {
 }
 
 /** Screenshots are evidence for review, not an archive. Step rows stay; their images go. */
-const BROWSER_SCREENSHOT_RETENTION_DAYS = 14;
+function screenshotRetentionDays() {
+  const days = Number(process.env.BROWSER_SCREENSHOT_RETENTION_DAYS?.trim() || 14);
+  return Number.isInteger(days) && days >= 1 && days <= 3650 ? days : 14;
+}
 
 export async function pruneBrowserScreenshots(limit = 100) {
   const old = await db()
@@ -295,22 +298,29 @@ export async function pruneBrowserScreenshots(limit = 100) {
         isNotNull(browserSteps.screenshotKey),
         lt(
           browserSteps.createdAt,
-          sql`now() - make_interval(days => ${BROWSER_SCREENSHOT_RETENTION_DAYS})`,
+          sql`now() - make_interval(days => ${screenshotRetentionDays()})`,
         ),
       ),
     )
     .limit(limit);
   if (!old.length) return 0;
-  if (storageConfigured())
-    await Promise.all(old.map(({ key }) => deleteObject(key!).catch(() => undefined)));
+  // A row keeps its key until the object is gone, so a failed delete is tried again.
+  const removed = storageConfigured()
+    ? (
+        await Promise.all(
+          old.map(({ id, key }) =>
+            deleteObject(key!).then(
+              () => [id],
+              () => [],
+            ),
+          ),
+        )
+      ).flat()
+    : old.map(({ id }) => id);
+  if (!removed.length) return 0;
   await db()
     .update(browserSteps)
     .set({ screenshotKey: null })
-    .where(
-      inArray(
-        browserSteps.id,
-        old.map(({ id }) => id),
-      ),
-    );
-  return old.length;
+    .where(inArray(browserSteps.id, removed));
+  return removed.length;
 }

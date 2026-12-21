@@ -573,6 +573,8 @@ export const emailMessages = pgTable(
     inReplyTo: text('in_reply_to').array().notNull().default([]),
     referenceIds: text('reference_ids').array().notNull().default([]),
     body: text('body'),
+    /** What the receiving server found for SPF, DKIM and DMARC; null when it did not say. */
+    senderAuthentication: text('sender_authentication').$type<'pass' | 'fail'>(),
     skipReason: text('skip_reason'),
     waitingForCapacity: boolean('waiting_for_capacity').notNull().default(false),
   },
@@ -794,6 +796,22 @@ export const recipientConsents = pgTable(
       foreignColumns: [introductionProposals.id, introductionProposals.agentId],
     }).onDelete('cascade'),
   ],
+);
+
+export type DoNotContactSource = 'opt-out' | 'admin';
+
+/** People no agent may contact. Written through `policy/do-not-contact.ts`, which owns the keys. */
+export const doNotContact = pgTable(
+  'do_not_contact',
+  {
+    recipient: text('recipient').primaryKey(),
+    source: text('source').$type<DoNotContactSource>().notNull(),
+    evidence: text('evidence').notNull(),
+    actor: text('actor').notNull(),
+    agentId: uuid('agent_id').references(() => agents.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [check('do_not_contact_source', sql`${table.source} IN ('opt-out', 'admin')`)],
 );
 
 export const knowledgeLibraries = pgTable('knowledge_libraries', {
@@ -1474,6 +1492,8 @@ export const oauthTokens = pgTable(
       .notNull()
       .references(() => oauthGrants.id, { onDelete: 'cascade' }),
     kind: text('kind').$type<'access' | 'refresh'>().notNull(),
+    /** An access token's scope when it may be narrower than the grant's. */
+    scope: text('scope').$type<Scope>(),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
     // A refresh token is single-use: set when it is rotated.

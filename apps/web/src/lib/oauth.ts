@@ -265,11 +265,11 @@ export function parseRequestedScope(value: string | null | undefined): Scope | n
   return highest;
 }
 
-/** A refresh request may keep or narrow the granted scope, never widen it. */
-export function refreshScopeAllowed(requested: string | null, granted: Scope) {
-  if (requested === null) return true;
+/** The scope a refresh request gets: the granted one or a narrower one, never a wider one. */
+export function refreshScope(requested: string | null, granted: Scope): Scope | null {
+  if (requested === null) return granted;
   const scope = parseRequestedScope(requested);
-  return scope !== null && scopeIncludes(granted, scope);
+  return scope !== null && scopeIncludes(granted, scope) ? scope : null;
 }
 
 /**

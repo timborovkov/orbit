@@ -8,7 +8,12 @@ import type { PolicyContext } from '@/lib/policy/gateway';
 import { browserTools } from '@/lib/runtime/browser/tools';
 import { BROWSER_SUBMIT } from '@/lib/runtime/browser/work';
 import { introductionTools } from '@/lib/runtime/introductions/tools';
-import { loadMcpToolsForAgent, type McpConnectionConfig, mcpToolAlias } from '@/lib/runtime/mcp';
+import {
+  loadMcpToolsForAgent,
+  type McpConnectionConfig,
+  mcpToolAlias,
+  pinMcpTools,
+} from '@/lib/runtime/mcp';
 import {
   createLoadSkillTool,
   formatSkillCatalog,
@@ -123,6 +128,7 @@ export async function prepareRunTools(options: {
     signal: options.signal,
     onCall: record,
     toolSteps,
+    pin: pinMcpTools,
   });
   if (replay)
     for (const connection of connections) {

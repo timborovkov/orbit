@@ -1,5 +1,6 @@
 import {
   redactSentryEvent,
+  redactSentrySpan,
   safeOrbitTags,
   sanitizeError,
   type SentryLikeEvent,
@@ -108,6 +109,12 @@ export function isResponseDisconnectError(error: unknown): boolean {
     }
   }
   return false;
+}
+
+export function sentryBeforeSendSpan<
+  T extends { name: string; attributes: Record<string, unknown> },
+>(span: T): T {
+  return redactSentrySpan(span);
 }
 
 export function sentryBeforeSend<T>(event: T): T {

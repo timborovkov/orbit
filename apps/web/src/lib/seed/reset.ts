@@ -10,6 +10,7 @@ import {
   configurations,
   credentials,
   discoveryCursors,
+  doNotContact,
   emailMailboxes,
   emailMessages,
   emailThreads,
@@ -188,6 +189,7 @@ export async function resetDemoData(ctx: SeedContext): Promise<void> {
 
   await tx.delete(usageCounters).where(inArray(usageCounters.agentId, [...DEMO_AGENT_IDS]));
   await tx.delete(recipientConsents).where(inArray(recipientConsents.agentId, [...DEMO_AGENT_IDS]));
+  await tx.delete(doNotContact).where(eq(doNotContact.actor, DEMO_ACTOR));
   await tx.delete(credentials).where(inArray(credentials.agentId, [...DEMO_AGENT_IDS]));
   await tx.delete(configurations).where(inArray(configurations.agentId, [...DEMO_AGENT_IDS]));
   await tx.delete(agents).where(inArray(agents.id, [...DEMO_AGENT_IDS]));

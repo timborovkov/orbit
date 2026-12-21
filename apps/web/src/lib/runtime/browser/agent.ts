@@ -376,6 +376,8 @@ export async function runBrowserAgent(options: {
       maxRetries: 0,
       abortSignal: signal,
       prepareStep: async () => {
+        // Orbit closes the browser on a pause or a lost lease; no model call can continue it.
+        if (session.isClosed) throw new BrowserSessionError(session.closedReason);
         await options.beforeCall?.();
         return undefined;
       },

@@ -1,0 +1,229 @@
+import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { randomUUID } from 'node:crypto';
+
+import postgres from 'postgres';
+
+import { completeRun } from './completed-run';
+import './shim-server-only';
+
+import { db } from '@/lib/db';
+import { normalizeMcpAllowlist } from '@/lib/mcp-allowlist';
+import { authorizeAction, loadPolicyContext } from '@/lib/policy/gateway';
+import { runAsPrincipal } from '@/lib/principal';
+import { pruneBrowserScreenshots } from '@/lib/runtime/browser/store';
+import { bindBrowserSubmit, browserFollowExists } from '@/lib/runtime/browser/submit';
+import { pinMcpTools } from '@/lib/runtime/mcp';
+import { addDoNotContact, removeDoNotContact } from '@/lib/server/do-not-contact';
+import { persistLifecycle } from '@/lib/server/lifecycle-mutations';
+import { persistMcpConnection } from '@/lib/server/mcp-mutations';
+
+const databaseUrl =
+  process.env.TEST_DATABASE_URL ?? 'postgres://orbit:orbit_dev@127.0.0.1:5432/orbit_test';
+if (!new URL(databaseUrl).pathname.endsWith('/orbit_test')) throw new Error('Use orbit_test.');
+process.env.DATABASE_URL = databaseUrl;
+process.env.ORBIT_ENCRYPTION_KEY ??= 'a'.repeat(64);
+const sql = postgres(databaseUrl);
+const tag = randomUUID().slice(0, 8);
+const actor = `go-live-${tag}@example.test`;
+const agents: string[] = [];
+let paused = true;
+
+beforeAll(async () => {
+  const [controls] = await sql`select paused from controls where id = 1`;
+  paused = controls.paused;
+  await sql`update controls set paused = false where id = 1`;
+});
+
+afterAll(async () => {
+  await sql`update controls set paused = ${paused} where id = 1`;
+  for (const id of agents) {
+    await sql`delete from outbound_actions where agent_id = ${id}`;
+    await sql`delete from policy_decisions where agent_id = ${id}`;
+    await sql`delete from action_intents where agent_id = ${id}`;
+    await sql`delete from x_following where agent_id = ${id}`;
+    await sql`delete from browser_steps where agent_id = ${id}`;
+    await sql`delete from evaluation_comparisons where agent_id = ${id}`;
+    await sql`delete from evaluation_cases where agent_id = ${id}`;
+    await sql`delete from simulation_runs where agent_id = ${id}`;
+    await sql`delete from agent_configurations where agent_id = ${id}`;
+    await sql`delete from browser_accounts where agent_id = ${id}`;
+    await sql`delete from jobs where payload->>'agentId' = ${id}`;
+    await sql`delete from agents where id = ${id}`;
+  }
+  await sql`delete from mcp_connections where actor = ${actor}`;
+  await sql`delete from do_not_contact where actor = ${actor}`;
+  await sql`delete from audit where actor = ${actor}`;
+  await sql.end();
+});
+
+async function agent(lifecycle = 'shadow') {
+  const id = randomUUID();
+  agents.push(id);
+  await sql`insert into agents (id, name, mission, lifecycle, enabled_tools)
+    values (${id}, ${`Go-live fixture ${id}`}, 'Test safety.', ${lifecycle}, '["reply"]')`;
+  await sql`insert into agent_configurations (agent_id, version, config, actor)
+    select ${id}, 1, config || '{"name":"Go-live fixture"}', ${actor} from templates where id = 'support'`;
+  return id;
+}
+
+const audits = async () =>
+  (await sql<{ action: string }[]>`select action from audit where actor = ${actor}`).map(
+    ({ action }) => action,
+  );
+
+test('an agent goes live only once the version it would run has finished a run', async () => {
+  const id = await agent();
+  const refused = { error: expect.stringContaining('has not completed a run') };
+  expect(await persistLifecycle(actor, id, 'live')).toEqual(refused);
+  const checked = await completeRun(sql, id);
+  await sql`update simulation_runs set status = 'failed' where id = ${checked}`;
+  expect(await persistLifecycle(actor, id, 'live')).toEqual(refused);
+  await sql`update simulation_runs set status = 'completed' where id = ${checked}`;
+
+  // A newer version starts unchecked.
+  await sql`insert into agent_configurations (agent_id, version, config, actor)
+    select agent_id, 2, config, actor from agent_configurations where agent_id = ${id}`;
+  expect(await persistLifecycle(actor, id, 'live')).toEqual(refused);
+  await completeRun(sql, id);
+  expect(await persistLifecycle(actor, id, 'live')).toHaveProperty('message');
+  const [row] = await sql`select lifecycle from agents where id = ${id}`;
+  expect(row.lifecycle).toBe('live');
+});
+
+test('contacts are added once, audited, and removed only by an administrator', async () => {
+  const contact = `Someone-${tag}@Example.test`;
+  const recipient = contact.toLowerCase();
+  expect(await addDoNotContact(actor, { contact, reason: 'Asked by phone' })).toEqual({
+    recipient,
+  });
+  expect(await addDoNotContact(actor, { contact, reason: 'Again' })).toHaveProperty('error');
+  expect(await addDoNotContact(actor, { contact: 'nobody', reason: 'x' })).toHaveProperty('error');
+  const operator = { actor, scope: 'operate' } as Parameters<typeof runAsPrincipal>[0];
+  await expect(
+    runAsPrincipal(operator, () => removeDoNotContact(actor, recipient)),
+  ).rejects.toThrow();
+  expect(await removeDoNotContact(actor, recipient)).toBe(true);
+  expect(await removeDoNotContact(actor, recipient)).toBe(false);
+  expect(await audits()).toEqual(
+    expect.arrayContaining([
+      `Added ${recipient} to the do-not-contact list`,
+      `Removed ${recipient} from the do-not-contact list`,
+    ]),
+  );
+});
+
+test('a refusal ends with its cause, but a person’s rejection stays', async () => {
+  const id = await agent('paused');
+  const idempotencyKey = `go-live:${randomUUID()}`;
+  const action = { type: 'reply', idempotencyKey, payload: { draft: 'Hello' } };
+  const attempt = async () => authorizeAction((await loadPolicyContext(id, actor))!, action);
+  const first = await attempt();
+  expect(first.decision).toBe('deny');
+  await sql`update agents set lifecycle = 'shadow' where id = ${id}`;
+  const second = await attempt();
+  expect(second.decision).not.toBe('deny');
+  expect(second.intentId).toBe(first.intentId!);
+
+  await sql`update action_intents set decision = 'deny', review_status = 'rejected'
+    where id = ${first.intentId!}`;
+  expect((await attempt()).decision).toBe('deny');
+});
+
+test('a follow through the X API and one through the browser are the same follow', async () => {
+  const id = await agent('live');
+  const handle = `fan_${tag}`;
+  await sql`insert into browser_accounts
+    (agent_id, site, username, handle, encrypted_password, automation_disclosed)
+    values (${id}, 'x', ${`${tag}@example.test`}, ${`own_${tag}`}, 'unused', true)`;
+  const follow = () =>
+    db().transaction((tx) =>
+      bindBrowserSubmit(
+        tx,
+        { agentId: id, runId: randomUUID() } as Parameters<typeof bindBrowserSubmit>[1],
+        { site: 'x', kind: 'follow', target: `@${handle}` },
+      ),
+    );
+  const proposed = await follow();
+  if ('error' in proposed) throw new Error(proposed.error);
+  await sql`insert into x_following (agent_id, account_id, target_id, username, state)
+    values (${id}, '1', '2', ${handle.toUpperCase()}, 'following')`;
+  expect(await follow()).toEqual({
+    error: 'This agent already follows this account through the X API.',
+  });
+
+  const exists = () => db().transaction((tx) => browserFollowExists(tx, id, handle.toUpperCase()));
+  expect(await exists()).toBe(false);
+  await sql`insert into action_intents (agent_id, action_type, payload, idempotency_key, decision)
+    values (${id}, 'browser.submit', '{}', ${proposed.candidate.idempotencyKey}, 'allow')`;
+  expect(await exists()).toBe(true);
+});
+
+test('old browser screenshots are pruned after the configured days', async () => {
+  const id = await agent();
+  const session = randomUUID();
+  const [step] = await sql<{ id: string }[]>`insert into browser_steps
+    (agent_id, session_id, site, purpose, step, action, screenshot_key, created_at)
+    values (${id}, ${session}, 'x', 'task', 1, 'open', ${`test/${session}`}, now() - interval '20 days')
+    returning id`;
+  const key = async () =>
+    (await sql`select screenshot_key from browser_steps where id = ${step!.id}`)[0]!.screenshot_key;
+  const endpoint = process.env.S3_ENDPOINT;
+  delete process.env.S3_ENDPOINT;
+  process.env.BROWSER_SCREENSHOT_RETENTION_DAYS = '30';
+  try {
+    await pruneBrowserScreenshots();
+    expect(await key()).toBe(`test/${session}`);
+    process.env.BROWSER_SCREENSHOT_RETENTION_DAYS = '7';
+    await pruneBrowserScreenshots();
+    expect(await key()).toBeNull();
+  } finally {
+    delete process.env.BROWSER_SCREENSHOT_RETENTION_DAYS;
+    if (endpoint) process.env.S3_ENDPOINT = endpoint;
+  }
+});
+
+test('MCP pins survive a save that omits them, and trusting a tool is audited', async () => {
+  const name = `shop-${tag}`;
+  const input = {
+    name,
+    url: 'https://shop.example/mcp',
+    transport: 'http' as const,
+    headers: [],
+    toolAllowlist: [
+      { name: 'lookup', readOnly: true },
+      { name: 'refund', readOnly: false },
+    ],
+  };
+  const created = await persistMcpConnection(actor, input);
+  if (!created.id) throw new Error(created.error);
+  const connection = { ...input, id: created.id };
+  const pins = async () =>
+    Object.fromEntries(
+      normalizeMcpAllowlist(
+        (await sql`select tool_allowlist from mcp_connections where id = ${created.id!}`)[0]!
+          .tool_allowlist,
+      )!.map((tool) => [tool.name, tool.fingerprint]),
+    );
+  const [first, second] = ['a', 'b'].map((digit) => digit.repeat(64)) as [string, string];
+
+  await pinMcpTools({ ...connection, url: 'https://other.example/mcp' }, { lookup: first });
+  expect(await pins()).toEqual({ lookup: undefined, refund: undefined });
+  await pinMcpTools(connection, { lookup: first });
+  await pinMcpTools(connection, { lookup: second });
+  expect(await pins()).toEqual({ lookup: first, refund: undefined });
+
+  await persistMcpConnection(actor, input, created.id);
+  expect(await pins()).toMatchObject({ lookup: first });
+  await persistMcpConnection(
+    actor,
+    { ...input, toolAllowlist: [{ name: 'lookup', readOnly: true, fingerprint: second }] },
+    created.id,
+  );
+  expect(await pins()).toEqual({ lookup: second });
+  expect(await audits()).toEqual(
+    expect.arrayContaining([
+      `Marked MCP tools on ${name} as having no side effects: lookup`,
+      `Accepted changed MCP tools on ${name}: lookup`,
+    ]),
+  );
+});

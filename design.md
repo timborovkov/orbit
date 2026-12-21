@@ -539,7 +539,7 @@ highlights the selected conversation. Messages show the processing state beside 
 subject and sender. Pending reply drafts use an editable textarea with Approve &
 queue and Reject. Knowledge citations stay beneath the draft. After review, the
 thread shows the send outcome (queued, sending, sent, failed, blocked) and reason.
-Message content and replies render as plain text. Destination and threading headers
+Message content and replies render as plain text. A message whose sending domain failed its checks says “Unverified sender” with the reason under the sender. Destination and threading headers
 are never editable. Email work participates in the workspace’s pending-state refresh.
 
 Playwright verified admin mailbox controls, thread navigation, draft review,
@@ -582,7 +582,7 @@ Commitments and Consent. Tools and connections holds Skills, MCP, Social feeds, 
 Treg and OpenRouter.
 Keep the selected section in the URL and preserve drafts while switching panels.
 
-- **Lifecycle** shows the current mode and a button for each alternative. Explain that the choice applies immediately.
+- **Lifecycle** shows the current mode and a button for each alternative. Explain that the choice applies immediately. Live is refused with a reason until the version in use has a completed run and its newest evaluation has not failed.
 - **Budgets** group related values in a two-column desktop grid. Align each No cap Switch with its spend label on wide screens and put it below the label on phones. Keep units next to the input. Spend totals include reservations and use UTC accounting periods.
 - **Approvals** explains once what enabling an action means, then lists the switches. Group the spend threshold, expiry and rejection behavior below them. Saving these settings creates a configuration version.
 - **Commitments** shows the two independent opt-in grants with their current state and enable or disable controls.
@@ -695,14 +695,16 @@ and keep the title, slug and usage guidance above it. The slug follows the
 title until edited. The MCP connection form uses a
 transport Select, chip rows for the tool allowlist, an optional Fetch tools
 action and a disclosure for optional authentication headers. Open the disclosure when stored credentials exist. Display stored auth as a masked
-state. New tools default to Mutating. Changing an endpoint requires the
+state. New tools default to Mutating. A tool whose description or inputs changed since approval is withheld from agents; its row says so and offers Accept. Changing an endpoint requires the
 stored headers to be replaced or cleared before discovery or save.
 
 Settings holds workspace-wide access. API tokens use the library table and phone cards with name, display prefix, scope, status and created, expiry and last-used dates. New token opens the narrow form dialog: name, a scope Select that defaults to Read and labels Admin as full control with a red warning, and a 30/90/365-day expiry. After creation the same dialog shows the plaintext once in a monospace read-only field with Copy and Done, then drops it when the dialog closes. Revoke is a danger button on active rows behind a confirmation dialog.
 
 Connected clients sits under API tokens on Settings in the same library table and phone cards: connection name, client name, the redirect host in monospace, scope, status, and connected and last-used dates. Revoke is a danger button behind a confirmation dialog; there is no create button because assistants start the connection themselves. Tokens never appear in the UI.
 
-The OAuth consent screen at `/oauth/authorize` reuses the sign-in shell (image panel, theme switch, single reading column) with a wider 440px card. The heading names the client, and a subtle bordered block says who vouches for that name, then, below a hairline, shows the redirect host in bold monospace so a look-alike client name cannot hide where the code goes. For a client identified by a metadata document URL the block leads with “Identity published by” and that URL's host in the same bold monospace; for a self-registered client it says the name is self-chosen and unverified. Client logos are never shown. Access is a three-row radio list (Read, Operate, Admin) with each scope's help text; the requested scope is preselected and tagged Requested, the selected row takes the workspace accent, and choosing Admin shows the same red warning as the API-token form. A connection-name field defaults to the client name and becomes the audit name. Deny (outline) and Approve (primary) share one row. A request with an unknown client, an unregistered redirect URI or a metadata document Orbit could not fetch or accept shows a danger-icon explanation on the same shell and never redirects. The page refuses framing.
+Do not contact, on Settings, uses the same library table and phone cards: contact with its evidence, channel, and whether they opted out or were added by hand, with who and when. Add contact opens the narrow form dialog with a contact and a reason. Remove is a danger button behind a confirmation that says agents can contact them again. A search field appears only when the list is longer than one page.
+
+The OAuth consent screen at `/oauth/authorize` reuses the sign-in shell (image panel, theme switch, single reading column) with a wider 440px card. The heading names the client, and a subtle bordered block says who vouches for that name, then, below a hairline, shows the redirect host in bold monospace so a look-alike client name cannot hide where the code goes. For a client identified by a metadata document URL the block leads with “Identity published by” and that URL's host in the same bold monospace; for a self-registered client it says the name is self-chosen and unverified. Client logos are never shown. Access is a three-row radio list (Read, Operate, Admin) with each scope's help text; the requested scope is tagged Requested and preselected, except Admin: a client that asks for Admin starts on Read, and choosing Admin shows a red warning with a required confirmation checkbox. The selected row takes the workspace accent. A connection-name field defaults to the client name and becomes the audit name. Deny (outline) and Approve (primary) share one row. A request with an unknown client, an unregistered redirect URI or a metadata document Orbit could not fetch or accept shows a danger-icon explanation on the same shell and never redirects. The page refuses framing.
 
 When an API client's configuration save is waiting as a draft, the agent page shows a status notice above the approvals notice, in the same quiet bordered style: the draft and running versions, that the next save in Orbit builds on the draft and activates it, and a Review in Versions link. It appears only for a draft hold, not for a deliberate pin, which the header's Editing/Running label already shows.
 

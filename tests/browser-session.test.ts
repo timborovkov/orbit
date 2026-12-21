@@ -286,6 +286,7 @@ afterAll(async () => {
   await fixture?.stop(true);
   rmSync(certDir, { recursive: true, force: true });
   for (const id of agents) {
+    await sql`delete from policy_decisions where agent_id = ${id}`;
     await sql`delete from browser_steps where agent_id = ${id}`;
     await sql`delete from browser_leases where agent_id = ${id}`;
     await sql`delete from browser_profiles where agent_id = ${id}`;
@@ -419,6 +420,58 @@ test('browsing cannot change the agent’s own account', async () => {
     await session.close(false);
   }
 }, 60_000);
+
+test('browsing X sends only requests known to load content', async () => {
+  const agentId = await agent();
+  await account(agentId, 'x');
+  const session = await open(agentId, 'x', 'task');
+  try {
+    await session.goto('https://x.com/alice/status/100');
+    expect(await pagePost(session, '/i/api/graphql/q1/HomeTimeline')).toBe('sent');
+    for (const path of [
+      '/i/api/graphql/q1/HomeTimelineSettingsUpdate',
+      '/i/api/graphql/q1/SomeNewMutation',
+      '/i/api/2/notifications/all/last_seen_cursor.json',
+      '/i/api/1.1/onboarding/task.json',
+      '/i/api/3/anything',
+    ])
+      expect(await pagePost(session, path)).toBe('blocked');
+    // Log-in endpoints open only while the agent logs in; account changes stay closed even then.
+    await session.duringLogin(async () => {
+      expect(await pagePost(session, '/i/api/1.1/onboarding/task.json')).toBe('sent');
+      expect(await pagePost(session, '/i/api/1.1/account/update_profile.json')).toBe('blocked');
+      expect(await pagePost(session, '/i/api/graphql/q1/CreateTweet')).toBe('blocked');
+    });
+  } finally {
+    await session.close();
+  }
+});
+
+test('a paused agent’s open session closes, and an administrator’s takeover does not', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'read');
+  const site = (await resolveBrowserSite(agentId, 'example.com'))!;
+  const takeoverAgent = await agent();
+  const [session, takeover] = await Promise.all([
+    open(agentId, 'example.com', 'task'),
+    BrowserSession.open({
+      agentId: takeoverAgent,
+      site,
+      purpose: 'takeover',
+      holder: 'test:takeover',
+      signal: new AbortController().signal,
+    }),
+  ]);
+  try {
+    await sql`update agents set lifecycle = 'paused' where id in (${agentId}, ${takeoverAgent})`;
+    await Bun.sleep(4500);
+    expect(session.isClosed).toBe(true);
+    expect(takeover.isClosed).toBe(false);
+  } finally {
+    await session.close();
+    await takeover.close();
+  }
+}, 15_000);
 
 test('a session on one site cannot write to or open another site', async () => {
   const agentId = await agent();
@@ -1073,10 +1126,11 @@ test('full control writes on its own site and stops at the hourly limit', async 
     await session.settle();
     expect(writes('/vote')).toHaveLength(1);
     expect(session.takeWrites()).toBe(1);
-    // Requests the page sends on its own, such as analytics, are not the agent's changes.
+    await session.record('click', { writes: 1 });
+    // A change the page sends on its own counts too: Orbit cannot tell whose it is.
     expect(await pagePost(session, '/events')).toBe('sent');
-    expect(session.takeWrites()).toBe(0);
-    await session.record('click', { writes: 2 });
+    expect(session.takeWrites()).toBe(1);
+    await session.record('observe', { writes: 1 });
     // Two changes in the last hour: the next one is refused, and the agent is told why.
     await expect(session.click(await control(session, 'Upvote'))).rejects.toThrow(
       'made 2 changes on example.com in the last hour',
@@ -1084,6 +1138,42 @@ test('full control writes on its own site and stops at the hourly limit', async 
     expect(writes('/vote')).toHaveLength(1);
   } finally {
     await session.close();
+  }
+  // Each step that changed the site is one outbound action and one line in the policy log.
+  const [usage] = await sql`select outbound_actions from usage_counters
+    where agent_id = ${agentId} and period = 'day'`;
+  expect(usage?.outbound_actions).toBe(2);
+  const log = await sql`select decision, reasons from policy_decisions
+    where agent_id = ${agentId} and action_type = 'browser.write' order by created_at`;
+  expect(log.map(({ decision, reasons }) => [decision, reasons[0]])).toEqual([
+    ['allow', 'Full control on example.com: click sent 1 change.'],
+    ['allow', 'Full control on example.com: observe sent 1 change.'],
+  ]);
+});
+
+test('full control stops at the outbound budget and counts what the page sent before closing', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'full');
+  await sql`update agents set budgets = budgets || '{"dailyOutboundActions":1}'::jsonb
+    where id = ${agentId}`;
+  const first = await open(agentId, 'example.com', 'task');
+  await first.goto('https://example.com/');
+  expect(await pagePost(first, '/events')).toBe('sent');
+  // Closed before any step recorded it.
+  await first.close();
+  const [step] = await sql`select detail from browser_steps
+    where agent_id = ${agentId} and action = 'close'`;
+  expect(step?.detail).toEqual({ writes: 1 });
+  const second = await open(agentId, 'example.com', 'task');
+  try {
+    received.length = 0;
+    await second.goto('https://example.com/');
+    await expect(second.click(await control(second, 'Upvote'))).rejects.toThrow(
+      'used its outbound action budget',
+    );
+    expect(writes('/vote')).toEqual([]);
+  } finally {
+    await second.close();
   }
 });
 
@@ -1471,7 +1561,7 @@ test('ask first does not count a post redirected to log in as sent', async () =>
   }
 });
 
-test('full control stops page writes after a pause without the agent clicking', async () => {
+test('a pause stops the page writing at once and then closes the session', async () => {
   const agentId = await agent();
   await addedSite(agentId, 'example.com', 'full');
   const session = await open(agentId, 'example.com', 'task');
@@ -1479,16 +1569,12 @@ test('full control stops page writes after a pause without the agent clicking', 
     await session.goto('https://example.com/');
     expect(await pagePost(session, '/seen')).toBe('sent');
     await sql`update controls set paused = true where id = 1`;
-    // Scrolling checks again, as an infinite feed writes while the agent only scrolls.
-    await session.scroll('down');
+    // Checked as the change leaves, with no input from the agent and no wait for a timer.
     expect(await pagePost(session, '/seen')).toBe('blocked');
-    await sql`update controls set paused = false where id = 1`;
-    await session.scroll('down');
-    expect(await pagePost(session, '/seen')).toBe('sent');
-    // Between steps, the regular check finds the pause too.
-    await sql`update controls set paused = true where id = 1`;
-    await Bun.sleep(5500);
-    expect(await pagePost(session, '/seen')).toBe('blocked');
+    await Bun.sleep(4500);
+    expect(session.isClosed).toBe(true);
+    expect(session.closedReason).toContain('paused or stopped');
+    expect(await sql`select 1 from browser_leases where agent_id = ${agentId}`).toHaveLength(0);
   } finally {
     await sql`update controls set paused = false where id = 1`;
     await session.close();
@@ -1561,8 +1647,7 @@ test('only a GraphQL endpoint’s queries pass as reads while writes are stopped
   const session = await open(agentId, 'example.com', 'task');
   try {
     await session.goto('https://example.com/');
-    await sql`update controls set paused = true where id = 1`;
-    await session.scroll('down');
+    await sql`update agents set lifecycle = 'shadow' where id = ${agentId}`;
     const ticket = JSON.stringify({ query: 'query regarding refund' });
     expect(await pagePost(session, '/api/tickets', ticket)).toBe('blocked');
     expect(await pagePost(session, '/graphql', JSON.stringify({ query: 'query Q { a }' }))).toBe(
@@ -1572,7 +1657,6 @@ test('only a GraphQL endpoint’s queries pass as reads while writes are stopped
       'blocked',
     );
   } finally {
-    await sql`update controls set paused = false where id = 1`;
     await session.close();
   }
 });
@@ -1588,7 +1672,7 @@ test('full control does not count GraphQL reads, and Escape never fails on the l
     await session.typeText(await control(session, 'Search'), 'agents');
     expect(writes('/graphql').length).toBeGreaterThan(0);
     expect(session.takeWrites()).toBe(0);
-    await session.record('type text', { writes: 1 });
+    expect(await pagePost(session, '/events')).toBe('sent');
     // The hour's one change is used: Escape still closes things, and what it sends is dropped.
     await session.press('Escape');
     expect(writes('/telemetry')).toEqual([]);

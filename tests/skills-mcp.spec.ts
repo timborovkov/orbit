@@ -140,6 +140,7 @@ test('saved Skills and authenticated MCP grants reach the worker and run history
           DATABASE_URL: databaseUrl,
           OPENROUTER_API_KEY: 'local-model-fixture',
           ORBIT_ENCRYPTION_KEY: 'a'.repeat(64),
+          MCP_PRIVATE_HOSTS: '127.0.0.1,localhost',
         },
       },
     );

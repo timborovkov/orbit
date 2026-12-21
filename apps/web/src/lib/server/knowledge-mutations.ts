@@ -166,7 +166,8 @@ export async function uploadKnowledgeDocument(
 
   const documentId = randomUUID();
   const revision = randomUUID();
-  const objectKey = `${documentStoragePrefix(scope, documentId)}/${file.name}`;
+  // The file name can hold personal data, so it stays in the database and out of storage keys.
+  const objectKey = `${documentStoragePrefix(scope, documentId)}/${revision}`;
   try {
     await putObject(objectKey, file.bytes, validated.mimeType);
   } catch {
@@ -253,7 +254,7 @@ export async function replaceKnowledgeDocument(
 
   const revision = randomUUID();
   // Always write under a unique key so a failed DB commit cannot delete the live object.
-  const objectKey = `${documentStoragePrefix(scope, documentId)}/${revision}/${file.name}`;
+  const objectKey = `${documentStoragePrefix(scope, documentId)}/${revision}`;
   try {
     await putObject(objectKey, file.bytes, validated.mimeType);
   } catch {

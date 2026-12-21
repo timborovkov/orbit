@@ -1,7 +1,7 @@
-import { recipientConsents } from '@/lib/schema';
+import { doNotContact, recipientConsents } from '@/lib/schema';
 import { demoConsents } from '@/lib/seed/catalog';
 import { demoTime } from '@/lib/seed/clock';
-import { DEMO_ACTOR } from '@/lib/seed/ids';
+import { DEMO_ACTOR, DEMO_AGENTS } from '@/lib/seed/ids';
 import type { SeedModule } from '@/lib/seed/types';
 
 export const consentsModule: SeedModule = {
@@ -34,5 +34,25 @@ export const consentsModule: SeedModule = {
           },
         });
     }
+    await tx
+      .insert(doNotContact)
+      .values([
+        {
+          recipient: 'jordan@example.com',
+          source: 'opt-out',
+          evidence: 'Please take me off your list, thanks.',
+          actor: DEMO_ACTOR,
+          agentId: DEMO_AGENTS.sarah,
+          createdAt: demoTime(now, -26 * 60 * 60 * 1000),
+        },
+        {
+          recipient: 'reddit:@demo_opted_out',
+          source: 'admin',
+          evidence: 'Asked in a support call not to be contacted.',
+          actor: DEMO_ACTOR,
+          createdAt: demoTime(now, -90 * 60 * 60 * 1000),
+        },
+      ])
+      .onConflictDoNothing();
   },
 };

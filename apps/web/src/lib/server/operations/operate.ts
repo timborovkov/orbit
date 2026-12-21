@@ -6,6 +6,7 @@ import { requireScope } from '@/lib/auth';
 import { currentPrincipal, scopeIncludes } from '@/lib/principal';
 import { chatConfigChanges } from '@/lib/runtime/chat-config-proposal';
 import { enqueueSimulation } from '@/lib/runtime/run-admission';
+import { addDoNotContact } from '@/lib/server/do-not-contact';
 import { persistLifecycle } from '@/lib/server/lifecycle-mutations';
 import { defineOperation, OperationFailure, settle } from '@/lib/server/operations/registry';
 import { reviewProposedAction } from '@/lib/server/policy-mutations';
@@ -176,6 +177,27 @@ export const operateOperations = [
           activate: scopeIncludes(currentPrincipal()?.scope ?? 'operate', 'admin'),
         }),
       );
+    },
+  }),
+  defineOperation({
+    name: 'add_do_not_contact',
+    title: 'Stop every agent contacting someone',
+    description: `Add one person to the workspace’s do-not-contact list. No agent can email, message or reply to them until an administrator removes the entry. ${confirm}`,
+    scope: 'operate',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    http: { method: 'POST', path: '/do-not-contact' },
+    input: z.object({
+      contact: z
+        .string()
+        .trim()
+        .min(1)
+        .max(320)
+        .describe('An email address, an X @handle or a Reddit u/name.'),
+      reason: z.string().trim().min(1).max(500),
+    }),
+    output: z.object({ recipient: z.string() }),
+    async handler(input, { actor }) {
+      return settle(await addDoNotContact(actor, input));
     },
   }),
 ];

@@ -44,6 +44,8 @@ afterAll(async () => {
     await sql`DELETE FROM jobs WHERE payload->>'agentId'=${id}`;
     await sql`DELETE FROM agents WHERE id=${id}`;
   }
+  await sql`DELETE FROM do_not_contact WHERE recipient='x:999999'`;
+  await sql`DELETE FROM audit WHERE actor='system:x-dm' AND action LIKE '%x:999999%'`;
   await sql`UPDATE controls SET paused=${controls!.paused} WHERE id=1`;
   if (initialKey === undefined) delete process.env.ORBIT_ENCRYPTION_KEY;
   else process.env.ORBIT_ENCRYPTION_KEY = initialKey;
@@ -223,6 +225,10 @@ test('private history, duplicate pages, two accounts, opt-out and scoped Shadow 
   expect(
     (await sql`SELECT status FROM outbound_actions WHERE intent_id=${intent!.id}`)[0]?.status,
   ).toBe('blocked');
+  // The request reaches every agent, whichever one was told. Later fixtures share this peer.
+  const [entry] =
+    await sql`DELETE FROM do_not_contact WHERE recipient='x:999999' RETURNING agent_id`;
+  expect(entry).toMatchObject({ agent_id: a.id });
 });
 
 test('automatic Live reply, no action, paused dispatch, uncertain echo and account replacement', async () => {

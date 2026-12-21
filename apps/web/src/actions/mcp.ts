@@ -5,7 +5,14 @@ import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 
 import { checkOrigin, requireAdmin } from '@/lib/auth';
-import { listRemoteTools, mcpDiscoverySignal, openMcpClient } from '@/lib/runtime/mcp';
+import {
+  listRemoteTools,
+  mcpDiscoverySignal,
+  mcpHostAllowed,
+  mcpPrivateHostError,
+  mcpToolFingerprint,
+  openMcpClient,
+} from '@/lib/runtime/mcp';
 import {
   deleteMcpConnection,
   mcpConnectionInput,
@@ -92,14 +99,20 @@ const discoverInput = z.object({
   headers: z.array(mcpHeaderRow).max(40).optional(),
 });
 
-/** Probe a remote MCP server for tool names using draft or stored credentials. */
+export interface McpDiscoveredTool {
+  name: string;
+  description: string;
+  fingerprint: string;
+}
+
+/** Probe a remote MCP server for its tools using draft or stored credentials. */
 export async function discoverMcpTools(input: {
   url: string;
   transport: 'http' | 'sse';
   connectionId?: string;
   clearHeaders?: boolean;
   headers?: { key: string; value: string }[];
-}): Promise<{ tools: string[] } | { error: string }> {
+}): Promise<{ tools: McpDiscoveredTool[] } | { error: string }> {
   await checkOrigin();
   await requireAdmin();
   const parsed = discoverInput.safeParse(input);
@@ -113,9 +126,17 @@ export async function discoverMcpTools(input: {
     });
     if ('error' in credentials) return credentials;
     const signal = mcpDiscoverySignal();
+    if (!(await mcpHostAllowed(parsed.data.url, signal))) return { error: mcpPrivateHostError };
     client = await openMcpClient({ ...parsed.data, headers: credentials.headers }, signal);
     const remote = await listRemoteTools(client, signal);
-    return { tools: Object.keys(remote).sort((a, b) => a.localeCompare(b)) };
+    const tools = await Promise.all(
+      Object.entries(remote).map(async ([name, tool]) => ({
+        name,
+        description: typeof tool.description === 'string' ? tool.description.slice(0, 500) : '',
+        fingerprint: await mcpToolFingerprint(tool),
+      })),
+    );
+    return { tools: tools.sort((a, b) => a.name.localeCompare(b.name)) };
   } catch {
     return {
       error: 'Could not fetch tools from that server. Check the URL, transport and headers.',

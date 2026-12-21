@@ -5,10 +5,11 @@ import { randomUUID } from 'node:crypto';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 
-import { db } from '@/lib/db';
+import { db, type Tx } from '@/lib/db';
 import {
   type AgentMcpSelection,
   type McpAllowedTool,
+  mcpFingerprint,
   mcpToolIsReadOnly,
   normalizeMcpAllowlist,
 } from '@/lib/mcp-allowlist';
@@ -36,6 +37,7 @@ const allowEntry = z.union([
   z.object({
     name: toolName,
     readOnly: z.boolean(),
+    fingerprint: z.string().regex(mcpFingerprint).optional(),
   }),
 ]);
 
@@ -79,6 +81,31 @@ export const mcpConnectionInput = z.object({
 
 export type McpConnectionInput = z.infer<typeof mcpConnectionInput>;
 
+/** Record who vouched for a tool: read-only tools run without anyone approving each call. */
+async function auditToolTrust(
+  tx: Tx,
+  actor: string,
+  connection: string,
+  before: McpAllowedTool[] | null,
+  after: McpAllowedTool[] | null,
+) {
+  const previous = new Map(before?.map((tool) => [tool.name, tool]));
+  const readOnly = (after ?? []).filter((tool) => tool.readOnly);
+  const marked = readOnly.filter(({ name }) => !previous.get(name)?.readOnly);
+  const accepted = readOnly.filter(({ name, fingerprint }) => {
+    const old = previous.get(name);
+    return old?.readOnly && old.fingerprint && fingerprint && old.fingerprint !== fingerprint;
+  });
+  const names = (tools: McpAllowedTool[]) => tools.map(({ name }) => name).join(', ');
+  const entries = [
+    ...(marked.length
+      ? [`Marked MCP tools on ${connection} as having no side effects: ${names(marked)}`]
+      : []),
+    ...(accepted.length ? [`Accepted changed MCP tools on ${connection}: ${names(accepted)}`] : []),
+  ];
+  if (entries.length) await tx.insert(audit).values(entries.map((action) => ({ actor, action })));
+}
+
 export async function persistMcpConnection(
   actor: string,
   input: McpConnectionInput,
@@ -101,6 +128,15 @@ export async function persistMcpConnection(
       if (endpointChanged && current.encryptedHeaders && !clearHeaders && !headers) {
         return { error: mcpEndpointHeaderError };
       }
+      const currentTools = normalizeMcpAllowlist(current.toolAllowlist);
+      // A client that does not know about pins must not remove them by saving.
+      const toolAllowlist = endpointChanged
+        ? input.toolAllowlist
+        : (input.toolAllowlist?.map((tool) => {
+            const fingerprint =
+              tool.fingerprint ?? currentTools?.find(({ name }) => name === tool.name)?.fingerprint;
+            return fingerprint ? { ...tool, fingerprint } : tool;
+          }) ?? null);
       let encryptedHeaders = current.encryptedHeaders;
       if (clearHeaders) encryptedHeaders = null;
       else if (headers) {
@@ -120,7 +156,7 @@ export async function persistMcpConnection(
             name: input.name,
             url: input.url,
             transport: input.transport satisfies McpTransport,
-            toolAllowlist: input.toolAllowlist,
+            toolAllowlist,
             encryptedHeaders,
             actor,
             updatedAt: new Date(),
@@ -150,6 +186,13 @@ export async function persistMcpConnection(
         actor,
         action: `Updated MCP connection ${input.name}`,
       });
+      await auditToolTrust(
+        tx,
+        actor,
+        input.name,
+        endpointChanged ? null : currentTools,
+        toolAllowlist,
+      );
       return { id: connectionId };
     }
 
@@ -179,6 +222,7 @@ export async function persistMcpConnection(
       return { error: 'That connection name is already in use.' as const };
     }
     await tx.insert(audit).values({ actor, action: `Created MCP connection ${input.name}` });
+    await auditToolTrust(tx, actor, input.name, null, input.toolAllowlist);
     return { id };
   });
 }

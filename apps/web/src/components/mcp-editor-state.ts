@@ -1,3 +1,4 @@
+import type { McpDiscoveredTool } from '@/actions/mcp';
 import type { McpAllowedTool } from '@/lib/mcp-allowlist';
 
 export interface HeaderRow {
@@ -15,7 +16,8 @@ export interface McpEditorState {
   headers: HeaderRow[];
   clearHeaders: boolean;
   hasHeaders: boolean;
-  discovered: string[];
+  /** The server's current tools, once fetched. */
+  discovered: McpDiscoveredTool[];
   discoverError?: string;
   error?: string;
 }

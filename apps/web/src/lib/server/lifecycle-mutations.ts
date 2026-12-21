@@ -1,10 +1,9 @@
-import { activeConfiguration } from '@/lib/runtime/active-configuration';
 import 'server-only';
 
-import { and, desc, eq, isNull } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, or } from 'drizzle-orm';
 
 import { type AgentBudgets, budgetDefaults, budgetsSchema, parseBudgets } from '@/lib/budgets';
-import { db } from '@/lib/db';
+import { db, type Tx } from '@/lib/db';
 import {
   canAcceptBackgroundWork,
   lifecycleLabels,
@@ -14,10 +13,58 @@ import {
 } from '@/lib/lifecycle';
 import { cancelWorkForLifecycle } from '@/lib/lifecycle-work';
 import { requirePrincipalScope } from '@/lib/principal';
+import { activeConfiguration, activeConfigurationId } from '@/lib/runtime/active-configuration';
 import { scheduleChannelWork } from '@/lib/runtime/channels/registry';
 import { configSchema } from '@/lib/runtime/config';
-import { agents, type ApprovalSettings, audit, configurations } from '@/lib/schema';
+import {
+  agents,
+  type ApprovalSettings,
+  audit,
+  configurations,
+  evaluationComparisons,
+  runs,
+} from '@/lib/schema';
 import { releaseDraftHold } from '@/lib/server/workspace-mutations';
+
+/**
+ * Why the agent may not go live yet: the version it would run has never finished a run, or its
+ * newest evaluation failed. Playground, evaluation and shadow runs all count as a check.
+ */
+async function liveBlocker(tx: Tx, agentId: string) {
+  const configurationId = await activeConfigurationId(tx, agentId);
+  if (!configurationId) return 'Save a configuration before going live.';
+  const [checked] = await tx
+    .select({ id: runs.id })
+    .from(runs)
+    .where(
+      and(
+        eq(runs.agentId, agentId),
+        eq(runs.configurationId, configurationId),
+        eq(runs.status, 'completed'),
+      ),
+    )
+    .limit(1);
+  if (!checked)
+    return 'This version has not completed a run yet. Test it in the Playground or an evaluation, then go live.';
+  const [evaluated] = await tx
+    .select({ status: evaluationComparisons.status })
+    .from(evaluationComparisons)
+    .where(
+      and(
+        eq(evaluationComparisons.agentId, agentId),
+        or(
+          eq(evaluationComparisons.leftConfigurationId, configurationId),
+          eq(evaluationComparisons.rightConfigurationId, configurationId),
+        ),
+        inArray(evaluationComparisons.status, ['completed', 'failed']),
+      ),
+    )
+    .orderBy(desc(evaluationComparisons.createdAt))
+    .limit(1);
+  return evaluated?.status === 'failed'
+    ? 'The newest evaluation of this version failed. Run it again, then go live.'
+    : null;
+}
 
 export async function persistLifecycle(
   actor: string,
@@ -48,6 +95,11 @@ export async function persistLifecycle(
     }
     if (agent.lifecycle === parsed.data) {
       return { message: `Lifecycle already ${lifecycleLabels[parsed.data].toLowerCase()}.` };
+    }
+
+    if (parsed.data === 'live') {
+      const blocker = await liveBlocker(tx, agentId);
+      if (blocker) return { error: blocker };
     }
 
     await tx.update(agents).set({ lifecycle: parsed.data }).where(eq(agents.id, agentId));

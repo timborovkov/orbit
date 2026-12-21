@@ -12,7 +12,12 @@ const email = 'admin@example.com';
 const password = 'test-only-password-123456';
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 async function signIn(page: Page) {
-  await page.goto('/login');
+  const login = await page.goto('/login');
+  expect(login?.headers()).toMatchObject({
+    'x-frame-options': 'DENY',
+    'content-security-policy': "frame-ancestors 'none'",
+    'x-content-type-options': 'nosniff',
+  });
   await page.getByLabel(/^Email/).fill(email);
   await page.getByLabel(/^Password/).fill(password);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();

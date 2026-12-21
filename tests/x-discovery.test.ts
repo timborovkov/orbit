@@ -85,6 +85,7 @@ import {
   saveXPublishingSettings,
 } from '@/lib/server/x-reply-connection';
 
+import { completeRun } from './completed-run';
 import xAccountsFixture from './fixtures/x/agent-accounts.json';
 
 const databaseUrl =
@@ -1113,6 +1114,7 @@ test('John keeps one editable X reply in Shadow and an administrator can approve
   expect(await poll()).toMatchObject({ inserted: 0, evaluated: 0 });
   expect(await reviewProposedAction(admin, agentId, intent.id, 'approved')).toHaveProperty('error');
   expect(await outboundFor(agentId)).toBeUndefined();
+  await completeRun(sql, agentId);
   await persistLifecycle(admin, agentId, 'live');
   await work();
   expect(await outboundFor(agentId)).toBeUndefined();
@@ -1268,6 +1270,7 @@ test('changed query type blocks a queued discovery evaluation, approval and fixt
   const [finished] = await sql`SELECT status,result FROM simulation_runs WHERE id=${run!.id}`;
   expect(finished?.result.error).toContain('Post type');
   const review = await discoverReply('shadow');
+  await completeRun(sql, review.agentId);
   await persistLifecycle(admin, review.agentId, 'live');
   await repliesOnly(review.agentId);
   expect(
@@ -1288,6 +1291,7 @@ test('changed query type blocks a queued discovery evaluation, approval and fixt
 
 test('a global pause after approval blocks the reviewed reply before sending', async () => {
   const { agentId, intent } = await discoverReply('shadow');
+  await completeRun(sql, agentId);
   await persistLifecycle(admin, agentId, 'live');
   expect(await reviewProposedAction(admin, agentId, intent.id, 'approved')).toHaveProperty(
     'message',
@@ -1533,6 +1537,7 @@ test.each(['scoped', 'legacy'])(
       expect(
         await sql`SELECT id FROM action_intents WHERE agent_id=${agentId} AND action_type=${X_REPLY_ACTION}`,
       ).toHaveLength(1);
+      await completeRun(sql, agentId);
       await persistLifecycle(admin, agentId, 'live');
       expect(await reviewProposedAction(admin, agentId, intent.id, 'approved')).toHaveProperty(
         'message',
@@ -1630,6 +1635,7 @@ test.each(['approved', 'rejected'] as const)(
     await sql`UPDATE agent_configurations SET config = jsonb_set(config, '{xDiscoveryFilters}',
         coalesce(config->'xDiscoveryFilters', '{}'::jsonb) || '{"skipRecentlyEngagedAuthors":true}'::jsonb)
       WHERE agent_id=${agentId}`;
+    await completeRun(sql, agentId);
     await persistLifecycle(admin, agentId, 'live');
     const reviewSecond = () => reviewProposedAction(admin, agentId, second!.id, 'approved');
     expect(await reviewSecond()).toMatchObject({ error: expect.stringMatching(/engaged/i) });
@@ -1976,6 +1982,7 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
     const shadow = await opportunity(lantern);
     expect(shadow.review_status).toBe('pending');
     expect(writes).toHaveLength(0);
+    await completeRun(sql, lantern);
     await persistLifecycle(admin, lantern, 'live');
     expect(await reviewProposedAction(admin, lantern, shadow.id, 'approved')).toHaveProperty(
       'message',
@@ -2381,6 +2388,7 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
     });
     expect(ambiguousRefreshes).toBe(1);
 
+    await completeRun(sql, lantern);
     await persistLifecycle(admin, lantern, 'live');
     const needsReview = await opportunity(lantern, 'Write release notes in everyday language.');
     const [newGuidance] = await sql`

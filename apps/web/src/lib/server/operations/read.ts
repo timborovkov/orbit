@@ -6,6 +6,7 @@ import { configurationDiff } from '@/lib/configuration-diff';
 import { lifecycleStates } from '@/lib/lifecycle';
 import { modelProfiles } from '@/lib/runtime/model-profiles';
 import { draftAnswerFromResult, type SimulationResult } from '@/lib/runtime/simulation';
+import { listDoNotContact } from '@/lib/server/do-not-contact';
 import { getEmailInbox } from '@/lib/server/email-queries';
 import { listKnowledgeDocuments } from '@/lib/server/knowledge-queries';
 import { listAgentMemories } from '@/lib/server/memory-queries';
@@ -659,5 +660,44 @@ export const readOperations = [
     output: z.object({ paused: z.boolean() }),
     input: z.object({}),
     handler: () => getGlobalPause(),
+  }),
+  defineOperation({
+    name: 'list_do_not_contact',
+    title: 'List people no agent may contact',
+    description:
+      'The newest 100 entries on the workspace’s do-not-contact list, with who or what added each one. Use search to find an older entry by email address or handle.',
+    scope: 'read',
+    annotations: read,
+    http: { method: 'GET', path: '/do-not-contact' },
+    input: z.object({
+      search: z.string().trim().max(200).default('').describe('Part of an address or handle.'),
+    }),
+    output: z.object({
+      total: z.number().int(),
+      entries: z.array(
+        z.object({
+          recipient: z.string(),
+          channel: z.string(),
+          source: z.enum(['opt-out', 'admin']),
+          evidence: untrustedText,
+          addedBy: z.string(),
+          addedAt: timestamp,
+        }),
+      ),
+    }),
+    async handler({ search }) {
+      const { entries, total } = await listDoNotContact(search);
+      return {
+        total,
+        entries: entries.map((entry) => ({
+          recipient: entry.recipient,
+          channel: entry.channel,
+          source: entry.source,
+          evidence: untrusted(entry.evidence),
+          addedBy: entry.agentName ?? entry.actor,
+          addedAt: entry.createdAt,
+        })),
+      };
+    },
   }),
 ];

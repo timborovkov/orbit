@@ -120,7 +120,8 @@ export async function handleBrowserLiveRequest(request: Request) {
   const match = route.exec(new URL(request.url).pathname);
   if (!match) return new Response(null, { status: 404 });
   const [, agentId, path] = match;
-  if (!verifyBrowserLiveToken(agentId, request.headers.get('x-orbit-live-token')))
+  const target = { agentId, method: request.method, path };
+  if (!verifyBrowserLiveToken(target, request.headers.get('x-orbit-live-token')))
     return new Response(null, { status: 401 });
   try {
     if (path === 'status' && request.method === 'GET')

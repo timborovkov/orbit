@@ -13,9 +13,9 @@ import {
   claimOutboundForSending,
   loadOutboundForDispatch,
   markOutboundStatus,
-  recordOutboundUsage,
 } from '@/lib/runtime/outbound/dispatch';
-import { CHANNEL_OUTBOUND_JOB } from '@/lib/runtime/outbound/types';
+import { CHANNEL_OUTBOUND_JOB, OUTBOUND_PAUSE_LOCK } from '@/lib/runtime/outbound/types';
+import { recordOutboundUsage } from '@/lib/runtime/outbound/usage';
 import { schedulePublicationMetrics } from '@/lib/runtime/routines/metrics';
 import { recordRoutineResponseSent, routineActionPolicy } from '@/lib/runtime/routines/responses';
 import { unconfirmedDmHoldsBudget } from '@/lib/runtime/x/dm/reconcile';
@@ -137,10 +137,13 @@ export async function processOutboundJob(
       return { deferUntil: reserved.deferUntil };
   }
 
-  // Agent and controls locks serialize the final policy check with pause/stop.
+  // Agent and controls locks serialize the final policy check with pause/stop. The controls lock
+  // is shared: a pause still waits for sends in flight, but agents do not wait for each other.
   const dispatch = await db().transaction(async (tx) => {
     await lockApprovalAgent(tx, outbound.agentId);
-    await tx.select().from(controls).where(eq(controls.id, 1)).for('update');
+    // Taken in order, so a waiting pause goes before sends that arrive after it.
+    await tx.execute(sql`select pg_advisory_xact_lock_shared(${OUTBOUND_PAUSE_LOCK})`);
+    await tx.select().from(controls).where(eq(controls.id, 1)).for('share');
     const jobRow = await lockOwnedJob(tx, job, outbound.id);
     if (!jobRow || (outbound.jobId !== null && outbound.jobId !== job.id)) return null;
     const claimed = await claimOutboundForSending(tx, outbound.id);
@@ -256,6 +259,7 @@ export async function processOutboundJob(
       row.actionType,
       delivery.recipients,
       ctx.consentRequiredTools,
+      intent.payload,
     );
     const policy = evaluateCandidate(
       ctx,
