@@ -149,6 +149,12 @@ export async function runBrowserAgent(options: {
   // page run in order, so a submit never races the typing and each change is logged with its step.
   let queue: Promise<unknown> = Promise.resolve();
   const handedOver = 'The action is already handed over to Orbit. Take no further steps.';
+  const ended = 'This browser work has already ended. Take no further steps.';
+  // Once the model finishes or hands over, its outcome stands: later calls cannot change it.
+  // Log-in detected from the page does not count: the next click may still complete it.
+  let finishCalled = false;
+  const closed = () =>
+    readyRef !== undefined ? { error: handedOver } : finishCalled ? { error: ended } : undefined;
   const inOrder = <T>(run: () => Promise<T>) => {
     const next = queue.then(run);
     queue = next.catch(() => undefined);
@@ -158,8 +164,9 @@ export async function runBrowserAgent(options: {
     inOrder(() => step(label, detail, run));
   const step = async (label: string, detail: Record<string, unknown>, run: () => Promise<void>) => {
     signal.throwIfAborted();
-    // The handed-over control is clicked on the page as it was: nothing may change it first.
-    if (readyRef !== undefined) return { error: handedOver };
+    // The handed-over control is clicked on the page as it was, and an ended run stays ended.
+    const stop = closed();
+    if (stop) return stop;
     try {
       await run();
     } catch (error) {
@@ -219,8 +226,9 @@ export async function runBrowserAgent(options: {
       }),
       execute: ({ status, summary, findings, resultUrl }) =>
         inOrder(async () => {
-          // After ready, the handover stands: a later finish cannot change or cancel it.
-          if (readyRef !== undefined) return { error: handedOver };
+          const stop = closed();
+          if (stop) return stop;
+          finishCalled = true;
           finished = { status, summary, findings, providerUrl: resultUrl };
           await session.record('finish', { status }).catch(() => undefined);
           return { ok: true };
@@ -264,7 +272,8 @@ export async function runBrowserAgent(options: {
       inputSchema: z.object({ ref: z.int().positive() }),
       execute: ({ ref }) =>
         inOrder(async () => {
-          if (readyRef !== undefined) return { error: handedOver };
+          const stop = closed();
+          if (stop) return stop;
           try {
             if (site.builtIn && !session.isPublishControl(ref))
               return {

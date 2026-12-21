@@ -867,6 +867,43 @@ test('after ready, the page stays as handed over and a later finish cannot cance
   }
 }, 30_000);
 
+test('after finish, a ready or another step in the same turn is refused', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'ask');
+  const session = await open(agentId, 'example.com', 'submit');
+  try {
+    await session.goto('https://example.com/');
+    const reply = await control(session, 'Reply');
+    const upvote = await control(session, 'Upvote');
+    received.length = 0;
+    const result = await runBrowserAgent({
+      session,
+      mode: 'submit',
+      goal: 'Reply on the thread.',
+      apiKey: 'test',
+      profile: { modelId: 'test/model', maxOutputTokens: 1000 },
+      maxSteps: 5,
+      signal: new AbortController().signal,
+      fetchImpl: scriptedModel([
+        [
+          { name: 'finish', input: { status: 'failed', summary: 'The thread is locked.' } },
+          { name: 'ready', input: { ref: reply } },
+          { name: 'click', input: { ref: upvote } },
+        ],
+      ]),
+    });
+    expect(result.status).toBe('failed');
+    expect(result.readyRef).toBeUndefined();
+    const steps = await sql`select action from browser_steps
+      where session_id = ${session.sessionId} order by step`;
+    expect(steps.map((row) => row.action)).not.toContain('ready');
+    expect(steps.map((row) => row.action)).not.toContain('click');
+    expect(received.filter((request) => request.method !== 'GET')).toEqual([]);
+  } finally {
+    await session.close(false);
+  }
+}, 30_000);
+
 test('an emailed log-in code is typed before the next action in the same turn', async () => {
   const agentId = await agent();
   await addedSite(agentId, 'example.com', 'read');
