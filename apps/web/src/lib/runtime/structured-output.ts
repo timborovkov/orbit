@@ -17,6 +17,19 @@ export function isStructuredOutputWithToolsError(error: unknown): boolean {
   return /response_format combined with tool/i.test(message);
 }
 
+/**
+ * Anthropic compiles the JSON schema and every tool schema into one grammar, and refuses the
+ * request when that grammar is too large. Each part alone may be accepted: admin chat's schema
+ * passes on its own and with no tools, but not with a single browser tool beside it.
+ */
+export function isGrammarTooLargeError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  // OpenRouter's message is generic; the provider's own reason is in the response body.
+  const body = (error as { responseBody?: unknown }).responseBody;
+  const text = `${error.message} ${typeof body === 'string' ? body : ''}`;
+  return /compiled grammar is too large/i.test(text);
+}
+
 type PromptParams = {
   prompt?: unknown;
   responseFormat?: { type?: string; schema?: unknown } | null;
@@ -62,21 +75,25 @@ function hasJsonResponseFormat(params: ResponseFormatParams): boolean {
 
 function shouldRetryWithoutJson(error: unknown, params: ResponseFormatParams): boolean {
   return (
-    isStructuredOutputWithToolsError(error) &&
+    (isStructuredOutputWithToolsError(error) || isGrammarTooLargeError(error)) &&
     hasToolDefinitions(params.tools) &&
     hasJsonResponseFormat(params)
   );
 }
 
-/** Strip JSON response_format on tool-bearing steps; retry once if the provider still rejects the pair. */
+/**
+ * Strip JSON response_format on tool-bearing steps; retry once if the provider still rejects the
+ * pair. After a rejection, the later tool steps of the same call are split from the start.
+ */
 export function structuredOutputToolsMiddleware(options: {
   split: boolean;
 }): LanguageModelMiddleware {
+  let split = options.split;
   return {
     specificationVersion: 'v4',
     transformParams: ({ params }) =>
       Promise.resolve(
-        options.split && hasToolDefinitions(params.tools) && hasJsonResponseFormat(params)
+        split && hasToolDefinitions(params.tools) && hasJsonResponseFormat(params)
           ? withoutJsonResponseFormat(params)
           : params,
       ),
@@ -85,6 +102,7 @@ export function structuredOutputToolsMiddleware(options: {
         return await doGenerate();
       } catch (error) {
         if (!shouldRetryWithoutJson(error, params)) throw error;
+        split = true;
         return await model.doGenerate(withoutJsonResponseFormat(params));
       }
     },
@@ -93,6 +111,7 @@ export function structuredOutputToolsMiddleware(options: {
         return await doStream();
       } catch (error) {
         if (!shouldRetryWithoutJson(error, params)) throw error;
+        split = true;
         return await model.doStream(withoutJsonResponseFormat(params));
       }
     },
@@ -105,9 +124,8 @@ export function withStructuredOutputToolCompatibility(
 ) {
   return wrapLanguageModel({
     model,
-    middleware: options.split
-      ? [structuredOutputToolsMiddleware(options), extractJsonMiddleware()]
-      : structuredOutputToolsMiddleware(options),
+    // Any tool step can fall back to JSON in text, which may arrive in a markdown fence.
+    middleware: [structuredOutputToolsMiddleware(options), extractJsonMiddleware()],
   });
 }
 
