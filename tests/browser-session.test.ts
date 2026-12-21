@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import postgres from 'postgres';
 
 import { planBrowserSubmit } from '@/lib/browser/submit';
+import { runBrowserAgent } from '@/lib/runtime/browser/agent';
 import { startEgressProxy } from '@/lib/runtime/browser/egress';
 import {
   BrowserBusyError,
@@ -658,6 +659,141 @@ test('stored log-in values are typed only into the field they belong in', async 
     await session.close(false);
   }
 }, 60_000);
+
+test('the browser model runs without forced tool choice and keeps a plain-text ending', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'read');
+  const bodies: { tool_choice?: unknown }[] = [];
+  // OpenRouter has no endpoint for forced tool choice on models that reject it, current Claude
+  // models among them, and answers 404 as below.
+  const model = (message: Record<string, unknown>) =>
+    Response.json({
+      id: randomUUID(),
+      object: 'chat.completion',
+      created: 0,
+      model: 'test/model',
+      choices: [{ index: 0, message: { role: 'assistant', ...message }, finish_reason: 'stop' }],
+      usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+    });
+  const replies = [
+    model({
+      content: null,
+      tool_calls: [
+        {
+          id: 'call_1',
+          type: 'function',
+          function: {
+            name: 'finish',
+            arguments: JSON.stringify({ status: 'done', summary: 'Read it.', findings: 'Upvote' }),
+          },
+        },
+      ],
+    }),
+    model({ content: 'The page lists one post.' }),
+  ];
+  const fetchImpl = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body)) as { tool_choice?: unknown };
+    bodies.push(body);
+    if (body.tool_choice === 'required')
+      return Response.json(
+        {
+          error: {
+            code: 404,
+            message: "No endpoints found that support the provided 'tool_choice' value.",
+          },
+        },
+        { status: 404 },
+      );
+    return replies.shift()!;
+  }) as typeof fetch;
+  for (const expected of [
+    { status: 'done', summary: 'Read it.', findings: 'Upvote' },
+    {
+      status: 'failed',
+      summary: 'The browser model stopped without calling finish.',
+      findings: 'The page lists one post.',
+    },
+  ]) {
+    const session = await open(agentId, 'example.com', 'task');
+    try {
+      await session.goto('https://example.com/');
+      const result = await runBrowserAgent({
+        session,
+        mode: 'task',
+        goal: 'Read the front page.',
+        apiKey: 'test',
+        profile: { modelId: 'test/model', maxOutputTokens: 1000 },
+        maxSteps: 5,
+        signal: new AbortController().signal,
+        fetchImpl,
+      });
+      expect(result).toMatchObject(expected);
+    } finally {
+      await session.close(false);
+    }
+  }
+  expect(bodies.map((body) => body.tool_choice)).toEqual(['auto', 'auto']);
+}, 30_000);
+
+test('the browser model’s actions in one turn run in order and log their own changes', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'full');
+  const session = await open(agentId, 'example.com', 'task');
+  try {
+    await session.goto('https://example.com/prg');
+    const page = await session.observe();
+    const ref = (label: string) => page.elements.find((entry) => entry.label === label)!.ref;
+    const call = (id: string, name: string, input: Record<string, unknown>) => ({
+      id,
+      type: 'function',
+      function: { name, arguments: JSON.stringify(input) },
+    });
+    const turns = [
+      // Typing takes longer than a click, so run together the click would post an empty form.
+      [
+        call('a', 'type_text', { ref: ref('Reply text'), text: 'Typed first.' }),
+        call('b', 'click', { ref: ref('Reply') }),
+      ],
+      [call('c', 'finish', { status: 'done', summary: 'Posted.' })],
+    ];
+    const fetchImpl = (async () =>
+      Response.json({
+        id: randomUUID(),
+        object: 'chat.completion',
+        created: 0,
+        model: 'test/model',
+        choices: [
+          {
+            index: 0,
+            message: { role: 'assistant', content: null, tool_calls: turns.shift() },
+            finish_reason: 'tool_calls',
+          },
+        ],
+        usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+      })) as unknown as typeof fetch;
+    received.length = 0;
+    const result = await runBrowserAgent({
+      session,
+      mode: 'task',
+      goal: 'Reply on the thread.',
+      apiKey: 'test',
+      profile: { modelId: 'test/model', maxOutputTokens: 1000 },
+      maxSteps: 5,
+      signal: new AbortController().signal,
+      fetchImpl,
+    });
+    expect(result.status).toBe('done');
+    expect(writes('/prg-post').map((request) => request.body)).toEqual(['text=Typed+first.']);
+    const steps = await sql`select action, detail from browser_steps
+      where agent_id = ${agentId} and action in ('type text', 'click') order by step`;
+    expect(steps.map((row) => [row.action, row.detail.writes ?? 0])).toEqual([
+      ['type text', 0],
+      ['click', 1],
+    ]);
+  } finally {
+    await session.close(false);
+  }
+}, 30_000);
 
 test('a read-only added site is browsed but never written to', async () => {
   const agentId = await agent();

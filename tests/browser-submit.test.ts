@@ -3,11 +3,14 @@ import { randomUUID } from 'node:crypto';
 
 import postgres from 'postgres';
 
+import { budgetDefaults } from '@/lib/budgets';
 import { db } from '@/lib/db';
 import type { PolicyContext } from '@/lib/policy/gateway';
 import { claimJobs } from '@/lib/queue/jobs';
 import { browserLoginEmailSkip } from '@/lib/runtime/browser/codes';
 import { bindBrowserSubmit, dispatchBrowserSubmit } from '@/lib/runtime/browser/submit';
+import { processSimulationRunForOrigin } from '@/lib/runtime/execute';
+import type { ModelCall } from '@/lib/runtime/simulation';
 import { persistBrowserTaskGrant } from '@/lib/server/policy-mutations';
 
 // Real PostgreSQL for the checks that live in SQL: who an action may touch, which conversations
@@ -30,6 +33,9 @@ afterAll(async () => {
     await sql`delete from action_intents where agent_id = ${id}`;
     await sql`delete from x_reply_credentials where agent_id = ${id}`;
     await sql`delete from source_events where agent_id = ${id}`;
+    await sql`delete from usage_counters where agent_id = ${id}`;
+    await sql`delete from simulation_runs where agent_id = ${id}`;
+    await sql`delete from agent_configurations where agent_id = ${id}`;
     await sql`delete from browser_leases where agent_id = ${id}`;
     await sql`delete from browser_accounts where agent_id = ${id}`;
     await sql`delete from jobs where payload->>'agentId' = ${id}`;
@@ -342,4 +348,41 @@ test('an added site’s actions need a labelled account, avoid other agents and 
   expect(await bind(self, action(domain))).toEqual({
     error: `This agent reached 2 ${domain} approved actions this hour.`,
   });
+});
+
+test('an agent whose only lookup is its browser gets the browser task and room to follow up', async () => {
+  const self = await agent();
+  await sql`update agents set enabled_tools = '["browser.task"]',
+    budgets = ${sql.json({ ...budgetDefaults, dailySpendCents: null, monthlySpendCents: null })}
+    where id = ${self}`;
+  await sql`insert into agent_configurations (agent_id, version, config, actor)
+    select ${self}, 1, config, ${actor} from templates where id = 'sales'`;
+  const [run] = await sql`insert into simulation_runs
+    (agent_id, configuration_id, origin, status, input, actor, expires_at, result)
+    select ${self}, id, 'playground', 'queued', 'What is on example.com?', ${actor}, now(),
+      ${sql.json({ steps: [], actions: [], error: null })}
+    from agent_configurations where agent_id = ${self} returning id`;
+  const offered: string[][] = [];
+  const steps: (number | undefined)[] = [];
+  const call: ModelCall = async (request) => {
+    offered.push(Object.keys(request.tools ?? {}));
+    steps.push(request.maxToolSteps);
+    return {
+      decision: { relevant: true, priority: 0.5, reason: 'Look it up.', actions: [], answer: null },
+      inputTokens: 0,
+      outputTokens: 0,
+    };
+  };
+  const previous = process.env.OPENROUTER_API_KEY;
+  process.env.OPENROUTER_API_KEY = 'fixture-browser-lookup';
+  try {
+    await processSimulationRunForOrigin(run!.id, 'playground', () => call);
+  } finally {
+    if (previous === undefined) delete process.env.OPENROUTER_API_KEY;
+    else process.env.OPENROUTER_API_KEY = previous;
+  }
+  expect(offered.length).toBeGreaterThan(0);
+  expect(offered.every((tools) => tools.includes('browser_task'))).toBe(true);
+  // Reading a page and then acting on it, or reading two sites, takes more than one round.
+  expect(steps.every((count) => (count ?? 0) > 1)).toBe(true);
 });

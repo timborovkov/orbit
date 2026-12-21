@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { BudgetError, isBudgetError } from '@/lib/budgets';
 import { db } from '@/lib/db';
 import { KNOWLEDGE_SEARCH_TOOL } from '@/lib/knowledge/types';
+import { BROWSER_TASK } from '@/lib/runtime/browser/work';
 import { channelProposalTypes } from '@/lib/runtime/channels/registry';
 import { retryableStore } from '@/lib/runtime/errors';
 import { publishingFeed } from '@/lib/runtime/feeds/tool';
@@ -222,7 +223,8 @@ export function simulationOptions(
       deepKnowledge ||
       webTools.length ||
       tregOperations.length ||
-      agent.enabledTools.some(isCatalogCapability)
+      agent.enabledTools.some(isCatalogCapability) ||
+      agent.enabledTools.includes(BROWSER_TASK)
         ? (result, requestSignal) => ({
             ...agentLookupTools({
               following,
