@@ -237,10 +237,23 @@ const worker = startJobWorker({
   },
 });
 
-// The live view needs the encryption key to verify the web service's signed requests.
+/**
+ * The live view needs the encryption key to verify the web service's signed requests. Railway's
+ * private network is IPv6, so listen on `::`; a host without IPv6 falls back to IPv4 instead of
+ * stopping the worker.
+ */
+function serveLiveView(port: number) {
+  try {
+    return Bun.serve({ port, hostname: '::', fetch: handleBrowserLiveRequest });
+  } catch (error) {
+    if ((error as { code?: string }).code !== 'EAFNOSUPPORT') throw error;
+    return Bun.serve({ port, hostname: '0.0.0.0', fetch: handleBrowserLiveRequest });
+  }
+}
+
 const live =
   config.BROWSER_LIVE_PORT && config.ORBIT_ENCRYPTION_KEY
-    ? Bun.serve({ port: config.BROWSER_LIVE_PORT, hostname: '::', fetch: handleBrowserLiveRequest })
+    ? serveLiveView(config.BROWSER_LIVE_PORT)
     : undefined;
 
 const shutdown = async (signal: string) => {
