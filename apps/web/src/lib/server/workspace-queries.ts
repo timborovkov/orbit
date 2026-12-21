@@ -87,17 +87,55 @@ function describeApprovalPost(
   };
 }
 
-async function countPendingApprovals() {
+/** Pending reviews across the workspace, or for one agent. */
+async function countPendingApprovals(agentId?: string) {
   const [pending] = await db()
     .select({ count: sql<number>`count(*)::int` })
     .from(actionIntents)
-    .where(eq(actionIntents.reviewStatus, 'pending'));
+    .where(
+      and(
+        eq(actionIntents.reviewStatus, 'pending'),
+        agentId === undefined ? undefined : eq(actionIntents.agentId, agentId),
+      ),
+    );
   return pending.count;
 }
 
-export async function getPendingApprovalCount() {
+export async function getPendingApprovalCount(agentId?: string) {
   await requireAdmin();
-  return countPendingApprovals();
+  return countPendingApprovals(agentId);
+}
+
+export async function getGlobalPause() {
+  await requireAdmin();
+  const [row] = await db()
+    .select({ paused: controls.paused })
+    .from(controls)
+    .where(eq(controls.id, 1))
+    .limit(1);
+  return { paused: row?.paused ?? true };
+}
+
+/** One run of an agent, for external management clients that poll a queued simulation. */
+export async function getAgentRun(agentId: string, runId: string) {
+  await requireAdmin();
+  const [run] = await db()
+    .select({
+      id: runs.id,
+      origin: runs.origin,
+      channel: runs.channel,
+      status: runs.status,
+      input: runs.input,
+      result: runs.result,
+      configurationId: runs.configurationId,
+      deferReason: runs.deferReason,
+      createdAt: runs.createdAt,
+      finishedAt: runs.finishedAt,
+      expiresAt: runs.expiresAt,
+    })
+    .from(runs)
+    .where(and(eq(runs.agentId, agentId), eq(runs.id, runId), ne(runs.origin, 'admin_chat')));
+  return run ?? null;
 }
 
 export async function getConsoleHeader() {
@@ -115,8 +153,16 @@ export async function getOverview() {
   return { pendingApprovalCount: countPendingApprovals(), data: loadOverviewData() };
 }
 
+/**
+ * A run that failed in the last day and that History lists. A failed run with a defer
+ * reason was postponed, not broken, and History leaves out admin chat and replays.
+ */
+const recentFailure = (since: Date) =>
+  sql`${runs.status} in ('failed', 'interrupted') and ${runs.deferReason} is null and ${runs.origin} not in ('admin_chat', 'replay') and ${runs.createdAt} > ${since.toISOString()}`;
+
 async function loadAgentDirectory() {
-  const [team, presets] = await Promise.all([
+  const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  const [team, presets, approvals, runStats] = await Promise.all([
     db()
       .select({
         id: agents.id,
@@ -128,9 +174,37 @@ async function loadAgentDirectory() {
       .from(agents)
       .orderBy(desc(agents.createdAt), asc(agents.name)),
     db().select().from(templates).orderBy(asc(templates.title)),
+    db()
+      .select({ agentId: actionIntents.agentId, count: sql<number>`count(*)::int` })
+      .from(actionIntents)
+      .where(eq(actionIntents.reviewStatus, 'pending'))
+      .groupBy(actionIntents.agentId),
+    // One indexed lookup per agent on (agent_id, created_at), never a scan of all runs.
+    db().execute<{ agent_id: string; last_run_at: string | null; recent_failures: number }>(sql`
+      SELECT a.id AS agent_id,
+        (SELECT r.created_at FROM simulation_runs r WHERE r.agent_id = a.id
+          ORDER BY r.created_at DESC LIMIT 1) AS last_run_at,
+        (SELECT count(*)::int FROM ${runs} WHERE ${runs.agentId} = a.id
+          AND ${recentFailure(dayAgo)}) AS recent_failures
+      FROM agents a`),
   ]);
+  const pendingByAgent = new Map(approvals.map((row) => [row.agentId, row.count]));
+  const runsByAgent = new Map(
+    [...runStats].map((row) => [
+      row.agent_id,
+      { lastRunAt: row.last_run_at, recentFailures: Number(row.recent_failures) },
+    ]),
+  );
   return {
-    team,
+    team: team.map((agent) => {
+      const activity = runsByAgent.get(agent.id);
+      return {
+        ...agent,
+        pendingApprovals: pendingByAgent.get(agent.id) ?? 0,
+        recentFailures: activity?.recentFailures ?? 0,
+        lastRunAt: activity?.lastRunAt ? new Date(activity.lastRunAt) : null,
+      };
+    }),
     presets: presets.map(({ id, title, config }) => ({
       id,
       title,
@@ -139,6 +213,24 @@ async function loadAgentDirectory() {
       personality: config.personality,
       instructions: config.instructions,
     })),
+  };
+}
+
+/** Whether each channel holds anything to review, across every page of its inbox. */
+export async function getInboxPresence(agentId: string) {
+  await requireAdmin();
+  const [row] = await db().execute<{ email: boolean; dms: boolean; reply_reviews: boolean }>(sql`
+    SELECT
+      EXISTS (SELECT 1 FROM email_messages WHERE agent_id = ${agentId}) AS email,
+      EXISTS (SELECT 1 FROM x_dm_threads t JOIN x_reply_credentials c
+        ON c.agent_id = t.agent_id AND c.user_id = t.account_id WHERE t.agent_id = ${agentId}) AS dms,
+      EXISTS (SELECT 1 FROM x_reply_reviews r LEFT JOIN x_reply_review_outcomes o
+        ON o.review_id = r.id AND o.agent_id = r.agent_id
+        WHERE r.agent_id = ${agentId} AND o.review_id IS NULL) AS reply_reviews`);
+  return {
+    email: Boolean(row?.email),
+    dms: Boolean(row?.dms),
+    replyReviews: Boolean(row?.reply_reviews),
   };
 }
 
@@ -416,10 +508,16 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
     db().select().from(usageCounters).where(eq(usageCounters.agentId, id)),
     countPendingApprovals(),
     db()
-      .select({ count: sql<number>`count(*)::int` })
+      .select({
+        count: sql<number>`count(*) filter (where ${inArray(runs.status, ['queued', 'running', 'awaiting_approval'])})::int`,
+        recentFailures: sql<number>`count(*) filter (where ${recentFailure(new Date(Date.now() - 86_400_000))})::int`,
+      })
       .from(runs)
       .where(
-        and(eq(runs.agentId, id), inArray(runs.status, ['queued', 'running', 'awaiting_approval'])),
+        and(
+          eq(runs.agentId, id),
+          inArray(runs.status, ['queued', 'running', 'awaiting_approval', 'failed', 'interrupted']),
+        ),
       ),
     db()
       .select({ skillId: agentSkills.skillId })
@@ -498,7 +596,7 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
       : undefined;
   const today = new Date().toISOString().slice(0, 10);
   const monthStart = `${today.slice(0, 7)}-01`;
-  const emptyUsage = { spendMicros: BigInt(0), requests: 0, outboundActions: 0 };
+  const emptyUsage = { spendMicros: BigInt(0), requests: 0, outboundActions: 0, xReads: 0 };
   const day =
     counters.find((row) => row.period === 'day' && row.periodStart === today) ?? emptyUsage;
   const month =
@@ -549,6 +647,7 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
         spendMicros: day.spendMicros,
         requests: day.requests,
         outboundActions: day.outboundActions,
+        xReads: day.xReads,
       },
       month: {
         spendMicros: month.spendMicros,
@@ -557,5 +656,6 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
       },
       activeRuns: activeRuns[0]?.count ?? 0,
     },
+    recentFailures: activeRuns[0]?.recentFailures ?? 0,
   };
 }

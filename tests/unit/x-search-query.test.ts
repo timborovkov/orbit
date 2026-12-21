@@ -7,6 +7,8 @@ import { configuredXQueries, xQueryRequest } from '@/lib/runtime/x/search-query'
 import { fetchXThreadContext } from '@/lib/runtime/x/thread-context';
 
 const now = new Date('2026-11-28T12:00:00Z');
+const snowflakeAt = (time: number) => String(BigInt(time - 1288834974657) << BigInt(22));
+const recentId = snowflakeAt(now.getTime() - 30 * 60_000);
 const reply = {
   id: '105',
   text: 'Matched reply',
@@ -67,7 +69,7 @@ test('X pushes query type and either age or cursor on every page', async () => {
   const q = { query: 'audit OR history', postType: 'reply' as const, maxAgeHours: 1 };
   await adapter.searchRecent(xQueryRequest(q, defaultDiscoveryFilters(), now));
   await adapter.searchRecent(
-    xQueryRequest({ ...q, postType: 'original' }, defaultDiscoveryFilters(), now, '200'),
+    xQueryRequest({ ...q, postType: 'original' }, defaultDiscoveryFilters(), now, recentId),
   );
   expect(urls.length).toBe(4);
   for (const { searchParams: p } of urls.slice(0, 2)) {
@@ -77,9 +79,31 @@ test('X pushes query type and either age or cursor on every page', async () => {
   }
   for (const { searchParams: p } of urls.slice(2)) {
     expect(p.get('query')).toContain('(audit OR history) -is:reply');
-    expect(p.get('since_id')).toBe('200');
+    expect(p.get('since_id')).toBe(recentId);
     expect(p.has('start_time')).toBe(false);
   }
+});
+
+test('X never pages back past the age horizon, whatever the saved cursor', async () => {
+  const urls: URL[] = [];
+  const adapter = createLiveXSearchAdapter('fixture', (async (input: RequestInfo | URL) => {
+    urls.push(new URL(String(input)));
+    return Response.json({ meta: {} });
+  }) as unknown as typeof fetch);
+  const q = { query: 'audit', postType: 'both' as const, maxAgeHours: 1 };
+  const oldId = snowflakeAt(now.getTime() - 5 * 3_600_000);
+  await adapter.searchRecent(xQueryRequest(q, defaultDiscoveryFilters(), now, oldId));
+  expect(urls).toHaveLength(1);
+  expect(urls[0]!.searchParams.has('since_id')).toBe(false);
+  expect(urls[0]!.searchParams.get('start_time')).toBe('2026-11-28T11:00:00.000Z');
+
+  // A backward continuation that is already past the horizon buys nothing.
+  const result = await adapter.searchRecent({
+    ...xQueryRequest(q, defaultDiscoveryFilters(), now, oldId),
+    untilId: snowflakeAt(now.getTime() - 2 * 3_600_000),
+  });
+  expect(result.posts).toEqual([]);
+  expect(urls).toHaveLength(1);
 });
 
 test('older ancestors and bounded accessible conversation are evidence even when recent search is partial', async () => {
@@ -148,4 +172,32 @@ test('quotes retain separate original text and identify an inaccessible original
     'Quoted original unavailable (post 100).',
   ]);
   expect(quotedOriginalContext([{ type: 'retweeted', id: '100' }], [original])).toBeUndefined();
+});
+
+test('X discovery buys author and media expansions only when asked', async () => {
+  const urls: URL[] = [];
+  const adapter = createLiveXSearchAdapter('fixture', (async (input: RequestInfo | URL) => {
+    const url = new URL(String(input));
+    urls.push(url);
+    if (url.pathname === '/2/users')
+      return Response.json({ data: [{ id: '7', username: 'ada', name: 'Ada' }] });
+    return Response.json({ meta: {} });
+  }) as unknown as typeof fetch);
+  const q = { query: 'audit', postType: 'both' as const };
+  await adapter.searchRecent({
+    ...xQueryRequest(q, defaultDiscoveryFilters(), now),
+    includeAuthors: false,
+    includeMedia: false,
+  });
+  await adapter.searchRecent(xQueryRequest(q, defaultDiscoveryFilters(), now));
+  expect(urls[0]!.searchParams.get('expansions')).toBe('referenced_tweets.id');
+  expect(urls[0]!.searchParams.has('user.fields')).toBe(false);
+  expect(urls[0]!.searchParams.has('media.fields')).toBe(false);
+  expect(urls[1]!.searchParams.get('expansions')).toBe(
+    'author_id,referenced_tweets.id,attachments.media_keys',
+  );
+
+  const users = await adapter.lookupUsers!(['7']);
+  expect(urls[2]!.searchParams.get('ids')).toBe('7');
+  expect(users.get('7')).toMatchObject({ username: 'ada' });
 });

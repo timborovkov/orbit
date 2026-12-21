@@ -18,7 +18,7 @@ import {
   saveEvaluationCase,
   startEvaluationComparison,
 } from '@/lib/runtime/evaluation';
-import { processSimulationJob, SIMULATION_JOB_TYPE } from '@/lib/runtime/execute';
+import { processSimulationJob } from '@/lib/runtime/execute';
 import {
   MEMORY_MAINTENANCE_JOB,
   processMemoryMaintenance,
@@ -29,6 +29,7 @@ import { CHANNEL_OUTBOUND_JOB } from '@/lib/runtime/outbound/types';
 import { getPersonContextForAgent } from '@/lib/runtime/people/history';
 import { publishingHistory } from '@/lib/runtime/routines/history';
 import { encryptCredential } from '@/lib/runtime/secrets';
+import { SIMULATION_JOB_TYPE } from '@/lib/runtime/simulation';
 import type { ModelCall } from '@/lib/runtime/simulation';
 import { saveMemoryRetention } from '@/lib/server/memory-mutations';
 import { selectAgentMemoryEvidence } from '@/lib/server/memory-queries';

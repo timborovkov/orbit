@@ -9,9 +9,10 @@ import { closeDb } from '@/lib/db';
 import { claimJobs, completeJob } from '@/lib/queue/jobs';
 import { startJobWorker } from '@/lib/queue/worker';
 import { CHANNEL_EVENT_JOB, processChannelEventJob } from '@/lib/runtime/channels/ingest';
-import { processSimulationJob, SIMULATION_JOB_TYPE } from '@/lib/runtime/execute';
+import { processSimulationJob } from '@/lib/runtime/execute';
 import { processOutboundJob } from '@/lib/runtime/outbound/process';
 import { CHANNEL_OUTBOUND_JOB } from '@/lib/runtime/outbound/types';
+import { SIMULATION_JOB_TYPE } from '@/lib/runtime/simulation';
 import type { ModelCall } from '@/lib/runtime/simulation';
 import { FIXTURE_X_REPLY_POST } from '@/lib/runtime/x/fixture';
 import { validateXPublication } from '@/lib/runtime/x/publication';
@@ -183,7 +184,7 @@ test('John reviews a discovered X reply and sees its fixture delivery in History
   process.env.DATABASE_URL = databaseUrl;
   const agentUrl = `/agents/${DEMO_AGENTS.john}`;
   const approvalsUrl = `/approvals?agent=${DEMO_AGENTS.john}`;
-  const draft = 'The Timeline shows what changed and why. I can walk you through an example.';
+  const draft = 'Acme Worklog shows what changed and why. I can walk you through an example.';
   try {
     await runDemoSeed({ releaseGlobalPause: false });
     await page.setViewportSize({ width: 1440, height: 900 });

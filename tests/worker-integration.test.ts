@@ -6,15 +6,15 @@ import postgres from 'postgres';
 import { budgetDefaults, BudgetError, budgetViolationMessage } from '@/lib/budgets';
 import { cancelWorkForLifecycle } from '@/lib/lifecycle-work';
 import { authorizeAction, loadPolicyContext, reserveRequestQuota } from '@/lib/policy/gateway';
+import { processSimulationJob } from '@/lib/runtime/execute';
+import { enqueueSimulation } from '@/lib/runtime/run-admission';
 import {
-  enqueueSimulation,
   finalizeExhaustedSimulationJob,
   finalizeOrphanedCompletedSimulationRuns,
   finalizeOrphanedDeadSimulationRuns,
-  processSimulationJob,
-  SIMULATION_JOB_TYPE,
-} from '@/lib/runtime/execute';
+} from '@/lib/runtime/run/reconcile';
 import { encryptCredential } from '@/lib/runtime/secrets';
+import { SIMULATION_JOB_TYPE } from '@/lib/runtime/simulation';
 import { persistApprovalTools } from '@/lib/server/lifecycle-mutations';
 import {
   persistConsentRequirements,

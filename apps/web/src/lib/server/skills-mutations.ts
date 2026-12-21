@@ -4,6 +4,7 @@ import { eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { db } from '@/lib/db';
+import { requirePrincipalScope } from '@/lib/principal';
 import { agents, agentSkills, audit, skills } from '@/lib/schema';
 
 export const skillSlug = z
@@ -24,6 +25,7 @@ export async function persistSkill(
   input: z.infer<typeof skillInput>,
   skillId?: string,
 ) {
+  requirePrincipalScope('admin');
   return await db().transaction(async (tx) => {
     if (skillId) {
       const current = (
@@ -81,6 +83,7 @@ export async function persistSkill(
 }
 
 export async function deleteSkill(actor: string, skillId: string) {
+  requirePrincipalScope('admin');
   return await db().transaction(async (tx) => {
     const row = (
       await tx.delete(skills).where(eq(skills.id, skillId)).returning({ name: skills.name })
@@ -91,14 +94,35 @@ export async function deleteSkill(actor: string, skillId: string) {
   });
 }
 
-export async function persistAgentSkills(actor: string, agentId: string, skillIds: string[]) {
-  const unique = [...new Set(skillIds)];
+/**
+ * Replaces an agent's skill attachments. Pass a function to change the current
+ * set: it runs with the agent row locked, so concurrent attach and detach
+ * calls each keep the other's change.
+ */
+export async function persistAgentSkills(
+  actor: string,
+  agentId: string,
+  skillIds: string[] | ((current: string[]) => string[]),
+) {
+  requirePrincipalScope('admin');
   return await db().transaction(async (tx) => {
     // Serialize concurrent attachment replaces so two empty→insert saves cannot union.
     const agent = (
       await tx.select({ id: agents.id }).from(agents).where(eq(agents.id, agentId)).for('update')
     ).at(0);
     if (!agent) return { error: 'Agent not found.' };
+    const next =
+      typeof skillIds === 'function'
+        ? skillIds(
+            (
+              await tx
+                .select({ skillId: agentSkills.skillId })
+                .from(agentSkills)
+                .where(eq(agentSkills.agentId, agentId))
+            ).map((row) => row.skillId),
+          )
+        : skillIds;
+    const unique = [...new Set(next)];
     if (unique.length) {
       const found = await tx
         .select({ id: skills.id })

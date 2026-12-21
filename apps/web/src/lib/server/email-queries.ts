@@ -53,6 +53,8 @@ export async function getEmailInbox(
   page: number,
   messagePage: number,
   focusMessageId?: string,
+  /** False for read-only external callers, which must not write the backfill. */
+  recoverDrafts = true,
 ) {
   await requireAdmin();
   const store = db();
@@ -171,6 +173,7 @@ export async function getEmailInbox(
   await Promise.all(
     visible.flatMap((message) => {
       if (
+        !recoverDrafts ||
         message.runStatus !== 'completed' ||
         !message.runId ||
         !message.result ||

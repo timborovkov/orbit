@@ -18,6 +18,9 @@ import {
 } from '@/components/ui/select';
 import { lifecycleLabels, lifecycleStates } from '@/lib/lifecycle';
 
+const needsAttention = (agent: AgentSummary) =>
+  agent.pendingApprovals > 0 || agent.recentFailures > 0;
+
 function subscribeToFilters(onChange: () => void) {
   window.addEventListener('orbit-directory-filter', onChange);
   window.addEventListener('popstate', onChange);
@@ -42,13 +45,17 @@ export function AgentDirectory({ agents }: { agents: AgentSummary[] }) {
   const params = new URLSearchParams(search);
   const query = params.get('q') ?? '';
   const mode = lifecycleStates.find((state) => state === params.get('lifecycle')) ?? 'all';
+  const attentionOnly = params.get('attention') === '1';
+  const attentionCount = agents.filter(needsAttention).length;
 
-  function updateFilters(nextQuery: string, nextMode: string) {
+  function updateFilters(nextQuery: string, nextMode: string, nextAttention = attentionOnly) {
     const url = new URL(window.location.href);
     if (nextQuery) url.searchParams.set('q', nextQuery);
     else url.searchParams.delete('q');
     if (nextMode === 'all') url.searchParams.delete('lifecycle');
     else url.searchParams.set('lifecycle', nextMode);
+    if (nextAttention) url.searchParams.set('attention', '1');
+    else url.searchParams.delete('attention');
     window.history.replaceState(null, '', url);
     window.dispatchEvent(new Event('orbit-directory-filter'));
   }
@@ -57,6 +64,7 @@ export function AgentDirectory({ agents }: { agents: AgentSummary[] }) {
   const filtered = agents.filter(
     (agent) =>
       (mode === 'all' || agent.lifecycle === mode) &&
+      (!attentionOnly || needsAttention(agent)) &&
       (agent.name.toLowerCase().includes(needle) || agent.mission.toLowerCase().includes(needle)),
   );
   return (
@@ -86,17 +94,28 @@ export function AgentDirectory({ agents }: { agents: AgentSummary[] }) {
             ))}
           </SelectContent>
         </Select>
+        <Button
+          variant="outline"
+          aria-pressed={attentionOnly}
+          disabled={!attentionCount && !attentionOnly}
+          onClick={() => {
+            updateFilters(query, mode, !attentionOnly);
+          }}
+        >
+          Needs you
+          <span className="directory-attention-count">{attentionCount}</span>
+        </Button>
       </div>
       <div className="directory-result">
         <span role="status">
           {filtered.length} {filtered.length === 1 ? 'agent' : 'agents'}
         </span>
-        {(query || mode !== 'all') && (
+        {(query || mode !== 'all' || attentionOnly) && (
           <Button
             variant="ghost"
             size="sm"
             onClick={() => {
-              updateFilters('', 'all');
+              updateFilters('', 'all', false);
               searchInput.current?.focus();
             }}
           >

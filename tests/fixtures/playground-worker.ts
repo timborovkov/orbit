@@ -1,6 +1,7 @@
 import { closeDb } from '@/lib/db';
 import { claimJobs, completeJob } from '@/lib/queue/jobs';
-import { processSimulationJob, SIMULATION_JOB_TYPE } from '@/lib/runtime/execute';
+import { processSimulationJob } from '@/lib/runtime/execute';
+import { SIMULATION_JOB_TYPE } from '@/lib/runtime/simulation';
 import type { ModelCall } from '@/lib/runtime/simulation';
 
 const workerId = 'playwright-playground-fixture';

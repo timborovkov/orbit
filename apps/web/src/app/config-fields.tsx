@@ -5,6 +5,7 @@ import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 
+import { AgentSettingsNav } from '@/app/agent-settings-nav';
 import { configurationSections as groups } from '@/app/agent-settings-sections';
 import { XSearchFields } from '@/app/discovery-fields';
 import { type ModelEditorOptions, ModelProfilesEditor } from '@/app/model-profiles-editor';
@@ -68,6 +69,7 @@ export function ConfigFields({
     setActive(id);
     if (template) return;
     const url = new URL(window.location.href);
+    url.searchParams.set('tab', 'configure');
     url.searchParams.set('config', id);
     window.history.pushState(null, '', url);
   }
@@ -75,7 +77,7 @@ export function ConfigFields({
   const discovery = discoverySettings(config);
   return (
     <div
-      className="config-editor"
+      className={template ? 'config-editor' : 'config-editor config-editor-settings'}
       onInvalidCapture={(event) => {
         const field = event.target;
         if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement)) return;
@@ -100,24 +102,28 @@ export function ConfigFields({
         });
       }}
     >
-      <nav className="config-sections" aria-label="Configuration sections">
-        {groups.map((group) => (
-          <button
-            key={group.id}
-            type="button"
-            aria-pressed={active === group.id}
-            aria-controls={`${prefix}-${group.id}-panel`}
-            onClick={() => {
-              selectSection(group.id);
-            }}
-          >
-            <group.icon size={16} aria-hidden="true" />
-            <span>
-              {group.title} <small>{group.summary}</small>
-            </span>
-          </button>
-        ))}
-      </nav>
+      {template ? (
+        <nav className="config-sections" aria-label="Configuration sections">
+          {groups.map((group) => (
+            <button
+              key={group.id}
+              type="button"
+              aria-pressed={active === group.id}
+              aria-controls={`${prefix}-${group.id}-panel`}
+              onClick={() => {
+                selectSection(group.id);
+              }}
+            >
+              <group.icon size={16} aria-hidden="true" />
+              <span>
+                {group.title} <small>{group.summary}</small>
+              </span>
+            </button>
+          ))}
+        </nav>
+      ) : (
+        <AgentSettingsNav />
+      )}
       <div className="config-fields-body">
         {groups.map((group) => (
           <section

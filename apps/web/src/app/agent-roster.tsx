@@ -11,6 +11,10 @@ export type AgentSummary = {
   mission: string;
   pictureKey: string | null;
   lifecycle: LifecycleState;
+  pendingApprovals: number;
+  recentFailures: number;
+  /** Formatted on the server so the first client render matches it. */
+  lastRun: string | null;
 };
 
 export function AgentRoster({ agents }: { agents: AgentSummary[] }) {
@@ -39,6 +43,21 @@ export function AgentRoster({ agents }: { agents: AgentSummary[] }) {
               </Link>
             </h3>
             <p>{agent.mission}</p>
+            <div className="roster-signals">
+              {agent.pendingApprovals > 0 && (
+                <Link href={`/agents/${agent.id}?tab=approvals`} data-tone="attention">
+                  {agent.pendingApprovals} {agent.pendingApprovals === 1 ? 'approval' : 'approvals'}{' '}
+                  waiting
+                </Link>
+              )}
+              {agent.recentFailures > 0 && (
+                <Link href={`/agents/${agent.id}?tab=history`} data-tone="danger">
+                  {agent.recentFailures} failed {agent.recentFailures === 1 ? 'run' : 'runs'} in the
+                  last 24 hours
+                </Link>
+              )}
+              <span>{agent.lastRun ? `Last run ${agent.lastRun}` : 'No runs yet'}</span>
+            </div>
           </div>
           <span className="lifecycle-pill" data-state={agent.lifecycle}>
             <i />

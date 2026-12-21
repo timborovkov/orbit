@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { AgentOnboarding } from '@/app/agent-onboarding';
 import { AgentWorkspaceHeader } from '@/app/agent-workspace-header';
 import { AgentWorkspaceTabs } from '@/app/agent-workspace-tabs';
-import { ApprovalPendingNotice } from '@/app/approval-pending-notice';
+import { DraftPendingNotice } from '@/app/draft-pending-notice';
 import { LoadingStatus } from '@/app/loading-status';
 import { PendingRunRefresh } from '@/app/pending-run-refresh';
 import { DmInbox } from '@/app/x-dm-inbox';
@@ -29,7 +29,11 @@ import { listAgentMemories } from '@/lib/server/memory-queries';
 import { getModelEditorOptions } from '@/lib/server/model-catalog';
 import { getWebResearchAccess, getWebResearchActivity } from '@/lib/server/research-queries';
 import { listSkillSummaries } from '@/lib/server/skills-queries';
-import { getAgentOnboarding, getAgentWorkspace } from '@/lib/server/workspace-queries';
+import {
+  getAgentOnboarding,
+  getAgentWorkspace,
+  getInboxPresence,
+} from '@/lib/server/workspace-queries';
 import { getDmInbox } from '@/lib/server/x-dm';
 import { getXReplyConnection } from '@/lib/server/x-reply-connection';
 
@@ -121,6 +125,7 @@ export default async function AgentWorkspace({
     recipientSettings,
     modelOptions,
     dmInbox,
+    inboxPresence,
   ] = await Promise.all([
     listKnowledgeDocuments(id),
     listGrantedKnowledgeLibraries(id),
@@ -148,6 +153,7 @@ export default async function AgentWorkspace({
       dmMessagePage,
       z.uuid().safeParse(search.dmIntent).data,
     ),
+    getInboxPresence(id),
   ]);
   const lifecycle = agent.lifecycle;
   const canSimulate = canEnqueueSimulation(lifecycle);
@@ -179,6 +185,8 @@ export default async function AgentWorkspace({
     knowledgeDocuments.length +
     sharedLibraries.reduce((sum, library) => sum + library.documentCount, 0);
 
+  const runningVersion = versions.find((v) => v.id === agent.pinnedConfigurationId)?.version;
+
   return (
     <div className="agent-shell">
       <main className="workspace-main" id="main" tabIndex={-1}>
@@ -189,7 +197,7 @@ export default async function AgentWorkspace({
           role={current.config.role}
           lifecycle={lifecycle}
           version={current.version}
-          runningVersion={versions.find((v) => v.id === agent.pinnedConfigurationId)?.version}
+          runningVersion={runningVersion}
           keyLabel={openRouterConnectionLabel(keySource)}
         />
         <PendingRunRefresh
@@ -197,9 +205,11 @@ export default async function AgentWorkspace({
           refreshAt={followUpRefresh.refreshAt}
           intervalMs={hasActiveWork ? undefined : followUpRefresh.intervalMs}
         />
-        <ApprovalPendingNotice
+        <DraftPendingNotice
           agentId={id}
-          pendingCount={reviews.filter((review) => review.status === 'pending').length}
+          held={agent.draftHold}
+          draftVersion={current.version}
+          runningVersion={runningVersion}
         />
         <Suspense
           fallback={
@@ -234,6 +244,8 @@ export default async function AgentWorkspace({
             sharedLibraries={sharedLibraries}
             librarySkills={librarySkills}
             libraryMcp={libraryMcp}
+            inboxPresence={inboxPresence}
+            recentFailures={workspace.recentFailures}
             dmInbox={
               <DmInbox
                 agentId={id}

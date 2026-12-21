@@ -7,7 +7,7 @@ export const knowledgeLibrariesModule: SeedModule = {
   async apply({ tx }) {
     const [library] = await tx
       .insert(knowledgeLibraries)
-      .values({ id: DEMO_KNOWLEDGE_LIBRARY_ID, name: 'The Timeline handbook' })
+      .values({ id: DEMO_KNOWLEDGE_LIBRARY_ID, name: 'Acme Worklog handbook' })
       .onConflictDoNothing()
       .returning({ id: knowledgeLibraries.id });
     if (!library) return;

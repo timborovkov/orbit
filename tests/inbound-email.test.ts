@@ -23,11 +23,7 @@ import {
   saveEvaluationCase,
   startEvaluationComparison,
 } from '@/lib/runtime/evaluation';
-import {
-  enqueueSimulation,
-  processEmailDraftJob,
-  processSimulationJob,
-} from '@/lib/runtime/execute';
+import { processEmailDraftJob, processSimulationJob } from '@/lib/runtime/execute';
 import { FOLLOW_UP_JOB_TYPE, processFollowUpJob } from '@/lib/runtime/follow-ups/process';
 import { observedProfiles } from '@/lib/runtime/introductions/profiles';
 import { PEOPLE_INTRODUCE, PEOPLE_SEARCH } from '@/lib/runtime/introductions/types';
@@ -35,6 +31,7 @@ import { stubEmbedders } from '@/lib/runtime/knowledge/embed';
 import { searchKnowledge } from '@/lib/runtime/knowledge/search';
 import { processMemoryEmbedding } from '@/lib/runtime/memory/store';
 import { MEMORY_CAPTURE } from '@/lib/runtime/memory/types';
+import { enqueueSimulation } from '@/lib/runtime/run-admission';
 import { draftAnswerFromResult, type ModelCall } from '@/lib/runtime/simulation';
 import { createFixtureXSearchAdapter } from '@/lib/runtime/x/fixture';
 import { processDiscoveryPoll } from '@/lib/runtime/x/poll';

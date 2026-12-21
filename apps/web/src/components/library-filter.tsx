@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 
 import { Button } from '@/components/ui/button';
+import { ChoiceSelect } from '@/components/ui/choice-select';
 import { Input } from '@/components/ui/input';
 
 export function useLibraryFilter() {
@@ -65,15 +66,17 @@ export function LibraryFilter({
         value={filter.query}
         onChange={(e) => filter.update(e.target.value, filter.usage)}
       />
-      <select
+      <ChoiceSelect
         aria-label="Agent usage"
+        className="w-auto"
         value={filter.usage}
-        onChange={(e) => filter.update(filter.query, e.target.value)}
-      >
-        <option value="">All records</option>
-        <option value="attached">Used by agents</option>
-        <option value="unused">Unused</option>
-      </select>
+        onValueChange={(value) => filter.update(filter.query, value)}
+        options={[
+          { value: '', label: 'All records' },
+          { value: 'attached', label: 'Used by agents' },
+          { value: 'unused', label: 'Unused' },
+        ]}
+      />
       <span role="status">
         {shown} of {total}
       </span>

@@ -8,12 +8,10 @@ import './shim-server-only';
 import { budgetDefaults, budgetViolationMessage } from '@/lib/budgets';
 import { startJobWorker } from '@/lib/queue/worker';
 import { expireStaleApprovals, reconcileSuspendedApprovals } from '@/lib/runtime/approval-work';
-import {
-  enqueueSimulation,
-  processSimulationJob,
-  SIMULATION_JOB_TYPE,
-} from '@/lib/runtime/execute';
+import { processSimulationJob } from '@/lib/runtime/execute';
+import { enqueueSimulation } from '@/lib/runtime/run-admission';
 import { encryptCredential } from '@/lib/runtime/secrets';
+import { SIMULATION_JOB_TYPE } from '@/lib/runtime/simulation';
 import { persistApprovalTools } from '@/lib/server/lifecycle-mutations';
 import { reviewProposedAction } from '@/lib/server/policy-mutations';
 

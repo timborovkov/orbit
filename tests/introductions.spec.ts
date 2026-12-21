@@ -168,7 +168,7 @@ test('Scout setup, private opt-in and People linking continue the same proposal'
     await page.goto(accessUrl);
     const recipientLink = settings.getByRole('link', { name: 'Tim Browser Fixture' });
     const recipientPath = await recipientLink.getAttribute('href');
-    expect(recipientPath).toMatch(/^\/people\/[a-f0-9-]{36}$/);
+    expect(recipientPath).toMatch(/^\/people\/[a-f0-9-]{36}#person-identities$/);
     await page.goto(recipientPath!);
     await page.getByRole('button', { name: 'Revoke email confirmation' }).click();
     await expect(page.getByText('Confirmed internal email', { exact: true })).toHaveCount(0);
@@ -303,7 +303,9 @@ test('Maya’s introduction waits for both people and revocation blocks an appro
   await expect(priya.getByText('Agreed', { exact: true })).toBeVisible();
   await expect(page.getByText('Administrator approved the draft.')).toBeVisible();
 
-  await page.getByRole('link', { name: /Proposed by Maya/ }).click();
+  const rationale = page.getByRole('region', { name: 'Why this match' });
+  await expect(rationale).toContainText('Proposed by Maya');
+  await rationale.getByRole('link', { name: 'View run', exact: true }).click();
   await openWorkspaceTab(page, 'Access');
   await openAccessSection(page, 'Consent');
   const revokeGrant = page.getByRole('button', { name: 'Disable introduction proposals' });

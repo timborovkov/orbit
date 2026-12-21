@@ -8,7 +8,6 @@ import { activeJobClaim, enqueueJob } from '@/lib/queue/jobs';
 import type { JobRecord } from '@/lib/queue/types';
 import { activeConfiguration } from '@/lib/runtime/active-configuration';
 import { channelAdapter } from '@/lib/runtime/channels/registry';
-import { admitRun } from '@/lib/runtime/execute';
 import { linkReplyCommitments, resolveConversationReply } from '@/lib/runtime/follow-ups/replies';
 import {
   bindRoutineResponse,
@@ -16,6 +15,7 @@ import {
   registerRoutineResponse,
   routineResponseStatus,
 } from '@/lib/runtime/routines/responses';
+import { admitRun } from '@/lib/runtime/run-admission';
 import {
   agentIntroductionRecipients,
   agents,
@@ -86,6 +86,9 @@ export async function persistChannelEvent(
         accountId: existing.accountId ?? event.accountId,
         threadId: existing.threadId ?? event.threadId,
         authorId: existing.authorId ?? event.authorId,
+        // Discovery saves filtered-out posts without author profiles; a later sighting fills them in.
+        authorUsername: existing.authorUsername ?? event.authorUsername,
+        authorName: existing.authorName ?? event.authorName,
         providerCreatedAt: existing.providerCreatedAt ?? event.providerCreatedAt,
         ...(promote && !existing.runId
           ? { admissionStatus: 'pending' as const, admissionReason: null }
