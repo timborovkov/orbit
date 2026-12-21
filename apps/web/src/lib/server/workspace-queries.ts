@@ -179,17 +179,22 @@ async function loadAgentDirectory() {
       .from(actionIntents)
       .where(eq(actionIntents.reviewStatus, 'pending'))
       .groupBy(actionIntents.agentId),
-    db()
-      .select({
-        agentId: runs.agentId,
-        lastRunAt: sql<string | null>`max(${runs.createdAt})`,
-        recentFailures: sql<number>`count(*) filter (where ${recentFailure(dayAgo)})::int`,
-      })
-      .from(runs)
-      .groupBy(runs.agentId),
+    // One indexed lookup per agent on (agent_id, created_at), never a scan of all runs.
+    db().execute<{ agent_id: string; last_run_at: string | null; recent_failures: number }>(sql`
+      SELECT a.id AS agent_id,
+        (SELECT r.created_at FROM simulation_runs r WHERE r.agent_id = a.id
+          ORDER BY r.created_at DESC LIMIT 1) AS last_run_at,
+        (SELECT count(*)::int FROM ${runs} WHERE ${runs.agentId} = a.id
+          AND ${recentFailure(dayAgo)}) AS recent_failures
+      FROM agents a`),
   ]);
   const pendingByAgent = new Map(approvals.map((row) => [row.agentId, row.count]));
-  const runsByAgent = new Map(runStats.map((row) => [row.agentId, row]));
+  const runsByAgent = new Map(
+    [...runStats].map((row) => [
+      row.agent_id,
+      { lastRunAt: row.last_run_at, recentFailures: Number(row.recent_failures) },
+    ]),
+  );
   return {
     team: team.map((agent) => {
       const activity = runsByAgent.get(agent.id);
