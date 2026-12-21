@@ -115,6 +115,17 @@ const pages: Record<string, Record<string, string>> = {
   body: JSON.stringify({ query: 'query Viewer { viewer { id } }' }) });
   setTimeout(() => fetch('/graphql', { method: 'POST', headers: { 'content-type': 'application/json' },
   body: JSON.stringify({ query: 'mutation Like { like(id: 1) { id } }' }) }), 50)">Like</div>`,
+    // A persisted-query site: neither request names its operation's kind.
+    '/apq-like': `<!doctype html><title>Thread</title>
+<div role="button" onclick="fetch('/graphql', { method: 'POST', headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ operationName: 'Viewer', extensions: { persistedQuery: { sha256Hash: 'a' } } }) });
+  setTimeout(() => fetch('/graphql', { method: 'POST', headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ operationName: 'LikePost', extensions: { persistedQuery: { sha256Hash: 'b' } } }) }), 50)">Like</div>`,
+    // A read-only GraphQL page: its content loads with a query.
+    '/gql-thread': `<!doctype html><title>Thread</title><main id="posts">Loading</main>
+<script>fetch('/api/graphql', { method: 'POST', headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ query: 'query Thread { posts { id } }' }) })
+  .then((r) => r.json()).then(() => { document.getElementById('posts').textContent = 'First post'; });</script>`,
     // A server-action form: its action is script, never a URL.
     '/action-form': `<!doctype html><title>Thread</title>
 <form action="javascript:void 0" onsubmit="event.preventDefault();
@@ -1127,6 +1138,43 @@ test('ask first takes the GraphQL mutation for the action, not the query before 
     const sent = writes('/graphql').map(({ body }) => body);
     expect(sent.some((body) => body.includes('query Viewer'))).toBe(true);
     expect(sent.filter((body) => body.includes('mutation Like'))).toHaveLength(1);
+  } finally {
+    await session.close();
+  }
+});
+
+test('ask first does not report an action as sent when the click sent two changes', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'ask');
+  const approved = plan({
+    site: 'example.com',
+    kind: 'action',
+    target: 'https://example.com/apq-like',
+    summary: 'Like the thread.',
+  });
+  const session = await open(agentId, 'example.com', 'submit', approved);
+  try {
+    received.length = 0;
+    await session.goto('https://example.com/apq-like');
+    const result = await session.publish(await control(session, 'Like'));
+    expect(result).toMatchObject({ sent: true, ok: false });
+    expect(writes('/graphql')).toHaveLength(1);
+  } finally {
+    await session.close();
+  }
+});
+
+test('read-only sites and the open web load content with GraphQL queries, and only that', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'read');
+  const session = await open(agentId, 'example.com', 'task');
+  try {
+    await session.goto('https://example.com/gql-thread');
+    await session.page.getByText('First post').waitFor({ timeout: 3000 });
+    expect(await pagePost(session, '/graphql', JSON.stringify({ query: 'mutation M { a }' }))).toBe(
+      'blocked',
+    );
+    expect(await pagePost(session, '/vote')).toBe('blocked');
   } finally {
     await session.close();
   }

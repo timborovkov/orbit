@@ -480,6 +480,8 @@ export class BrowserSession {
   private stopWatch?: ReturnType<typeof setInterval>;
   /** Ask first: the form the approved control submits, when it has one. */
   private armedTarget: string | null = null;
+  /** Ask first: writes to the published request's endpoint refused after it, in the same click. */
+  private refusedAfterPublish = 0;
   /** The one request a submission let through; its response is the action's result. */
   private publishedRequest?: Request;
   private closed = false;
@@ -673,8 +675,10 @@ export class BrowserSession {
    */
   private async writeAllowed(request: Request) {
     const url = request.url();
-    if (this.site.key === OPEN_WEB) return false;
+    // A GraphQL query reads, though it is sent as a POST: pages load content with it.
+    if (this.site.key === OPEN_WEB) return graphQLRead(request);
     if (this.logInWrites()) return true;
+    if (onRulesDomain(this.site, url) && graphQLRead(request)) return true;
     // Only the site's own pages write; a public page opened on the open web stays read-only.
     if (!onRulesDomain(this.site, this.page.url()) || this.onOtherAgentPage()) return false;
     const own = onRulesDomain(this.site, url);
@@ -683,8 +687,6 @@ export class BrowserSession {
       // agent's changes. Those during its input are, within the hourly limit. Once a pause,
       // a stopped agent or a changed write mode is seen, the page writes nothing to the site.
       if (!own) return true;
-      // A GraphQL query reads, though it is sent as a POST.
-      if (graphQLRead(request)) return true;
       if (!this.counting) return !this.writesStopped;
       if (this.writesStopped || this.writeBudget <= 0) {
         this.blockedWrites++;
@@ -698,20 +700,34 @@ export class BrowserSession {
       if (!own) return true;
       // A beacon is the page reporting the click, never the action.
       if (request.resourceType() === 'ping') return false;
-      // A GraphQL query the click starts reads data; the action is the write after it.
-      if (graphQLRead(request)) return true;
-      if (this.publishes >= 1) return false;
+      if (this.publishes >= 1) {
+        this.noteRefusedAfterPublish(url);
+        return false;
+      }
       // A control in a form sends to the form's target, unless a script stopped the form's own
       // submission and sends the action itself; anything else is the page's own.
       if (this.armedTarget && !samePage(url, this.armedTarget)) {
         if (request.isNavigationRequest() || !(await this.submitScripted())) return false;
-        if (this.publishes >= 1) return false;
+        if (this.publishes >= 1) {
+          this.noteRefusedAfterPublish(url);
+          return false;
+        }
       }
       this.publishes++;
       this.publishedRequest = request;
       return true;
     }
     return false;
+  }
+
+  /**
+   * A second write to the endpoint that took the first, such as a GraphQL mutation after a
+   * query Orbit could not tell apart, means the first may not have been the action. Writes
+   * elsewhere, such as analytics, do not.
+   */
+  private noteRefusedAfterPublish(url: string) {
+    const first = this.publishedRequest?.url();
+    if (first && samePage(url, first)) this.refusedAfterPublish++;
   }
 
   /** A page of an account another Orbit agent runs on this site: no writes there. */
@@ -912,7 +928,8 @@ export class BrowserSession {
   async publish(
     ref: number,
   ): Promise<
-    { sent: false; error: string } | { sent: true; ok: boolean; status: number; body: unknown }
+    | { sent: false; error: string }
+    | { sent: true; ok: boolean; status: number; body: unknown; error?: string }
   > {
     if (this.purpose !== 'submit' || this.publishes || !this.submission)
       return { sent: false, error: 'This session cannot publish.' };
@@ -931,6 +948,7 @@ export class BrowserSession {
       };
     this.armedTarget = this.site.builtIn ? null : await formTarget(locator);
     if (this.armedTarget) await watchSubmit(this.page);
+    this.refusedAfterPublish = 0;
     this.armed = true;
     try {
       const response = this.page.waitForResponse(
@@ -972,6 +990,16 @@ export class BrowserSession {
             .isVisible()
             .catch(() => false));
       }
+      // The click sent more than one change, so the one let through may not be the action:
+      // the site got a request, but whether the action happened is not known.
+      if (ok && this.refusedAfterPublish)
+        return {
+          sent: true,
+          ok: false,
+          status,
+          body,
+          error: `${this.site.label} sent more than one change for this action, and Orbit let only the first through. Check the site before trying again.`,
+        };
       return { sent: true, ok, status, body };
     } finally {
       this.armed = false;

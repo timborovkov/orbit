@@ -513,7 +513,9 @@ export async function dispatchBrowserSubmit(job: JobRecord, signal: AbortSignal)
                 return {
                   ok: false,
                   retryable: false,
-                  error: `${isBrowserSite(plan.site) ? browserSites[plan.site].label : plan.site} rejected the action (HTTP ${published.status}).`,
+                  error:
+                    published.error ??
+                    `${isBrowserSite(plan.site) ? browserSites[plan.site].label : plan.site} rejected the action (HTTP ${published.status}).`,
                   raw,
                 };
               return { ok: true, id: publishedId(published.body) ?? intent.id, raw };
