@@ -1314,9 +1314,6 @@ export const oauthClients = pgTable(
     authorizedAt: timestamp('authorized_at', { withTimezone: true }),
     metadataFetchedAt: timestamp('metadata_fetched_at', { withTimezone: true }),
     metadataExpiresAt: timestamp('metadata_expires_at', { withTimezone: true }),
-    // Fixed-window limit on token endpoint requests per client.
-    windowStart: timestamp('window_start', { withTimezone: true }).defaultNow().notNull(),
-    windowRequests: integer('window_requests').notNull().default(0),
   },
   (table) => [
     check('oauth_clients_kind', sql`${table.kind} IN ('registered', 'metadata_document')`),

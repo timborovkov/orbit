@@ -478,6 +478,41 @@ test('a grant is rate limited like an API token', async () => {
   expect(await authenticateManagementBearer(header)).toMatchObject({ ok: false, status: 429 });
 });
 
+test('requests naming only the client_id cannot exhaust its token endpoint limit', async () => {
+  const { code, verifier } = await consent(clientId, `Flooded ${tag}`);
+  const { body } = await exchange(clientId, code, verifier);
+  for (let i = 0; i < OAUTH_GRANT_REQUESTS_PER_MINUTE + 5; i++) {
+    const response = await token(
+      form('/oauth/token', {
+        grant_type: 'refresh_token',
+        refresh_token: `orbit_ort_${'x'.repeat(43)}`,
+        client_id: clientId,
+      }),
+    );
+    expect(response.status).toBe(400);
+  }
+  const refreshed = await token(
+    form('/oauth/token', {
+      grant_type: 'refresh_token',
+      refresh_token: String(body.refresh_token),
+      client_id: clientId,
+    }),
+  );
+  expect(refreshed.status).toBe(200);
+
+  // A caller with the grant's own tokens is limited per grant.
+  await sql`UPDATE oauth_grants SET window_requests = ${OAUTH_GRANT_REQUESTS_PER_MINUTE}, window_start = now() WHERE name = ${`Flooded ${tag}`}`;
+  const next = (await refreshed.json()) as { refresh_token: string };
+  const limited = await token(
+    form('/oauth/token', {
+      grant_type: 'refresh_token',
+      refresh_token: next.refresh_token,
+      client_id: clientId,
+    }),
+  );
+  expect(limited.status).toBe(429);
+});
+
 test('the MCP SDK client completes discovery, registration, consent and token exchange', async () => {
   const route = async (input: string | URL | Request, init?: RequestInit) => {
     const request = new Request(input, init);
@@ -555,7 +590,7 @@ test('the MCP SDK client completes discovery, registration, consent and token ex
   await connected.close();
 });
 
-test('unconsented registrations are capped until older ones expire', async () => {
+test('unconsented registrations are capped by pushing out the oldest', async () => {
   const [{ pending }] = await sql`
     SELECT count(*)::int AS pending FROM oauth_clients
     WHERE authorized_at IS NULL AND kind = 'registered'
@@ -567,23 +602,36 @@ test('unconsented registrations are capped until older ones expire', async () =>
       client_id: `filler-${tag}-${i}`,
       client_name: `Filler ${tag}`,
       redirect_uris: [redirectUri],
+      // Oldest first: filler 0 is the oldest waiting registration.
+      created_at: new Date(Date.now() - (60 - i) * 60_000),
     }),
   );
   clientIds.push(...filler.map((row) => row.client_id));
   if (filler.length) await sql`INSERT INTO oauth_clients ${sql(filler)}`;
-  const refused = await registerClient({ redirect_uris: [redirectUri] });
-  expect(refused.response.status).toBe(429);
-  expect(refused.body.error).toBe('temporarily_unavailable');
 
-  // Day-old unconsented clients are pruned at the next registration.
-  await sql`UPDATE oauth_clients SET created_at = now() - interval '25 hours' WHERE client_id IN ${sql(clientIds.filter((id) => id.startsWith('filler-')))}`;
+  // A full list never locks new clients out: the oldest waiting one makes room.
   const accepted = await registerClient({ redirect_uris: [redirectUri] });
   expect(accepted.response.status).toBe(201);
+  clientIds.push(String(accepted.body.client_id));
+  const [{ waiting }] = await sql`
+    SELECT count(*)::int AS waiting FROM oauth_clients
+    WHERE authorized_at IS NULL AND kind = 'registered'
+  `;
+  expect(waiting).toBe(OAUTH_PENDING_CLIENT_LIMIT);
+  expect(
+    (await sql`SELECT 1 FROM oauth_clients WHERE client_id = ${`filler-${tag}-0`}`).length,
+  ).toBe(0);
+
+  // Day-old unconsented clients are pruned at the next registration.
+  await sql`UPDATE oauth_clients SET created_at = now() - interval '25 hours' WHERE client_id LIKE ${`filler-${tag}-%`}`;
+  const next = await registerClient({ redirect_uris: [redirectUri] });
+  expect(next.response.status).toBe(201);
+  clientIds.push(String(next.body.client_id));
   const [{ remaining }] = await sql`
     SELECT count(*)::int AS remaining FROM oauth_clients WHERE client_id LIKE ${`filler-${tag}-%`}
   `;
   expect(remaining).toBe(0);
-  // The consented client survives pruning.
+  // The consented client survives pruning and eviction.
   expect((await sql`SELECT 1 FROM oauth_clients WHERE client_id = ${clientId}`).length).toBe(1);
 });
 

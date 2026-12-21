@@ -14,7 +14,7 @@ import {
 } from '@/lib/oauth';
 import { oauthClients } from '@/lib/schema';
 
-/** Registrations nobody has consented to yet; the endpoint is unauthenticated. */
+/** Registrations kept while nobody has consented to them; the endpoint is unauthenticated. */
 export const OAUTH_PENDING_CLIENT_LIMIT = 50;
 const PENDING_CLIENT_HOURS = 24;
 // Serialises the pending-client cap across concurrent registrations.
@@ -36,8 +36,8 @@ const registrationInput = z.object({
 
 type RegistrationError = {
   ok: false;
-  status: 400 | 429;
-  error: 'invalid_redirect_uri' | 'invalid_client_metadata' | 'temporarily_unavailable';
+  status: 400;
+  error: 'invalid_redirect_uri' | 'invalid_client_metadata';
   description: string;
 };
 
@@ -96,17 +96,17 @@ export async function registerOAuthClient(
           lt(oauthClients.createdAt, sql`now() - make_interval(hours => ${PENDING_CLIENT_HOURS})`),
         ),
       );
-    const [pending] = await tx
-      .select({ count: sql<number>`count(*)::int` })
-      .from(oauthClients)
-      .where(pendingRegistration);
-    if ((pending?.count ?? 0) >= OAUTH_PENDING_CLIENT_LIMIT)
-      return {
-        ok: false as const,
-        status: 429 as const,
-        error: 'temporarily_unavailable' as const,
-        description: 'Too many clients are waiting for approval. Try again later.',
-      };
+    // At the cap the oldest waiting registration makes room. A real connection
+    // reaches consent within minutes, so a flood of registrations cannot lock
+    // new clients out; it only pushes out other unconsented ones.
+    await tx.execute(sql`
+      DELETE FROM oauth_clients WHERE client_id IN (
+        SELECT client_id FROM oauth_clients
+        WHERE authorized_at IS NULL AND kind = 'registered'
+        ORDER BY created_at DESC
+        OFFSET ${OAUTH_PENDING_CLIENT_LIMIT - 1}
+      )
+    `);
     const [row] = await tx
       .insert(oauthClients)
       .values({

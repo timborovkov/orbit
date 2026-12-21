@@ -15,8 +15,6 @@ CREATE TABLE oauth_clients (
   -- when it may be used without fetching it again.
   metadata_fetched_at timestamptz,
   metadata_expires_at timestamptz,
-  window_start timestamptz NOT NULL DEFAULT now(),
-  window_requests integer NOT NULL DEFAULT 0,
   CONSTRAINT oauth_clients_kind CHECK (kind IN ('registered', 'metadata_document'))
 );
 

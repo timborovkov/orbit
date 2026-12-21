@@ -14,11 +14,8 @@ import {
 } from '@/lib/oauth';
 import type { Scope } from '@/lib/principal';
 import { oauthClients, oauthCodes, oauthGrants, oauthTokens } from '@/lib/schema';
-import { revokeGrantWith } from '@/lib/server/oauth/grants';
+import { OAUTH_GRANT_REQUESTS_PER_MINUTE, revokeGrantWith } from '@/lib/server/oauth/grants';
 import { generateSecret, hashSecret } from '@/lib/server/oauth/secrets';
-
-/** Token endpoint requests per client per fixed one-minute window. */
-const OAUTH_TOKEN_REQUESTS_PER_MINUTE = 60;
 
 type Tx = Parameters<Parameters<ReturnType<typeof db>['transaction']>[0]>[0];
 
@@ -40,21 +37,32 @@ const failure = (
   status: 400 | 401 | 429 = 400,
 ): TokenResult => ({ ok: false, status, error, description });
 
-/** Counts the request in the client's window. Unknown clients are refused. */
-async function admitClient(clientId: string) {
-  const restart = sql`${oauthClients.windowStart} < now() - interval '1 minute'`;
+async function clientExists(clientId: string) {
   const [row] = await db()
-    .update(oauthClients)
+    .select({ clientId: oauthClients.clientId })
+    .from(oauthClients)
+    .where(eq(oauthClients.clientId, clientId));
+  return Boolean(row);
+}
+
+/**
+ * Counts a token request in its grant's window, shared with the grant's API
+ * requests. Only a caller holding a valid code or refresh token reaches this,
+ * so knowing a public client_id is not enough to exhaust anyone's limit.
+ */
+async function admitGrant(tx: Tx, grantId: string) {
+  const restart = sql`${oauthGrants.windowStart} < now() - interval '1 minute'`;
+  const [row] = await tx
+    .update(oauthGrants)
     .set({
-      windowRequests: sql`CASE WHEN ${restart} THEN 1 ELSE ${oauthClients.windowRequests} + 1 END`,
-      windowStart: sql`CASE WHEN ${restart} THEN now() ELSE ${oauthClients.windowStart} END`,
+      windowRequests: sql`CASE WHEN ${restart} THEN 1 ELSE ${oauthGrants.windowRequests} + 1 END`,
+      windowStart: sql`CASE WHEN ${restart} THEN now() ELSE ${oauthGrants.windowStart} END`,
     })
-    .where(eq(oauthClients.clientId, clientId))
-    .returning({ windowRequests: oauthClients.windowRequests });
-  if (!row) return failure('invalid_client', 'Unknown client.', 401);
-  if (row.windowRequests > OAUTH_TOKEN_REQUESTS_PER_MINUTE)
-    return failure('temporarily_unavailable', 'Rate limit exceeded; retry in a minute.', 429);
-  return null;
+    .where(eq(oauthGrants.id, grantId))
+    .returning({ windowRequests: oauthGrants.windowRequests });
+  return (row?.windowRequests ?? 0) <= OAUTH_GRANT_REQUESTS_PER_MINUTE
+    ? null
+    : failure('temporarily_unavailable', 'Rate limit exceeded; retry in a minute.', 429);
 }
 
 async function issueTokens(tx: Tx, grantId: string, scope: Scope): Promise<TokenResponse> {
@@ -113,6 +121,8 @@ async function exchangeCode(params: URLSearchParams, clientId: string): Promise<
       .for('update', { of: oauthCodes });
     const invalid = failure('invalid_grant', 'The authorization code is invalid or expired.');
     if (!row || row.clientId !== clientId) return invalid;
+    const limited = await admitGrant(tx, row.grantId);
+    if (limited) return limited;
     if (row.usedAt) {
       // A replayed code may have been stolen: end everything it produced.
       await revokeGrantWith(tx, row.grantId, 'its authorization code was reused');
@@ -153,6 +163,8 @@ async function refresh(params: URLSearchParams, clientId: string): Promise<Token
       .where(and(eq(oauthTokens.tokenHash, hashSecret(token)), eq(oauthTokens.kind, 'refresh')))
       .for('update', { of: oauthTokens });
     if (!row || row.clientId !== clientId) return invalid;
+    const limited = await admitGrant(tx, row.grantId);
+    if (limited) return limited;
     if (row.usedAt) {
       // Refresh tokens rotate; a second use means one copy leaked.
       await revokeGrantWith(tx, row.grantId, 'a rotated refresh token was reused');
@@ -189,8 +201,7 @@ export async function handleTokenRequest(
 ): Promise<TokenResult> {
   const clientId = params.get('client_id') ?? basicClientId;
   if (!clientId) return failure('invalid_client', 'client_id is required.', 401);
-  const refused = await admitClient(clientId);
-  if (refused) return refused;
+  if (!(await clientExists(clientId))) return failure('invalid_client', 'Unknown client.', 401);
   const grantType = params.get('grant_type');
   if (grantType === 'authorization_code') {
     const result = await exchangeCode(params, clientId);
