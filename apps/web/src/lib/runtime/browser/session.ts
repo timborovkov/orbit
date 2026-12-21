@@ -28,7 +28,14 @@ import {
   saveBrowserProfile,
 } from '@/lib/runtime/browser/store';
 import { isPublicPage, publicPageUrl } from '@/lib/runtime/research/urls';
-import { agents, browserAccounts, type BrowserPurpose, browserSteps, controls } from '@/lib/schema';
+import {
+  agentBrowserSites,
+  agents,
+  browserAccounts,
+  type BrowserPurpose,
+  browserSteps,
+  controls,
+} from '@/lib/schema';
 import { putObject, storageConfigured } from '@/lib/storage/objects';
 
 export class BrowserSessionError extends Error {}
@@ -332,7 +339,11 @@ function requestMatchesPlan(
   return bounded(plan.handle.replace(/^(?:r|u)\//, ''), 'i').test(sent);
 }
 
-/** Same page: origin and path, and with `query` the query too; the fragment never counts. */
+/**
+ * Same page: origin and path. With `query`, every query parameter of `b` must be on `a` with
+ * the same value; `a` may carry more, such as one a site adds when a reply box opens. The
+ * fragment never counts.
+ */
 function samePage(a: string, b: string, query = false) {
   const left = URL.parse(a);
   const right = URL.parse(b);
@@ -341,22 +352,30 @@ function samePage(a: string, b: string, query = false) {
   return (
     left.origin === right.origin &&
     path(left) === path(right) &&
-    (!query || left.search === right.search)
+    (!query ||
+      [...right.searchParams.keys()].every(
+        (key) =>
+          left.searchParams.getAll(key).join('\n') === right.searchParams.getAll(key).join('\n'),
+      ))
   );
 }
 
-/** Where a control's form sends, when the control submits one. */
+/**
+ * Where a control's form sends, only when the control submits it natively to a target the page
+ * names. A form without one, or a script on the control, may send anywhere on the site.
+ */
 function formTarget(locator: ReturnType<Page['locator']>) {
   return locator
     .evaluate((node) => {
-      if (node instanceof HTMLButtonElement || node instanceof HTMLInputElement)
-        // `formAction` falls back to the page's own URL when the control sets none.
-        return node.form
-          ? node.hasAttribute('formaction')
-            ? node.formAction
-            : node.form.action
-          : null;
-      return node.closest('form')?.action ?? null;
+      const submits =
+        (node instanceof HTMLButtonElement && node.type === 'submit') ||
+        (node instanceof HTMLInputElement && (node.type === 'submit' || node.type === 'image'));
+      if (!submits || !node.form) return null;
+      // `formAction` falls back to the page's own URL when the control sets none.
+      if (node.hasAttribute('formaction')) return node.formAction;
+      return node.form.hasAttribute('action') && node.form.getAttribute('action')?.trim()
+        ? node.form.action
+        : null;
     })
     .catch(() => null);
 }
@@ -398,6 +417,8 @@ export class BrowserSession {
   private writeBudget = 0;
   private budgetReason = '';
   private blockedWrites = 0;
+  /** Set when the last check found that full control may not change the site right now. */
+  private writesStopped = false;
   /** Ask first: the form the approved control submits, when it has one. */
   private armedTarget: string | null = null;
   /** The one request a submission let through; its response is the action's result. */
@@ -595,8 +616,10 @@ export class BrowserSession {
     const own = onRulesDomain(this.site, url);
     if (this.fullControl) {
       // Requests the page sends on its own, such as analytics or loading data, are not the
-      // agent's changes. Those during its click or Enter are, within the hourly limit.
-      if (!own || !this.counting) return true;
+      // agent's changes. Those during its input are, within the hourly limit. Once a pause,
+      // a stopped agent or a changed write mode is seen, the page writes nothing to the site.
+      if (!own) return true;
+      if (!this.counting) return !this.writesStopped;
       if (this.writeBudget <= 0) {
         this.blockedWrites++;
         return false;
@@ -607,6 +630,8 @@ export class BrowserSession {
     }
     if (this.site.writeMode === 'ask' && this.purpose === 'submit' && this.armed) {
       if (!own) return true;
+      // A beacon is the page reporting the click, never the action.
+      if (request.resourceType() === 'ping') return false;
       if (this.publishes >= 1) return false;
       // A control in a form sends to the form's target; anything else is the page's own.
       if (this.armedTarget && !samePage(url, this.armedTarget)) return false;
@@ -638,12 +663,12 @@ export class BrowserSession {
 
   /**
    * Run an input the agent asked for. In full control, its requests to the site are changes:
-   * allowed within the site's writes-per-hour limit, and only while the agent is live and
-   * outbound actions are not paused.
+   * allowed within the site's current writes-per-hour limit, and only while the site still
+   * allows full control, the agent is live and outbound actions are not paused.
    */
   private async acting(run: () => Promise<void>) {
     if (!this.fullControl) return run();
-    const [[used], [control], [agent]] = await Promise.all([
+    const [[used], [control], [agent], [current]] = await Promise.all([
       db()
         .select({
           count: sql<number>`coalesce(sum((${browserSteps.detail}->>'writes')::int), 0)::int`,
@@ -658,15 +683,32 @@ export class BrowserSession {
         ),
       db().select({ paused: controls.paused }).from(controls).where(eq(controls.id, 1)),
       db().select({ lifecycle: agents.lifecycle }).from(agents).where(eq(agents.id, this.agentId)),
+      db()
+        .select({
+          writeMode: agentBrowserSites.writeMode,
+          writesPerHour: agentBrowserSites.writesPerHour,
+        })
+        .from(agentBrowserSites)
+        .where(
+          and(
+            eq(agentBrowserSites.agentId, this.agentId),
+            eq(agentBrowserSites.domain, this.site.key),
+          ),
+        ),
     ]);
     if ((control?.paused ?? true) || agent?.lifecycle !== 'live') {
       this.writeBudget = 0;
       this.budgetReason =
         'Outbound actions are paused or the agent is not live, so changes to the site are blocked. Finish with what you found.';
+    } else if (current?.writeMode !== 'full') {
+      this.writeBudget = 0;
+      this.budgetReason = `${this.site.label} no longer allows this agent to make changes. Finish with what you found.`;
     } else {
-      this.writeBudget = Math.max(0, this.site.writesPerHour - (used?.count ?? 0));
-      this.budgetReason = `This agent made ${this.site.writesPerHour} changes on ${this.site.label} in the last hour. Finish, and act again later.`;
+      this.writeBudget = Math.max(0, current.writesPerHour - (used?.count ?? 0));
+      this.budgetReason = `This agent made ${current.writesPerHour} changes on ${this.site.label} in the last hour. Finish, and act again later.`;
     }
+    this.writesStopped =
+      (control?.paused ?? true) || agent?.lifecycle !== 'live' || current?.writeMode !== 'full';
     this.blockedWrites = 0;
     this.counting = true;
     try {
@@ -803,7 +845,9 @@ export class BrowserSession {
       const result = await response;
       const body: unknown = await result.json().catch(() => null);
       await this.settle();
-      return { sent: true, ok: result.ok(), status: result.status(), body };
+      // A form post that redirects (Post/Redirect/Get) was accepted.
+      const status = result.status();
+      return { sent: true, ok: result.ok() || (status >= 300 && status < 400), status, body };
     } finally {
       this.armed = false;
     }
@@ -878,7 +922,12 @@ export class BrowserSession {
     const { element, locator } = this.element(ref);
     if (element.role === 'input:password')
       throw new BrowserSessionError('Passwords are typed only by log-in, with type_secret.');
-    await locator.fill(text.slice(0, 5000), { timeout: 10_000 });
+    // Typing can make the page save or send; those requests are the agent's changes.
+    await this.acting(async () => {
+      await locator.fill(text.slice(0, 5000), { timeout: 10_000 });
+      await this.page.waitForTimeout(300);
+      await this.settle();
+    });
   }
 
   async typeApproved(ref: number, text: string) {
@@ -939,8 +988,8 @@ export class BrowserSession {
       await this.page.waitForTimeout(300);
       await this.settle();
     };
-    if (key === 'Enter') await this.acting(press);
-    else await press();
+    // Any key can submit or blur a field that saves, so each press counts its changes.
+    await this.acting(press);
   }
 
   private focusedField() {

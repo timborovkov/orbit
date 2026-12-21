@@ -258,6 +258,10 @@ test('log-in mail from the agent’s own sites is not treated as a conversation'
   const company = domain.replace(/^forum\./, '');
   expect(await skip(self, `jane@${company}`)).toBeNull();
   expect(await skip(self, `jane@${company}`, 'Invoice 482913')).toBeNull();
+  // The company's own mail can name an order to confirm; it is still a conversation.
+  expect(
+    await skip(self, `jane@${company}`, 'Order PO12345', 'Can you confirm order PO12345?'),
+  ).toBeNull();
   expect(await skip(self, `noreply@${domain}`, 'Your verification code', 'Code: 482913')).toContain(
     domain,
   );

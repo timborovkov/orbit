@@ -271,4 +271,15 @@ test('an added site counts as signed in only without a log-in offer, or with the
       elements: [{ ref: 1, role: 'input:password', label: 'Password' }],
     }),
   ).toBe(false);
+  // A two-step log-in shows the account's name above the password field: still signed out.
+  expect(
+    looksLoggedIn(
+      forum,
+      {
+        ...page([], 'Welcome back, scout@example.test'),
+        elements: [{ ref: 1, role: 'input:password', label: 'Password' }],
+      },
+      account,
+    ),
+  ).toBe(false);
 });

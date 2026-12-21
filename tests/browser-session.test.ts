@@ -86,6 +86,23 @@ const pages: Record<string, Record<string, string>> = {
     '/': forumPage('Forum'),
     '/u/other_agent': forumPage('Another agent'),
     '/thread/2': forumPage('Another thread'),
+    // A script-driven form: no action of its own, it posts to an API.
+    '/js-form': `<!doctype html><title>Thread</title>
+<form onsubmit="event.preventDefault(); fetch('/api/posts', { method: 'POST', body: 'text=hi' })
+  .then((r) => r.json()).then(() => document.title = 'Posted')">
+<input aria-label="Reply text" name="text"><button>Reply</button></form>`,
+    // A control outside any form that reports the click before it acts.
+    '/js-button': `<!doctype html><title>Thread</title>
+<div role="button" onclick="navigator.sendBeacon('/beacon', 'e=like');
+  setTimeout(() => fetch('/api/like', { method: 'POST', body: 'id=1' }), 50)">Like</div>`,
+    // A traditional form that answers its post with a redirect.
+    '/prg': `<!doctype html><title>Thread</title>
+<form method="post" action="/prg-post"><input aria-label="Reply text" name="text">
+<button>Reply</button></form>`,
+    // Typing saves a draft, and one click sends two changes.
+    '/autosave': `<!doctype html><title>Draft</title>
+<input aria-label="Draft" oninput="fetch('/autosave', { method: 'POST', body: this.value })">
+<button onclick="fetch('/vote', { method: 'POST' }); fetch('/vote', { method: 'POST' })">Double vote</button>`,
   },
   'example.org': { '/': forumPage('Other site') },
   'example.net': {
@@ -178,6 +195,8 @@ beforeAll(async () => {
       }
       if (host === 'example.com' && url.pathname === '/comment')
         return Response.json({ comment: 'posted' });
+      if (host === 'example.com' && url.pathname === '/prg-post')
+        return new Response(null, { status: 303, headers: { location: '/prg' } });
       if (url.pathname.includes('CreateTweet'))
         return Response.json({
           data: { create_tweet: { tweet_results: { result: { rest_id: '999' } } } },
@@ -852,4 +871,138 @@ test('a subdomain site keeps the sign-in its parent domain sets, and nothing els
   });
   const names = ((await loadBrowserProfile(agentId))?.cookies ?? []).map(({ name }) => name);
   expect(names.sort()).toEqual(['forum', 'session']);
+});
+
+test('ask first publishes a script-driven form on the approved page, extra query or not', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'ask');
+  const approved = plan({
+    site: 'example.com',
+    kind: 'action',
+    target: 'https://example.com/js-form',
+    summary: 'Reply on the thread.',
+    text: 'hi',
+  });
+  const session = await open(agentId, 'example.com', 'submit', approved);
+  try {
+    received.length = 0;
+    // The site adds a parameter when the reply box opens: still the approved page.
+    await session.goto('https://example.com/js-form?reply=1');
+    const result = await session.publish(await control(session, 'Reply'));
+    expect(result).toMatchObject({ sent: true, ok: true });
+    expect(writes('/api/posts')).toHaveLength(1);
+  } finally {
+    await session.close();
+  }
+});
+
+test('ask first does not take a click beacon for the action', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'ask');
+  const approved = plan({
+    site: 'example.com',
+    kind: 'action',
+    target: 'https://example.com/js-button',
+    summary: 'Like the thread.',
+  });
+  const session = await open(agentId, 'example.com', 'submit', approved);
+  try {
+    received.length = 0;
+    await session.goto('https://example.com/js-button');
+    const result = await session.publish(await control(session, 'Like'));
+    expect(result).toMatchObject({ sent: true, ok: true });
+    expect(writes('/beacon')).toEqual([]);
+    expect(writes('/api/like')).toHaveLength(1);
+  } finally {
+    await session.close();
+  }
+});
+
+test('ask first counts a form post that redirects as sent', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'ask');
+  const approved = plan({
+    site: 'example.com',
+    kind: 'action',
+    target: 'https://example.com/prg',
+    summary: 'Reply on the thread.',
+    text: 'hi',
+  });
+  const session = await open(agentId, 'example.com', 'submit', approved);
+  try {
+    received.length = 0;
+    await session.goto('https://example.com/prg');
+    await session.typeApproved(await control(session, 'Reply text'), 'hi');
+    const result = await session.publish(await control(session, 'Reply'));
+    expect(result).toMatchObject({ sent: true, ok: true, status: 303 });
+    expect(writes('/prg-post')).toHaveLength(1);
+  } finally {
+    await session.close();
+  }
+});
+
+test('full control counts what typing saves, and keeps changes a refused click made', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'full', 2);
+  const session = await open(agentId, 'example.com', 'task');
+  try {
+    received.length = 0;
+    await session.goto('https://example.com/autosave');
+    await session.typeText(await control(session, 'Draft'), 'Hello');
+    expect(writes('/autosave').length).toBeGreaterThan(0);
+    expect(session.takeWrites()).toBe(writes('/autosave').length);
+    await session.record('type text', { writes: 1 });
+    // One change left: the click's first request goes, its second is refused, and the one
+    // that went is still counted.
+    await expect(session.click(await control(session, 'Double vote'))).rejects.toThrow(
+      'in the last hour',
+    );
+    expect(writes('/vote')).toHaveLength(1);
+    expect(session.takeWrites()).toBe(1);
+  } finally {
+    await session.close();
+  }
+});
+
+test('full control stops the page writing once a pause or a new write mode is seen', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'full');
+  const session = await open(agentId, 'example.com', 'task');
+  try {
+    await session.goto('https://example.com/');
+    await sql`update browser_sites set write_mode = 'read' where agent_id = ${agentId}`;
+    received.length = 0;
+    await expect(session.click(await control(session, 'Upvote'))).rejects.toThrow(
+      'no longer allows this agent to make changes',
+    );
+    expect(writes('/vote')).toEqual([]);
+    // From then on, requests the page sends on its own do not change the site either.
+    expect(await pagePost(session, '/events')).toBe('blocked');
+  } finally {
+    await session.close();
+  }
+});
+
+test('removing a subdomain site’s account keeps the parent domain’s cookies', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'forum.example.com', 'read');
+  await sql`insert into browser_accounts (agent_id, site, username, handle, encrypted_password)
+    values (${agentId}, 'forum.example.com', 'fixture-forum', 'fixture_forum', 'unused')`;
+  const cookie = (name: string, domain: string) => ({
+    name,
+    value: '1',
+    domain,
+    path: '/',
+    expires: -1,
+    httpOnly: true,
+    secure: true,
+    sameSite: 'Lax' as const,
+  });
+  await saveBrowserProfile(agentId, {
+    cookies: [cookie('session', '.example.com'), cookie('forum', 'forum.example.com')],
+    origins: [],
+  });
+  await removeBrowserAccount(actor, agentId, 'forum.example.com');
+  const names = ((await loadBrowserProfile(agentId))?.cookies ?? []).map(({ name }) => name);
+  expect(names).toEqual(['session']);
 });

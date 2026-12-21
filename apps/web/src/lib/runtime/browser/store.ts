@@ -103,10 +103,11 @@ function domainsOf(key: BrowserSiteKey) {
  * the domain it belongs to, such as `.example.com` for forum.example.com. Browsers refuse
  * cookies on public suffixes, so a parent is always a real site's domain.
  */
-function onDomains(domains: readonly string[], host: string) {
+function onDomains(domains: readonly string[], host: string, parents = true) {
   const bare = host.replace(/^\./, '').toLowerCase();
   return domains.some(
-    (domain) => bare === domain || bare.endsWith('.' + domain) || domain.endsWith('.' + bare),
+    (domain) =>
+      bare === domain || bare.endsWith('.' + domain) || (parents && domain.endsWith('.' + bare)),
   );
 }
 
@@ -125,7 +126,8 @@ function filterState(
 
 function withoutSite(state: BrowserStorageState, key: BrowserSiteKey): BrowserStorageState {
   const domains = domainsOf(key);
-  return filterState(state, (host) => !onDomains(domains, host));
+  // A parent domain's cookies may be another site's sign-in too, so only the site's own go.
+  return filterState(state, (host) => !onDomains(domains, host, false));
 }
 
 /**

@@ -75,8 +75,10 @@ export function looksLoggedIn(
   account?: { username: string; handle: string },
 ) {
   if (!site.builtIn) {
-    // An added site has no known markers. The account's name on the page means signed in; a
-    // password field or any short control that offers a log-in means signed out.
+    // An added site has no known markers. A password field means signed out, even when a
+    // two-step log-in shows the account's name above it. Otherwise the account's name on the
+    // page means signed in, and any short control that offers a log-in means signed out.
+    if (observation.elements.some(({ role }) => role === 'input:password')) return false;
     const names = account
       ? [account.handle, account.username].map((name) => name.trim().toLowerCase()).filter(Boolean)
       : [];
@@ -85,10 +87,9 @@ export function looksLoggedIn(
     if (names.some((name) => name.length >= 3 && shown.includes(name))) return true;
     return !observation.elements.some(
       ({ role, label }) =>
-        role === 'input:password' ||
-        (/^(?:link|button|a)$/.test(role) &&
-          label.length <= 40 &&
-          /\b(?:log ?in|sign ?in)\b/i.test(label)),
+        /^(?:link|button|a)$/.test(role) &&
+        label.length <= 40 &&
+        /\b(?:log ?in|sign ?in)\b/i.test(label),
     );
   }
   if (site.key === 'x')
@@ -149,7 +150,11 @@ export async function runBrowserAgent(options: {
     try {
       await run();
     } catch (error) {
-      await session.record(`${label} refused`, detail).catch(() => undefined);
+      // Changes the step made before it was refused still count against the hourly limit.
+      const writes = session.takeWrites();
+      await session
+        .record(`${label} refused`, writes ? { ...detail, writes } : detail)
+        .catch(() => undefined);
       if (error instanceof BrowserSessionError) return { error: error.message };
       return { error: `${label} failed. Observe the page and try another way.` };
     }

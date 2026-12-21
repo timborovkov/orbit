@@ -9,16 +9,22 @@ function senderDomain(sender: string) {
   return extractEmailAddress(sender)?.split('@')[1]?.toLowerCase() ?? null;
 }
 
-function fromSite(site: BrowserSiteKey, sender: string) {
+/** Log-in wording in a subject: what a parent domain's log-in mail says and its other mail does not. */
+const logInSubject =
+  /\b(?:codes?|passcode|verification|verify|sign[- ]?in|log[- ]?in|one[- ]time|two[- ]factor|2fa)\b/i;
+
+function fromSite(site: BrowserSiteKey, sender: string, subject: string) {
   const domain = senderDomain(sender);
   if (!domain) return false;
   if (isBrowserSite(site))
     return browserSites[site].codeSenders.some(
       (owner) => domain === owner || domain.endsWith('.' + owner),
     );
-  // An added site mails from its own domain, a subdomain, or the domain it belongs to, such as
-  // example.com for forum.example.com.
-  return domain === site || domain.endsWith('.' + site) || site.endsWith('.' + domain);
+  // An added site mails from its own domain or a subdomain. The domain it belongs to, such as
+  // example.com for forum.example.com, is also where people write from, so its mail counts
+  // only when the subject is about logging in.
+  if (domain === site || domain.endsWith('.' + site)) return true;
+  return site.endsWith('.' + domain) && logInSubject.test(subject);
 }
 
 function mailText(subject: string, body: string) {
@@ -58,7 +64,7 @@ export async function latestLoginCode(agentId: string, site: BrowserSiteKey, sin
     .orderBy(desc(emailMessages.receivedAt))
     .limit(20);
   for (const row of rows) {
-    if (!fromSite(site, row.sender)) continue;
+    if (!fromSite(site, row.sender, row.subject)) continue;
     const code = extractLoginCode(row.subject, row.body ?? '');
     if (code) return code;
   }
@@ -81,7 +87,7 @@ export async function browserLoginEmailSkip(
     .where(eq(browserAccounts.agentId, agentId));
   const account = accounts.find(
     ({ site }) =>
-      fromSite(site, message.sender) &&
+      fromSite(site, message.sender, message.subject) &&
       (isBrowserSite(site) || labelledCode(mailText(message.subject, message.body ?? ''))),
   );
   return account
