@@ -500,17 +500,39 @@ test('requests naming only the client_id cannot exhaust its token endpoint limit
   );
   expect(refreshed.status).toBe(200);
 
-  // A caller with the grant's own tokens is limited per grant.
-  await sql`UPDATE oauth_grants SET window_requests = ${OAUTH_GRANT_REQUESTS_PER_MINUTE}, window_start = now() WHERE name = ${`Flooded ${tag}`}`;
+  // Heavy API use on the grant does not block its refresh.
+  await sql`UPDATE oauth_grants SET window_requests = ${OAUTH_GRANT_REQUESTS_PER_MINUTE * 2}, window_start = now() WHERE name = ${`Flooded ${tag}`}`;
   const next = (await refreshed.json()) as { refresh_token: string };
-  const limited = await token(
+  const again = await token(
     form('/oauth/token', {
       grant_type: 'refresh_token',
       refresh_token: next.refresh_token,
       client_id: clientId,
     }),
   );
+  expect(again.status).toBe(200);
+
+  // Token requests have their own limit, and reuse is still caught past it.
+  await sql`UPDATE oauth_grants SET token_window_requests = 1000, token_window_start = now() WHERE name = ${`Flooded ${tag}`}`;
+  const latest = (await again.json()) as { refresh_token: string };
+  const limited = await token(
+    form('/oauth/token', {
+      grant_type: 'refresh_token',
+      refresh_token: latest.refresh_token,
+      client_id: clientId,
+    }),
+  );
   expect(limited.status).toBe(429);
+  const reused = await token(
+    form('/oauth/token', {
+      grant_type: 'refresh_token',
+      refresh_token: next.refresh_token,
+      client_id: clientId,
+    }),
+  );
+  expect(reused.status).toBe(400);
+  const [grant] = await sql`SELECT revoked_at FROM oauth_grants WHERE name = ${`Flooded ${tag}`}`;
+  expect(grant.revoked_at).not.toBeNull();
 });
 
 test('the MCP SDK client completes discovery, registration, consent and token exchange', async () => {
@@ -590,7 +612,7 @@ test('the MCP SDK client completes discovery, registration, consent and token ex
   await connected.close();
 });
 
-test('unconsented registrations are capped by pushing out the oldest', async () => {
+test('unconsented registrations are capped by pushing out the oldest after ten minutes', async () => {
   const [{ pending }] = await sql`
     SELECT count(*)::int AS pending FROM oauth_clients
     WHERE authorized_at IS NULL AND kind = 'registered'
@@ -602,14 +624,23 @@ test('unconsented registrations are capped by pushing out the oldest', async () 
       client_id: `filler-${tag}-${i}`,
       client_name: `Filler ${tag}`,
       redirect_uris: [redirectUri],
-      // Oldest first: filler 0 is the oldest waiting registration.
-      created_at: new Date(Date.now() - (60 - i) * 60_000),
+      // Oldest first, all past the ten-minute protection: filler 0 is the oldest.
+      created_at: new Date(Date.now() - (120 - i) * 60_000),
     }),
   );
   clientIds.push(...filler.map((row) => row.client_id));
   if (filler.length) await sql`INSERT INTO oauth_clients ${sql(filler)}`;
 
-  // A full list never locks new clients out: the oldest waiting one makes room.
+  // Registrations under ten minutes old are never pushed out: a full list of
+  // them refuses new clients until they age.
+  await sql`UPDATE oauth_clients SET created_at = now() WHERE client_id LIKE ${`filler-${tag}-%`}`;
+  const refused = await registerClient({ redirect_uris: [redirectUri] });
+  expect(refused.response.status).toBe(429);
+  expect(refused.body.error).toBe('temporarily_unavailable');
+  for (const row of filler)
+    await sql`UPDATE oauth_clients SET created_at = ${row.created_at} WHERE client_id = ${row.client_id}`;
+
+  // Once they are older, the oldest waiting one makes room.
   const accepted = await registerClient({ redirect_uris: [redirectUri] });
   expect(accepted.response.status).toBe(201);
   clientIds.push(String(accepted.body.client_id));

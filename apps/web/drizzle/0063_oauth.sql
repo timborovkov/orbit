@@ -34,6 +34,10 @@ CREATE TABLE oauth_grants (
   revoked_at timestamptz,
   window_start timestamptz NOT NULL DEFAULT now(),
   window_requests integer NOT NULL DEFAULT 0,
+  -- Token endpoint requests count in a window of their own, so heavy API use
+  -- (or a thief's) never blocks a refresh or hides a reused token.
+  token_window_start timestamptz NOT NULL DEFAULT now(),
+  token_window_requests integer NOT NULL DEFAULT 0,
   CONSTRAINT oauth_grants_scope CHECK (scope IN ('read', 'operate', 'admin'))
 );
 

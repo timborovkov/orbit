@@ -14,7 +14,7 @@ import {
 } from '@/lib/oauth';
 import type { Scope } from '@/lib/principal';
 import { oauthClients, oauthCodes, oauthGrants, oauthTokens } from '@/lib/schema';
-import { OAUTH_GRANT_REQUESTS_PER_MINUTE, revokeGrantWith } from '@/lib/server/oauth/grants';
+import { revokeGrantWith } from '@/lib/server/oauth/grants';
 import { generateSecret, hashSecret } from '@/lib/server/oauth/secrets';
 
 type Tx = Parameters<Parameters<ReturnType<typeof db>['transaction']>[0]>[0];
@@ -45,22 +45,26 @@ async function clientExists(clientId: string) {
   return Boolean(row);
 }
 
+/** Token endpoint requests per grant per fixed one-minute window. */
+const OAUTH_TOKEN_REQUESTS_PER_MINUTE = 30;
+
 /**
- * Counts a token request in its grant's window, shared with the grant's API
- * requests. Only a caller holding a valid code or refresh token reaches this,
- * so knowing a public client_id is not enough to exhaust anyone's limit.
+ * Counts a token request in its grant's own token window, apart from the
+ * grant's API requests. Only a caller holding a valid code or refresh token
+ * reaches this, so knowing a public client_id is not enough to exhaust it.
+ * Callers run the reuse checks first, so a limit never hides a stolen token.
  */
 async function admitGrant(tx: Tx, grantId: string) {
-  const restart = sql`${oauthGrants.windowStart} < now() - interval '1 minute'`;
+  const restart = sql`${oauthGrants.tokenWindowStart} < now() - interval '1 minute'`;
   const [row] = await tx
     .update(oauthGrants)
     .set({
-      windowRequests: sql`CASE WHEN ${restart} THEN 1 ELSE ${oauthGrants.windowRequests} + 1 END`,
-      windowStart: sql`CASE WHEN ${restart} THEN now() ELSE ${oauthGrants.windowStart} END`,
+      tokenWindowRequests: sql`CASE WHEN ${restart} THEN 1 ELSE ${oauthGrants.tokenWindowRequests} + 1 END`,
+      tokenWindowStart: sql`CASE WHEN ${restart} THEN now() ELSE ${oauthGrants.tokenWindowStart} END`,
     })
     .where(eq(oauthGrants.id, grantId))
-    .returning({ windowRequests: oauthGrants.windowRequests });
-  return (row?.windowRequests ?? 0) <= OAUTH_GRANT_REQUESTS_PER_MINUTE
+    .returning({ requests: oauthGrants.tokenWindowRequests });
+  return (row?.requests ?? 0) <= OAUTH_TOKEN_REQUESTS_PER_MINUTE
     ? null
     : failure('temporarily_unavailable', 'Rate limit exceeded; retry in a minute.', 429);
 }
@@ -121,13 +125,13 @@ async function exchangeCode(params: URLSearchParams, clientId: string): Promise<
       .for('update', { of: oauthCodes });
     const invalid = failure('invalid_grant', 'The authorization code is invalid or expired.');
     if (!row || row.clientId !== clientId) return invalid;
-    const limited = await admitGrant(tx, row.grantId);
-    if (limited) return limited;
     if (row.usedAt) {
       // A replayed code may have been stolen: end everything it produced.
       await revokeGrantWith(tx, row.grantId, 'its authorization code was reused');
       return invalid;
     }
+    const limited = await admitGrant(tx, row.grantId);
+    if (limited) return limited;
     if (row.expired || row.grantRevokedAt) return invalid;
     if (row.redirectUri !== redirectUri)
       return failure('invalid_grant', 'redirect_uri does not match the authorization request.');
@@ -163,13 +167,13 @@ async function refresh(params: URLSearchParams, clientId: string): Promise<Token
       .where(and(eq(oauthTokens.tokenHash, hashSecret(token)), eq(oauthTokens.kind, 'refresh')))
       .for('update', { of: oauthTokens });
     if (!row || row.clientId !== clientId) return invalid;
-    const limited = await admitGrant(tx, row.grantId);
-    if (limited) return limited;
     if (row.usedAt) {
       // Refresh tokens rotate; a second use means one copy leaked.
       await revokeGrantWith(tx, row.grantId, 'a rotated refresh token was reused');
       return invalid;
     }
+    const limited = await admitGrant(tx, row.grantId);
+    if (limited) return limited;
     if (row.revokedAt || row.expired || row.grantRevokedAt) return invalid;
     if (!refreshScopeAllowed(params.get('scope'), row.scope))
       return failure('invalid_scope', `This grant allows at most the ${row.scope} scope.`);

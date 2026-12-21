@@ -17,6 +17,8 @@ import { oauthClients } from '@/lib/schema';
 /** Registrations kept while nobody has consented to them; the endpoint is unauthenticated. */
 export const OAUTH_PENDING_CLIENT_LIMIT = 50;
 const PENDING_CLIENT_HOURS = 24;
+/** A new registration cannot be pushed out before it has had this long to reach consent. */
+const PROTECTED_MINUTES = 10;
 // Serialises the pending-client cap across concurrent registrations.
 const REGISTRATION_LOCK_KEY = 712_663;
 // Metadata document clients are cached only after a signed-in administrator's
@@ -36,8 +38,8 @@ const registrationInput = z.object({
 
 type RegistrationError = {
   ok: false;
-  status: 400;
-  error: 'invalid_redirect_uri' | 'invalid_client_metadata';
+  status: 400 | 429;
+  error: 'invalid_redirect_uri' | 'invalid_client_metadata' | 'temporarily_unavailable';
   description: string;
 };
 
@@ -96,17 +98,28 @@ export async function registerOAuthClient(
           lt(oauthClients.createdAt, sql`now() - make_interval(hours => ${PENDING_CLIENT_HOURS})`),
         ),
       );
-    // At the cap the oldest waiting registration makes room. A real connection
-    // reaches consent within minutes, so a flood of registrations cannot lock
-    // new clients out; it only pushes out other unconsented ones.
+    // At the cap the oldest waiting registration makes room, but only once it
+    // has had PROTECTED_MINUTES to reach consent. A flood can then delay new
+    // registrations, never lock them out for long or push out one in progress.
     await tx.execute(sql`
       DELETE FROM oauth_clients WHERE client_id IN (
         SELECT client_id FROM oauth_clients
         WHERE authorized_at IS NULL AND kind = 'registered'
         ORDER BY created_at DESC
         OFFSET ${OAUTH_PENDING_CLIENT_LIMIT - 1}
-      )
+      ) AND created_at < now() - make_interval(mins => ${PROTECTED_MINUTES})
     `);
+    const [pending] = await tx
+      .select({ count: sql<number>`count(*)::int` })
+      .from(oauthClients)
+      .where(pendingRegistration);
+    if ((pending?.count ?? 0) >= OAUTH_PENDING_CLIENT_LIMIT)
+      return {
+        ok: false as const,
+        status: 429 as const,
+        error: 'temporarily_unavailable' as const,
+        description: 'Too many clients registered in the last few minutes. Try again shortly.',
+      };
     const [row] = await tx
       .insert(oauthClients)
       .values({

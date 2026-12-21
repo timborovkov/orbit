@@ -1341,6 +1341,10 @@ export const oauthGrants = pgTable(
     revokedAt: timestamp('revoked_at', { withTimezone: true }),
     windowStart: timestamp('window_start', { withTimezone: true }).defaultNow().notNull(),
     windowRequests: integer('window_requests').notNull().default(0),
+    tokenWindowStart: timestamp('token_window_start', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    tokenWindowRequests: integer('token_window_requests').notNull().default(0),
   },
   (table) => [
     check('oauth_grants_scope', sql`${table.scope} IN ('read', 'operate', 'admin')`),
