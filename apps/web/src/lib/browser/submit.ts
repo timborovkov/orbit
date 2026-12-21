@@ -28,7 +28,7 @@ export const browserSubmitInput = z.object({
     .max(2048)
     .optional()
     .describe(
-      'Post URL for a reply or like, profile URL or handle for a follow or message, subreddit URL for a Reddit post. Leave out for an X post.',
+      'Post URL for a reply or like, profile URL or handle for a follow or message, subreddit URL for a Reddit post. Leave out for an X post. On an added site, the https page where the action is completed, such as the reply form; Orbit completes it only there.',
     ),
   text: z
     .string()
@@ -235,7 +235,7 @@ function planAddedSiteAction(
     !host ||
     (host !== site.domain && !host.endsWith('.' + site.domain))
   )
-    return { error: `Give the https page on ${site.domain} where the action starts.` };
+    return { error: `Give the https page on ${site.domain} where the action is completed.` };
   if (!input.summary) return { error: 'Say what the action does in summary.' };
   if (input.text && [...input.text].length > 5000)
     return { error: 'The action’s text is limited to 5000 characters.' };
@@ -268,7 +268,7 @@ export function browserSubmitKey(agentId: string, plan: BrowserSubmitPlan, runId
 /** The browser model's goal for preparing the approved action. */
 export function browserSubmitGoal(plan: BrowserSubmitPlan) {
   if (plan.kind === 'action' || !isBrowserSite(plan.site))
-    return `Approved action on ${plan.site}: ${plan.summary ?? ''} Start at ${plan.url}. Prepare exactly this action and nothing else. ${plan.text ? 'Insert the approved text with type_approved_text. ' : ''}Then hand over the one control that completes it with ready. If the page does not offer this action, finish with status failed.`;
+    return `Approved action on ${plan.site}: ${plan.summary ?? ''} It happens on ${plan.url}, and only there. Prepare exactly this action and nothing else. ${plan.text ? 'Insert the approved text with type_approved_text. ' : ''}Then hand over the one control that completes it with ready. If the page does not offer this action, finish with status failed.`;
   const kind = browserSites[plan.site].kinds[plan.kind];
   const steps: Record<BrowserSubmitKind, string> = {
     post:

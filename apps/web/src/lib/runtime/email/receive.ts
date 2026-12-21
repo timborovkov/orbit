@@ -287,7 +287,7 @@ export async function processEmailReceiveJob(
       skipReason = `Agent is ${agent.lifecycle}.`;
     if (!skipReason && !message.configurationId)
       skipReason = 'The saved configuration is unavailable.';
-    if (!skipReason) skipReason = await browserLoginEmailSkip(tx, agentId, message.sender);
+    if (!skipReason) skipReason = await browserLoginEmailSkip(tx, agentId, message);
     if (!skipReason) {
       const sender = extractEmailAddress(message.sender);
       if (sender)

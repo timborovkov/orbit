@@ -14,7 +14,11 @@ import {
   BrowserSessionError,
   useTestBrowserNetwork,
 } from '@/lib/runtime/browser/session';
-import { loadBrowserProfile, resolveBrowserSite } from '@/lib/runtime/browser/store';
+import {
+  loadBrowserProfile,
+  resolveBrowserSite,
+  saveBrowserProfile,
+} from '@/lib/runtime/browser/store';
 import { removeBrowserAccount } from '@/lib/server/browser-mutations';
 
 // Real Chromium, the real session guards and real PostgreSQL. X and Reddit are local HTTPS
@@ -31,6 +35,8 @@ const received: { method: string; host: string; path: string; body: string }[] =
 let certDir = '';
 let fixture: ReturnType<typeof Bun.serve> | undefined;
 let proxy: { url: string; close: () => void } | undefined;
+/** The global outbound pause before these tests; full control needs it released. */
+let pausedBefore: boolean | undefined;
 
 const statusPage = (id: string) => `<!doctype html><title>Post ${id}</title>
 <article data-testid="tweet"><p data-testid="tweetText">Post ${id}</p></article>
@@ -71,12 +77,15 @@ const forumPage = (title: string) => `<!doctype html><title>${title}</title>
 <input type="password" aria-label="Password">
 <button onclick="fetch('/vote', { method: 'POST', body: 'id=1' })">Upvote</button>
 <button onclick="fetch('https://iana.org/collect', { method: 'POST', body: 'e=vote', mode: 'no-cors' })">Track</button>
+<form method="post" action="/comment" onsubmit="fetch('/track', { method: 'POST', body: 'e=reply' })">
+<input aria-label="Reply text" name="text"><button>Reply</button></form>
 <script>document.cookie = 'forum_session=1; path=/; max-age=3600';</script>`;
 
 const pages: Record<string, Record<string, string>> = {
   'example.com': {
     '/': forumPage('Forum'),
     '/u/other_agent': forumPage('Another agent'),
+    '/thread/2': forumPage('Another thread'),
   },
   'example.org': { '/': forumPage('Other site') },
   'example.net': {
@@ -167,6 +176,8 @@ beforeAll(async () => {
         const ids: Record<string, string> = { alice: '11', bob: '22' };
         return Response.json({ data: { user: { result: { rest_id: ids[screen_name] } } } });
       }
+      if (host === 'example.com' && url.pathname === '/comment')
+        return Response.json({ comment: 'posted' });
       if (url.pathname.includes('CreateTweet'))
         return Response.json({
           data: { create_tweet: { tweet_results: { result: { rest_id: '999' } } } },
@@ -186,9 +197,14 @@ beforeAll(async () => {
     ),
   );
   await useTestBrowserNetwork({ proxy: proxy.url });
+  pausedBefore = (await sql`select paused from controls where id = 1`)[0]?.paused;
+  await sql`insert into controls (id, paused) values (1, false)
+    on conflict (id) do update set paused = false`;
 });
 
 afterAll(async () => {
+  if (pausedBefore === undefined) await sql`delete from controls where id = 1`;
+  else await sql`update controls set paused = ${pausedBefore} where id = 1`;
   await useTestBrowserNetwork(undefined);
   proxy?.close();
   await fixture?.stop(true);
@@ -207,7 +223,8 @@ afterAll(async () => {
 async function agent() {
   const id = randomUUID();
   agents.push(id);
-  await sql`insert into agents (id, name, mission) values (${id}, ${'Browser fixture ' + id}, 'Test the browser.')`;
+  await sql`insert into agents (id, name, mission, lifecycle)
+    values (${id}, ${'Browser fixture ' + id}, 'Test the browser.', 'live')`;
   return id;
 }
 
@@ -221,6 +238,7 @@ async function open(
   key: string,
   purpose: 'task' | 'submit',
   submission?: Parameters<typeof BrowserSession.open>[0]['submission'],
+  mayWrite = true,
 ) {
   const site = await resolveBrowserSite(agentId, key);
   if (!site) throw new Error(`${key} is not one of the agent's sites.`);
@@ -232,6 +250,7 @@ async function open(
     signal: new AbortController().signal,
     waitMs: 2000,
     submission,
+    mayWrite,
   });
 }
 
@@ -614,14 +633,47 @@ test('full control writes on its own site and stops at the hourly limit', async 
     await session.settle();
     expect(writes('/vote')).toHaveLength(1);
     expect(session.takeWrites()).toBe(1);
-    await session.record('click', { writes: 1 });
-    await session.record('click', { writes: 1 });
-    // Two steps with changes in the last hour: the third change is refused before it happens.
+    // Requests the page sends on its own, such as analytics, are not the agent's changes.
+    expect(await pagePost(session, '/events')).toBe('sent');
+    expect(session.takeWrites()).toBe(0);
+    await session.record('click', { writes: 2 });
+    // Two changes in the last hour: the next one is refused, and the agent is told why.
     await expect(session.click(await control(session, 'Upvote'))).rejects.toThrow(
       'made 2 changes on example.com in the last hour',
     );
     expect(writes('/vote')).toHaveLength(1);
   } finally {
+    await session.close();
+  }
+});
+
+test('full control only reads while outbound actions are paused or the run may not write', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'full');
+  const playground = await open(agentId, 'example.com', 'task', undefined, false);
+  try {
+    received.length = 0;
+    await playground.goto('https://example.com/');
+    expect(playground.canWrite).toBe(false);
+    await playground.click(await control(playground, 'Upvote'));
+    await playground.settle();
+    expect(writes('/vote')).toEqual([]);
+  } finally {
+    await playground.close();
+  }
+  const session = await open(agentId, 'example.com', 'task');
+  try {
+    await session.goto('https://example.com/');
+    await sql`update controls set paused = true where id = 1`;
+    await expect(session.click(await control(session, 'Upvote'))).rejects.toThrow(
+      'Outbound actions are paused',
+    );
+    await sql`update controls set paused = false where id = 1`;
+    await sql`update agents set lifecycle = 'shadow' where id = ${agentId}`;
+    await expect(session.click(await control(session, 'Upvote'))).rejects.toThrow('not live');
+    expect(writes('/vote')).toEqual([]);
+  } finally {
+    await sql`update controls set paused = false where id = 1`;
     await session.close();
   }
 });
@@ -661,6 +713,37 @@ test('ask first sends exactly one write, for the approved page, when Orbit click
   }
 });
 
+test('ask first sends only the approved form’s request, and only on the approved page', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'ask');
+  const approved = plan({
+    site: 'example.com',
+    kind: 'action',
+    target: 'https://example.com/',
+    summary: 'Reply on the welcome thread.',
+    text: 'Welcome!',
+  });
+  const session = await open(agentId, 'example.com', 'submit', approved);
+  try {
+    received.length = 0;
+    // Another page of the site is not the approved one.
+    await session.goto('https://example.com/thread/2');
+    expect(await session.publish(await control(session, 'Reply'))).toEqual({
+      sent: false,
+      error: 'The prepared action does not match the approved target.',
+    });
+    await session.goto('https://example.com/');
+    await session.typeApproved(await control(session, 'Reply text'), 'Welcome!');
+    // The page's own beacon fires first; only the form's request is the action.
+    const result = await session.publish(await control(session, 'Reply'));
+    expect(result).toMatchObject({ sent: true, ok: true, body: { comment: 'posted' } });
+    expect(writes('/comment')).toHaveLength(1);
+    expect(writes('/track')).toEqual([]);
+  } finally {
+    await session.close();
+  }
+});
+
 test('the open web is read-only, cannot open the agent’s sites and keeps no cookies', async () => {
   const agentId = await agent();
   await addedSite(agentId, 'example.com', 'full');
@@ -680,7 +763,16 @@ test('the open web is read-only, cannot open the agent’s sites and keeps no co
   const web = await open(agentId, 'web', 'task');
   try {
     received.length = 0;
+    // The open web starts without the agent's sign-ins, and no frame opens its sites.
+    expect(await web.page.context().cookies()).toEqual([]);
     await web.goto('https://example.net/');
+    await web.page.evaluate(() => {
+      const frame = document.createElement('iframe');
+      frame.src = 'https://example.com/';
+      document.body.append(frame);
+    });
+    await web.page.waitForTimeout(500);
+    expect(received.some(({ host }) => host === 'example.com')).toBe(false);
     await web.click(await control(web, 'Subscribe'));
     await web.settle();
     expect(await pagePost(web, '/subscribe')).toBe('blocked');
@@ -735,4 +827,29 @@ test('full control does not write on a page of another Orbit agent’s account',
   } finally {
     await session.close();
   }
+});
+
+test('a subdomain site keeps the sign-in its parent domain sets, and nothing else', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'forum.example.com', 'read');
+  const cookie = (name: string, domain: string) => ({
+    name,
+    value: '1',
+    domain,
+    path: '/',
+    expires: -1,
+    httpOnly: true,
+    secure: true,
+    sameSite: 'Lax' as const,
+  });
+  await saveBrowserProfile(agentId, {
+    cookies: [
+      cookie('session', '.example.com'),
+      cookie('forum', 'forum.example.com'),
+      cookie('other', 'shop.example.org'),
+    ],
+    origins: [],
+  });
+  const names = ((await loadBrowserProfile(agentId))?.cookies ?? []).map(({ name }) => name);
+  expect(names.sort()).toEqual(['forum', 'session']);
 });

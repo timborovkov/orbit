@@ -98,9 +98,16 @@ function domainsOf(key: BrowserSiteKey) {
   return isBrowserSite(key) ? builtInSiteRules(key).domains : [key];
 }
 
+/**
+ * Whether a cookie or origin belongs to one of the domains: on it, below it, or a cookie set on
+ * the domain it belongs to, such as `.example.com` for forum.example.com. Browsers refuse
+ * cookies on public suffixes, so a parent is always a real site's domain.
+ */
 function onDomains(domains: readonly string[], host: string) {
   const bare = host.replace(/^\./, '').toLowerCase();
-  return domains.some((domain) => bare === domain || bare.endsWith('.' + domain));
+  return domains.some(
+    (domain) => bare === domain || bare.endsWith('.' + domain) || domain.endsWith('.' + bare),
+  );
 }
 
 function filterState(

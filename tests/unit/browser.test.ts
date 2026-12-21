@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 
 import {
+  addedSiteRules,
   isPublishControl,
   isPublishRequest,
   normalizeHandle,
@@ -14,6 +15,7 @@ import {
 } from '@/lib/browser/submit';
 import { takeoverInputSchema } from '@/lib/browser/takeover';
 import { parseTotpSecret, totpCode } from '@/lib/browser/totp';
+import { looksLoggedIn } from '@/lib/runtime/browser/agent';
 import { extractLoginCode } from '@/lib/runtime/browser/codes';
 import { browserLiveToken, verifyBrowserLiveToken } from '@/lib/runtime/browser/live-token';
 import { browserRequestAllowed } from '@/lib/runtime/browser/session';
@@ -239,4 +241,34 @@ test('the browser model falls back to the main model', () => {
     defaults: { main: { modelId: 'example/main' }, browser: { modelId: 'example/browser' } },
   } as unknown as ModelProfiles;
   expect(resolveBrowserModelProfile(own).modelId).toBe('example/browser');
+});
+
+test('an added site counts as signed in only without a log-in offer, or with the account shown', () => {
+  const forum = addedSiteRules({
+    domain: 'forum.example.com',
+    homeUrl: 'https://forum.example.com/',
+    loginUrl: null,
+    writeMode: 'read',
+    writesPerHour: 10,
+  });
+  const page = (labels: string[], text = '') => ({
+    url: 'https://forum.example.com/',
+    title: 'Forum',
+    text,
+    posts: [],
+    challenge: false,
+    elements: labels.map((label, index) => ({ ref: index + 1, role: 'link', label })),
+  });
+  const account = { username: 'scout@example.test', handle: 'orbit_scout' };
+  expect(looksLoggedIn(forum, page(['Latest', 'Top']), account)).toBe(true);
+  for (const label of ['Log in', 'Login', 'Sign In / Register', 'Log in or sign up'])
+    expect(looksLoggedIn(forum, page(['Latest', label]), account)).toBe(false);
+  // The account's own name on the page outweighs a stray sign-in link elsewhere.
+  expect(looksLoggedIn(forum, page(['orbit_scout', 'Sign in with SSO']), account)).toBe(true);
+  expect(
+    looksLoggedIn(forum, {
+      ...page([]),
+      elements: [{ ref: 1, role: 'input:password', label: 'Password' }],
+    }),
+  ).toBe(false);
 });

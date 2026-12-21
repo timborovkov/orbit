@@ -1,5 +1,5 @@
 import { and, eq, gt, ne, sql } from 'drizzle-orm';
-import type { Browser, BrowserContext, Page, Route } from 'playwright-core';
+import type { Browser, BrowserContext, Page, Request, Route } from 'playwright-core';
 
 import {
   type BrowserSiteId,
@@ -28,7 +28,7 @@ import {
   saveBrowserProfile,
 } from '@/lib/runtime/browser/store';
 import { isPublicPage, publicPageUrl } from '@/lib/runtime/research/urls';
-import { browserAccounts, type BrowserPurpose, browserSteps } from '@/lib/schema';
+import { agents, browserAccounts, type BrowserPurpose, browserSteps, controls } from '@/lib/schema';
 import { putObject, storageConfigured } from '@/lib/storage/objects';
 
 export class BrowserSessionError extends Error {}
@@ -332,6 +332,35 @@ function requestMatchesPlan(
   return bounded(plan.handle.replace(/^(?:r|u)\//, ''), 'i').test(sent);
 }
 
+/** Same page: origin and path, and with `query` the query too; the fragment never counts. */
+function samePage(a: string, b: string, query = false) {
+  const left = URL.parse(a);
+  const right = URL.parse(b);
+  if (!left || !right) return false;
+  const path = (url: URL) => url.pathname.replace(/\/$/, '') || '/';
+  return (
+    left.origin === right.origin &&
+    path(left) === path(right) &&
+    (!query || left.search === right.search)
+  );
+}
+
+/** Where a control's form sends, when the control submits one. */
+function formTarget(locator: ReturnType<Page['locator']>) {
+  return locator
+    .evaluate((node) => {
+      if (node instanceof HTMLButtonElement || node instanceof HTMLInputElement)
+        // `formAction` falls back to the page's own URL when the control sets none.
+        return node.form
+          ? node.hasAttribute('formaction')
+            ? node.formAction
+            : node.form.action
+          : null;
+      return node.closest('form')?.action ?? null;
+    })
+    .catch(() => null);
+}
+
 async function sessionScope(agentId: string, site: BrowserSiteRules) {
   const sites = await loadAgentBrowserSites(agentId);
   const others = [...sites.builtIn, ...sites.added].filter((other) => other.key !== site.key);
@@ -361,8 +390,18 @@ export class BrowserSession {
   private armed = false;
   /** X's id for the approved account of a follow or message, from the site's own lookup. */
   private recipientId?: string;
-  /** Requests a full-control session sent to its own site since the agent last counted them. */
+  /** Changes a full-control session sent to its own site since the agent last counted them. */
   private writes = 0;
+  /** True while a click or Enter the agent asked for runs: its requests to the site are changes. */
+  private counting = false;
+  /** Changes still allowed in the current step, and why the next one would be refused. */
+  private writeBudget = 0;
+  private budgetReason = '';
+  private blockedWrites = 0;
+  /** Ask first: the form the approved control submits, when it has one. */
+  private armedTarget: string | null = null;
+  /** The one request a submission let through; its response is the action's result. */
+  private publishedRequest?: Request;
   private closed = false;
   observed?: PageObservation;
 
@@ -388,6 +427,7 @@ export class BrowserSession {
       otherHandles: string[];
     },
     private readonly submission?: BrowserSubmitPlan,
+    private readonly mayWrite = false,
   ) {
     this.page = page;
   }
@@ -403,6 +443,11 @@ export class BrowserSession {
     waitMs?: number;
     /** Submit mode: the approved action. Only a request for this target is published. */
     submission?: BrowserSubmitPlan;
+    /**
+     * Whether full control may change the site in this session: the agent is live, the run is
+     * a real one and outbound actions are not paused. Otherwise the session only reads.
+     */
+    mayWrite?: boolean;
   }) {
     const { agentId, site, purpose, holder, signal } = options;
     const sessionId = await acquireBrowserLease(agentId, purpose, holder, signal, options.waitMs);
@@ -440,7 +485,8 @@ export class BrowserSession {
         locale: 'en-US',
         acceptDownloads: false,
         serviceWorkers: 'block',
-        storageState: state,
+        // The open web starts without the agent's sign-ins, so public pages cannot use them.
+        storageState: site.key === OPEN_WEB ? undefined : state,
       });
       const page = await context.newPage();
       const opened = new BrowserSession(
@@ -456,6 +502,7 @@ export class BrowserSession {
         generation,
         scope,
         options.submission,
+        options.mayWrite ?? false,
       );
       session = opened;
       await context.route('**/*', (route) => opened.guard(route));
@@ -480,9 +527,11 @@ export class BrowserSession {
     if (this.purpose === 'takeover') return route.continue();
     const method = request.method();
     const write = isWriteMethod(method);
-    const pageLoad = request.isNavigationRequest() && request.frame() === this.page.mainFrame();
-    // The profile holds every site's cookies, so other sites are neither opened nor written to.
-    if ((pageLoad || write) && this.isOtherSite(url)) return route.abort('blockedbyclient');
+    const navigation = request.isNavigationRequest();
+    const pageLoad = navigation && request.frame() === this.page.mainFrame();
+    // The profile holds every site's cookies, so other sites are neither opened, in any frame,
+    // nor written to.
+    if ((navigation || write) && this.isOtherSite(url)) return route.abort('blockedbyclient');
     if (pageLoad && !this.mayOpen(url)) return route.abort('blockedbyclient');
     if (this.site.builtIn) {
       const id = this.site.key as BrowserSiteId;
@@ -495,11 +544,12 @@ export class BrowserSession {
         )
           return route.abort('blockedbyclient');
         this.publishes++;
+        this.publishedRequest = request;
       } else if (isAccountWrite(id, url, method)) return route.abort('blockedbyclient');
       // Log-in checks such as CAPTCHAs may write to their own hosts; nothing else leaves.
       else if (write && !onRulesDomain(this.site, url) && !this.logInWrites())
         return route.abort('blockedbyclient');
-    } else if (write && !this.writeAllowed(url)) return route.abort('blockedbyclient');
+    } else if (write && !this.writeAllowed(request)) return route.abort('blockedbyclient');
     return route.continue();
   }
 
@@ -521,9 +571,14 @@ export class BrowserSession {
     return this.fullControl;
   }
 
-  /** Whether full control writes freely here: an added site's own browsing session. */
+  /** Whether full control writes here: an added site's own browsing session, allowed to act. */
   private get fullControl() {
-    return this.site.writeMode === 'full' && this.site.key !== OPEN_WEB && this.purpose === 'task';
+    return (
+      this.mayWrite &&
+      this.site.writeMode === 'full' &&
+      this.site.key !== OPEN_WEB &&
+      this.purpose === 'task'
+    );
   }
 
   /**
@@ -531,20 +586,32 @@ export class BrowserSession {
    * first sends one request while Orbit clicks the approved control; full control writes from
    * browsing sessions. The open web never writes.
    */
-  private writeAllowed(url: string) {
+  private writeAllowed(request: Request) {
+    const url = request.url();
     if (this.site.key === OPEN_WEB) return false;
     if (this.logInWrites()) return true;
     // Only the site's own pages write; a public page opened on the open web stays read-only.
     if (!onRulesDomain(this.site, this.page.url()) || this.onOtherAgentPage()) return false;
     const own = onRulesDomain(this.site, url);
     if (this.fullControl) {
-      if (own) this.writes++;
+      // Requests the page sends on its own, such as analytics or loading data, are not the
+      // agent's changes. Those during its click or Enter are, within the hourly limit.
+      if (!own || !this.counting) return true;
+      if (this.writeBudget <= 0) {
+        this.blockedWrites++;
+        return false;
+      }
+      this.writeBudget--;
+      this.writes++;
       return true;
     }
     if (this.site.writeMode === 'ask' && this.purpose === 'submit' && this.armed) {
       if (!own) return true;
       if (this.publishes >= 1) return false;
+      // A control in a form sends to the form's target; anything else is the page's own.
+      if (this.armedTarget && !samePage(url, this.armedTarget)) return false;
       this.publishes++;
+      this.publishedRequest = request;
       return true;
     }
     return false;
@@ -569,24 +636,45 @@ export class BrowserSession {
     return writes;
   }
 
-  /** Full control acts within the site's writes-per-hour limit. */
-  private async checkWriteLimit() {
-    if (!this.fullControl) return;
-    const [row] = await db()
-      .select({ count: sql<number>`count(*)::int` })
-      .from(browserSteps)
-      .where(
-        and(
-          eq(browserSteps.agentId, this.agentId),
-          eq(browserSteps.site, this.site.key),
-          sql`${browserSteps.detail}->>'writes' is not null`,
-          gt(browserSteps.createdAt, sql`now() - interval '1 hour'`),
+  /**
+   * Run an input the agent asked for. In full control, its requests to the site are changes:
+   * allowed within the site's writes-per-hour limit, and only while the agent is live and
+   * outbound actions are not paused.
+   */
+  private async acting(run: () => Promise<void>) {
+    if (!this.fullControl) return run();
+    const [[used], [control], [agent]] = await Promise.all([
+      db()
+        .select({
+          count: sql<number>`coalesce(sum((${browserSteps.detail}->>'writes')::int), 0)::int`,
+        })
+        .from(browserSteps)
+        .where(
+          and(
+            eq(browserSteps.agentId, this.agentId),
+            eq(browserSteps.site, this.site.key),
+            gt(browserSteps.createdAt, sql`now() - interval '1 hour'`),
+          ),
         ),
-      );
-    if ((row?.count ?? 0) >= this.site.writesPerHour)
-      throw new BrowserSessionError(
-        `This agent made ${this.site.writesPerHour} changes on ${this.site.label} in the last hour. Finish, and act again later.`,
-      );
+      db().select({ paused: controls.paused }).from(controls).where(eq(controls.id, 1)),
+      db().select({ lifecycle: agents.lifecycle }).from(agents).where(eq(agents.id, this.agentId)),
+    ]);
+    if ((control?.paused ?? true) || agent?.lifecycle !== 'live') {
+      this.writeBudget = 0;
+      this.budgetReason =
+        'Outbound actions are paused or the agent is not live, so changes to the site are blocked. Finish with what you found.';
+    } else {
+      this.writeBudget = Math.max(0, this.site.writesPerHour - (used?.count ?? 0));
+      this.budgetReason = `This agent made ${this.site.writesPerHour} changes on ${this.site.label} in the last hour. Finish, and act again later.`;
+    }
+    this.blockedWrites = 0;
+    this.counting = true;
+    try {
+      await run();
+    } finally {
+      this.counting = false;
+    }
+    if (this.blockedWrites) throw new BrowserSessionError(this.budgetReason);
   }
 
   get published() {
@@ -652,11 +740,12 @@ export class BrowserSession {
           ? 'Do not click the publishing control. Call ready with its number instead.'
           : 'Browsing cannot publish. Use browser.submit for posts, replies, likes, follows and messages.',
       );
-    await this.checkWriteLimit();
-    await locator.click({ timeout: 10_000 });
-    // Let requests the click starts reach the guard, so its writes count with this step.
-    await this.page.waitForTimeout(300);
-    await this.settle();
+    await this.acting(async () => {
+      await locator.click({ timeout: 10_000 });
+      // Let requests the click starts reach the guard, so its writes count with this step.
+      await this.page.waitForTimeout(300);
+      await this.settle();
+    });
   }
 
   /** Whether an observed element looks like the control that publishes. */
@@ -688,11 +777,12 @@ export class BrowserSession {
         sent: false,
         error: `Open @${plan.handle}’s profile first, so Orbit can confirm who receives this.`,
       };
+    this.armedTarget = this.site.builtIn ? null : await formTarget(locator);
     this.armed = true;
     try {
       const response = this.page.waitForResponse(
         (candidate) =>
-          this.publishing(candidate.url(), candidate.request().method()) && this.publishes > 0,
+          this.publishedRequest !== undefined && candidate.request() === this.publishedRequest,
         { timeout: 20_000 },
       );
       response.catch(() => undefined);
@@ -717,12 +807,6 @@ export class BrowserSession {
     } finally {
       this.armed = false;
     }
-  }
-
-  private publishing(url: string, method: string) {
-    return this.site.builtIn
-      ? isPublishRequest(this.site.key as BrowserSiteId, url, method)
-      : isWriteMethod(method) && onRulesDomain(this.site, url);
   }
 
   /** Remember X's id for the approved account when the site looks the profile up. */
@@ -751,11 +835,18 @@ export class BrowserSession {
     if (typeof id === 'string' && /^\d{1,25}$/.test(id)) this.recipientId = id;
   }
 
-  /** Follows: the page must be the approved account's before Orbit clicks. */
+  /**
+   * An added site's action happens on the page the administrator approved. Follows: the page
+   * must be the approved account's before Orbit clicks.
+   */
   private onApprovedTarget() {
     const plan = this.submission!;
     if (!this.site.builtIn)
-      return onRulesDomain(this.site, this.page.url()) && !this.onOtherAgentPage();
+      return (
+        onRulesDomain(this.site, this.page.url()) &&
+        !this.onOtherAgentPage() &&
+        samePage(this.page.url(), plan.url, true)
+      );
     if (plan.kind !== 'follow') return true;
     const handle = normalizeHandle(plan.handle ?? '');
     if (!handle) return false;
@@ -787,7 +878,6 @@ export class BrowserSession {
     const { element, locator } = this.element(ref);
     if (element.role === 'input:password')
       throw new BrowserSessionError('Passwords are typed only by log-in, with type_secret.');
-    await this.checkWriteLimit();
     await locator.fill(text.slice(0, 5000), { timeout: 10_000 });
   }
 
@@ -844,9 +934,13 @@ export class BrowserSession {
       if (!searchField.test(focused))
         throw new BrowserSessionError('Enter can only submit a search while browsing.');
     }
-    if (key === 'Enter') await this.checkWriteLimit();
-    await this.page.keyboard.press(key);
-    await this.settle();
+    const press = async () => {
+      await this.page.keyboard.press(key);
+      await this.page.waitForTimeout(300);
+      await this.settle();
+    };
+    if (key === 'Enter') await this.acting(press);
+    else await press();
   }
 
   private focusedField() {
@@ -940,7 +1034,8 @@ export class BrowserSession {
     this.closed = true;
     clearInterval(this.lease.renew);
     try {
-      if (save) {
+      // The open web started without the agent's sign-ins; saving it would drop them.
+      if (save && this.site.key !== OPEN_WEB) {
         const state = await this.context.storageState();
         await saveBrowserProfile(this.agentId, state, this.generation);
       }
@@ -955,6 +1050,7 @@ export class BrowserSession {
   }
 
   async saveProfile() {
+    if (this.site.key === OPEN_WEB) return;
     await saveBrowserProfile(this.agentId, await this.context.storageState(), this.generation);
   }
 }

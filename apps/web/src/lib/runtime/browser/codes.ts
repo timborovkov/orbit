@@ -11,21 +11,32 @@ function senderDomain(sender: string) {
 
 function fromSite(site: BrowserSiteKey, sender: string) {
   const domain = senderDomain(sender);
-  // An added site's codes come from its own domain.
-  const senders = isBrowserSite(site) ? browserSites[site].codeSenders : [site];
-  return Boolean(
-    domain && senders.some((owner) => domain === owner || domain.endsWith('.' + owner)),
+  if (!domain) return false;
+  if (isBrowserSite(site))
+    return browserSites[site].codeSenders.some(
+      (owner) => domain === owner || domain.endsWith('.' + owner),
+    );
+  // An added site mails from its own domain, a subdomain, or the domain it belongs to, such as
+  // example.com for forum.example.com.
+  return domain === site || domain.endsWith('.' + site) || site.endsWith('.' + domain);
+}
+
+function mailText(subject: string, body: string) {
+  return `${subject}\n${body.replace(/<[^>]+>/g, ' ')}`;
+}
+
+/** A code the message names as one: a verification, confirmation or log-in code. */
+function labelledCode(text: string) {
+  const labelled = text.match(
+    /(?:code|verification|confirm|one[- ]time|log[- ]?in)[^\d\n]{0,40}\b([A-Z0-9]{5,8})\b/i,
   );
+  return labelled?.[1] && /\d/.test(labelled[1]) ? labelled[1] : null;
 }
 
 /** Pull a one-time code out of a log-in email's subject or text. */
 export function extractLoginCode(subject: string, body: string) {
-  const text = `${subject}\n${body.replace(/<[^>]+>/g, ' ')}`;
-  const labelled = text.match(
-    /(?:code|verification|confirm|one[- ]time|log[- ]?in)[^\d\n]{0,40}\b([A-Z0-9]{5,8})\b/i,
-  );
-  if (labelled?.[1] && /\d/.test(labelled[1])) return labelled[1];
-  return text.match(/\b(\d{6})\b/)?.[1] ?? null;
+  const text = mailText(subject, body);
+  return labelledCode(text) ?? text.match(/\b(\d{6})\b/)?.[1] ?? null;
 }
 
 /** The newest code a site emailed to this agent since `since`, if any. */
@@ -54,13 +65,25 @@ export async function latestLoginCode(agentId: string, site: BrowserSiteKey, sin
   return null;
 }
 
-/** Log-in mail for an agent's own site account is not a conversation to answer. */
-export async function browserLoginEmailSkip(tx: Tx, agentId: string, sender: string) {
+/**
+ * Log-in mail for an agent's own site account is not a conversation to answer. X and Reddit
+ * mail from their own mail domains; an added site's domain may also be where people write
+ * from, so only its messages that carry a log-in code are skipped.
+ */
+export async function browserLoginEmailSkip(
+  tx: Tx,
+  agentId: string,
+  message: { sender: string; subject: string; body: string | null },
+) {
   const accounts = await tx
     .select({ site: browserAccounts.site })
     .from(browserAccounts)
     .where(eq(browserAccounts.agentId, agentId));
-  const account = accounts.find(({ site }) => fromSite(site, sender));
+  const account = accounts.find(
+    ({ site }) =>
+      fromSite(site, message.sender) &&
+      (isBrowserSite(site) || labelledCode(mailText(message.subject, message.body ?? ''))),
+  );
   return account
     ? `Account email from ${isBrowserSite(account.site) ? browserSites[account.site].label : account.site} for the agent’s browser log-in.`
     : null;

@@ -69,14 +69,28 @@ function describeObservation(observation: PageObservation) {
 }
 
 /** Heuristic signs that the site shows a signed-in account. */
-export function looksLoggedIn(site: BrowserSiteRules, observation: PageObservation) {
-  // An added site has no known markers: signed in while it offers no log-in form or link.
-  if (!site.builtIn)
+export function looksLoggedIn(
+  site: BrowserSiteRules,
+  observation: PageObservation,
+  account?: { username: string; handle: string },
+) {
+  if (!site.builtIn) {
+    // An added site has no known markers. The account's name on the page means signed in; a
+    // password field or any short control that offers a log-in means signed out.
+    const names = account
+      ? [account.handle, account.username].map((name) => name.trim().toLowerCase()).filter(Boolean)
+      : [];
+    const shown =
+      `${observation.text}\n${observation.elements.map(({ label }) => label).join('\n')}`.toLowerCase();
+    if (names.some((name) => name.length >= 3 && shown.includes(name))) return true;
     return !observation.elements.some(
       ({ role, label }) =>
         role === 'input:password' ||
-        (/^(?:link|button|a)$/.test(role) && /^(?:log ?in|sign ?in)$/i.test(label)),
+        (/^(?:link|button|a)$/.test(role) &&
+          label.length <= 40 &&
+          /\b(?:log ?in|sign ?in)\b/i.test(label)),
     );
+  }
   if (site.key === 'x')
     return observation.elements.some(({ testId }) =>
       [
@@ -91,17 +105,17 @@ export function looksLoggedIn(site: BrowserSiteRules, observation: PageObservati
   );
 }
 
-function taskInstructions(site: BrowserSiteRules) {
+function taskInstructions(site: BrowserSiteRules, canWrite: boolean) {
   if (site.builtIn) return instructions.task;
   if (site.key === OPEN_WEB)
     return 'You read public web pages to complete a read-only goal. Nothing can be submitted or changed: forms, posts and sign-ins are blocked. Type free text only into search fields. Report what you found in finish.findings, with page URLs.';
-  if (site.writeMode === 'full')
+  if (canWrite)
     return `You may make changes on ${site.label} to complete the goal: fill in forms with type_text, post, and click the buttons that submit them. Every change is recorded with a screenshot and counted against an hourly limit. Do only what the goal asks. Never change the account's settings, password, email or payment details. Report what you did and found in finish.findings, with page URLs.`;
   return `You browse ${site.label} to complete a read-only goal. Nothing on this site can be changed from here: submitting forms, posting and settings are blocked.${site.writeMode === 'ask' ? ' The main agent proposes changes separately, for an administrator to approve.' : ''} Type free text only into search fields. Report what you found in finish.findings, with page URLs.`;
 }
 
 const addedSubmit =
-  'You prepare one approved action exactly as declared and nothing else. Insert text only with type_approved_text, which inserts the approved text verbatim. Do not click the control that completes the action: when it is visible and everything is ready, call ready with its number and Orbit clicks it after a final check. If the page does not offer the action, call finish with status failed.';
+  'You prepare one approved action exactly as declared and nothing else. Insert text only with type_approved_text, which inserts the approved text verbatim. Complete it on the approved page itself: Orbit refuses any other page. Do not click the control that completes the action: when it is visible and everything is ready, call ready with its number and Orbit clicks it after a final check. If the page does not offer the action, call finish with status failed.';
 
 const instructions: Record<BrowserAgentMode, string> = {
   task: 'You browse to complete a read-only goal. You cannot publish: posting, replying, liking, following, voting and messaging are blocked. Type free text only into search fields. Report what you found in finish.findings, including post URLs and handles.',
@@ -145,7 +159,7 @@ export async function runBrowserAgent(options: {
     const writes = session.takeWrites();
     await session.record(label, writes ? { ...detail, writes } : detail);
     // Log-in ends as soon as the site shows the account; otherwise the model keeps browsing.
-    if (mode === 'login' && looksLoggedIn(site, observation))
+    if (mode === 'login' && looksLoggedIn(site, observation, account))
       finished ??= { status: 'done', summary: 'Logged in.' };
     return { page: describeObservation(observation) };
   };
@@ -287,7 +301,7 @@ export async function runBrowserAgent(options: {
         ? `You operate the agent's own ${site.label} account in a real browser, as its operator would. The account is disclosed as automated.`
         : `You use ${site.label} in a real browser for the agent, without logging in.`,
     mode === 'task'
-      ? taskInstructions(site)
+      ? taskInstructions(site, session.canWrite)
       : mode === 'submit' && !site.builtIn
         ? addedSubmit
         : instructions[mode],

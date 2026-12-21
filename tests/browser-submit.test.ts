@@ -242,13 +242,27 @@ test('browsing is granted and withdrawn per agent', async () => {
 test('log-in mail from the agent’s own sites is not treated as a conversation', async () => {
   const self = await agent(`mail_${postId().slice(0, 8)}`);
   const none = await agent();
-  const skip = (agentId: string, sender: string) =>
-    db().transaction((tx) => browserLoginEmailSkip(tx, agentId, sender));
+  const skip = (agentId: string, sender: string, subject = 'Hello', body = 'How are you?') =>
+    db().transaction((tx) => browserLoginEmailSkip(tx, agentId, { sender, subject, body }));
   expect(await skip(self, 'X <verify@x.com>')).toContain('X');
   expect(await skip(self, 'info@mail.x.com')).toContain('X');
   expect(await skip(self, 'friend@example.com')).toBeNull();
   expect(await skip(self, 'noreply@x.com.evil.example')).toBeNull();
   expect(await skip(none, 'verify@x.com')).toBeNull();
+
+  // An added site's domain is also where people write from: only its log-in codes are skipped.
+  const domain = `forum.acme-${postId().slice(0, 8)}.example`;
+  await sql`insert into browser_sites (agent_id, domain, home_url) values (${self}, ${domain}, ${`https://${domain}/`})`;
+  await sql`insert into browser_accounts (agent_id, site, username, handle, encrypted_password)
+    values (${self}, ${domain}, 'mail_forum', 'mail_forum', 'unused')`;
+  const company = domain.replace(/^forum\./, '');
+  expect(await skip(self, `jane@${company}`)).toBeNull();
+  expect(await skip(self, `jane@${company}`, 'Invoice 482913')).toBeNull();
+  expect(await skip(self, `noreply@${domain}`, 'Your verification code', 'Code: 482913')).toContain(
+    domain,
+  );
+  // The forum's codes may come from the company's own domain.
+  expect(await skip(self, `noreply@${company}`, 'Log-in code 7Q4K9Z', '')).toContain(domain);
 });
 
 async function site(

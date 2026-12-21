@@ -74,6 +74,13 @@ export function browserTools(options: {
             runId,
             intentId: decision.intentId,
             holder: `run:${runId}`,
+            // Browsing is authorized as a lookup. Full control changes a site, so only a live
+            // agent's real runs may; playground and admin chat runs only read.
+            mayWrite:
+              policy.lifecycle === 'live' &&
+              !policy.globalPaused &&
+              policy.runOrigin !== 'playground' &&
+              policy.runOrigin !== 'admin_chat',
             maxSteps: BROWSER_TASK_STEPS,
             signal,
             requiredTool: BROWSER_TASK,

@@ -23,9 +23,9 @@ const writeModes = [
 ];
 
 const writeModeHelp = {
-  read: 'The agent reads and searches. Nothing it does can change the site, except logging in.',
+  read: 'The agent reads and searches. Nothing it does can change the site, except logging in. Pages that load content by sending data to the site may not work.',
   ask: 'The agent proposes each change with the page and exact text. You approve it, and Orbit lets one change through.',
-  full: 'The agent fills in forms, posts and clicks on its own, within the hourly limit. Every step is recorded with a screenshot.',
+  full: 'The agent fills in forms, posts and clicks on its own while it is live, within the hourly limit. Every step is recorded with a screenshot.',
 } as const;
 
 /** Add a site to the agent, or change an added site's pages and what the agent may do there. */

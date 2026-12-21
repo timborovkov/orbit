@@ -114,6 +114,11 @@ export async function performBrowserWork(options: {
   runId?: string | null;
   intentId?: string | null;
   holder: string;
+  /**
+   * Whether a full-control site may be changed: the run is a real one for a live agent. The
+   * session also checks the global outbound pause and the agent's lifecycle before each change.
+   */
+  mayWrite?: boolean;
   maxSteps: number;
   signal: AbortSignal;
   requiredTool: string;
@@ -180,13 +185,14 @@ export async function performBrowserWork(options: {
       runId: options.runId,
       intentId: options.intentId,
       submission: options.submission,
+      mayWrite: options.mayWrite,
     });
     // The open web has no home: the agent opens the pages it needs.
     if (site.home) await session.goto(site.home);
     let page = await session.observe();
     await session.record(site.home ? 'open home' : 'start');
     save = true;
-    if (account && !looksLoggedIn(site, page)) {
+    if (account && !looksLoggedIn(site, page, account)) {
       const opened = session;
       const login = await opened.duringLogin(() =>
         runBrowserAgent({
@@ -204,7 +210,7 @@ export async function performBrowserWork(options: {
       charge(login);
       if (site.home) await session.goto(site.home);
       page = await session.observe();
-      if (!looksLoggedIn(site, page)) {
+      if (!looksLoggedIn(site, page, account)) {
         const challenged = login.status === 'challenge' || page.challenge;
         await setBrowserAccountStatus(
           account.id,
