@@ -24,6 +24,7 @@ const optionalTables = [
   'browser_profiles',
   'browser_leases',
   'browser_steps',
+  'browser_sites',
 ];
 
 /** Truncate dependent tables together when a fixture runs against either feature schema. */
