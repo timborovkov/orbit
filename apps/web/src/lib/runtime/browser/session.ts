@@ -387,20 +387,31 @@ function formTarget(locator: ReturnType<Page['locator']>) {
 function watchSubmit(page: Page) {
   return page
     .evaluate(() => {
-      const scope = window as Window & { __orbitSubmit?: string; __orbitSubmitWatch?: boolean };
+      const scope = window as Window & { __orbitSubmit?: Event; __orbitSubmitWatch?: boolean };
       scope.__orbitSubmit = undefined;
       if (scope.__orbitSubmitWatch) return;
       scope.__orbitSubmitWatch = true;
-      // Registered last on window, so it runs after the page's own submit handlers.
-      window.addEventListener('submit', (event) => {
-        scope.__orbitSubmit = event.defaultPrevented ? 'script' : 'native';
-      });
+      // Captured first, so a handler that stops propagation cannot hide it. Whether a script
+      // stopped the native submission is read from the event once the request arrives.
+      window.addEventListener(
+        'submit',
+        (event) => {
+          scope.__orbitSubmit = event;
+        },
+        true,
+      );
     })
     .catch(() => undefined);
 }
 
-/** A GraphQL request whose every operation is a query: a read the site sends as a POST. */
+/**
+ * A request to a GraphQL endpoint whose every operation is a query: a read the site sends as a
+ * POST. Only an endpoint that says it is GraphQL counts, so a form field named `query` is not.
+ */
 function graphQLRead(request: Request) {
+  const path = URL.parse(request.url())?.pathname ?? '';
+  const type = request.headers()['content-type'] ?? '';
+  if (!/(?:^|\/)graphql(?:\/|$)/i.test(path) && !/^application\/graphql/i.test(type)) return false;
   const body = request.postData();
   if (!body) return false;
   let parsed: unknown;
@@ -416,7 +427,10 @@ function graphQLRead(request: Request) {
       const query = (operation as { query?: unknown } | null)?.query;
       if (typeof query !== 'string') return false;
       const text = query.replace(/#[^\n]*/g, ' ').trim();
-      return /^(?:query\b|fragment\b|\{)/.test(text) && !/\b(?:mutation|subscription)\b/.test(text);
+      return (
+        /^(?:query(?:\s+\w+)?\s*[({@]|fragment\s+\w+\s+on\b|\{)/.test(text) &&
+        !/\b(?:mutation|subscription)\b/.test(text)
+      );
     })
   );
 }
@@ -684,6 +698,8 @@ export class BrowserSession {
       if (!own) return true;
       // A beacon is the page reporting the click, never the action.
       if (request.resourceType() === 'ping') return false;
+      // A GraphQL query the click starts reads data; the action is the write after it.
+      if (graphQLRead(request)) return true;
       if (this.publishes >= 1) return false;
       // A control in a form sends to the form's target, unless a script stopped the form's own
       // submission and sends the action itself; anything else is the page's own.
@@ -719,7 +735,10 @@ export class BrowserSession {
 
   private submitScripted() {
     return this.page
-      .evaluate(() => (window as Window & { __orbitSubmit?: string }).__orbitSubmit === 'script')
+      .evaluate(
+        () =>
+          (window as Window & { __orbitSubmit?: Event }).__orbitSubmit?.defaultPrevented === true,
+      )
       .catch(() => false);
   }
 

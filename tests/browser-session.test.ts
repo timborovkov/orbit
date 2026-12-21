@@ -104,6 +104,17 @@ const pages: Record<string, Record<string, string>> = {
 <form method="post" action="/posts" onsubmit="event.preventDefault();
   fetch('/api/posts', { method: 'POST', body: 'text=hi' })">
 <input aria-label="Reply text" name="text"><button>Reply</button></form>`,
+    // The same, with a handler that also stops the event spreading.
+    '/stop-form': `<!doctype html><title>Thread</title>
+<form method="post" action="/posts" onsubmit="event.preventDefault(); event.stopPropagation();
+  fetch('/api/posts', { method: 'POST', body: 'text=hi' })">
+<input aria-label="Reply text" name="text"><button>Reply</button></form>`,
+    // A GraphQL site: the click refetches with a query, then sends the mutation.
+    '/gql-like': `<!doctype html><title>Thread</title>
+<div role="button" onclick="fetch('/graphql', { method: 'POST', headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ query: 'query Viewer { viewer { id } }' }) });
+  setTimeout(() => fetch('/graphql', { method: 'POST', headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ query: 'mutation Like { like(id: 1) { id } }' }) }), 50)">Like</div>`,
     // A server-action form: its action is script, never a URL.
     '/action-form': `<!doctype html><title>Thread</title>
 <form action="javascript:void 0" onsubmit="event.preventDefault();
@@ -1010,7 +1021,7 @@ test('full control stops the page writing once a pause or a new write mode is se
 test('ask first publishes a form whose script stops it and sends the action itself', async () => {
   const agentId = await agent();
   await addedSite(agentId, 'example.com', 'ask');
-  for (const path of ['/react-form', '/action-form']) {
+  for (const path of ['/react-form', '/stop-form', '/action-form']) {
     const approved = plan({
       site: 'example.com',
       kind: 'action',
@@ -1097,6 +1108,51 @@ test('full control stops page writes after a pause without the agent clicking', 
     await session.close();
   }
 }, 20_000);
+
+test('ask first takes the GraphQL mutation for the action, not the query before it', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'ask');
+  const approved = plan({
+    site: 'example.com',
+    kind: 'action',
+    target: 'https://example.com/gql-like',
+    summary: 'Like the thread.',
+  });
+  const session = await open(agentId, 'example.com', 'submit', approved);
+  try {
+    received.length = 0;
+    await session.goto('https://example.com/gql-like');
+    const result = await session.publish(await control(session, 'Like'));
+    expect(result).toMatchObject({ sent: true, ok: true });
+    const sent = writes('/graphql').map(({ body }) => body);
+    expect(sent.some((body) => body.includes('query Viewer'))).toBe(true);
+    expect(sent.filter((body) => body.includes('mutation Like'))).toHaveLength(1);
+  } finally {
+    await session.close();
+  }
+});
+
+test('only a GraphQL endpoint’s queries pass as reads while writes are stopped', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'full');
+  const session = await open(agentId, 'example.com', 'task');
+  try {
+    await session.goto('https://example.com/');
+    await sql`update controls set paused = true where id = 1`;
+    await session.scroll('down');
+    const ticket = JSON.stringify({ query: 'query regarding refund' });
+    expect(await pagePost(session, '/api/tickets', ticket)).toBe('blocked');
+    expect(await pagePost(session, '/graphql', JSON.stringify({ query: 'query Q { a }' }))).toBe(
+      'sent',
+    );
+    expect(await pagePost(session, '/graphql', JSON.stringify({ query: 'mutation M { a }' }))).toBe(
+      'blocked',
+    );
+  } finally {
+    await sql`update controls set paused = false where id = 1`;
+    await session.close();
+  }
+});
 
 test('full control does not count GraphQL reads, and Escape never fails on the limit', async () => {
   const agentId = await agent();
