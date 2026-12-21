@@ -52,14 +52,14 @@ export function BrowserAccountForm({
   }
 
   return (
-    <div className="access-credential-forms">
+    <div className="browser-form">
       <form ref={form} action={run(saveBrowserAccountAction)} className="workspace-form">
         <fieldset disabled={pending} className="grid gap-4">
           <input type="hidden" name="agentId" value={agentId} />
           <input type="hidden" name="site" value={site} />
           <div className="grid gap-4 sm:grid-cols-2">
             <Field>
-              <FieldLabel htmlFor={`${id}-username`}>{label} username or email</FieldLabel>
+              <FieldLabel htmlFor={`${id}-username`}>Username or email</FieldLabel>
               <Input
                 id={`${id}-username`}
                 name="username"
@@ -98,30 +98,30 @@ export function BrowserAccountForm({
                 aria-describedby={`${id}-password-help`}
               />
               <FieldDescription id={`${id}-password-help`}>
-                Stored encrypted. It is typed only on {label}’s own pages and never shown again.
+                Stored encrypted, typed only on {label}’s own pages and never shown again.
+              </FieldDescription>
+            </Field>
+            <Field>
+              <FieldLabel htmlFor={`${id}-totp`}>Authenticator key (optional)</FieldLabel>
+              <Input
+                id={`${id}-totp`}
+                name="totpSecret"
+                type="password"
+                autoComplete="off"
+                maxLength={512}
+                placeholder={
+                  account?.hasTotp
+                    ? 'Leave blank to keep the saved key'
+                    : 'Base32 key or otpauth:// link'
+                }
+                aria-describedby={`${id}-totp-help`}
+              />
+              <FieldDescription id={`${id}-totp-help`}>
+                Lets the agent sign in again on its own. Without it, it uses emailed codes, then
+                waits for you.
               </FieldDescription>
             </Field>
           </div>
-          <Field>
-            <FieldLabel htmlFor={`${id}-totp`}>Authenticator setup key (optional)</FieldLabel>
-            <Input
-              id={`${id}-totp`}
-              name="totpSecret"
-              type="password"
-              autoComplete="off"
-              maxLength={512}
-              placeholder={
-                account?.hasTotp
-                  ? 'Leave blank to keep the saved key'
-                  : 'Base32 key or otpauth:// link'
-              }
-              aria-describedby={`${id}-totp-help`}
-            />
-            <FieldDescription id={`${id}-totp-help`}>
-              Lets the agent sign in again on its own. Without it, the agent reads emailed codes
-              from its Orbit inbox, then waits for an administrator.
-            </FieldDescription>
-          </Field>
           {account?.hasTotp && (
             <Field orientation="horizontal">
               <Checkbox id={`${id}-remove-totp`} name="removeTotp" />
@@ -147,26 +147,24 @@ export function BrowserAccountForm({
             </div>
           </Field>
         </fieldset>
-        <div className="workspace-form-footer">
+        <div className="workspace-form-footer browser-form-footer">
+          {account && (
+            <SubmitButton
+              variant="destructive"
+              formAction={run(removeBrowserAccountAction)}
+              formNoValidate
+              disabled={pending}
+              pendingLabel="Removing…"
+              title={`Also signs the agent’s browser out of ${label}`}
+            >
+              Remove log-in
+            </SubmitButton>
+          )}
           <SubmitButton disabled={pending} pendingLabel="Saving…">
-            {account ? `Save ${label} account` : `Add ${label} account`}
+            {account ? 'Save log-in' : 'Add log-in'}
           </SubmitButton>
         </div>
       </form>
-      {account && (
-        <form action={run(removeBrowserAccountAction)} className="workspace-form">
-          <input type="hidden" name="agentId" value={agentId} />
-          <input type="hidden" name="site" value={site} />
-          <FieldDescription>
-            Removing the account also signs the agent’s browser out of {label}.
-          </FieldDescription>
-          <div className="workspace-form-footer">
-            <SubmitButton variant="destructive" disabled={pending} pendingLabel="Removing…">
-              Remove {label} account
-            </SubmitButton>
-          </div>
-        </form>
-      )}
       {error ? <FieldError className="form-error">{error}</FieldError> : null}
       {message ? <p role="status">{message}</p> : null}
     </div>

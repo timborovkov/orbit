@@ -547,24 +547,30 @@ send-outcome rendering, and the mobile layout in both themes at 1440px and 390px
 
 ### Browser
 
-The Browser view under Activity has one card per built-in site (X, Reddit) with
-the login, an optional authenticator secret and a required “labelled as
-automated” confirmation. Passwords and authenticator secrets are write-only: the
-form shows whether one is stored, never its value. Account status (unknown,
-active, needs login, challenge, failed) sits beside the handle with its last
-check time.
+The Browser view under Activity follows the Routines pattern in a 54rem column.
+A notice at the top names any site waiting for a human check and links to Live
+view. An Access panel holds two rows, Browsing and Read the open web, each with
+an On/Off state label and one outline Turn on/Turn off button.
 
-Below them, each added site has its own section: write mode (Read-only, Ask
-first, Full control) as a select with one line of help, changes per hour,
-optional start and log-in pages, and the log-in folded into a disclosure because
-most sites need none. Add a site sits last. Reading the open web is a separate
-toggle above the sites, stating that it never logs in, writes or keeps cookies.
+Sites lists one collapsible card per site: X and Reddit first, then added
+domains, then Add a site, which opens when there are no added sites. A
+collapsed card shows a mark, the name, a line with the handle or the write mode
+and hourly limit, and state labels: sign-in state, No log-in, and Not labelled
+as automated. Attention states (Needs you, Sign-in failed, Failed, not
+labelled) use the violet selection tint; Signed in adds a dot; a card whose
+site needs a human check opens by default. An added site's card holds its
+settings form, then a Log-in section with the optional account form. Each form
+has one footer: Remove on the left as a danger outline, Save on the right.
+Passwords and authenticator keys are write-only: the form shows whether one is
+stored, never its value.
 
 Live view shows the latest frame while a session runs. Take over opens an
 administrator session on that site; the frame becomes a click target and
 typing, keys, scroll and Hand back sit below it. Hand back resets the account
-status so the next run re-checks the login. Recent steps list the page, a
-screenshot link while it is retained, and the run.
+status so the next run re-checks the login. Live view and Recent steps are
+panels below Sites. Recent steps shows one row per step: the time in mono, the
+action with its site and purpose, then links to the page, the screenshot while
+it is retained, and the run.
 
 Configuration’s model editor has a Browser row that defaults to the Main model;
 Choose a browser model sets a separate profile for browser sub-runs.

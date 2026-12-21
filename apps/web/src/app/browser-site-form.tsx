@@ -59,7 +59,7 @@ export function BrowserSiteForm({ agentId, site }: { agentId: string; site?: Sit
   }
 
   return (
-    <div className="access-credential-forms">
+    <div className="browser-form">
       <form ref={form} action={run(saveBrowserSiteAction)} className="workspace-form">
         <fieldset disabled={pending} className="grid gap-4">
           <input type="hidden" name="agentId" value={agentId} />
@@ -74,11 +74,11 @@ export function BrowserSiteForm({ agentId, site }: { agentId: string; site?: Sit
                 autoComplete="off"
                 required
                 maxLength={2048}
-                placeholder="news.ycombinator.com"
+                placeholder="forum.example.com"
                 aria-describedby={`${id}-domain-help`}
               />
               <FieldDescription id={`${id}-domain-help`}>
-                The agent may open this domain and its subdomains.
+                A domain such as forum.example.com. Its subdomains are included.
               </FieldDescription>
             </Field>
           )}
@@ -108,7 +108,7 @@ export function BrowserSiteForm({ agentId, site }: { agentId: string; site?: Sit
                 aria-describedby={`${id}-limit-help`}
               />
               <FieldDescription id={`${id}-limit-help`}>
-                The most changes the agent makes on this site in an hour, approved or not.
+                Approved or not. Read-only sites ignore it.
               </FieldDescription>
             </Field>
             <Field>
@@ -137,26 +137,24 @@ export function BrowserSiteForm({ agentId, site }: { agentId: string; site?: Sit
             </Field>
           </div>
         </fieldset>
-        <div className="workspace-form-footer">
+        <div className="workspace-form-footer browser-form-footer">
+          {site && (
+            <SubmitButton
+              variant="destructive"
+              formAction={run(removeBrowserSiteAction)}
+              formNoValidate
+              disabled={pending}
+              pendingLabel="Removing…"
+              title="Also removes its log-in and signs the agent’s browser out of it"
+            >
+              Remove site
+            </SubmitButton>
+          )}
           <SubmitButton disabled={pending} pendingLabel="Saving…">
-            {site ? `Save ${site.domain}` : 'Add site'}
+            {site ? 'Save site' : 'Add site'}
           </SubmitButton>
         </div>
       </form>
-      {site && (
-        <form action={run(removeBrowserSiteAction)} className="workspace-form">
-          <input type="hidden" name="agentId" value={agentId} />
-          <input type="hidden" name="domain" value={site.domain} />
-          <FieldDescription>
-            Removing the site also removes its account and signs the agent’s browser out of it.
-          </FieldDescription>
-          <div className="workspace-form-footer">
-            <SubmitButton variant="destructive" disabled={pending} pendingLabel="Removing…">
-              Remove {site.domain}
-            </SubmitButton>
-          </div>
-        </form>
-      )}
       {error ? <FieldError className="form-error">{error}</FieldError> : null}
       {message ? <p role="status">{message}</p> : null}
     </div>
