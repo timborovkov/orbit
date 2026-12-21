@@ -123,6 +123,9 @@ export async function runBrowserAgent(options: {
     const observation = await session.observe();
     for (const post of observation.posts) posts.set(post.url, post);
     await session.record(label, detail);
+    // Log-in ends as soon as the site shows the account; otherwise the model keeps browsing.
+    if (mode === 'login' && looksLoggedIn(session.site, observation))
+      finished ??= { status: 'done', summary: 'Logged in.' };
     return { page: describeObservation(observation) };
   };
 
@@ -271,7 +274,12 @@ export async function runBrowserAgent(options: {
       prompt: `Goal: ${options.goal}\n\nCurrent page:\n${'page' in start ? start.page : start.error}`,
       tools,
       toolChoice: 'required',
-      stopWhen: [isStepCount(options.maxSteps), hasToolCall('finish'), hasToolCall('ready')],
+      stopWhen: [
+        isStepCount(options.maxSteps),
+        hasToolCall('finish'),
+        hasToolCall('ready'),
+        () => finished !== undefined,
+      ],
       maxOutputTokens: options.profile.maxOutputTokens,
       temperature: options.profile.temperature,
       maxRetries: 0,
