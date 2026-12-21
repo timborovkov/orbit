@@ -346,6 +346,67 @@ test('an admin token manages skills and their attachment', async () => {
   expect(gone.status).toBe(404);
 });
 
+test('parallel attach, detach and budget calls each keep the other change', async () => {
+  const second = await call('POST', '/skills', {
+    scope: 'admin',
+    body: { name: `rest-pair-${tag}`, title: 'Pair', description: 'Second', body: 'Pair.' },
+  });
+  createdSkills.push(second.body.id);
+  const pair = [skillId, second.body.id as string];
+  await Promise.all(
+    pair.map((id) => call('PUT', `/agents/${agentId}/skills/${id}`, { scope: 'admin' })),
+  );
+  const attached = await sql`SELECT skill_id FROM agent_skills WHERE agent_id = ${agentId}`;
+  expect(attached.map((row) => row.skill_id).sort()).toEqual([...pair].sort());
+  await Promise.all(
+    pair.map((id) => call('DELETE', `/agents/${agentId}/skills/${id}`, { scope: 'admin' })),
+  );
+  expect(await sql`SELECT 1 FROM agent_skills WHERE agent_id = ${agentId}`).toHaveLength(0);
+
+  await Promise.all([
+    call('PATCH', `/agents/${agentId}/budgets`, {
+      scope: 'admin',
+      body: { budgets: { maxConcurrentRuns: 2 } },
+    }),
+    call('PATCH', `/agents/${agentId}/budgets`, {
+      scope: 'admin',
+      body: { budgets: { dailySpendCents: 700 } },
+    }),
+  ]);
+  const [row] = await sql`SELECT budgets FROM agents WHERE id = ${agentId}`;
+  expect(row.budgets).toMatchObject({ maxConcurrentRuns: 2, dailySpendCents: 700 });
+});
+
+test('bodies over 12 MB are refused, and a scope refusal comes before the body is read', async () => {
+  const huge = JSON.stringify({ filename: 'big.md', content: 'x'.repeat(12 * 1024 * 1024) });
+  const tooLarge = await call('POST', `/agents/${agentId}/knowledge`, {
+    scope: 'admin',
+    rawBody: huge,
+  });
+  expect(tooLarge.status).toBe(413);
+  expect(tooLarge.body.error.kind).toBe('too_large');
+  const refused = await call('POST', `/agents/${agentId}/knowledge`, {
+    scope: 'read',
+    rawBody: huge,
+  });
+  expect(refused.status).toBe(403);
+  expect(refused.body.error.kind).toBe('scope');
+
+  const mcp = createMcpHandler(authenticateBearer);
+  const response = await mcp(
+    new Request(`${appUrl}/api/mcp`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${tokens.admin}`,
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+      },
+      body: huge,
+    }),
+  );
+  expect(response.status).toBe(413);
+});
+
 test('MCP connections are listed without secrets and only read-only tools can be granted', async () => {
   const list = await call('GET', `/mcp-connections?agentId=${agentId}`, { scope: 'admin' });
   expect(list.status).toBe(200);

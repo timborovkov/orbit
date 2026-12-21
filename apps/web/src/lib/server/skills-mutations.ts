@@ -94,15 +94,35 @@ export async function deleteSkill(actor: string, skillId: string) {
   });
 }
 
-export async function persistAgentSkills(actor: string, agentId: string, skillIds: string[]) {
+/**
+ * Replaces an agent's skill attachments. Pass a function to change the current
+ * set: it runs with the agent row locked, so concurrent attach and detach
+ * calls each keep the other's change.
+ */
+export async function persistAgentSkills(
+  actor: string,
+  agentId: string,
+  skillIds: string[] | ((current: string[]) => string[]),
+) {
   requirePrincipalScope('admin');
-  const unique = [...new Set(skillIds)];
   return await db().transaction(async (tx) => {
     // Serialize concurrent attachment replaces so two empty→insert saves cannot union.
     const agent = (
       await tx.select({ id: agents.id }).from(agents).where(eq(agents.id, agentId)).for('update')
     ).at(0);
     if (!agent) return { error: 'Agent not found.' };
+    const next =
+      typeof skillIds === 'function'
+        ? skillIds(
+            (
+              await tx
+                .select({ skillId: agentSkills.skillId })
+                .from(agentSkills)
+                .where(eq(agentSkills.agentId, agentId))
+            ).map((row) => row.skillId),
+          )
+        : skillIds;
+    const unique = [...new Set(next)];
     if (unique.length) {
       const found = await tx
         .select({ id: skills.id })

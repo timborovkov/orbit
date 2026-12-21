@@ -19,6 +19,7 @@ import type { Principal } from '@/lib/principal';
 import { mcpInstructions } from '@/lib/server/mcp/instructions';
 import { operations } from '@/lib/server/operations';
 import { type Operation, operationsForScope, runOperation } from '@/lib/server/operations/registry';
+import { readLimitedText } from '@/lib/server/request-body';
 
 export type Authenticate = (
   authorizationHeader: string | null,
@@ -107,7 +108,15 @@ export function createMcpHandler(
     }
     // The rate limit counts HTTP requests, so each request may carry only one
     // JSON-RPC message; MCP itself dropped batching in 2025-06-18.
-    const body: unknown = await request.json().catch(() => undefined);
+    const text = await readLimitedText(request);
+    if (text === null)
+      return Response.json({ error: 'The request body is larger than 12 MB.' }, { status: 413 });
+    let body: unknown;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      body = undefined;
+    }
     if (body === undefined || Array.isArray(body))
       return Response.json({ error: 'Send one JSON-RPC message per request.' }, { status: 400 });
     const server = createServer(auth.principal, registry);

@@ -2,10 +2,11 @@ import 'server-only';
 
 import { z } from 'zod';
 
-import { budgetsSchema, parseBudgets } from '@/lib/budgets';
+import { budgetsSchema } from '@/lib/budgets';
 import { validateKnowledgeUpload } from '@/lib/knowledge/extract';
 import { maxKnowledgeBytes, maxKnowledgeUploadLabel } from '@/lib/knowledge/types';
 import { lifecycleStates } from '@/lib/lifecycle';
+import type { AgentMcpSelection } from '@/lib/mcp-allowlist';
 import { createAgentFromTemplate } from '@/lib/server/agents-mutations';
 import { persistGlobalPause } from '@/lib/server/controls-mutations';
 import { deleteKnowledgeDocument, uploadKnowledgeDocument } from '@/lib/server/knowledge-mutations';
@@ -52,9 +53,10 @@ async function findSkill(id: string) {
   return skill;
 }
 
+// The change runs inside the service's locked transaction, so parallel
+// attach and detach calls for one agent each keep the other's change.
 async function replaceSkills(actor: string, id: string, next: (current: string[]) => string[]) {
-  const { skillIds } = await workspace(id);
-  settle(await persistAgentSkills(actor, id, next(skillIds)));
+  settle(await persistAgentSkills(actor, id, next));
   return { skillIds: (await workspace(id)).skillIds };
 }
 
@@ -67,19 +69,9 @@ function endpoint(url: string) {
 async function replaceMcpSelections(
   actor: string,
   id: string,
-  next: (current: { connectionId: string; toolNames: string[] }[]) => {
-    connectionId: string;
-    toolNames: string[];
-  }[],
+  next: (current: AgentMcpSelection[]) => AgentMcpSelection[],
 ) {
-  const [{ mcpSelections }, { items }] = await Promise.all([workspace(id), listMcpConnections()]);
-  const revisions = new Map(items.map((item) => [item.id, item.updatedAt.toISOString()]));
-  const selections = next(mcpSelections).map((selection) => {
-    const revision = revisions.get(selection.connectionId);
-    if (!revision) throw new OperationFailure('MCP connection not found.', 'not_found');
-    return { ...selection, revision };
-  });
-  settle(await persistAgentMcpConnections(actor, id, selections));
+  settle(await persistAgentMcpConnections(actor, id, next));
   return { connections: (await workspace(id)).mcpSelections };
 }
 
@@ -138,10 +130,10 @@ export const adminOperations = [
     }),
     output: z.object({ budgets: z.record(z.string(), z.number().nullable()), message: z.string() }),
     async handler({ agentId: id, budgets }, { actor }) {
-      const { agent } = await workspace(id);
-      const next = { ...parseBudgets(agent.budgets), ...budgets };
-      const saved = settle(await persistBudgets(actor, id, next));
-      return { budgets: next, message: saved.message };
+      const saved = settle(
+        await persistBudgets(actor, id, (current) => ({ ...current, ...budgets })),
+      );
+      return { budgets: saved.budgets, message: saved.message };
     },
   }),
   defineOperation({

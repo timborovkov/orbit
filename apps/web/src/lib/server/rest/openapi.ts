@@ -16,6 +16,7 @@ const errors = {
   '403': errorResponse('The token’s scope does not include this operation (`scope`).'),
   '404': errorResponse('The record or route does not exist (`not_found`, `unknown_operation`).'),
   '409': errorResponse('Refused in the current state, such as a stale version (`rejected`).'),
+  '413': errorResponse('The request body is larger than 12 MB (`too_large`).'),
   '429': errorResponse('Rate limit exceeded; retry in a minute.'),
   '500': errorResponse('The operation failed (`internal`).'),
 };
