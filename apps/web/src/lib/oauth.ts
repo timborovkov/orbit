@@ -116,6 +116,21 @@ export function redirectUriProblem(value: string): string | null {
   return /^[a-z][a-z0-9+.-]*:$/.test(scheme) ? null : 'Redirect URIs need a valid scheme.';
 }
 
+const LOOPBACK_AUTHORITY = /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?(?=[/?]|$)/;
+
+/**
+ * Whether a requested redirect URI is one the client registered or published.
+ * The match is exact, except that a loopback HTTP URI may use any port: native
+ * apps such as Claude Code listen on a free port chosen at sign-in (RFC 8252
+ * §7.3).
+ */
+export function redirectUriAllowed(requested: string, allowed: readonly string[]) {
+  if (allowed.includes(requested)) return true;
+  if (redirectUriProblem(requested) || !LOOPBACK_AUTHORITY.test(requested)) return false;
+  const withoutPort = (uri: string) => uri.replace(LOOPBACK_AUTHORITY, 'http://$1');
+  return allowed.some((uri) => withoutPort(uri) === withoutPort(requested));
+}
+
 /** Largest Client ID Metadata Document Orbit reads, in bytes. */
 export const CLIENT_METADATA_MAX_BYTES = 5 * 1024;
 const CLIENT_METADATA_MIN_SECONDS = 5 * 60;
@@ -233,6 +248,11 @@ export function clientMetadataCacheSeconds(cacheControl: string | null) {
 export function redirectDisplayHost(redirectUri: string) {
   const url = new URL(redirectUri);
   return url.host || url.protocol.replace(/:$/, '');
+}
+
+/** Whether the redirect goes to an app on the administrator's own computer. */
+export function isLoopbackRedirect(redirectUri: string) {
+  return loopbackHosts.has(new URL(redirectUri).hostname);
 }
 
 const CODE_CHALLENGE = /^[A-Za-z0-9_-]{43}$/;

@@ -15,6 +15,7 @@ import {
   parseRequestedScope,
   protectedResourceMetadata,
   redirectDisplayHost,
+  redirectUriAllowed,
   redirectUriProblem,
   refreshScope,
   safeNextPath,
@@ -53,6 +54,29 @@ test('redirect URIs refuse fragments, credentials, remote HTTP and dangerous sch
     `https://example.com/${'a'.repeat(2000)}`,
   ])
     expect(redirectUriProblem(uri)).not.toBeNull();
+});
+
+test('a loopback redirect may use any port, and everything else must match exactly', () => {
+  const published = ['http://localhost/callback', 'http://127.0.0.1/callback'];
+  for (const uri of [
+    'http://localhost/callback',
+    'http://localhost:52004/callback',
+    'http://127.0.0.1:52004/callback',
+  ])
+    expect(redirectUriAllowed(uri, published)).toBe(true);
+  expect(redirectUriAllowed('http://[::1]:9/cb?x=1', ['http://[::1]:8080/cb?x=1'])).toBe(true);
+  for (const uri of [
+    'http://localhost:52004/other',
+    'http://localhost:52004/callback?x=1',
+    'http://[::1]:52004/callback',
+    'https://localhost:52004/callback',
+    'http://localhost:99999/callback',
+    'http://localhost:1@evil.example/callback',
+    'http://localhost.evil.example:1/callback',
+    'http://evil.example/callback',
+  ])
+    expect(redirectUriAllowed(uri, published)).toBe(false);
+  expect(redirectUriAllowed('https://app.example:444/cb', ['https://app.example/cb'])).toBe(false);
 });
 
 test('the consent screen shows the redirect host, or the scheme of a native app', () => {
