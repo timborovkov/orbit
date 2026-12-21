@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm';
 
 import type { Tx } from '@/lib/db';
-import { recordOutboundUsage } from '@/lib/runtime/outbound/dispatch';
+import { recordOutboundUsage } from '@/lib/runtime/outbound/usage';
 import { relationshipStatus, XFollowingError } from '@/lib/runtime/x/following/provider';
 
 /** A dispatch marker survives a worker crash between the X write and our commit. */

@@ -19,8 +19,14 @@ export interface BrowserSite {
   /** Writes the site makes from the page when it publishes. Only an armed submission sends one. */
   publishRequests: readonly RegExp[];
   /**
-   * Other writes to the account, such as profile, settings, blocks or bookmarks. No agent session
-   * sends them; log-in requests stay outside this list.
+   * Requests that only load content although the site sends them as writes. Every other write
+   * from a browsing or submission session is blocked, so an endpoint Orbit does not know stays
+   * closed.
+   */
+  readRequests: readonly RegExp[];
+  /**
+   * Writes to the account, such as profile, settings, blocks or bookmarks, refused even while
+   * the agent logs in. Log-in endpoints change often, so the rest is open only during log-in.
    */
   accountWrites: readonly RegExp[];
   /**
@@ -51,7 +57,11 @@ export const browserSites: Record<BrowserSiteId, BrowserSite> = {
       /\/1\.1\/blocks\/create\b/,
       /\/1\.1\/mutes\/users\/create\b/,
     ],
-    // X's GraphQL reads are GET; every other GraphQL request is a mutation.
+    readRequests: [
+      /\/graphql\/[\w-]+\/(?:HomeTimeline|HomeLatestTimeline|SearchTimeline|TweetDetail|UserTweets|UserTweetsAndReplies|ListLatestTweetsTimeline)(?:[?#]|$)/,
+      /\/1\.1\/guest\/activate\.json\b/,
+      /^https:\/\/[\w.]+\/cdn-cgi\//,
+    ],
     accountWrites: [
       /\/graphql\//,
       /\/1\.1\/(?:account|friendships|dm|direct_messages|blocks|mutes|lists|saved_searches|statuses|favorites|users)\//,
@@ -87,6 +97,7 @@ export const browserSites: Record<BrowserSiteId, BrowserSite> = {
       /\/api\/(?:comment|vote|submit|subscribe|friend|compose|del|editusertext|block_user|save)\b/,
       /\/svc\/shreddit\/(?:comment|composer|vote|submit|post|subscribe|follow|dm)\b/,
     ],
+    readRequests: [/\/svc\/shreddit\/(?:more-comments|token)(?:[/?#]|$)/],
     accountWrites: [
       /\/api\/(?:v1\/me\/|site_admin|update|update_email|update_password|delete_user|setflair|selectflair|report|hide|unhide|unsave|block|unfriend|leavemoderator|leavecontributor)\b/,
       /\/svc\/shreddit\/(?:settings|user-settings|profile|update-profile)\b/,
@@ -144,7 +155,14 @@ export function isPublishRequest(site: BrowserSiteId, url: string, method: strin
   return browserSites[site].publishRequests.some((pattern) => pattern.test(url));
 }
 
-/** A write to the site that is not the approved publication: always blocked for agents. */
+/** A request that loads content, whatever its method. */
+export function isReadRequest(site: BrowserSiteId, url: string, method: string) {
+  return (
+    !isWriteMethod(method) || browserSites[site].readRequests.some((pattern) => pattern.test(url))
+  );
+}
+
+/** A write to the account itself: blocked for agents even while they log in. */
 export function isAccountWrite(site: BrowserSiteId, url: string, method: string) {
   if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return false;
   return browserSites[site].accountWrites.some((pattern) => pattern.test(url));

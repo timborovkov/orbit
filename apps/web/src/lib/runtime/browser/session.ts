@@ -1,4 +1,4 @@
-import { and, eq, gt, ne, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, ne, sql } from 'drizzle-orm';
 import type { Browser, BrowserContext, Page, Request, Route } from 'playwright-core';
 
 import {
@@ -8,6 +8,7 @@ import {
   isAccountWrite,
   isPublishControl,
   isPublishRequest,
+  isReadRequest,
   isWriteMethod,
   normalizeHandle,
   onRulesDomain,
@@ -16,17 +17,18 @@ import {
 } from '@/lib/browser/sites';
 import type { BrowserSubmitPlan } from '@/lib/browser/submit';
 import { browserViewport, type TakeoverInput } from '@/lib/browser/takeover';
+import { parseBudgets } from '@/lib/budgets';
 import { db } from '@/lib/db';
 import { egressProxy } from '@/lib/runtime/browser/egress';
 import {
   acquireBrowserLease,
   loadAgentBrowserSites,
   openBrowserProfile,
-  pruneBrowserScreenshots,
   releaseBrowserLease,
   renewBrowserLease,
   saveBrowserProfile,
 } from '@/lib/runtime/browser/store';
+import { recordOutboundUsage } from '@/lib/runtime/outbound/usage';
 import { isPublicPage, publicPageUrl } from '@/lib/runtime/research/urls';
 import {
   agentBrowserSites,
@@ -35,8 +37,13 @@ import {
   type BrowserPurpose,
   browserSteps,
   controls,
+  policyDecisions,
+  usageCounters,
 } from '@/lib/schema';
 import { putObject, storageConfigured } from '@/lib/storage/objects';
+
+/** A change a full-control session made, as the policy log records it. */
+const BROWSER_WRITE = 'browser.write';
 
 export class BrowserSessionError extends Error {}
 
@@ -264,6 +271,21 @@ const observeScript = () => {
       createdAt: post.getAttribute('created-timestamp') ?? undefined,
     });
   }
+  for (const comment of Array.from(
+    document.querySelectorAll<HTMLElement>('shreddit-comment'),
+  ).slice(0, 40)) {
+    const permalink = comment.getAttribute('permalink') ?? '';
+    const author = comment.getAttribute('author') ?? '';
+    const id = comment.getAttribute('thingid') ?? '';
+    if (!permalink || !author || !id) continue;
+    posts.push({
+      id,
+      url: 'https://www.reddit.com' + permalink,
+      authorHandle: author,
+      text: (comment.querySelector('[slot="comment"]')?.textContent ?? '').trim().slice(0, 2000),
+      createdAt: comment.getAttribute('created') ?? undefined,
+    });
+  }
   const challenge = Boolean(
     document.querySelector(
       'iframe[src*="recaptcha"],iframe[src*="hcaptcha"],iframe[src*="arkoselabs"],iframe[src*="funcaptcha"],iframe[src*="challenges.cloudflare"],#arkose_iframe',
@@ -435,6 +457,17 @@ function graphQLRead(request: Request) {
   );
 }
 
+async function stopSignals(agentId: string) {
+  const [[control], [agent]] = await Promise.all([
+    db().select({ paused: controls.paused }).from(controls).where(eq(controls.id, 1)),
+    db().select({ lifecycle: agents.lifecycle }).from(agents).where(eq(agents.id, agentId)),
+  ]);
+  return {
+    paused: control?.paused ?? true,
+    halted: agent?.lifecycle === 'paused' || agent?.lifecycle === 'stopped',
+  };
+}
+
 const logInPath = /\/(?:log-?in|sign-?in|signin|auth|session\/new)(?:[/?#.]|$)/i;
 
 async function sessionScope(agentId: string, site: BrowserSiteRules) {
@@ -468,15 +501,12 @@ export class BrowserSession {
   private recipientId?: string;
   /** Changes a full-control session sent to its own site since the agent last counted them. */
   private writes = 0;
-  /** True while a click or Enter the agent asked for runs: its requests to the site are changes. */
-  private counting = false;
-  /** Changes still allowed in the current step, and why the next one would be refused. */
-  private writeBudget = 0;
-  private budgetReason = '';
+  /** When each of this session's changes was sent; recorded steps can lag behind them. */
+  private writeTimes: number[] = [];
+  /** Changes refused during the current input, and why. */
   private blockedWrites = 0;
-  /** Set when the last check found that full control may not change the site right now. */
-  private writesStopped = false;
-  /** Full control: rechecks the pause, the agent and the write mode between inputs. */
+  private budgetReason = '';
+  /** Closes the session when outbound actions are paused or the agent is paused or stopped. */
   private stopWatch?: ReturnType<typeof setInterval>;
   /** Ask first: the form the approved control submits, when it has one. */
   private armedTarget: string | null = null;
@@ -485,6 +515,8 @@ export class BrowserSession {
   /** The one request a submission let through; its response is the action's result. */
   private publishedRequest?: Request;
   private closed = false;
+  /** The session was closed by a pause or stop. */
+  private stopped = false;
   observed?: PageObservation;
 
   private constructor(
@@ -591,10 +623,13 @@ export class BrowserSession {
       context.on('response', (response) => void opened.noteRecipient(response.url(), response));
       page.on('download', (download) => void download.cancel());
       open.set(agentId, opened);
-      if (opened.fullControl) {
-        // Pages write on their own and on scroll, so a pause must not wait for the next click.
-        opened.stopWatch = setInterval(() => void opened.refreshStop(), 5_000);
-        void opened.refreshStop();
+      // An administrator drives a takeover, so only the agent's own sessions stop with it.
+      if (purpose !== 'takeover') {
+        const before = await stopSignals(agentId);
+        opened.stopWatch = setInterval(
+          () => void opened.closeWhenStopped(before).catch(() => undefined),
+          3_000,
+        );
       }
       return opened;
     } catch (error) {
@@ -632,12 +667,24 @@ export class BrowserSession {
           return route.abort('blockedbyclient');
         this.publishes++;
         this.publishedRequest = request;
-      } else if (isAccountWrite(id, url, method)) return route.abort('blockedbyclient');
-      // Log-in checks such as CAPTCHAs may write to their own hosts; nothing else leaves.
-      else if (write && !onRulesDomain(this.site, url) && !this.logInWrites())
+      } else if (write && !this.builtInWriteAllowed(id, request))
         return route.abort('blockedbyclient');
     } else if (write && !(await this.writeAllowed(request))) return route.abort('blockedbyclient');
     return route.continue();
+  }
+
+  /**
+   * Writes on X and Reddit other than the approved action: requests known to load content, and
+   * while logging in whatever is not a change to the account. Log-in checks such as CAPTCHAs
+   * write to their own hosts.
+   */
+  private builtInWriteAllowed(id: BrowserSiteId, request: Request) {
+    const url = request.url();
+    if (onRulesDomain(this.site, url)) {
+      if (isReadRequest(id, url, request.method()) || graphQLRead(request)) return true;
+      if (isAccountWrite(id, url, request.method())) return false;
+    }
+    return this.logInWrites();
   }
 
   private logInWrites() {
@@ -683,17 +730,28 @@ export class BrowserSession {
     if (!onRulesDomain(this.site, this.page.url()) || this.onOtherAgentPage()) return false;
     const own = onRulesDomain(this.site, url);
     if (this.fullControl) {
-      // Requests the page sends on its own, such as analytics or loading data, are not the
-      // agent's changes. Those during its input are, within the hourly limit. Once a pause,
-      // a stopped agent or a changed write mode is seen, the page writes nothing to the site.
       if (!own) return true;
-      if (!this.counting) return !this.writesStopped;
-      if (this.writesStopped || this.writeBudget <= 0) {
+      // A beacon reports what the page saw. Refusing it keeps analytics from using up the limit.
+      if (request.resourceType() === 'ping') return false;
+      // Orbit cannot tell a change the agent caused from one the page makes by itself, so each
+      // counts, and each is checked against the pause and the limits as it leaves.
+      const state = await this.writeState().catch(() => null);
+      const reason = state
+        ? state.reason
+        : 'Orbit could not check whether changes are allowed. Finish with what you found.';
+      if (reason || this.closed) {
         this.blockedWrites++;
+        this.budgetReason = reason ?? '';
         return false;
       }
-      this.writeBudget--;
+      // Changes this session sent while the check ran count too: nothing awaits from here on.
+      if (this.recentWrites() >= state!.left) {
+        this.blockedWrites++;
+        this.budgetReason = state!.spent;
+        return false;
+      }
       this.writes++;
+      this.writeTimes.push(Date.now());
       return true;
     }
     if (this.site.writeMode === 'ask' && this.purpose === 'submit' && this.armed) {
@@ -758,13 +816,20 @@ export class BrowserSession {
       .catch(() => false);
   }
 
+  private recentWrites() {
+    const since = Date.now() - 60 * 60_000;
+    this.writeTimes = this.writeTimes.filter((at) => at > since);
+    return this.writeTimes.length;
+  }
+
   /**
-   * Whether full control may change the site now, and how many changes are left this hour:
-   * only while the site still allows full control, the agent is live and outbound actions are
-   * not paused.
+   * Whether full control may change the site now: only while the site still allows it, the agent
+   * is live, outbound actions are not paused and the outbound budget is not spent. `left` is
+   * the hour's limit less what the agent's other sessions sent.
    */
-  private async writeState() {
-    const [[used], [control], [agent], [current]] = await Promise.all([
+  private async writeState(): Promise<{ reason?: string; left: number; spent: string }> {
+    const today = new Date().toISOString().slice(0, 10);
+    const [[used], [control], [agent], [current], usage] = await Promise.all([
       db()
         .select({
           count: sql<number>`coalesce(sum((${browserSteps.detail}->>'writes')::int), 0)::int`,
@@ -774,11 +839,15 @@ export class BrowserSession {
           and(
             eq(browserSteps.agentId, this.agentId),
             eq(browserSteps.site, this.site.key),
+            ne(browserSteps.sessionId, this.sessionId),
             gt(browserSteps.createdAt, sql`now() - interval '1 hour'`),
           ),
         ),
       db().select({ paused: controls.paused }).from(controls).where(eq(controls.id, 1)),
-      db().select({ lifecycle: agents.lifecycle }).from(agents).where(eq(agents.id, this.agentId)),
+      db()
+        .select({ lifecycle: agents.lifecycle, budgets: agents.budgets })
+        .from(agents)
+        .where(eq(agents.id, this.agentId)),
       db()
         .select({
           writeMode: agentBrowserSites.writeMode,
@@ -791,57 +860,67 @@ export class BrowserSession {
             eq(agentBrowserSites.domain, this.site.key),
           ),
         ),
+      db()
+        .select({
+          period: usageCounters.period,
+          start: usageCounters.periodStart,
+          sent: usageCounters.outboundActions,
+        })
+        .from(usageCounters)
+        .where(
+          and(
+            eq(usageCounters.agentId, this.agentId),
+            inArray(usageCounters.periodStart, [today, `${today.slice(0, 7)}-01`]),
+          ),
+        ),
     ]);
+    const refuse = (reason: string) => ({ reason, left: 0, spent: reason });
     if ((control?.paused ?? true) || agent?.lifecycle !== 'live')
-      return {
-        stopped: true,
-        budget: 0,
-        reason:
-          'Outbound actions are paused or the agent is not live, so changes to the site are blocked. Finish with what you found.',
-      };
+      return refuse(
+        'Outbound actions are paused or the agent is not live, so changes to the site are blocked. Finish with what you found.',
+      );
     if (current?.writeMode !== 'full')
-      return {
-        stopped: true,
-        budget: 0,
-        reason: `${this.site.label} no longer allows this agent to make changes. Finish with what you found.`,
-      };
+      return refuse(
+        `${this.site.label} no longer allows this agent to make changes. Finish with what you found.`,
+      );
+    const budgets = parseBudgets(agent.budgets);
+    const sent = (period: string, start: string) =>
+      usage.find((row) => row.period === period && row.start === start)?.sent ?? 0;
+    if (
+      sent('day', today) >= budgets.dailyOutboundActions ||
+      sent('month', `${today.slice(0, 7)}-01`) >= budgets.monthlyOutboundActions
+    )
+      return refuse(
+        'This agent used its outbound action budget, so changes to the site are blocked. Finish with what you found.',
+      );
     return {
-      stopped: false,
-      budget: Math.max(0, current.writesPerHour - (used?.count ?? 0)),
-      reason: `This agent made ${current.writesPerHour} changes on ${this.site.label} in the last hour. Finish, and act again later.`,
+      left: Math.max(0, current.writesPerHour - (used?.count ?? 0)),
+      spent: `This agent made ${current.writesPerHour} changes on ${this.site.label} in the last hour. Finish, and act again later.`,
     };
   }
 
-  /** Recheck whether full control may still change the site; a failed check stops writes. */
-  private async refreshStop() {
-    if (!this.fullControl || this.closed) return;
-    const state = await this.writeState().catch(() => null);
-    this.writesStopped = state?.stopped ?? true;
-    if (this.writesStopped)
-      this.budgetReason =
-        state?.reason ??
-        'Orbit could not check whether changes are allowed. Finish with what you found.';
+  /**
+   * Close the session once the workspace or the agent is paused or stopped. A session opened
+   * while outbound was already paused only reads, so it may finish.
+   */
+  private async closeWhenStopped(before: { paused: boolean; halted: boolean }) {
+    const now = await stopSignals(this.agentId);
+    if ((now.paused && !before.paused) || (now.halted && !before.halted)) {
+      this.stopped = true;
+      await this.close();
+    } else Object.assign(before, now);
   }
 
   /**
-   * Run an input the agent asked for. In full control, its requests to the site are changes,
-   * within the site's current writes-per-hour limit. A quiet input, such as Escape, has its
-   * refused changes dropped without failing the step.
+   * Run an input the agent asked for. In full control, a change to the site it causes that is
+   * refused fails the step. A quiet input, such as Escape, has its refused changes dropped
+   * without failing.
    */
   private async acting(run: () => Promise<void>, quiet = false) {
-    if (!this.fullControl) return run();
-    const state = await this.writeState();
-    this.writeBudget = state.budget;
-    this.budgetReason = state.reason;
-    this.writesStopped = state.stopped;
     this.blockedWrites = 0;
-    this.counting = true;
-    try {
-      await run();
-    } finally {
-      this.counting = false;
-    }
-    if (this.blockedWrites && !quiet) throw new BrowserSessionError(this.budgetReason);
+    await run();
+    if (this.fullControl && this.blockedWrites && !quiet)
+      throw new BrowserSessionError(this.budgetReason);
   }
 
   get published() {
@@ -856,7 +935,6 @@ export class BrowserSession {
       );
     if (!url || !this.mayOpen(url))
       throw new BrowserSessionError(`Only ${this.site.label} pages can be opened.`);
-    await this.refreshStop();
     await this.page.goto(url.href, { waitUntil: 'domcontentloaded', timeout: 30_000 });
     await this.settle();
   }
@@ -1161,7 +1239,6 @@ export class BrowserSession {
   }
 
   async scroll(direction: 'down' | 'up') {
-    await this.refreshStop();
     await this.page.mouse.wheel(0, direction === 'down' ? 800 : -800);
     await this.page.waitForTimeout(800);
   }
@@ -1197,6 +1274,12 @@ export class BrowserSession {
     await this.refreshFrame();
   }
 
+  get closedReason() {
+    return this.stopped
+      ? 'Outbound actions or the agent were paused or stopped, so Orbit closed the browser.'
+      : 'The browser session ended.';
+  }
+
   get isClosed() {
     return this.closed;
   }
@@ -1222,9 +1305,9 @@ export class BrowserSession {
         });
       }
     }
-    await db()
-      .insert(browserSteps)
-      .values({
+    const writes = typeof detail.writes === 'number' ? detail.writes : 0;
+    await db().transaction(async (tx) => {
+      await tx.insert(browserSteps).values({
         agentId: this.agentId,
         sessionId: this.sessionId,
         runId: this.owner.runId ?? null,
@@ -1237,6 +1320,21 @@ export class BrowserSession {
         url: this.page.url().slice(0, 2048),
         screenshotKey,
       });
+      if (!writes) return;
+      // One step is one outbound action, however many requests the site needed for it.
+      await recordOutboundUsage(tx, this.agentId);
+      await tx.insert(policyDecisions).values({
+        agentId: this.agentId,
+        runId: this.owner.runId ?? null,
+        actionType: BROWSER_WRITE,
+        decision: 'allow',
+        reasons: [
+          `Full control on ${this.site.label}: ${action} sent ${writes} ${writes === 1 ? 'change' : 'changes'}.`,
+        ],
+        intentId: this.owner.intentId ?? null,
+        actor: this.owner.runId ? `run:${this.owner.runId}` : 'system:browser',
+      });
+    });
   }
 
   /** Close the session; save the profile unless the session ended in an unknown state. */
@@ -1246,6 +1344,9 @@ export class BrowserSession {
     clearInterval(this.lease.renew);
     clearInterval(this.stopWatch);
     try {
+      // Changes the page sent after the last step still count against the limits.
+      const writes = this.takeWrites();
+      if (writes) await this.record('close', { writes }).catch(() => undefined);
       // The open web started without the agent's sign-ins; saving it would drop them.
       if (save && this.site.key !== OPEN_WEB) {
         const state = await this.context.storageState();
@@ -1257,7 +1358,6 @@ export class BrowserSession {
       if (open.get(this.agentId) === this) open.delete(this.agentId);
       frames.delete(this.agentId);
       await releaseBrowserLease(this.agentId, this.sessionId);
-      void pruneBrowserScreenshots().catch(() => undefined);
     }
   }
 

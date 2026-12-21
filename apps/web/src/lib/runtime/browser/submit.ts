@@ -27,6 +27,16 @@ import {
 } from '@/lib/schema';
 
 const pendingOrAllowed = ['allow', 'needs-approval'];
+
+/**
+ * Which actions count against a new one. A proposal waits for any other that may still go out;
+ * a delivery only for those that went, or two agents' waiting proposals would block each other.
+ */
+type Stage = 'propose' | 'deliver';
+const counts = (stage: Stage) =>
+  stage === 'propose'
+    ? inArray(actionIntents.decision, pendingOrAllowed)
+    : sql`exists (select 1 from outbound_actions sent where sent.intent_id = action_intents.id and sent.status in ('sending', 'sent'))`;
 const threadWindowMs = 7 * 24 * 60 * 60 * 1000;
 
 /** The plan stored on an intent, re-checked when an administrator edits or approves it. */
@@ -65,7 +75,7 @@ export async function browserReplyExists(tx: Tx, agentId: string, postId: string
   return Boolean(row);
 }
 
-async function apiReplyExists(tx: Tx, agentId: string, postId: string) {
+async function apiReplyExists(tx: Tx, agentId: string, postId: string, stage: Stage) {
   const [row] = await tx
     .select({ id: actionIntents.id })
     .from(actionIntents)
@@ -74,11 +84,48 @@ async function apiReplyExists(tx: Tx, agentId: string, postId: string) {
         eq(actionIntents.agentId, agentId),
         eq(actionIntents.actionType, X_REPLY_ACTION),
         sql`${actionIntents.idempotencyKey} like ${'%:' + postId}`,
+        counts(stage),
+      ),
+    )
+    .limit(1);
+  return Boolean(row);
+}
+
+/** A follow through the browser and one through the X API are the same follow. */
+export async function browserFollowExists(tx: Tx, agentId: string, username: string) {
+  const [row] = await tx
+    .select({ id: actionIntents.id })
+    .from(actionIntents)
+    .where(
+      and(
+        eq(actionIntents.agentId, agentId),
+        eq(actionIntents.actionType, BROWSER_SUBMIT),
+        eq(
+          actionIntents.idempotencyKey,
+          `browser.submit:x:follow:${agentId}:${username.toLowerCase()}`,
+        ),
         inArray(actionIntents.decision, pendingOrAllowed),
       ),
     )
     .limit(1);
   return Boolean(row);
+}
+
+async function apiFollowExists(tx: Tx, agentId: string, handle: string, stage: Stage) {
+  // Only follows still under way: x_following drops an account the agent later unfollowed.
+  const waiting =
+    stage === 'propose'
+      ? sql`(i.review_status = 'pending' or o.status in ('queued', 'sending'))`
+      : sql`o.status = 'sending'`;
+  const [row] = await tx.execute<{ found: boolean }>(sql`select (
+    exists (select 1 from x_following where agent_id = ${agentId} and lower(username) = ${handle})
+    or exists (
+      select 1 from action_intents i left join outbound_actions o on o.intent_id = i.id
+      where i.agent_id = ${agentId} and i.action_type = 'x.follow'
+        and lower(i.payload->>'username') = ${handle} and ${waiting}
+    )
+  ) as found`);
+  return Boolean(row?.found);
 }
 
 /** Handles of accounts other Orbit agents operate on this site, through the browser or the X API. */
@@ -150,7 +197,7 @@ async function xConversation(tx: Tx, postId: string) {
 }
 
 /** Another agent already acted in this conversation, through the browser or the X API. */
-async function otherAgentInThread(tx: Tx, agentId: string, plan: BrowserSubmitPlan) {
+async function otherAgentInThread(tx: Tx, agentId: string, plan: BrowserSubmitPlan, stage: Stage) {
   if (!plan.threadId || plan.kind === 'follow') return false;
   const since = new Date(Date.now() - threadWindowMs);
   const [browser] = await tx
@@ -162,7 +209,7 @@ async function otherAgentInThread(tx: Tx, agentId: string, plan: BrowserSubmitPl
         eq(actionIntents.actionType, BROWSER_SUBMIT),
         sql`${actionIntents.payload}->>'site' = ${plan.site}`,
         sql`(${actionIntents.payload}->>'threadId' = ${plan.threadId} or ${actionIntents.payload}->>'targetId' = ${plan.threadId})`,
-        inArray(actionIntents.decision, pendingOrAllowed),
+        counts(stage),
         gt(actionIntents.createdAt, since),
       ),
     )
@@ -183,7 +230,7 @@ async function otherAgentInThread(tx: Tx, agentId: string, plan: BrowserSubmitPl
             and ${sourceEvents.threadId} = ${plan.threadId}
             and ${actionIntents.idempotencyKey} like '%:' || ${sourceEvents.providerEventId}
         ))`,
-        inArray(actionIntents.decision, pendingOrAllowed),
+        counts(stage),
         gt(actionIntents.createdAt, since),
       ),
     )
@@ -285,6 +332,89 @@ async function deliveryLimit(tx: Tx, agentId: string, plan: BrowserSubmitPlan, o
   return null;
 }
 
+/** Why a built-in site's action may not go out: the account, and other Orbit agents. */
+async function builtInRefusal(
+  tx: Tx,
+  agentId: string,
+  plan: BrowserSubmitPlan,
+  stage: Stage,
+): Promise<string | null> {
+  if (!isBrowserSite(plan.site)) return null;
+  const site = browserSites[plan.site];
+  const [account] = await tx
+    .select({
+      handle: browserAccounts.handle,
+      disclosed: browserAccounts.automationDisclosed,
+      status: browserAccounts.status,
+    })
+    .from(browserAccounts)
+    .where(and(eq(browserAccounts.agentId, agentId), eq(browserAccounts.site, plan.site)));
+  if (!account) return `This agent has no ${site.label} account in Orbit.`;
+  if (!account.disclosed)
+    return `An administrator must confirm the ${site.label} account is labelled as automated before it can publish.`;
+  if (plan.handle && plan.handle === account.handle)
+    return 'Choose another account’s content, not this agent’s own.';
+  const other = await otherAgentHandle(tx, agentId, plan);
+  if (other)
+    return `@${other} is operated by another Orbit agent. Orbit agents do not interact with each other.`;
+  if (await otherAgentInThread(tx, agentId, plan, stage))
+    return 'Another Orbit agent already took part in this conversation.';
+  if (
+    plan.site === 'x' &&
+    plan.kind === 'reply' &&
+    (await apiReplyExists(tx, agentId, plan.targetId!, stage))
+  )
+    return 'This agent already has a reply to this post through the X API.';
+  if (
+    plan.site === 'x' &&
+    plan.kind === 'follow' &&
+    (await apiFollowExists(tx, agentId, plan.handle!, stage))
+  )
+    return 'This agent already follows this account through the X API.';
+  return null;
+}
+
+/** Why an added site's action may not go out: an unlabelled account, or another agent's page. */
+async function addedSiteRefusal(
+  tx: Tx,
+  agentId: string,
+  plan: BrowserSubmitPlan,
+): Promise<string | null> {
+  const [account] = await tx
+    .select({ disclosed: browserAccounts.automationDisclosed })
+    .from(browserAccounts)
+    .where(and(eq(browserAccounts.agentId, agentId), eq(browserAccounts.site, plan.site)));
+  if (account && !account.disclosed)
+    return `An administrator must confirm the ${plan.site} account is labelled as automated before it can act.`;
+  const others = await tx
+    .select({ handle: browserAccounts.handle })
+    .from(browserAccounts)
+    .where(and(eq(browserAccounts.site, plan.site), ne(browserAccounts.agentId, agentId)));
+  const segments = new Set(
+    (URL.parse(plan.url)?.pathname ?? '')
+      .toLowerCase()
+      .split('/')
+      .map((segment) => segment.replace(/^@/, '')),
+  );
+  const other = others.find(({ handle }) => segments.has(handle.toLowerCase()));
+  if (other)
+    return `${other.handle} is operated by another Orbit agent. Orbit agents do not interact with each other.`;
+  return null;
+}
+
+/**
+ * The checks made when the action was proposed, again at delivery: an approval can come days
+ * later, after an account changed or another agent joined the conversation.
+ */
+async function deliveryRefusal(tx: Tx, agentId: string, stored: BrowserSubmitPlan) {
+  if (!isBrowserSite(stored.site)) return addedSiteRefusal(tx, agentId, stored);
+  const plan =
+    stored.site === 'x' && stored.targetId && stored.threadId
+      ? { ...stored, threadId: await xConversation(tx, stored.targetId) }
+      : stored;
+  return builtInRefusal(tx, agentId, plan, 'deliver');
+}
+
 /** Checks for a declared browser action that do not depend on the gateway's grants. */
 export async function bindBrowserSubmit(
   tx: Tx,
@@ -300,35 +430,8 @@ export async function bindBrowserSubmit(
       ? { ...parsed.plan, threadId: await xConversation(tx, parsed.plan.targetId) }
       : parsed.plan;
   if (!isBrowserSite(plan.site)) return bindAddedSiteAction(tx, policy, plan, runId);
-  const site = browserSites[plan.site];
-  const [account] = await tx
-    .select({
-      handle: browserAccounts.handle,
-      disclosed: browserAccounts.automationDisclosed,
-      status: browserAccounts.status,
-    })
-    .from(browserAccounts)
-    .where(and(eq(browserAccounts.agentId, agentId), eq(browserAccounts.site, plan.site)));
-  if (!account) return { error: `This agent has no ${site.label} account in Orbit.` };
-  if (!account.disclosed)
-    return {
-      error: `An administrator must confirm the ${site.label} account is labelled as automated before it can publish.`,
-    };
-  if (plan.handle && plan.handle === account.handle)
-    return { error: 'Choose another account’s content, not this agent’s own.' };
-  const other = await otherAgentHandle(tx, agentId, plan);
-  if (other)
-    return {
-      error: `@${other} is operated by another Orbit agent. Orbit agents do not interact with each other.`,
-    };
-  if (await otherAgentInThread(tx, agentId, plan))
-    return { error: 'Another Orbit agent already took part in this conversation.' };
-  if (
-    plan.site === 'x' &&
-    plan.kind === 'reply' &&
-    (await apiReplyExists(tx, agentId, plan.targetId!))
-  )
-    return { error: 'This agent already has a reply to this post through the X API.' };
+  const refused = await builtInRefusal(tx, agentId, plan, 'propose');
+  if (refused) return { error: refused };
   const limit = await limitReached(tx, agentId, plan);
   if (limit) return { error: limit };
   return {
@@ -369,29 +472,8 @@ async function bindAddedSiteAction(
   if (site.writeMode === 'read') return { error: `${plan.site} is read-only for this agent.` };
   if (site.writeMode === 'full')
     return { error: `${plan.site} allows changes directly: use browser_task there.` };
-  const [account] = await tx
-    .select({ disclosed: browserAccounts.automationDisclosed })
-    .from(browserAccounts)
-    .where(and(eq(browserAccounts.agentId, agentId), eq(browserAccounts.site, plan.site)));
-  if (account && !account.disclosed)
-    return {
-      error: `An administrator must confirm the ${plan.site} account is labelled as automated before it can act.`,
-    };
-  const others = await tx
-    .select({ handle: browserAccounts.handle })
-    .from(browserAccounts)
-    .where(and(eq(browserAccounts.site, plan.site), ne(browserAccounts.agentId, agentId)));
-  const segments = new Set(
-    (URL.parse(plan.url)?.pathname ?? '')
-      .toLowerCase()
-      .split('/')
-      .map((segment) => segment.replace(/^@/, '')),
-  );
-  const other = others.find(({ handle }) => segments.has(handle.toLowerCase()));
-  if (other)
-    return {
-      error: `${other.handle} is operated by another Orbit agent. Orbit agents do not interact with each other.`,
-    };
+  const refused = await addedSiteRefusal(tx, agentId, plan);
+  if (refused) return { error: refused };
   const limit = await limitReached(tx, agentId, plan);
   if (limit) return { error: limit };
   return {
@@ -439,6 +521,15 @@ export function publishedId(body: unknown): string | null {
   return null;
 }
 
+async function mayNotDeliver(
+  tx: Tx,
+  plan: BrowserSubmitPlan,
+  outbound: { id: string; agentId: string },
+): Promise<{ error: string; deferUntil?: Date } | null> {
+  const refused = await deliveryRefusal(tx, outbound.agentId, plan);
+  return refused ? { error: refused } : deliveryLimit(tx, outbound.agentId, plan, outbound.id);
+}
+
 /**
  * Deliver an approved browser action. The browser model prepares it outside any transaction;
  * the dispatch transaction then re-checks policy and pause and clicks the prepared control once.
@@ -465,9 +556,7 @@ export async function dispatchBrowserSubmit(job: JobRecord, signal: AbortSignal)
     });
   const { outbound, intent } = loaded;
   // Checked before preparing so a full hour does not spend a browser session.
-  const waiting = await db().transaction((tx) =>
-    deliveryLimit(tx, outbound.agentId, plan, outbound.id),
-  );
+  const waiting = await db().transaction((tx) => mayNotDeliver(tx, plan, outbound));
   if (waiting)
     return processOutboundJob(job, signal, {
       actionType: BROWSER_SUBMIT,
@@ -495,8 +584,8 @@ export async function dispatchBrowserSubmit(job: JobRecord, signal: AbortSignal)
         actionType: BROWSER_SUBMIT,
         prepareDelivery: async (tx, _row, current) => {
           // Checked again under the dispatch lock, so parallel deliveries cannot both pass.
-          const limited = await deliveryLimit(tx, outbound.agentId, plan, outbound.id);
-          if (limited) return limited;
+          const refused = await mayNotDeliver(tx, plan, outbound);
+          if (refused) return refused;
           return {
             recipients: current.recipients,
             provider: BROWSER_PROVIDER,

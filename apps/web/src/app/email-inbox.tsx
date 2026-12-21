@@ -153,6 +153,12 @@ function SelectedThread({
             </div>
             <span className="state-label">{message.status}</span>
           </header>
+          {message.senderAuthentication === 'fail' && (
+            <p className="email-unverified" role="note">
+              Unverified sender. The sending domain’s checks failed, so this may not be from the
+              address shown.
+            </p>
+          )}
           {message.personId && (
             <Link className="person-source-link" href={`/people/${message.personId}`}>
               View sender in People

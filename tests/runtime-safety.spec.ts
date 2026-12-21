@@ -1,6 +1,7 @@
 import { expect, type Page, test } from '@playwright/test';
 import postgres from 'postgres';
 
+import { completeRun } from './completed-run';
 import { truncateWorkspaceFixtures } from './fixture-cleanup';
 import { capturePage } from './screenshot';
 import { openAccessSection, openWorkspaceTab } from './workspace-nav';
@@ -62,12 +63,22 @@ test('lifecycle controls, budgets and run states on desktop and mobile', async (
   await expect(page.locator('.agent-name-line')).toContainText('Paused');
   await expect(page.locator('#lifecycle .lifecycle-card.is-selected h3')).toHaveText('Paused');
 
+  const agentId = new URL(page.url()).pathname.split('/')[2]!;
+  await page.getByRole('button', { name: 'Set Live', exact: true }).click();
+  await expect(
+    page
+      .getByRole('list', { name: 'Agent lifecycle' })
+      .getByText('This version has not completed a run yet', { exact: false }),
+  ).toBeVisible();
+  const checked = await completeRun(sql, agentId);
   await page.getByRole('button', { name: 'Set Live', exact: true }).click();
   await expect(page.locator('.agent-name-line')).toContainText('Live');
   await expect(page.locator('#lifecycle .lifecycle-card.is-selected h3')).toHaveText('Live');
   await expect(
     page.getByText('the agent can send through its permitted channels', { exact: false }),
   ).toBeVisible();
+
+  await sql`DELETE FROM simulation_runs WHERE id=${checked}`;
 
   await openAccessSection(page, 'Budgets');
   await expect(page.getByRole('heading', { name: 'Budgets', exact: true })).toBeVisible();

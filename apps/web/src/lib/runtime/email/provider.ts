@@ -1,6 +1,7 @@
 import { convert } from 'html-to-text';
 import { z } from 'zod';
 
+import { senderAuthentication } from '@/lib/runtime/email/opt-out';
 import { readTextBody } from '@/lib/runtime/read-text-body';
 
 const receivedEmail = z.object({
@@ -52,6 +53,7 @@ export async function fetchReceivedEmail(
       Object.entries(email.headers ?? {}).map(([name, value]) => [name.toLowerCase(), value]),
     );
     const fromHeader = headers.get('from');
+    const authentication = senderAuthentication(headers.get('authentication-results'));
     const text = email.text?.trim() ?? '';
     const body =
       text ||
@@ -71,6 +73,7 @@ export async function fetchReceivedEmail(
         emailHeaderIds(email.message_id).at(0) ??
         null,
       ...(fromHeader && { fromHeader }),
+      ...(authentication && { senderAuthentication: authentication }),
       inReplyTo: emailHeaderIds(headers.get('in-reply-to')),
       referenceIds: emailHeaderIds(headers.get('references')),
     };

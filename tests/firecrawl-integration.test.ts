@@ -201,7 +201,7 @@ test('prefers an encrypted agent key and falls back to the environment after rem
     ).toMatchObject({ message: 'Agent key saved.' });
     const [stored] =
       await sql`select encrypted_key as "encryptedKey" from agent_firecrawl_credentials where agent_id = ${scope.agentId}`;
-    expect(stored.encryptedKey).toMatch(/^v1:/);
+    expect(stored.encryptedKey).toMatch(/^v2:/);
     expect(stored.encryptedKey).not.toContain('test-agent-override');
     expect((await loadFirecrawlConfig(scope.agentId)).key).toBe('test-agent-override');
     await persistResearchCredential('Firecrawl', actor, scope.agentId, null);
@@ -454,7 +454,7 @@ test('Treg grants are agent-scoped and rechecked on dispatch, separately from ke
   await persistResearchCredential('Treg', actor, scope.agentId, 'fixture-treg-agent');
   const [override] =
     await sql`select encrypted_key from agent_treg_credentials where agent_id = ${scope.agentId}`;
-  expect(override.encrypted_key).toMatch(/^v1:/);
+  expect(override.encrypted_key).toMatch(/^v2:/);
   expect(await lookup(tools, 'override')).toHaveProperty('untrustedResult');
   await persistResearchCredential('Treg', actor, scope.agentId, null);
   expect(await lookup(tools, 'fallback')).toHaveProperty('untrustedResult');

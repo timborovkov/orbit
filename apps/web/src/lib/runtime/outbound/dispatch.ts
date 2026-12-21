@@ -1,4 +1,4 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 
 import { db, type Tx } from '@/lib/db';
 import { enqueueJob } from '@/lib/queue/jobs';
@@ -8,7 +8,7 @@ import { INTRODUCTION_REVIEW } from '@/lib/runtime/introductions/types';
 import { CHANNEL_OUTBOUND_JOB, type OutboundActionStatus } from '@/lib/runtime/outbound/types';
 import { inboundJobPriority, routineActionPolicy } from '@/lib/runtime/routines/responses';
 import { manualXReplyBlocksDelivery } from '@/lib/runtime/x/manual-reply-review';
-import { actionIntents, outboundActions, usageCounters } from '@/lib/schema';
+import { actionIntents, outboundActions } from '@/lib/schema';
 
 /** Queue a policy-approved intent while holding the agent lock. */
 export async function enqueueOutbound(
@@ -135,37 +135,6 @@ export async function markOutboundStatus(
       ...(update.completedAt !== undefined ? { completedAt: update.completedAt } : {}),
     })
     .where(eq(outboundActions.id, outboundId));
-}
-
-/** Increment outbound usage counters after a successful external send. */
-export async function recordOutboundUsage(
-  store: Tx,
-  agentId: string,
-  count = 1,
-  today = new Date().toISOString().slice(0, 10),
-) {
-  await store
-    .insert(usageCounters)
-    .values([
-      {
-        agentId,
-        period: 'day',
-        periodStart: today,
-        outboundActions: count,
-      },
-      {
-        agentId,
-        period: 'month',
-        periodStart: `${today.slice(0, 7)}-01`,
-        outboundActions: count,
-      },
-    ])
-    .onConflictDoUpdate({
-      target: [usageCounters.agentId, usageCounters.period, usageCounters.periodStart],
-      set: {
-        outboundActions: sql`${usageCounters.outboundActions} + ${count}`,
-      },
-    });
 }
 
 export async function loadOutboundForDispatch(outboundId: string, store = db()) {

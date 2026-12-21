@@ -886,6 +886,19 @@ html:has(.console-bar) {
     monospace;
   color: var(--muted);
 }
+.consent-confirm {
+  justify-content: flex-start;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+.consent-confirm input {
+  accent-color: var(--workspace-accent);
+}
 .consent-warning {
   margin: 4px 0 0;
 }

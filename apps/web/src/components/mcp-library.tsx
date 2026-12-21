@@ -68,7 +68,7 @@ export function McpLibrary({ items, agents }: { items: McpListItem[]; agents: Ag
       headers: [{ id: crypto.randomUUID(), key: '', value: '' }],
       clearHeaders: false,
       hasHeaders: connection.hasHeaders,
-      discovered: tools.map((tool) => tool.name),
+      discovered: [],
     });
     setOpen(true);
   }

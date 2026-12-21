@@ -12,7 +12,7 @@ Set these variables on the web service:
 | `OPENROUTER_API_KEY`   | Optional. Default OpenRouter key for agents without a per-agent override.          |
 | `ORBIT_ENCRYPTION_KEY` | Optional until you save per-agent keys. Random 64-character hex master key.        |
 
-Set `OPENROUTER_API_KEY` when you want a deployment-wide OpenRouter default; agents may still store an encrypted override under **Access**. Set `ORBIT_ENCRYPTION_KEY` before saving those per-agent credentials. The environment default works without an encryption key because it is never written to PostgreSQL. Deploy the web and worker together so both pick up the same schema; migrations apply automatically. No channel credentials are needed for manual simulation. OAuth and magic links are deferred. Password sessions expire after eight hours; rotating the password invalidates existing sessions. Login allows ten account-wide attempts per fifteen minutes.
+Set `OPENROUTER_API_KEY` when you want a deployment-wide OpenRouter default; agents may still store an encrypted override under **Access**. Set `ORBIT_ENCRYPTION_KEY` before saving those per-agent credentials. The environment default works without an encryption key because it is never written to PostgreSQL. Deploy the web and worker together so both pick up the same schema; migrations apply automatically. No channel credentials are needed for manual simulation. OAuth and magic links are deferred. Password sessions expire after eight hours; see [Access recovery and key rotation](#access-recovery-and-key-rotation) for lockouts and rotation. `MCP_PRIVATE_HOSTS` (web and worker, comma separated) is needed only for MCP servers on private addresses; others must be public.
 
 Service settings (sources, Dockerfiles, pre-deploy commands, replicas and volumes) live in [`.railway/railway.ts`](../.railway/railway.ts). Railway never reads it during a deploy: change a setting there, then run `railway config plan` and `railway config apply` with the Railway CLI. The file declares every service and volume because an apply deletes the ones it leaves out. Variables stay in the Railway dashboard.
 
@@ -124,13 +124,35 @@ Use the web service's public `APP_URL` when registering the callback URI.
 See [X agent accounts](x-agent-accounts.md) for setup and
 [X replies](x-discovery-replies.md) for authorization and fixture checks.
 
+## Access recovery and key rotation
+
+Login allows ten attempts per fifteen minutes across the whole deployment, so
+someone guessing passwords also locks the administrator out. The lock clears by
+itself. To clear it at once, run this against the deployment's database:
+
+```sql
+delete from login_attempts where identity = 'admin';
+```
+
+Changing `ORBIT_ADMIN_PASSWORD` ends every signed-in session, but not API tokens
+or connected clients. After a suspected leak, also revoke both under
+**Settings**.
+
+To rotate `ORBIT_ENCRYPTION_KEY`, set the new key and move the old one to
+`ORBIT_ENCRYPTION_KEY_PREVIOUS` on web and worker in the same deploy. Existing
+credentials and browser profiles stay readable, and each is encrypted with the
+new key only when it is next saved. Remove the old key once nothing depends on
+it: credentials still encrypted with it then have to be entered again, and those
+agents sign in to their sites again.
+
 ## Agent browsers
 
 The worker image installs Debian's Chromium and sets `BROWSER_EXECUTABLE_PATH`.
 Each open session costs a few hundred MB of worker memory, so raise
 `BROWSER_MAX_SESSIONS` (default 2) only with the worker's memory limit. Signed-in
-profiles live encrypted in PostgreSQL under `ORBIT_ENCRYPTION_KEY`; rotating that
-key signs every agent out.
+profiles live encrypted in PostgreSQL under `ORBIT_ENCRYPTION_KEY`. The worker
+deletes step screenshots after `BROWSER_SCREENSHOT_RETENTION_DAYS` (default 14);
+the text record of each step stays.
 
 Live view and takeover go from the web service to the worker over Railway's
 private network. Set `BROWSER_LIVE_PORT` on the worker (it listens on `::`,

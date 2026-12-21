@@ -9,6 +9,7 @@ import { lifecycleStates } from '@/lib/lifecycle';
 import type { AgentMcpSelection } from '@/lib/mcp-allowlist';
 import { createAgentFromTemplate } from '@/lib/server/agents-mutations';
 import { persistGlobalPause } from '@/lib/server/controls-mutations';
+import { removeDoNotContact } from '@/lib/server/do-not-contact';
 import { deleteKnowledgeDocument, uploadKnowledgeDocument } from '@/lib/server/knowledge-mutations';
 import { persistBudgets, persistLifecycle } from '@/lib/server/lifecycle-mutations';
 import { persistAgentMcpConnections } from '@/lib/server/mcp-mutations';
@@ -463,6 +464,23 @@ export const adminOperations = [
       const created = await createAgentFromTemplate(actor, templateId, { name, mission });
       if (!created.ok) throw new OperationFailure('Template not found.', 'not_found');
       return { agentId: created.agentId, lifecycle: 'shadow' as const };
+    },
+  }),
+  defineOperation({
+    name: 'remove_do_not_contact',
+    title: 'Let agents contact someone again',
+    description: `Remove one entry from the workspace’s do-not-contact list. An entry with source opt-out means the person asked agents to stop: remove it only when they asked to hear from you again or the entry is wrong. ${confirm}`,
+    scope: 'admin',
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+    http: { method: 'DELETE', path: '/do-not-contact/{recipient}' },
+    input: z.object({
+      recipient: z.string().min(1).max(320).describe('recipient from list_do_not_contact.'),
+    }),
+    output: message,
+    async handler({ recipient }, { actor }) {
+      if (!(await removeDoNotContact(actor, recipient)))
+        throw new OperationFailure('Entry not found.', 'not_found');
+      return { message: `Removed ${recipient} from the do-not-contact list.` };
     },
   }),
 ];

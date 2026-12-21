@@ -11,10 +11,11 @@ export async function workerBrowserLive(
 ) {
   const base = env().WORKER_INTERNAL_URL;
   if (!base) return null;
+  const method = init.method ?? 'GET';
   return fetch(new URL(`/agents/${agentId}/${path}`, base), {
-    method: init.method ?? 'GET',
+    method,
     headers: {
-      'x-orbit-live-token': browserLiveToken(agentId),
+      'x-orbit-live-token': browserLiveToken({ agentId, method, path }),
       ...(init.body !== undefined && { 'content-type': 'application/json' }),
     },
     body: init.body === undefined ? undefined : JSON.stringify(init.body),

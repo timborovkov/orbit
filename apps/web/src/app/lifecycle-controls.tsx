@@ -23,7 +23,7 @@ export function LifecycleControls({
         <h2>Lifecycle</h2>
         <p className="muted">
           Setting a mode applies it immediately. In Live mode, the agent can send through its
-          permitted channels.
+          permitted channels. The current version must complete a run before it can go live.
         </p>
       </div>
       <ul className="lifecycle-cards" role="list" aria-label="Agent lifecycle">

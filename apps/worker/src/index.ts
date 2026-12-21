@@ -16,6 +16,7 @@ import {
 } from '@/lib/runtime/approval-work';
 import { handleBrowserLiveRequest, stopAllTakeovers } from '@/lib/runtime/browser/live';
 import { closeBrowser } from '@/lib/runtime/browser/session';
+import { pruneBrowserScreenshots } from '@/lib/runtime/browser/store';
 import { CHANNEL_EVENT_JOB, processChannelEventJob } from '@/lib/runtime/channels/ingest';
 import {
   channelJobs,
@@ -227,6 +228,7 @@ const worker = startJobWorker({
       reconcileDeadOutboundJobs(),
       scheduleMemoryMaintenance(),
       expireStaleApprovals(),
+      pruneBrowserScreenshots(),
       expireStaleDiscoveryApprovals(),
       reconcileSuspendedApprovals(),
     ]);

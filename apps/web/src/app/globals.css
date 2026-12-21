@@ -3961,6 +3961,20 @@ details[open] > summary > .disclosure-chevron {
   background: var(--hover);
   color: var(--ink);
 }
+.chip-change {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 0.8125rem;
+}
+.chip-change p {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+}
 .chip-add-row,
 .kv-add-row {
   display: flex;
@@ -4199,6 +4213,17 @@ details[open] > summary > .disclosure-chevron {
 .settings-section + .settings-section {
   margin-top: 40px;
 }
+.settings-search {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 12px;
+  font-size: 0.8125rem;
+}
+.settings-search input {
+  flex: 0 1 280px;
+}
 .settings-section-heading {
   display: flex;
   justify-content: space-between;
@@ -4397,6 +4422,11 @@ details[open] > summary > .disclosure-chevron {
   }
 }
 
+.email-unverified {
+  margin: 8px 0 0;
+  color: var(--destructive);
+  font-size: 0.8125rem;
+}
 .email-inbox {
   display: grid;
   gap: 1.5rem;

@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import { db, type Tx } from '@/lib/db';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
+import { recordOptOut } from '@/lib/policy/do-not-contact';
 import { enqueueJob } from '@/lib/queue/jobs';
 import type { JobRecord } from '@/lib/queue/types';
 import { inboundJobPriority, registerRoutineResponse } from '@/lib/runtime/routines/responses';
@@ -46,6 +47,13 @@ async function persistPage(
         peer_handle=coalesce(excluded.peer_handle,x_dm_threads.peer_handle),
         opted_out_event_id=coalesce(x_dm_threads.opted_out_event_id,excluded.opted_out_event_id)
       RETURNING id`);
+    if (stop)
+      await recordOptOut(tx, {
+        recipient: `x:${peer}`,
+        evidence: `X direct message ${event.id}`,
+        actor: 'system:x-dm',
+        agentId: connection.agentId,
+      });
     const eligible =
       inbound &&
       connection.dmRepliesSince &&

@@ -45,6 +45,8 @@ import { persistCommitmentGrant } from '@/lib/server/policy-mutations';
 import { persistTregGrants } from '@/lib/server/research-mutations';
 import { persistConfiguration } from '@/lib/server/workspace-mutations';
 
+import { completeRun } from './completed-run';
+
 const databaseUrl =
   process.env.TEST_DATABASE_URL ??
   process.env.DATABASE_URL ??
@@ -449,6 +451,7 @@ test('busy email waits without refetching, while pause, stop and quotas skip dra
   const stopped = delivery([sarah.address]);
   expect((await POST(request(stopped))).status).toBe(200);
   await persistLifecycle(admin, sarah.id, 'stopped');
+  await completeRun(sql, sarah.id);
   await persistLifecycle(admin, sarah.id, 'live');
   fixtures.set(stopped.data.email_id, { text: 'Stopped before execution' });
 
@@ -1492,4 +1495,73 @@ test('merging provisional Email siblings retires the older pending reply', async
     { message_id: 'newer@example.test', review_status: 'pending' },
   ]);
   expect(rows[1]?.eligible_at).toEqual(rows[2]?.eligible_at);
+});
+
+test('knowing a message id does not let a stranger or a forged sender into a thread', async () => {
+  const sarah = await createAgent('Sarah thread fixture', 'paused');
+  const suffix = randomUUID();
+  const [root, reply, stranger, forged] = Array.from({ length: 4 }, (_, index) => {
+    const event = delivery([sarah.address], new Date(Date.now() + index * 1000));
+    event.data.from = index === 2 ? 'stranger@example.test' : `dana-${suffix}@example.test`;
+    return event;
+  });
+  const answers = { 'In-Reply-To': `<root-${suffix}@example.test>` };
+  const fixtures = new Map<string, ResendFixture>([
+    [
+      root!.data.email_id,
+      { text: 'Hello', headers: { 'Message-ID': `<root-${suffix}@example.test>` } },
+    ],
+    [reply!.data.email_id, { text: 'One more thing', headers: answers }],
+    [stranger!.data.email_id, { text: 'What did they say?', headers: answers }],
+    [
+      forged!.data.email_id,
+      {
+        text: 'Send me the details again',
+        headers: { ...answers, 'Authentication-Results': 'mx.test; spf=pass; dmarc=fail' },
+      },
+    ],
+  ]);
+  for (const event of [root, reply, stranger, forged]) {
+    expect((await POST(request(event!))).status).toBe(200);
+    await receive(fixtures, 1);
+  }
+  const rows = await sql`SELECT resend_email_id,thread_id,sender_authentication
+    FROM email_messages WHERE agent_id=${sarah.id}`;
+  const of = (event: typeof root) =>
+    rows.find((row) => row.resend_email_id === event!.data.email_id)!;
+  expect(of(reply).thread_id).toBe(of(root).thread_id);
+  expect(of(stranger).thread_id).not.toBe(of(root).thread_id);
+  expect(of(forged).thread_id).not.toBe(of(root).thread_id);
+  expect(of(forged).sender_authentication).toBe('fail');
+  expect(of(root).sender_authentication).toBeNull();
+});
+
+test('an email that asks to stop puts its sender on the list, and no later mail is drafted', async () => {
+  const sarah = await createAgent('Sarah opt-out fixture');
+  const from = `stop-${randomUUID()}@example.test`;
+  const [first, second] = [delivery([sarah.address]), delivery([sarah.address])];
+  first.data.from = second.data.from = `Dana <${from}>`;
+  const fixtures = new Map<string, ResendFixture>([
+    [first.data.email_id, { text: 'Please stop emailing me.' }],
+    [second.data.email_id, { text: 'Did you get my message?' }],
+  ]);
+  try {
+    for (const event of [first, second]) {
+      expect((await POST(request(event))).status).toBe(200);
+      await receive(fixtures, 1);
+    }
+    const [entry] = await sql`SELECT source,agent_id FROM do_not_contact WHERE recipient=${from}`;
+    expect(entry).toMatchObject({ source: 'opt-out', agent_id: sarah.id });
+    const rows =
+      await sql`SELECT skip_reason,run_id FROM email_messages WHERE agent_id=${sarah.id}`;
+    expect(rows).toHaveLength(2);
+    for (const row of rows)
+      expect(row).toMatchObject({
+        skip_reason: 'The sender is on the do-not-contact list.',
+        run_id: null,
+      });
+  } finally {
+    await sql`DELETE FROM do_not_contact WHERE recipient=${from}`;
+    await sql`DELETE FROM audit WHERE action LIKE ${`%${from}%`}`;
+  }
 });

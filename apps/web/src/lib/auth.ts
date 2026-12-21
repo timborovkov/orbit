@@ -1,4 +1,4 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
 import { cache } from 'react';
 
@@ -10,12 +10,25 @@ import { and, eq, gt, sql } from 'drizzle-orm';
 import { db } from '@/lib/db';
 import { env } from '@/lib/env';
 import { currentPrincipal, requirePrincipalScope, type Scope } from '@/lib/principal';
+import { derivedKey } from '@/lib/runtime/secrets';
 import { audit, sessions } from '@/lib/schema';
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 function matches(a: string, b: string) {
   return timingSafeEqual(Buffer.from(hash(a)), Buffer.from(hash(b)));
 }
+/**
+ * Ties a session to the password it was opened with, so changing the password ends it. Keyed, so
+ * a copy of the database cannot be used to guess the password.
+ */
+function passwordFingerprint(config: { ORBIT_ADMIN_PASSWORD: string }) {
+  const key = process.env.ORBIT_ENCRYPTION_KEY
+    ? derivedKey('admin-session')
+    : // Without a master key the database URL is the only other server-side secret.
+      hash(process.env.DATABASE_URL ?? '');
+  return createHmac('sha256', key).update(config.ORBIT_ADMIN_PASSWORD).digest('hex');
+}
+
 export async function checkOrigin() {
   const origin = (await headers()).get('origin');
   if (origin !== new URL(env().APP_URL).origin) throw new Error('Invalid request origin');
@@ -43,7 +56,7 @@ export const getAdminEmailForSession = cache(async function getAdminEmailForSess
         eq(sessions.tokenHash, hash(token)),
         gt(sessions.expiresAt, new Date()),
         eq(sessions.email, config.ORBIT_ADMIN_EMAIL),
-        eq(sessions.credentialHash, hash(config.ORBIT_ADMIN_PASSWORD)),
+        eq(sessions.credentialHash, passwordFingerprint(config)),
       ),
     );
   return found.at(0)?.email ?? null;
@@ -86,7 +99,7 @@ async function createSession() {
     .values({
       tokenHash: hash(token),
       email: config.ORBIT_ADMIN_EMAIL,
-      credentialHash: hash(config.ORBIT_ADMIN_PASSWORD),
+      credentialHash: passwordFingerprint(config),
       expiresAt: new Date(Date.now() + 8 * 3600000),
     });
   (await cookies()).set('orbit-session', token, {
@@ -125,13 +138,13 @@ export async function signIn(form: FormData) {
   if (Number(result.at(0)?.attempts) > 10) return 'limited' as const;
   const email = form.get('email');
   const password = form.get('password');
-  if (
-    typeof email !== 'string' ||
-    typeof password !== 'string' ||
-    !matches(email, config.ORBIT_ADMIN_EMAIL) ||
-    !matches(password, config.ORBIT_ADMIN_PASSWORD)
-  )
-    return 'invalid' as const;
+  // Compare both, so the response time does not tell which one was wrong.
+  const emailMatches = matches(typeof email === 'string' ? email : '', config.ORBIT_ADMIN_EMAIL);
+  const passwordMatches = matches(
+    typeof password === 'string' ? password : '',
+    config.ORBIT_ADMIN_PASSWORD,
+  );
+  if (!emailMatches || !passwordMatches) return 'invalid' as const;
   await createSession();
   await db().insert(audit).values({
     actor: config.ORBIT_ADMIN_EMAIL,

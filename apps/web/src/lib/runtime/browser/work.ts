@@ -2,6 +2,7 @@ import { desc, eq } from 'drizzle-orm';
 
 import { type BrowserSiteKey, normalizeHandle, OPEN_WEB } from '@/lib/browser/sites';
 import type { BrowserSubmitPlan } from '@/lib/browser/submit';
+export { BROWSER_SUBMIT } from '@/lib/browser/submit';
 import { BudgetError } from '@/lib/budgets';
 import { db } from '@/lib/db';
 import { reserveRequestQuota } from '@/lib/policy/gateway';
@@ -27,7 +28,6 @@ import { configurations, credentials, sourceEvents } from '@/lib/schema';
 
 export const BROWSER_PROVIDER = 'browser';
 export const BROWSER_TASK = 'browser.task';
-export const BROWSER_SUBMIT = 'browser.submit';
 
 export type BrowserWorkOutcome = {
   status: 'done' | 'failed' | 'challenge' | 'needs_login' | 'unavailable' | 'busy';

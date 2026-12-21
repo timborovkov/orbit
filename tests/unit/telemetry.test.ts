@@ -12,6 +12,7 @@ import {
 } from '@/lib/observability/langfuse-attributes';
 import {
   redactSentryEvent,
+  redactSentrySpan,
   redactString,
   redactValue,
   safeOrbitTags,
@@ -242,6 +243,46 @@ describe('redaction', () => {
     const sanitized = sanitizeError(new Error(drizzleMessage), 'Orbit web request failed');
     expect(sanitized.message).toBe('Orbit web request failed');
     expect(sanitized.message).not.toMatch(/PRIVATE_/);
+  });
+
+  test('strips query strings and provider keys from Sentry events', () => {
+    const event = redactSentryEvent({
+      message: 'GET https://api.example.com/x?code=PRIVATE_CODE failed for re_AbCdEf1234567890xyz',
+      transaction: 'GET /oauth/authorize?state=PRIVATE_STATE',
+      request: { url: 'https://orbit.example/oauth/authorize?code=PRIVATE_CODE#PRIVATE' },
+      breadcrumbs: [{ data: { url: 'https://orbit.example/s?q=PRIVATE_QUERY' } }],
+    });
+    expect(event.request?.url).toBe('https://orbit.example/oauth/authorize');
+    expect(event.transaction).toBe('GET /oauth/authorize');
+    expect(JSON.stringify(event)).not.toMatch(/PRIVATE|re_AbCd/);
+    expect(redactString(`x AAAA${'b%2'.repeat(15)} y`)).toBe('x [redacted] y');
+    expect(redactString('fc-0123456789abcdef0123456789abcdef')).toBe('[redacted]');
+    expect(redactString('core_messages_received_total')).toBe('core_messages_received_total');
+  });
+
+  test('scrubs performance spans but keeps what makes them useful', () => {
+    const span = redactSentrySpan<{ name: string; attributes: Record<string, unknown> }>({
+      name: 'GET https://api.example.com/users?email=PRIVATE',
+      attributes: {
+        'url.full': 'https://api.example.com/users?email=PRIVATE',
+        'url.query': 'email=PRIVATE',
+        'http.request.header.cookie': 'PRIVATE',
+        'gen_ai.input.messages': 'PRIVATE prompt',
+        'gen_ai.usage.input_tokens': 12,
+        'user.email': 'PRIVATE',
+        'db.query.text': 'select id from agents where id = $1',
+        'http.response.status_code': 200,
+      },
+    });
+    expect(span).toEqual({
+      name: 'GET https://api.example.com/users',
+      attributes: {
+        'url.full': 'https://api.example.com/users',
+        'gen_ai.usage.input_tokens': 12,
+        'db.query.text': 'select id from agents where id = $1',
+        'http.response.status_code': 200,
+      },
+    });
   });
 
   test('redacts Sentry breadcrumb arrays without throwing', () => {

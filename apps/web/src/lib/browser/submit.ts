@@ -12,6 +12,9 @@ import {
   onSiteDomain,
 } from '@/lib/browser/sites';
 
+/** The action type of a declared browser write. */
+export const BROWSER_SUBMIT = 'browser.submit';
+
 export const browserSubmitInput = z.object({
   site: z
     .string()

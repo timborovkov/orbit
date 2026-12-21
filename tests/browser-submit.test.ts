@@ -5,6 +5,7 @@ import postgres from 'postgres';
 
 import { budgetDefaults } from '@/lib/budgets';
 import { db } from '@/lib/db';
+import { doNotContactFailure } from '@/lib/policy/do-not-contact';
 import type { PolicyContext } from '@/lib/policy/gateway';
 import { claimJobs } from '@/lib/queue/jobs';
 import { browserLoginEmailSkip } from '@/lib/runtime/browser/codes';
@@ -185,6 +186,30 @@ test('proposals stop at the hourly limit', async () => {
   });
 });
 
+/** An approved action whose delivery job this worker has claimed. */
+async function approved(agentId: string, payload: Record<string, string>) {
+  const key = `browser.submit:${payload.site}:${payload.kind}:${agentId}:${randomUUID()}`;
+  const intentId = await intent(agentId, 'browser.submit', key, payload);
+  const [job] = await sql<{ id: string }[]>`insert into jobs (type, payload)
+    values ('browser.submit', ${sql.json({ agentId })}) returning id`;
+  const [outbound] = await sql<{ id: string }[]>`insert into outbound_actions
+    (agent_id, intent_id, action_type, status, idempotency_key, body, job_id)
+    values (${agentId}, ${intentId}, 'browser.submit', 'queued', ${key}, 'Hi', ${job.id}) returning id`;
+  await sql`update jobs set payload = payload || ${sql.json({ outboundId: outbound.id })}
+    where id = ${job.id}`;
+  const claimed = (await claimJobs({ workerId, types: ['browser.submit'], limit: 20 })).find(
+    ({ id }) => id === job.id,
+  );
+  if (!claimed) throw new Error('The delivery job was not claimed.');
+  return { claimed, outboundId: outbound.id };
+}
+
+const deliver = (claimed: Parameters<typeof dispatchBrowserSubmit>[0]) =>
+  dispatchBrowserSubmit(claimed, new AbortController().signal);
+
+const delivered = async (outboundId: string) =>
+  (await sql`select status, reason from outbound_actions where id = ${outboundId}`)[0];
+
 test('approved actions wait at delivery once the hourly limit has gone out', async () => {
   const self = await agent(`deliver_${postId().slice(0, 8)}`);
   const payload = { site: 'x', kind: 'post', url: 'https://x.com/compose/post', draft: 'Hi' };
@@ -197,32 +222,96 @@ test('approved actions wait at delivery once the hourly limit has gone out', asy
       values (${self}, ${id}, 'browser.submit', 'sent', ${key}, 'Hi', now() - interval '10 minutes')`;
   }
   // A third, approved together with them, is delivered now.
-  const key = `browser.submit:x:post:${self}:home:${randomUUID()}`;
-  const third = await intent(self, 'browser.submit', key, payload);
-  const [job] = await sql<{ id: string }[]>`insert into jobs (type, payload)
-    values ('browser.submit', ${sql.json({ agentId: self })}) returning id`;
-  const [outbound] = await sql<{ id: string }[]>`insert into outbound_actions
-    (agent_id, intent_id, action_type, status, idempotency_key, body, job_id)
-    values (${self}, ${third}, 'browser.submit', 'queued', ${key}, 'Hi', ${job.id}) returning id`;
-  await sql`update jobs set payload = payload || ${sql.json({ outboundId: outbound.id })}
-    where id = ${job.id}`;
-  const claimed = (await claimJobs({ workerId, types: ['browser.submit'], limit: 20 })).find(
-    ({ id }) => id === job.id,
-  );
-  expect(claimed).toBeDefined();
+  const { claimed, outboundId } = await approved(self, payload);
   const before = Date.now();
-  const result = await dispatchBrowserSubmit(claimed!, new AbortController().signal);
+  const result = await deliver(claimed);
   expect(result).toMatchObject({ deferUntil: expect.any(Date) });
   const wait = (result as { deferUntil: Date }).deferUntil.getTime() - before;
   expect(wait).toBeGreaterThan(14 * 60_000);
   expect(wait).toBeLessThan(16 * 60_000);
-  const [row] = await sql`select status, reason from outbound_actions where id = ${outbound.id}`;
-  expect(row).toEqual({
+  expect(await delivered(outboundId)).toEqual({
     status: 'queued',
     reason: 'Waiting: this agent sent 2 X post actions in the last hour.',
   });
   // No browser session was opened for it.
   expect(await sql`select 1 from browser_leases where agent_id = ${self}`).toHaveLength(0);
+});
+
+test('delivery repeats the account and conversation checks made at proposal', async () => {
+  const self = await agent(`late_${postId().slice(0, 8)}`);
+  const peer = await agent(`lateb_${postId().slice(0, 8)}`);
+  const [root, target] = [postId(), postId()];
+  await seenPost(self, target, root);
+  const payload = {
+    site: 'x',
+    kind: 'like',
+    url: `https://x.com/erin/status/${target}`,
+    targetId: target,
+    threadId: root,
+  };
+  const reply = { site: 'x', kind: 'like', targetId: root, threadId: root };
+  const key = `browser.submit:x:like:${peer}:${root}`;
+  const peerIntent = await intent(peer, 'browser.submit', key, reply);
+
+  // The peer's own proposal still waits, so it holds nothing up: delivery goes on to the browser,
+  // which this fixture has no configuration for.
+  const waiting = await approved(self, payload);
+  await expect(deliver(waiting.claimed)).rejects.toThrow('no saved configuration');
+  await sql`delete from jobs where id = ${waiting.claimed.id}`;
+
+  await sql`insert into outbound_actions
+    (agent_id, intent_id, action_type, status, idempotency_key, body, dispatched_at)
+    values (${peer}, ${peerIntent}, 'browser.submit', 'sent', ${key}, '', now())`;
+  const joined = await approved(self, payload);
+  await deliver(joined.claimed);
+  expect(await delivered(joined.outboundId)).toEqual({
+    status: 'blocked',
+    reason: 'Another Orbit agent already took part in this conversation.',
+  });
+
+  await sql`update browser_accounts set automation_disclosed = false where agent_id = ${self}`;
+  const unlabelled = await approved(self, { ...payload, targetId: postId() });
+  await deliver(unlabelled.claimed);
+  expect(await delivered(unlabelled.outboundId)).toMatchObject({
+    status: 'blocked',
+    reason: expect.stringContaining('labelled as automated'),
+  });
+  expect(await sql`select 1 from browser_leases where agent_id = ${self}`).toHaveLength(0);
+});
+
+test('no action reaches someone on the do-not-contact list, whatever form names them', async () => {
+  const self = await agent();
+  const [post, unseen, authorId] = [postId(), postId(), postId()];
+  const handle = `dnc_${postId().slice(0, 8)}`;
+  await seenPost(self, post, post, handle.toUpperCase());
+  await sql`update source_events set author_id = ${authorId} where provider_event_id = ${post}`;
+  const check = (type: string, recipients: string[], payload?: Record<string, unknown>) =>
+    db().transaction((tx) => doNotContactFailure(tx, self, { type, recipients, payload }));
+  // The handle in the URL is the model's; the post's author is who it reaches.
+  const like = { site: 'x', kind: 'like', targetId: post, handle: 'someone_else' };
+  const listed = 'This person is on the do-not-contact list. No agent may contact them.';
+  expect(await check('browser.submit', [], like)).toBeNull();
+
+  // A refused API reply also stops the browser path.
+  await sql`insert into recipient_consents (agent_id, recipient, scope, evidence, granted, actor)
+    values (${self}, ${`x:${authorId}`}, 'x.reply', 'Declined', false, ${actor})`;
+  expect(await check('browser.submit', [], like)).toContain('declined or revoked consent');
+  await sql`delete from recipient_consents where agent_id = ${self}`;
+
+  await sql`insert into do_not_contact (recipient, source, evidence, actor)
+    values (${`x:@${handle}`}, 'admin', '', ${actor})`;
+  try {
+    expect(await check('browser.submit', [], like)).toBe(listed);
+    expect(await check('x.reply', [`x:${authorId}`])).toBe(listed);
+    expect(await check('x_dm.reply', [`x:${authorId}`])).toBe(listed);
+    expect(await check('x.post', [], { draft: `Thanks @${handle}!` })).toBe(listed);
+    expect(await check('x.reply', [`x:${postId()}`])).toBeNull();
+    expect(await check('browser.submit', [], { ...like, targetId: unseen })).toContain(
+      'has not seen who wrote this post',
+    );
+  } finally {
+    await sql`delete from do_not_contact where actor = ${actor}`;
+  }
 });
 
 test('browsing is granted and withdrawn per agent', async () => {

@@ -5,10 +5,10 @@ import { environmentTregKey } from '@/lib/runtime/treg/settings';
 import { optionalXBearerToken } from '@/lib/runtime/x/settings';
 
 /** Worker process env — shared module so web/worker both typecheck without Nest-style packages. */
-function optionalHexKey(value: string | undefined) {
+function optionalHexKey(value: string | undefined, name = 'ORBIT_ENCRYPTION_KEY') {
   if (!value) return undefined;
   if (!/^[a-fA-F0-9]{64}$/.test(value)) {
-    throw new Error('ORBIT_ENCRYPTION_KEY must be a 64-character hex string');
+    throw new Error(`${name} must be a 64-character hex string`);
   }
   return value;
 }
@@ -47,6 +47,10 @@ export function parseWorkerEnv(input: Record<string, string | undefined>) {
   return {
     DATABASE_URL: databaseUrl,
     ORBIT_ENCRYPTION_KEY: optionalHexKey(input.ORBIT_ENCRYPTION_KEY),
+    ORBIT_ENCRYPTION_KEY_PREVIOUS: optionalHexKey(
+      input.ORBIT_ENCRYPTION_KEY_PREVIOUS,
+      'ORBIT_ENCRYPTION_KEY_PREVIOUS',
+    ),
     OPENROUTER_API_KEY: optionalOpenRouterKey(input.OPENROUTER_API_KEY),
     RESEND_API_KEY: optionalResendApiKey.parse(input.RESEND_API_KEY),
     RESEND_SENDING_DOMAIN: sendingEmailDomain(input.RESEND_SENDING_DOMAIN),

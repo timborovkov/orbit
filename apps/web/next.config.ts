@@ -10,14 +10,25 @@ const nextConfig: NextConfig = {
   devIndicators: false,
   // 10 MB knowledge + multipart overhead for knowledge uploads through Server Actions.
   experimental: { serverActions: { bodySizeLimit: '12mb' } },
-  // The OAuth consent screen must never be framed (clickjacking an Approve).
+  poweredByHeader: false,
+  // The console never needs framing; approving inside a frame would allow clickjacking.
   async headers() {
     return [
       {
-        source: '/oauth/authorize',
+        source: '/:path*',
         headers: [
           { key: 'X-Frame-Options', value: 'DENY' },
+          { key: 'Strict-Transport-Security', value: 'max-age=31536000' },
+          { key: 'X-Content-Type-Options', value: 'nosniff' },
+        ],
+      },
+      {
+        // These replace what a route sets. The X callback sets stricter ones, because its URL
+        // holds a one-time code that must not reach the next page as a referrer.
+        source: '/((?!api/x/oauth/callback$).*)',
+        headers: [
           { key: 'Content-Security-Policy', value: "frame-ancestors 'none'" },
+          { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
         ],
       },
     ];

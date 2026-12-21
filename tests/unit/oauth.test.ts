@@ -16,7 +16,7 @@ import {
   protectedResourceMetadata,
   redirectDisplayHost,
   redirectUriProblem,
-  refreshScopeAllowed,
+  refreshScope,
   safeNextPath,
   verifyPkceS256,
 } from '@/lib/oauth';
@@ -83,11 +83,11 @@ test('requested scopes resolve to the highest named scope and refuse unknown one
 });
 
 test('a refresh may keep or narrow the granted scope but never widen it', () => {
-  expect(refreshScopeAllowed(null, 'operate')).toBe(true);
-  expect(refreshScopeAllowed('read', 'operate')).toBe(true);
-  expect(refreshScopeAllowed('operate', 'operate')).toBe(true);
-  expect(refreshScopeAllowed('admin', 'operate')).toBe(false);
-  expect(refreshScopeAllowed('bogus', 'admin')).toBe(false);
+  expect(refreshScope(null, 'operate')).toBe('operate');
+  expect(refreshScope('read', 'operate')).toBe('read');
+  expect(refreshScope('operate', 'operate')).toBe('operate');
+  expect(refreshScope('admin', 'operate')).toBeNull();
+  expect(refreshScope('bogus', 'admin')).toBeNull();
 });
 
 test('sign-in returns only to same-origin relative paths', () => {

@@ -150,6 +150,7 @@ export async function getEmailInbox(
           personId: personIdentities.personId,
           subject: emailMessages.subject,
           skipReason: emailMessages.skipReason,
+          senderAuthentication: emailMessages.senderAuthentication,
           waitingForCapacity: emailMessages.waitingForCapacity,
           jobStatus: jobs.status,
           runStatus: runs.status,
