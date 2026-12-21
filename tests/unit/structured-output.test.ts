@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import {
+  isGrammarTooLargeError,
   isStructuredOutputWithToolsError,
   modelSupportsStructuredOutputWithTools,
   structuredOutputToolsMiddleware,
@@ -133,5 +134,49 @@ describe('structuredOutputToolsMiddleware', () => {
     expect(retried[0]).toMatchObject({ tools: jsonAndTools.tools });
     expect(JSON.stringify(retried[0])).toContain('JSON Schema');
     expect(result).toMatchObject({ content: [] });
+  });
+  test('a grammar too large for schema and tools is retried with the schema in text, and later tool steps split', async () => {
+    // The shape of the SDK's APICallError for an OpenRouter 400.
+    const grammarError = Object.assign(new Error('Provider returned error'), {
+      statusCode: 400,
+      responseBody:
+        '{"error":{"message":"Provider returned error","code":400,"metadata":{"raw":"{\\"type\\":\\"error\\",\\"error\\":{\\"type\\":\\"invalid_request_error\\",\\"message\\":\\"The compiled grammar is too large, which would cause performance issues. Simplify your tool schemas or reduce the number of strict tools.\\"}}"}}}',
+    });
+    expect(isGrammarTooLargeError(grammarError)).toBe(true);
+    expect(isGrammarTooLargeError(new Error('rate limit'))).toBe(false);
+    const middleware = structuredOutputToolsMiddleware({ split: false });
+    const retried: unknown[] = [];
+    await middleware.wrapStream?.({
+      doStream: async () => {
+        throw grammarError;
+      },
+      doGenerate: async () => {
+        throw new Error('unused');
+      },
+      params: jsonAndTools as never,
+      model: {
+        doStream: async (params: unknown) => {
+          retried.push(params);
+          return { stream: new ReadableStream() };
+        },
+      } as never,
+    });
+    expect(retried).toHaveLength(1);
+    expect(retried[0]).not.toHaveProperty('responseFormat');
+    expect(JSON.stringify(retried[0])).toContain('JSON Schema');
+    // The next tool step does not send the rejected pair again.
+    const next = await middleware.transformParams?.({
+      type: 'stream',
+      params: jsonAndTools as never,
+      model: {} as never,
+    });
+    expect(next && 'responseFormat' in next ? next.responseFormat : undefined).toBeUndefined();
+    // The final step without tools keeps native JSON output.
+    const last = await middleware.transformParams?.({
+      type: 'stream',
+      params: { prompt: [], responseFormat: { type: 'json' } } as never,
+      model: {} as never,
+    });
+    expect(last).toMatchObject({ responseFormat: { type: 'json' } });
   });
 });
