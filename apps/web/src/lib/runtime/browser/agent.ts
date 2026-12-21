@@ -148,6 +148,7 @@ export async function runBrowserAgent(options: {
   // A model may call several tools in one turn and the SDK runs them together. Actions on one
   // page run in order, so a submit never races the typing and each change is logged with its step.
   let queue: Promise<unknown> = Promise.resolve();
+  const handedOver = 'The action is already handed over to Orbit. Take no further steps.';
   const inOrder = <T>(run: () => Promise<T>) => {
     const next = queue.then(run);
     queue = next.catch(() => undefined);
@@ -157,6 +158,8 @@ export async function runBrowserAgent(options: {
     inOrder(() => step(label, detail, run));
   const step = async (label: string, detail: Record<string, unknown>, run: () => Promise<void>) => {
     signal.throwIfAborted();
+    // The handed-over control is clicked on the page as it was: nothing may change it first.
+    if (readyRef !== undefined) return { error: handedOver };
     try {
       await run();
     } catch (error) {
@@ -216,6 +219,8 @@ export async function runBrowserAgent(options: {
       }),
       execute: ({ status, summary, findings, resultUrl }) =>
         inOrder(async () => {
+          // After ready, the handover stands: a later finish cannot change or cancel it.
+          if (readyRef !== undefined) return { error: handedOver };
           finished = { status, summary, findings, providerUrl: resultUrl };
           await session.record('finish', { status }).catch(() => undefined);
           return { ok: true };
@@ -259,6 +264,7 @@ export async function runBrowserAgent(options: {
       inputSchema: z.object({ ref: z.int().positive() }),
       execute: ({ ref }) =>
         inOrder(async () => {
+          if (readyRef !== undefined) return { error: handedOver };
           try {
             if (site.builtIn && !session.isPublishControl(ref))
               return {
@@ -283,30 +289,32 @@ export async function runBrowserAgent(options: {
         ref: z.int().positive(),
         secret: z.enum(['username', 'password', 'authenticator_code', 'emailed_code']),
       }),
-      execute: async ({ ref, secret }) => {
-        let value: string | null = null;
-        if (secret === 'username') value = account.username;
-        else if (secret === 'password') value = accountPassword(account);
-        else if (secret === 'authenticator_code') {
-          const key = accountTotpSecret(account);
-          value = key ? totpCode(key) : null;
-          if (!value) return { error: 'No authenticator is stored for this account.' };
-        } else {
-          for (let attempt = 0; attempt < 12 && !value; attempt++) {
-            value = await latestLoginCode(session.agentId, site.key, loginStarted);
-            if (!value) await new Promise((resolve) => setTimeout(resolve, 10_000));
-            signal.throwIfAborted();
+      // The whole lookup runs in order: an emailed code is typed before any later action.
+      execute: ({ ref, secret }) =>
+        inOrder(async () => {
+          let value: string | null = null;
+          if (secret === 'username') value = account.username;
+          else if (secret === 'password') value = accountPassword(account);
+          else if (secret === 'authenticator_code') {
+            const key = accountTotpSecret(account);
+            value = key ? totpCode(key) : null;
+            if (!value) return { error: 'No authenticator is stored for this account.' };
+          } else {
+            for (let attempt = 0; attempt < 12 && !value; attempt++) {
+              value = await latestLoginCode(session.agentId, site.key, loginStarted);
+              if (!value) await new Promise((resolve) => setTimeout(resolve, 10_000));
+              signal.throwIfAborted();
+            }
+            if (!value) return { error: 'No emailed code arrived in two minutes.' };
           }
-          if (!value) return { error: 'No emailed code arrived in two minutes.' };
-        }
-        return act('type secret', { ref, secret }, () =>
-          session.typeSecret(
-            ref,
-            value,
-            secret === 'username' ? 'username' : secret === 'password' ? 'password' : 'code',
-          ),
-        );
-      },
+          return step('type secret', { ref, secret }, () =>
+            session.typeSecret(
+              ref,
+              value,
+              secret === 'username' ? 'username' : secret === 'password' ? 'password' : 'code',
+            ),
+          );
+        }),
     });
   }
 

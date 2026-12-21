@@ -16,6 +16,7 @@ import {
   useTestBrowserNetwork,
 } from '@/lib/runtime/browser/session';
 import {
+  loadBrowserAccount,
   loadBrowserProfile,
   resolveBrowserSite,
   saveBrowserProfile,
@@ -96,6 +97,10 @@ const pages: Record<string, Record<string, string>> = {
     '/js-button': `<!doctype html><title>Thread</title>
 <div role="button" onclick="navigator.sendBeacon('/beacon', 'e=like');
   setTimeout(() => fetch('/api/like', { method: 'POST', body: 'id=1' }), 50)">Like</div>`,
+    // A log-in step that asks for the code the site emailed.
+    '/verify': `<!doctype html><title>Verify</title>
+<form method="post" action="/verify-post"><input aria-label="Code" name="code">
+<button>Verify</button></form>`,
     // A traditional form that answers its post with a redirect.
     '/prg': `<!doctype html><title>Thread</title>
 <form method="post" action="/prg-post"><input aria-label="Reply text" name="text">
@@ -240,6 +245,8 @@ beforeAll(async () => {
       }
       if (host === 'example.com' && url.pathname === '/comment')
         return Response.json({ comment: 'posted' });
+      if (host === 'example.com' && url.pathname === '/verify-post')
+        return new Response(null, { status: 303, headers: { location: '/verify' } });
       if (host === 'example.com' && url.pathname === '/prg-post')
         return new Response(null, { status: 303, headers: { location: '/prg' } });
       if (host === 'example.com' && url.pathname === '/expired-post')
@@ -790,6 +797,117 @@ test('the browser model’s actions in one turn run in order and log their own c
       ['type text', 0],
       ['click', 1],
     ]);
+  } finally {
+    await session.close(false);
+  }
+}, 30_000);
+
+/** A fake OpenRouter that answers each request with the next turn's tool calls. */
+function scriptedModel(turns: { name: string; input: Record<string, unknown> }[][]) {
+  return (async () =>
+    Response.json({
+      id: randomUUID(),
+      object: 'chat.completion',
+      created: 0,
+      model: 'test/model',
+      choices: [
+        {
+          index: 0,
+          message: {
+            role: 'assistant',
+            content: null,
+            tool_calls: (turns.shift() ?? []).map(({ name, input }) => ({
+              id: randomUUID(),
+              type: 'function',
+              function: { name, arguments: JSON.stringify(input) },
+            })),
+          },
+          finish_reason: 'tool_calls',
+        },
+      ],
+      usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+    })) as unknown as typeof fetch;
+}
+
+test('after ready, the page stays as handed over and a later finish cannot cancel it', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'ask');
+  const session = await open(agentId, 'example.com', 'submit');
+  try {
+    await session.goto('https://example.com/');
+    const reply = await control(session, 'Reply');
+    const upvote = await control(session, 'Upvote');
+    received.length = 0;
+    const result = await runBrowserAgent({
+      session,
+      mode: 'submit',
+      goal: 'Reply on the thread.',
+      apiKey: 'test',
+      profile: { modelId: 'test/model', maxOutputTokens: 1000 },
+      maxSteps: 5,
+      signal: new AbortController().signal,
+      // One turn: hand over Reply, then try to click something else and give up.
+      fetchImpl: scriptedModel([
+        [
+          { name: 'ready', input: { ref: reply } },
+          { name: 'click', input: { ref: upvote } },
+          { name: 'finish', input: { status: 'failed', summary: 'Changed my mind.' } },
+        ],
+      ]),
+    });
+    expect(result.readyRef).toBe(reply);
+    expect(result.status).toBe('done');
+    const steps = await sql`select action from browser_steps
+      where session_id = ${session.sessionId} order by step`;
+    expect(steps.map((row) => row.action)).not.toContain('click');
+    expect(steps.map((row) => row.action)).not.toContain('finish');
+    expect(received.filter((request) => request.method !== 'GET')).toEqual([]);
+  } finally {
+    await session.close(false);
+  }
+}, 30_000);
+
+test('an emailed log-in code is typed before the next action in the same turn', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'read');
+  await sql`insert into browser_accounts (agent_id, site, username, handle, encrypted_password)
+    values (${agentId}, 'example.com', 'fixture-forum', 'fixture_forum', 'unused')`;
+  const [thread] = await sql`insert into email_threads (agent_id) values (${agentId}) returning id`;
+  await sql`insert into email_messages (agent_id, thread_id, resend_email_id, event, received_at, sender, subject, body)
+    values (${agentId}, ${thread.id}, ${randomUUID()}, '{}', now(), 'noreply@example.com',
+      'Your verification code', 'Your code is 482913.')`;
+  const site = (await resolveBrowserSite(agentId, 'example.com'))!;
+  const session = await BrowserSession.open({
+    agentId,
+    site,
+    purpose: 'login',
+    holder: `test:${randomUUID()}`,
+    signal: new AbortController().signal,
+    waitMs: 2000,
+  });
+  try {
+    await session.goto('https://example.com/verify');
+    const code = await control(session, 'Code');
+    const verify = await control(session, 'Verify');
+    received.length = 0;
+    await runBrowserAgent({
+      session,
+      mode: 'login',
+      goal: 'Log in.',
+      apiKey: 'test',
+      profile: { modelId: 'test/model', maxOutputTokens: 1000 },
+      maxSteps: 3,
+      signal: new AbortController().signal,
+      account: await loadBrowserAccount(agentId, 'example.com'),
+      fetchImpl: scriptedModel([
+        [
+          { name: 'type_secret', input: { ref: code, secret: 'emailed_code' } },
+          { name: 'click', input: { ref: verify } },
+        ],
+        [{ name: 'finish', input: { status: 'done', summary: 'Verified.' } }],
+      ]),
+    });
+    expect(writes('/verify-post').map((request) => request.body)).toEqual(['code=482913']);
   } finally {
     await session.close(false);
   }

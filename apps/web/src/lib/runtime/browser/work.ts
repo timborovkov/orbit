@@ -248,7 +248,8 @@ export async function performBrowserWork(options: {
     const ready = result.readyRef;
     if (options.mode === 'submit' && ready === undefined && result.status === 'done')
       return { ...empty, status: 'failed', summary: 'The action was not prepared for publishing.' };
-    if (options.mode === 'submit' && ready !== undefined) {
+    // Only a handover that ended as done is published.
+    if (options.mode === 'submit' && ready !== undefined && result.status === 'done') {
       const prepared = session;
       await options.onReady?.(() => prepared.publish(ready));
       await session.record('publish', { published: session.published }).catch(() => undefined);
