@@ -6,6 +6,7 @@ import { saveStartingTools } from '@/actions/tool-access';
 import { ExceptionEditor } from '@/app/tool-exceptions';
 import { useHydrated } from '@/app/use-hydrated';
 import { WorkspaceForm } from '@/app/workspace-form';
+import { ChoiceSelect } from '@/components/ui/choice-select';
 import { startingTools } from '@/lib/starting-tools';
 import {
   describeException,
@@ -55,29 +56,32 @@ export function StartingTools({
             className="flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm"
           >
             {label}
-            <select
+            <ChoiceSelect
+              className="w-auto"
               disabled={!hydrated}
               value={removed.has(id) ? 'remove' : granted.has(id) ? 'grant' : ''}
-              onChange={(e) =>
+              onValueChange={(value) =>
                 setDraft({
                   ...draft,
                   grant: [
                     ...draft.grant.filter((v) => v !== id),
-                    ...(e.target.value === 'grant' ? [id] : []),
+                    ...(value === 'grant' ? [id] : []),
                   ],
                   remove: [
                     ...draft.remove.filter((v) => v !== id),
-                    ...(e.target.value === 'remove' ? [id] : []),
+                    ...(value === 'remove' ? [id] : []),
                   ],
                 })
               }
-            >
-              <option value="">
-                {template ? 'Inherit · ' + (inherited.has(id) ? 'on' : 'off') : 'Off'}
-              </option>
-              <option value="grant">Grant</option>
-              {template && <option value="remove">Exclude</option>}
-            </select>
+              options={[
+                {
+                  value: '',
+                  label: template ? 'Inherit · ' + (inherited.has(id) ? 'on' : 'off') : 'Off',
+                },
+                { value: 'grant', label: 'Grant' },
+                ...(template ? [{ value: 'remove', label: 'Exclude' }] : []),
+              ]}
+            />
           </label>
         ))}
       </div>

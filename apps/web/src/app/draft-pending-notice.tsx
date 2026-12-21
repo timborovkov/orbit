@@ -15,7 +15,7 @@ export function DraftPendingNotice({
 }) {
   if (!held || !runningVersion || draftVersion <= runningVersion) return null;
   return (
-    <div className="approval-pending-notice" role="status">
+    <div className="workspace-notice" role="status">
       <FileClock size={16} aria-hidden="true" />
       <p>
         Draft v{draftVersion} from an API client is waiting. The agent still runs v{runningVersion}.

@@ -34,7 +34,7 @@ export function InternalEmailForm({
           maxLength={320}
         />
         <label className="flex items-start gap-2">
-          <input className="mt-1" name="confirmed" type="checkbox" required />I confirm this email
+          <input type="checkbox" className="mt-1" name="confirmed" required />I confirm this email
           address belongs to this person.
         </label>
       </FieldGroup>

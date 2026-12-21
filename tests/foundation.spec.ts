@@ -5,6 +5,7 @@ import { expect, type Page, test } from '@playwright/test';
 import postgres from 'postgres';
 
 import { truncateWorkspaceFixtures } from './fixture-cleanup';
+import { openWorkspaceTab } from './workspace-nav';
 
 const sql = postgres('postgres://orbit:orbit_dev@localhost:5432/orbit_test');
 const email = 'admin@example.com';
@@ -399,7 +400,12 @@ test('agent directory filters and agent tasks can be reopened by URL', async ({ 
     'aria-selected',
     'true',
   );
-  await page.getByRole('tab', { name: /^Follow-ups/ }).click();
+  await openWorkspaceTab(page, 'Follow-ups');
+  await page.goBack();
+  await expect(page.getByRole('tab', { name: /^Approvals/ })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
   await page.goBack();
   await expect(page.getByRole('tab', { name: /^Knowledge/ })).toHaveAttribute(
     'aria-selected',

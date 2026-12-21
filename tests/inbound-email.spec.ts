@@ -32,8 +32,16 @@ test('the admin can enable Sarah’s inbox and inspect a draft on mobile', async
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
 
+    // Email stays out of the Inbox until it is set up; the Overview links to it.
     await page.goto(`/agents/${agentId}`);
-    await openWorkspaceTab(page, 'Email');
+    await openWorkspaceTab(page, 'Approvals');
+    await expect(page.getByRole('tab', { name: /^Email/ })).toHaveCount(0);
+    await openWorkspaceTab(page, 'Overview');
+    await page.getByRole('link', { name: 'Set up email' }).click();
+    await expect(page.getByRole('tab', { name: /^Email/ })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
     await expect(page.getByText('No email received yet.')).toBeVisible();
     await page.getByRole('button', { name: 'Enable email' }).click();
     const address = page.locator('.email-address');
@@ -48,7 +56,7 @@ test('the admin can enable Sarah’s inbox and inspect a draft on mobile', async
     const emailRoutine = page.getByRole('region', { name: 'Email replies', exact: true });
     await expect(emailRoutine.getByLabel('Enable routine')).toBeChecked();
     await expect(emailRoutine.getByLabel('Minimum response delay (seconds)')).toHaveValue('60');
-    await expect(emailRoutine.getByLabel('Sending mode')).toHaveValue('approval');
+    await expect(emailRoutine.getByLabel('Sending mode')).toHaveText('Require approval');
     const discovery = page.getByRole('region', { name: 'X discovery', exact: true });
     const discoverySummary = discovery.locator('summary');
     await expect(discovery.getByLabel('Discovery interval (minutes)')).toBeHidden();

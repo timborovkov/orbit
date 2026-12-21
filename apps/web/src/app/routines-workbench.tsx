@@ -4,24 +4,23 @@ import { ChevronDown } from 'lucide-react';
 
 import { saveRoutine } from '@/actions/routines';
 import { EditorialFields } from '@/app/editorial-fields';
+import { routineState } from '@/app/routine-summary';
 import { WorkspaceForm } from '@/app/workspace-form';
 import { FollowingFields } from '@/app/x-following';
 import { Button } from '@/components/ui/button';
+import { ChoiceSelect } from '@/components/ui/choice-select';
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import { channelAction, channelRoutines } from '@/lib/runtime/channels/registry';
+import { channelRoutines } from '@/lib/runtime/channels/registry';
 import type { StoredAgentConfig } from '@/lib/runtime/config';
 import {
-  configuredRoutine,
   defaultResponseDelaySeconds,
   EMAIL_REPLY_ROUTINE,
   X_DISCOVERY_ROUTINE,
-  X_DM_ROUTINE,
   X_PUBLISH_ROUTINE,
   X_REPLY_ROUTINE,
 } from '@/lib/runtime/routines/settings';
-import { configuredXQueries } from '@/lib/runtime/x/search-query';
 import type { getXReplyConnection } from '@/lib/server/x-reply-connection';
 
 export function RoutinesWorkbench({
@@ -44,48 +43,17 @@ export function RoutinesWorkbench({
   return (
     <section className="routine-list" aria-label="Routines">
       {channelRoutines().map((routine) => {
-        const settings = configuredRoutine(config, routine.id);
+        const { settings, enabled, mode, summary } = routineState(
+          routine,
+          config,
+          connection,
+          emailEnabled,
+          approvals,
+        );
         const inbound = routine.trigger === 'inbound';
         const publishing = routine.publication;
         const minimumIntervalHours = publishing?.minimumIntervalHours ?? 1;
         const minutes = routine.intervalMinutesDefault;
-        const enabled =
-          routine.id === X_DISCOVERY_ROUTINE
-            ? !config.xDiscoveryPaused && configuredXQueries(config).length > 0
-            : (settings.enabled ??
-              (routine.id === EMAIL_REPLY_ROUTINE
-                ? emailEnabled
-                : routine.id === X_DM_ROUTINE
-                  ? Boolean(connection?.dmEnabledAt)
-                  : routine.id === X_REPLY_ROUTINE
-                    ? Boolean(connection?.mentionsEnabled)
-                    : routine.id === X_PUBLISH_ROUTINE && Boolean(connection?.postIntervalHours)));
-        const mode =
-          settings.mode ??
-          (routine.id === X_DM_ROUTINE
-            ? (connection?.dmReplyMode ?? 'disabled')
-            : routine.id === X_PUBLISH_ROUTINE
-              ? connection?.postAutomatic
-                ? 'automatic'
-                : 'approval'
-              : routine.action &&
-                  (channelAction(routine.action)?.action.alwaysRequiresApproval ||
-                    approvals.has(routine.action))
-                ? 'approval'
-                : 'automatic');
-        const sendingLabel =
-          mode === 'approval'
-            ? 'Approval required'
-            : mode === 'automatic'
-              ? 'Automatic in Live'
-              : 'Sending disabled';
-        const summary = !enabled
-          ? 'Off'
-          : inbound || publishing
-            ? sendingLabel
-            : minutes !== undefined
-              ? `Every ${settings.intervalMinutes ?? minutes} min`
-              : 'Enabled';
         const prefix = `routine-${routine.id}`;
         return (
           <section key={routine.id} className="routine-card" aria-labelledby={`${prefix}-heading`}>
@@ -106,14 +74,22 @@ export function RoutinesWorkbench({
                 <input type="hidden" name="version" value={version} />
                 <Field orientation="horizontal">
                   <input
+                    type="checkbox"
                     key={enabled ? 'enabled' : 'disabled'}
                     id={`${prefix}-enabled`}
                     name="enabled"
-                    type="checkbox"
                     defaultChecked={enabled}
                   />
                   <FieldLabel htmlFor={`${prefix}-enabled`}>Enable routine</FieldLabel>
                 </Field>
+                {routine.id === EMAIL_REPLY_ROUTINE && (
+                  <p className="muted">
+                    {emailEnabled ? 'Inbound email is on.' : 'Inbound email is off.'}{' '}
+                    <Link className="person-source-link" href={`/agents/${agentId}?tab=email`}>
+                      {emailEnabled ? 'Open Email' : 'Set up email'}
+                    </Link>
+                  </p>
+                )}
                 {routine.id === X_REPLY_ROUTINE && (
                   <Field orientation="horizontal">
                     <input
@@ -198,16 +174,16 @@ export function RoutinesWorkbench({
                 {(inbound || publishing) && (
                   <Field>
                     <FieldLabel htmlFor={`${prefix}-mode`}>Sending mode</FieldLabel>
-                    <select
+                    <ChoiceSelect
                       id={`${prefix}-mode`}
                       name="mode"
                       defaultValue={mode}
-                      className="native-select"
-                    >
-                      <option value="automatic">Automatic in Live</option>
-                      <option value="approval">Require approval</option>
-                      <option value="disabled">Disabled</option>
-                    </select>
+                      options={[
+                        { value: 'automatic', label: 'Automatic in Live' },
+                        { value: 'approval', label: 'Require approval' },
+                        { value: 'disabled', label: 'Disabled' },
+                      ]}
+                    />
                   </Field>
                 )}
                 {inbound && (

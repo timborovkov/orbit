@@ -15,6 +15,7 @@ import { encryptCredential } from '@/lib/runtime/secrets';
 
 import { truncateWorkspaceFixtures } from './fixture-cleanup';
 import { capturePage } from './screenshot';
+import { chooseOption } from './workspace-nav';
 
 const databaseUrl = 'postgres://orbit:orbit_dev@127.0.0.1:5432/orbit_test';
 process.env.DATABASE_URL = databaseUrl;
@@ -234,8 +235,8 @@ test('a reviewed tag keeps its version when moved before queuing an eval', async
   await page.goto(path + '?right=' + v1.id);
   await page.getByRole('textbox', { name: 'New tag' }).fill('baseline');
   await page.getByRole('button', { name: 'Create tag' }).click();
-  await page.getByLabel('From', { exact: true }).selectOption({ label: 'baseline (v1)' });
-  await page.getByLabel('To', { exact: true }).selectOption(v2.id);
+  await chooseOption(page.getByLabel('From', { exact: true }), { label: 'baseline (v1)' });
+  await chooseOption(page.getByLabel('To', { exact: true }), v2.id);
   await page.getByRole('button', { name: 'Compare', exact: true }).click();
   const evalLink = page.getByRole('link', { name: 'Run eval on these versions' });
   await expect(evalLink).toHaveAttribute('href', /baseline/);

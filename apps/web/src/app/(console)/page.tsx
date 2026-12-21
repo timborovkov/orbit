@@ -75,7 +75,12 @@ async function OverviewContent({
                 View all <ArrowRight size={14} />
               </Link>
             </div>
-            <AgentRoster agents={team.slice(0, 5)} />
+            <AgentRoster
+              agents={team.slice(0, 5).map(({ lastRunAt, ...agent }) => ({
+                ...agent,
+                lastRun: lastRunAt && formatRelativeTime(lastRunAt),
+              }))}
+            />
           </section>
           <section className="surface" id="activity" aria-labelledby="activity-title">
             <div className="panel-heading">

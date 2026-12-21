@@ -8,6 +8,7 @@ import { grantCatalogTool, revokeCatalogTool, searchTreg } from '@/actions/treg-
 import { useHydrated } from '@/app/use-hydrated';
 import { WorkspaceForm } from '@/app/workspace-form';
 import { Button } from '@/components/ui/button';
+import { ChoiceSelect } from '@/components/ui/choice-select';
 import { Input } from '@/components/ui/input';
 import type { assignedCatalog } from '@/lib/server/treg-catalog';
 import { isTregOperation, type TregContract } from '@/lib/treg';
@@ -24,6 +25,7 @@ export function TregCatalog({
   const hydrated = useHydrated();
   const submittedQuery = useRef('');
   const [source, setSource] = useState<'catalog' | 'team'>('catalog');
+  const [query, setQuery] = useState('');
   const [page, setPage] = useState(0);
   const [response, setResponse] = useState<Awaited<ReturnType<typeof searchTreg>>>();
   const [pending, start] = useTransition();
@@ -51,30 +53,34 @@ export function TregCatalog({
       </div>
       <form
         className="flex flex-wrap gap-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          const term = new FormData(e.currentTarget).get('query');
-          search(0, typeof term === 'string' ? term : '');
+        action={() => {
+          search(0, query);
         }}
       >
-        <select
+        <ChoiceSelect
           aria-label="Catalog source"
+          className="w-auto"
           disabled={!hydrated || pending}
           value={source}
-          onChange={(e) => {
-            setSource(e.target.value as typeof source);
+          onValueChange={(value) => {
+            setSource(value as typeof source);
             setResponse(undefined);
           }}
-        >
-          <option value="catalog">Public catalog</option>
-          <option value="team">Private team tools</option>
-        </select>
+          options={[
+            { value: 'catalog', label: 'Public catalog' },
+            { value: 'team', label: 'Private team tools' },
+          ]}
+        />
         <Input
           className="min-w-40 flex-1"
           aria-label="Catalog search"
           placeholder="Keyword, provider or exact ID"
           readOnly={!hydrated}
           name="query"
+          value={query}
+          onChange={(event) => {
+            setQuery(event.target.value);
+          }}
         />
         <Button disabled={!hydrated || pending} type="submit">
           <Search />
@@ -174,11 +180,15 @@ function OperationRow({
           <input name="endpoint" type="hidden" value={c.endpoint} />
           {source === 'team' ? (
             <div className="flex gap-2">
-              <select name="method" aria-label="HTTP method">
-                {['GET', 'POST', 'PATCH', 'PUT', 'DELETE'].map((m) => (
-                  <option key={m}>{m}</option>
-                ))}
-              </select>
+              <ChoiceSelect
+                name="method"
+                aria-label="HTTP method"
+                className="w-auto"
+                options={['GET', 'POST', 'PATCH', 'PUT', 'DELETE'].map((m) => ({
+                  value: m,
+                  label: m,
+                }))}
+              />
               <Input name="path" aria-label="Fixed endpoint path" defaultValue="/" />
             </div>
           ) : (
@@ -195,10 +205,14 @@ function OperationRow({
           ) : (
             <label className="grid gap-1">
               Operation effect
-              <select name="effect" defaultValue="write">
-                <option value="write">External action · apply outbound policy</option>
-                <option value="lookup">Read-only lookup</option>
-              </select>
+              <ChoiceSelect
+                name="effect"
+                defaultValue="write"
+                options={[
+                  { value: 'write', label: 'External action · apply outbound policy' },
+                  { value: 'lookup', label: 'Read-only lookup' },
+                ]}
+              />
             </label>
           )}
         </WorkspaceForm>
