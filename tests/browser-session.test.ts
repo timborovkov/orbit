@@ -1007,7 +1007,7 @@ test('full control stops the page writing once a pause or a new write mode is se
   }
 });
 
-test('ask first publishes a form whose script sends it elsewhere, but not a native one', async () => {
+test('ask first publishes a form whose script stops it and sends the action itself', async () => {
   const agentId = await agent();
   await addedSite(agentId, 'example.com', 'ask');
   for (const path of ['/react-form', '/action-form']) {
@@ -1029,7 +1029,11 @@ test('ask first publishes a form whose script sends it elsewhere, but not a nati
       await session.close();
     }
   }
-  // The forum's form submits natively: the script's tracking post is not the action.
+}, 20_000);
+
+test('ask first takes a native form’s own post, not its script’s tracking post', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'ask');
   const approved = plan({
     site: 'example.com',
     kind: 'action',
