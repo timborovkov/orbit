@@ -236,7 +236,13 @@ export async function runBrowserAgent(options: {
           }
           if (!value) return { error: 'No emailed code arrived in two minutes.' };
         }
-        return act('type secret', { ref, secret }, () => session.typeSecret(ref, value));
+        return act('type secret', { ref, secret }, () =>
+          session.typeSecret(
+            ref,
+            value,
+            secret === 'username' ? 'username' : secret === 'password' ? 'password' : 'code',
+          ),
+        );
       },
     });
   }

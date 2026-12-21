@@ -43,7 +43,10 @@ function browserLiveStatus(agentId: string) {
 
 /** Open a takeover session from the saved profile. Waits briefly for agent work to finish. */
 async function startTakeover(agentId: string, input: z.infer<typeof takeoverStartSchema>) {
-  if (takeovers.has(agentId)) return browserLiveStatus(agentId);
+  const existing = takeovers.get(agentId);
+  // A takeover whose session closed on its own (a lost lease) no longer blocks a new one.
+  if (existing && !existing.session.isClosed) return browserLiveStatus(agentId);
+  if (existing) forget(agentId);
   const account = await loadBrowserAccount(agentId, input.site);
   if (!account)
     throw new BrowserSessionError(`This agent has no ${browserSites[input.site].label} account.`);
@@ -58,9 +61,24 @@ async function startTakeover(agentId: string, input: z.infer<typeof takeoverStar
   const refresh = setInterval(() => void session.refreshFrame(), 1500);
   takeovers.set(agentId, { session, refresh, idle: setTimeout(() => undefined, 0) });
   touch(agentId);
-  await session.goto(browserSites[input.site].home);
-  await session.record('takeover started', { admin: input.admin });
+  try {
+    await session.goto(browserSites[input.site].home);
+    await session.record('takeover started', { admin: input.admin });
+  } catch (error) {
+    // Nothing was handed over yet: release the lease and the browser slot now.
+    forget(agentId);
+    await session.close(false);
+    throw error;
+  }
   return browserLiveStatus(agentId);
+}
+
+function forget(agentId: string) {
+  const entry = takeovers.get(agentId);
+  if (!entry) return;
+  takeovers.delete(agentId);
+  clearTimeout(entry.idle);
+  clearInterval(entry.refresh);
 }
 
 async function takeoverInput(agentId: string, input: TakeoverInput) {
@@ -74,9 +92,7 @@ async function takeoverInput(agentId: string, input: TakeoverInput) {
 async function stopTakeover(agentId: string) {
   const entry = takeovers.get(agentId);
   if (!entry) return;
-  takeovers.delete(agentId);
-  clearTimeout(entry.idle);
-  clearInterval(entry.refresh);
+  forget(agentId);
   const { session } = entry;
   await session.record('takeover handed back').catch(() => undefined);
   await session.close(true);

@@ -37,6 +37,7 @@ const statusPage = (id: string) => `<!doctype html><title>Post ${id}</title>
 <textarea aria-label="Post your reply"></textarea>
 <button data-testid="tweetButton" onclick="reply()">Reply</button>
 <button data-testid="like" onclick="like()">Like</button>
+<button data-testid="retweet" onclick="call('CreateRetweet', { tweet_id: '${id}' })">Repost</button>
 <script>
 const call = (op, variables) => fetch('/i/api/graphql/q1/' + op, {
   method: 'POST', headers: { 'content-type': 'application/json' },
@@ -48,8 +49,32 @@ function reply() {
 function like() { call('FavoriteTweet', { tweet_id: '${id}' }); }
 </script>`;
 
+/** A profile loads its account id the way X does, and offers Follow and a message box. */
+const profilePage = (handle: string, id: string) => `<!doctype html><title>@${handle}</title>
+<h1>@${handle}</h1>
+<button data-testid="${id}-follow" onclick="fetch('/i/api/1.1/friendships/create.json',
+{method:'POST',body:'user_id=${id}'})">Follow</button>
+${dmComposer(id)}
+<script>fetch('/i/api/graphql/u1/UserByScreenName?variables=' +
+  encodeURIComponent(JSON.stringify({ screen_name: '${handle}' })));</script>`;
+
+const dmComposer = (recipient: string) => `<textarea aria-label="Start a new message"></textarea>
+<button data-testid="dmComposerSendButton" onclick="fetch('/i/api/1.1/dm/new2.json', {
+  method: 'POST', headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ conversation_id: '7-${recipient}',
+    text: document.querySelector('textarea').value }) })">Send</button>`;
+
 const pages: Record<string, Record<string, string>> = {
   'x.com': {
+    '/alice': profilePage('alice', '11'),
+    '/bob': profilePage('bob', '22'),
+    // The inbox lists @alice, but its open conversation is with bob.
+    '/messages': `<!doctype html><title>Messages</title>
+<ul><li>@alice · Thanks for the intro</li><li>@bob · See you there</li></ul>${dmComposer('22')}`,
+    '/i/flow/login': `<!doctype html><title>Log in</title>
+<input type="search" aria-label="Search query">
+<input type="text" aria-label="Phone, email, or username" autocomplete="username">
+<input type="password" aria-label="Password" autocomplete="current-password">`,
     '/home': '<!doctype html><title>Home</title><a href="/compose/post">Post</a>',
     '/alice/status/100': statusPage('100'),
     '/bob/status/200': statusPage('200'),
@@ -66,9 +91,12 @@ customElements.define('shreddit-post', class extends HTMLElement {
   constructor() {
     super();
     const root = this.attachShadow({ mode: 'open' });
-    root.innerHTML = '<button aria-label="Upvote">Upvote</button>';
-    root.querySelector('button').onclick = () => fetch('/svc/shreddit/vote', {
-      method: 'POST', body: new URLSearchParams({ id: this.id, dir: '1' }) });
+    root.innerHTML = '<button aria-label="Upvote">Upvote</button>' +
+      '<button aria-label="Downvote">Downvote</button>';
+    root.querySelectorAll('button').forEach((button, index) => {
+      button.onclick = () => fetch('/svc/shreddit/vote', {
+        method: 'POST', body: new URLSearchParams({ id: this.id, dir: index ? '-1' : '1' }) });
+    });
   }
 });
 </script>`,
@@ -114,6 +142,11 @@ beforeAll(async () => {
       });
       const page = pages[host]?.[url.pathname];
       if (page) return new Response(page, { headers: { 'content-type': 'text/html' } });
+      if (url.pathname.endsWith('/UserByScreenName')) {
+        const { screen_name } = JSON.parse(url.searchParams.get('variables') ?? '{}');
+        const ids: Record<string, string> = { alice: '11', bob: '22' };
+        return Response.json({ data: { user: { result: { rest_id: ids[screen_name] } } } });
+      }
       if (url.pathname.includes('CreateTweet'))
         return Response.json({
           data: { create_tweet: { tweet_results: { result: { rest_id: '999' } } } },
@@ -405,4 +438,97 @@ test('removing an account while its session is open still signs the agent out', 
   expect((await loadBrowserProfile(agentId))?.cookies?.map(({ name }) => name)).toEqual([
     'reddit_session',
   ]);
+}, 60_000);
+
+test('an approved like cannot be published as a repost, a reply or a downvote', async () => {
+  const agentId = await agent();
+  const like = plan({ site: 'x', kind: 'like', target: 'https://x.com/alice/status/100' });
+  const session = await open(agentId, 'x', 'submit', like);
+  try {
+    received.length = 0;
+    await session.goto(like.url);
+    const page = await session.observe();
+    const repost = page.elements.find(({ testId }) => testId === 'retweet')!;
+    const reply = page.elements.find(({ testId }) => testId === 'tweetButton')!;
+    expect(await session.publish(repost.ref)).toMatchObject({ sent: false });
+    expect(await session.publish(reply.ref)).toMatchObject({ sent: false });
+    expect(writes('CreateRetweet')).toEqual([]);
+    expect(writes('CreateTweet')).toEqual([]);
+  } finally {
+    await session.close(false);
+  }
+  const upvote = plan({
+    site: 'reddit',
+    kind: 'like',
+    target: 'https://www.reddit.com/r/test/comments/abc123/title/',
+  });
+  const reddit = await open(agentId, 'reddit', 'submit', upvote);
+  try {
+    received.length = 0;
+    await reddit.goto(upvote.url);
+    const downvote = (await reddit.observe()).elements.find(({ label }) => label === 'Downvote')!;
+    expect(await reddit.publish(downvote.ref)).toMatchObject({ sent: false });
+    expect(writes('/svc/shreddit/vote')).toEqual([]);
+  } finally {
+    await reddit.close(false);
+  }
+}, 90_000);
+
+test('an approved message goes only to the approved person', async () => {
+  const agentId = await agent();
+  const message = plan({ site: 'x', kind: 'dm', target: 'alice', text: 'Hello Alice' });
+  const session = await open(agentId, 'x', 'submit', message);
+  try {
+    received.length = 0;
+    await session.goto(message.url);
+    // The inbox names @alice, but its open conversation is someone else's.
+    await session.goto('https://x.com/messages');
+    let page = await session.observe();
+    let box = page.elements.find(({ label }) => label === 'Start a new message')!;
+    await session.typeApproved(box.ref, 'Hello Alice');
+    page = await session.observe();
+    let send = page.elements.find(({ testId }) => testId === 'dmComposerSendButton')!;
+    expect(await session.publish(send.ref)).toMatchObject({ sent: false });
+    expect(writes('dm/new2')).toEqual([]);
+    await session.goto(message.url);
+    page = await session.observe();
+    box = page.elements.find(({ label }) => label === 'Start a new message')!;
+    await session.typeApproved(box.ref, 'Hello Alice');
+    page = await session.observe();
+    send = page.elements.find(({ testId }) => testId === 'dmComposerSendButton')!;
+    expect(await session.publish(send.ref)).toMatchObject({ sent: true, ok: true });
+    expect(writes('dm/new2').map(({ body }) => JSON.parse(body))).toEqual([
+      { conversation_id: '7-11', text: 'Hello Alice' },
+    ]);
+  } finally {
+    await session.close(false);
+  }
+}, 90_000);
+
+test('stored log-in values are typed only into the field they belong in', async () => {
+  const agentId = await agent();
+  const session = await open(agentId, 'x', 'task');
+  try {
+    await session.goto('https://x.com/i/flow/login');
+    const page = await session.observe();
+    const field = (label: string) => page.elements.find((element) => element.label === label)!;
+    const search = field('Search query');
+    const username = field('Phone, email, or username');
+    const password = field('Password');
+    await expect(session.typeSecret(search.ref, 'secret', 'password')).rejects.toBeInstanceOf(
+      BrowserSessionError,
+    );
+    await expect(session.typeSecret(search.ref, 'name', 'username')).rejects.toBeInstanceOf(
+      BrowserSessionError,
+    );
+    await expect(session.typeSecret(username.ref, 'secret', 'password')).rejects.toBeInstanceOf(
+      BrowserSessionError,
+    );
+    await session.typeSecret(username.ref, 'fixture-x', 'username');
+    await session.typeSecret(password.ref, 'secret', 'password');
+    expect(await session.page.inputValue('input[type=search]')).toBe('');
+    expect(await session.page.inputValue('input[type=password]')).toBe('secret');
+  } finally {
+    await session.close(false);
+  }
 }, 60_000);

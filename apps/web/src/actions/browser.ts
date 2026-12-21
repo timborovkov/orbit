@@ -17,7 +17,7 @@ const accountForm = z.object({
     .string()
     .trim()
     .min(1)
-    .max(320)
+    .max(120)
     .transform((value) => value.replace(/^@/, '')),
   handle: z
     .string()

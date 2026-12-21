@@ -23,6 +23,11 @@ export interface BrowserSite {
    * sends them; log-in requests stay outside this list.
    */
   accountWrites: readonly RegExp[];
+  /**
+   * The only publishing requests each approved kind of action may send: an approved like
+   * cannot go out as a repost, a downvote or a reply.
+   */
+  submitRequests: Record<BrowserSubmitKind, readonly RegExp[]>;
   /** Labels of controls that publish. Browsing sessions refuse to click them. */
   publishControls: RegExp;
   kinds: Record<BrowserSubmitKind, string>;
@@ -51,6 +56,13 @@ export const browserSites: Record<BrowserSiteId, BrowserSite> = {
       /\/graphql\//,
       /\/1\.1\/(?:account|friendships|dm|direct_messages|blocks|mutes|lists|saved_searches|statuses|favorites|users)\//,
     ],
+    submitRequests: {
+      post: [/\/graphql\/[\w-]+\/(?:CreateTweet|CreateNoteTweet)\b/],
+      reply: [/\/graphql\/[\w-]+\/(?:CreateTweet|CreateNoteTweet)\b/],
+      like: [/\/graphql\/[\w-]+\/FavoriteTweet\b/],
+      follow: [/\/1\.1\/friendships\/create\b/],
+      dm: [/\/1\.1\/dm\/new2?\b/],
+    },
     publishControls:
       /^(?:post|post all|reply|repost|quote|like|follow|send|send message|tweet|block|mute|save|delete|remove|pin|unpin)\b/i,
     kinds: { post: 'Post', reply: 'Reply', like: 'Like', follow: 'Follow', dm: 'Direct message' },
@@ -80,6 +92,13 @@ export const browserSites: Record<BrowserSiteId, BrowserSite> = {
       /\/svc\/shreddit\/(?:settings|user-settings|profile|update-profile)\b/,
       /\/\/gql(?:-fed)?\.reddit\.com\//,
     ],
+    submitRequests: {
+      post: [/\/api\/submit\b/, /\/svc\/shreddit\/(?:submit|post)\b/],
+      reply: [/\/api\/comment\b/, /\/svc\/shreddit\/comment\b/],
+      like: [/\/api\/vote\b/, /\/svc\/shreddit\/vote\b/],
+      follow: [/\/api\/(?:subscribe|friend)\b/, /\/svc\/shreddit\/(?:subscribe|follow)\b/],
+      dm: [/\/api\/compose\b/, /\/svc\/shreddit\/dm\b/],
+    },
     publishControls:
       /^(?:post|comment|reply|upvote|downvote|join|follow|send|send message|submit|save|block|delete|remove)\b/i,
     kinds: {

@@ -107,8 +107,17 @@ async function slot(signal: AbortSignal) {
   while (active >= maxSessions()) {
     signal.throwIfAborted();
     await new Promise<void>((resolve) => {
-      waiting.push(resolve);
-      setTimeout(resolve, 2000);
+      const timer = setTimeout(() => {
+        // Poll again without leaving a stale waiter for releaseSlot to wake.
+        const index = waiting.indexOf(wake);
+        if (index >= 0) waiting.splice(index, 1);
+        resolve();
+      }, 2000);
+      const wake = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      waiting.push(wake);
     });
   }
   active++;
@@ -264,11 +273,22 @@ function escapeRegExp(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+const bounded = (value: string, flags = '') =>
+  new RegExp(`(?:^|[^A-Za-z0-9_])${escapeRegExp(value)}(?![A-Za-z0-9_])`, flags);
+
 /**
- * Whether a publishing request acts on the approved target. Follows and messages carry an
- * account id the plan does not know, so `publish` checks their page before arming instead.
+ * Whether a publishing request is the approved action: the kind of request the action sends,
+ * for the approved target. `recipientId` is X's numeric id for the approved account, read from
+ * the profile lookup the site makes; follows and messages on X are refused without it.
  */
-function requestMatchesPlan(plan: BrowserSubmitPlan, url: string, body: string) {
+function requestMatchesPlan(
+  plan: BrowserSubmitPlan,
+  url: string,
+  body: string,
+  recipientId: string | undefined,
+) {
+  if (!browserSites[plan.site].submitRequests[plan.kind].some((pattern) => pattern.test(url)))
+    return false;
   const sent = `${url}\n${body}`;
   if (plan.kind === 'reply' || plan.kind === 'like') {
     if (!plan.targetId) return false;
@@ -277,16 +297,29 @@ function requestMatchesPlan(plan: BrowserSubmitPlan, url: string, body: string) 
       const field = plan.kind === 'reply' ? 'in_reply_to_tweet_id' : 'tweet_id';
       return new RegExp(`"${field}"\\s*:\\s*"${id}"`).test(sent);
     }
-    return new RegExp(`(?:^|[^A-Za-z0-9])(?:t[13]_)?${id}(?![A-Za-z0-9])`).test(sent);
-  }
-  if (plan.kind === 'post' && plan.site === 'reddit') {
-    const community = escapeRegExp((plan.handle ?? '').replace(/^r\//, ''));
+    if (!new RegExp(`(?:^|[^A-Za-z0-9])(?:t[13]_)?${id}(?![A-Za-z0-9])`).test(sent)) return false;
+    // A Reddit like is an upvote, never a downvote or a vote taken back.
     return (
-      Boolean(community) &&
-      new RegExp(`(?:^|[^A-Za-z0-9_])${community}(?![A-Za-z0-9_])`, 'i').test(sent)
+      plan.kind === 'reply' ||
+      /(?:^|[&?\s])dir=1(?![0-9])|"(?:dir|direction|vote_?state)"\s*:\s*(?:1|"up")/i.test(sent)
     );
   }
-  return true;
+  if (plan.kind === 'post')
+    return plan.site === 'x'
+      ? !/"in_reply_to_tweet_id"\s*:\s*"\d/.test(sent)
+      : Boolean(plan.handle) && bounded(plan.handle!.replace(/^r\//, ''), 'i').test(sent);
+  // Follows and messages.
+  if (plan.site === 'x') {
+    if (!recipientId) return false;
+    const id = escapeRegExp(recipientId);
+    return plan.kind === 'follow'
+      ? new RegExp(`(?:^|[&?\\s"])user_id"?\\s*[=:]\\s*"?${id}(?![0-9])`).test(sent)
+      : new RegExp(
+          `"(?:conversation_id|recipient_ids)"\\s*:\\s*\\[?"?[0-9,-]*(?<![0-9])${id}(?![0-9])`,
+        ).test(sent);
+  }
+  if (!plan.handle || /(?:^|[&?\s])action=unsub\b/.test(sent)) return false;
+  return bounded(plan.handle.replace(/^(?:r|u)\//, ''), 'i').test(sent);
 }
 
 /**
@@ -301,6 +334,8 @@ export class BrowserSession {
   private loggingIn = false;
   /** A submission's single publishing request is allowed only while Orbit clicks it. */
   private armed = false;
+  /** X's id for the approved account of a follow or message, from the site's own lookup. */
+  private recipientId?: string;
   private closed = false;
   observed?: PageObservation;
 
@@ -386,6 +421,7 @@ export class BrowserSession {
       );
       session = opened;
       await context.route('**/*', (route) => opened.guard(route));
+      context.on('response', (response) => void opened.noteRecipient(response.url(), response));
       page.on('download', (download) => void download.cancel());
       open.set(agentId, opened);
       return opened;
@@ -424,7 +460,7 @@ export class BrowserSession {
           !this.armed ||
           this.publishes >= 1 ||
           !this.submission ||
-          !requestMatchesPlan(this.submission, url, request.postData() ?? '')
+          !requestMatchesPlan(this.submission, url, request.postData() ?? '', this.recipientId)
         )
           return route.abort('blockedbyclient');
         this.publishes++;
@@ -512,8 +548,14 @@ export class BrowserSession {
     const { element, locator } = this.element(ref);
     if (!this.publishesOnClick(element))
       return { sent: false, error: 'The prepared control no longer publishes.' };
-    if (!(await this.onApprovedTarget()))
+    if (!this.onApprovedTarget())
       return { sent: false, error: 'The prepared action does not match the approved target.' };
+    const plan = this.submission;
+    if (plan.site === 'x' && (plan.kind === 'follow' || plan.kind === 'dm') && !this.recipientId)
+      return {
+        sent: false,
+        error: `Open @${plan.handle}’s profile first, so Orbit can confirm who receives this.`,
+      };
     this.armed = true;
     try {
       const response = this.page.waitForResponse(
@@ -546,26 +588,46 @@ export class BrowserSession {
     }
   }
 
-  /** Follows and messages: the page must be the approved account's before Orbit clicks. */
-  private async onApprovedTarget() {
+  /** Remember X's id for the approved account when the site looks the profile up. */
+  private async noteRecipient(url: string, response: { json: () => Promise<unknown> }) {
+    const plan = this.submission;
+    if (plan?.site !== 'x' || (plan.kind !== 'follow' && plan.kind !== 'dm') || this.recipientId)
+      return;
+    const parsed = URL.parse(url);
+    if (!parsed || !onSiteDomain('x', parsed) || !/\/UserByScreenName$/.test(parsed.pathname))
+      return;
+    let screenName: unknown;
+    try {
+      screenName = (
+        JSON.parse(parsed.searchParams.get('variables') ?? '{}') as {
+          screen_name?: unknown;
+        }
+      ).screen_name;
+    } catch {
+      return;
+    }
+    if (typeof screenName !== 'string' || normalizeHandle(screenName) !== plan.handle) return;
+    const body = (await response.json().catch(() => null)) as {
+      data?: { user?: { result?: { rest_id?: unknown } } };
+    } | null;
+    const id = body?.data?.user?.result?.rest_id;
+    if (typeof id === 'string' && /^\d{1,25}$/.test(id)) this.recipientId = id;
+  }
+
+  /** Follows: the page must be the approved account's before Orbit clicks. */
+  private onApprovedTarget() {
     const plan = this.submission!;
-    if (plan.kind !== 'follow' && plan.kind !== 'dm') return true;
+    if (plan.kind !== 'follow') return true;
     const handle = normalizeHandle(plan.handle ?? '');
     if (!handle) return false;
-    if (plan.kind === 'follow') {
-      const path = URL.parse(this.page.url())?.pathname.toLowerCase().replace(/\/$/, '') ?? '';
-      const accepted =
-        plan.site === 'x'
+    const path = URL.parse(this.page.url())?.pathname.toLowerCase().replace(/\/$/, '') ?? '';
+    const accepted =
+      plan.site === 'x'
+        ? [`/${handle}`]
+        : handle.startsWith('r/')
           ? [`/${handle}`]
-          : handle.startsWith('r/')
-            ? [`/${handle}`]
-            : [`/user/${handle}`, `/u/${handle}`];
-      return accepted.includes(path);
-    }
-    const text = await this.page.evaluate(() => document.body?.innerText ?? '').catch(() => '');
-    return new RegExp(`(?:^|[^A-Za-z0-9_])@?${escapeRegExp(handle)}(?![A-Za-z0-9_])`, 'i').test(
-      text,
-    );
+          : [`/user/${handle}`, `/u/${handle}`];
+    return accepted.includes(path);
   }
 
   /** Free text only into search fields; anything else must be an approved submission. */
@@ -587,19 +649,39 @@ export class BrowserSession {
     await this.page.keyboard.insertText(text);
   }
 
-  /** Types a stored secret, and only into a page on the site's registered domain. */
-  async typeSecret(ref: number, value: string) {
+  /**
+   * Types a stored log-in value, only on the site's registered domain and only into a field of
+   * its kind: a password never lands in a search box or a URL the model reads back.
+   */
+  async typeSecret(ref: number, value: string, kind: 'username' | 'password' | 'code') {
     if (!onSiteDomain(this.site, this.page.url()))
       throw new BrowserSessionError(
         `Secrets are typed only on ${browserSites[this.site].domains.join(' or ')}.`,
       );
     const { element, locator } = this.element(ref);
-    if (!/^input:|textbox/.test(element.role))
-      throw new BrowserSessionError('Choose a text field for this secret.');
+    const search =
+      element.role === 'input:search' ||
+      element.role === 'searchbox' ||
+      searchField.test(`${element.label} ${element.testId ?? ''}`);
+    const fits =
+      kind === 'password'
+        ? element.role === 'input:password'
+        : /^(?:input:(?:text|email|tel|number)|textbox)$/.test(element.role);
+    if (search || !fits)
+      throw new BrowserSessionError(
+        kind === 'password'
+          ? 'Choose the password field for the password.'
+          : 'Choose the sign-in field for this value, not a search or password field.',
+      );
     await locator.fill(value, { timeout: 10_000 });
   }
 
   async press(key: 'Enter' | 'Escape' | 'Tab') {
+    if (key === 'Enter' && (this.loggingIn || this.purpose === 'login')) {
+      const focused = await this.focusedField();
+      if (searchField.test(focused))
+        throw new BrowserSessionError('Do not search while logging in.');
+    }
     if (
       key === 'Enter' &&
       !this.loggingIn &&
@@ -607,15 +689,19 @@ export class BrowserSession {
       this.purpose !== 'login' &&
       this.purpose !== 'takeover'
     ) {
-      const focused = await this.page.evaluate(() => {
-        const node = document.activeElement as HTMLElement | null;
-        return `${node?.getAttribute('aria-label') ?? ''} ${node?.getAttribute('placeholder') ?? ''} ${node?.getAttribute('data-testid') ?? ''} ${node?.getAttribute('name') ?? ''}`;
-      });
+      const focused = await this.focusedField();
       if (!searchField.test(focused))
         throw new BrowserSessionError('Enter can only submit a search while browsing.');
     }
     await this.page.keyboard.press(key);
     await this.settle();
+  }
+
+  private focusedField() {
+    return this.page.evaluate(() => {
+      const node = document.activeElement as HTMLElement | null;
+      return `${node?.getAttribute('aria-label') ?? ''} ${node?.getAttribute('placeholder') ?? ''} ${node?.getAttribute('data-testid') ?? ''} ${node?.getAttribute('name') ?? ''} ${node?.getAttribute('type') === 'search' ? 'search' : ''}`;
+    });
   }
 
   async scroll(direction: 'down' | 'up') {

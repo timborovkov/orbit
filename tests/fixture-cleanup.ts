@@ -20,6 +20,10 @@ const optionalTables = [
   'x_reply_review_edits',
   'x_reply_review_outcomes',
   'x_reply_reviews',
+  'browser_accounts',
+  'browser_profiles',
+  'browser_leases',
+  'browser_steps',
 ];
 
 /** Truncate dependent tables together when a fixture runs against either feature schema. */
