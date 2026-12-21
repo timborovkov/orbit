@@ -28,6 +28,7 @@ for (const [network, prefix] of [
 const globalV6 = new BlockList();
 globalV6.addSubnet('2000::', 3, 'ipv6');
 
+/** Whether an IP literal is a globally routable unicast address (no special-use ranges). */
 export function isPublicAddress(address: string) {
   const family = isIP(address);
   if (family === 4) return !blocked.check(address, 'ipv4');

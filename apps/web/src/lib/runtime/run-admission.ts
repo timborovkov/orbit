@@ -8,6 +8,7 @@ import {
 } from '@/lib/budgets';
 import { db, type Tx } from '@/lib/db';
 import { canEnqueueSimulation } from '@/lib/lifecycle';
+import { requirePrincipalScope } from '@/lib/principal';
 import { enqueueJob } from '@/lib/queue/jobs';
 import { recordApprovalReviews } from '@/lib/runtime/approval-work';
 import { channelForRun } from '@/lib/runtime/channels/registry';
@@ -82,6 +83,8 @@ export async function enqueueSimulation({
   toolFlow?: ToolFlow;
   recipients?: string[];
 }) {
+  // Worker callers have no principal; external callers need the operate scope.
+  requirePrincipalScope('operate');
   const result = await db().transaction(async (tx) => {
     const agent = (await tx.select().from(agents).where(eq(agents.id, agentId)).for('update')).at(
       0,

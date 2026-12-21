@@ -4196,6 +4196,9 @@ details[open] > summary > .disclosure-chevron {
   display: grid;
   gap: 16px;
 }
+.settings-section + .settings-section {
+  margin-top: 40px;
+}
 .settings-section-heading {
   display: flex;
   justify-content: space-between;

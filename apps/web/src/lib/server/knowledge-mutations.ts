@@ -15,6 +15,7 @@ import {
   maxKnowledgeUploadLabel,
   SHARED_KNOWLEDGE_JOB_TYPE,
 } from '@/lib/knowledge/types';
+import { requirePrincipalScope } from '@/lib/principal';
 import { enqueueJob } from '@/lib/queue/jobs';
 import { workspaceKnowledgeIndexingConfigured } from '@/lib/runtime/knowledge/provider';
 import {
@@ -147,6 +148,7 @@ export async function uploadKnowledgeDocument(
   file: { name: string; type: string; size: number; bytes: Uint8Array },
   source?: { citationId: string; title: string },
 ) {
+  requirePrincipalScope('admin');
   await requireAdmin();
   if (!(await scopeExists(scope))) return { error: 'Knowledge library or agent not found.' };
   const setupError = indexingError(scope);
@@ -224,6 +226,7 @@ export async function replaceKnowledgeDocument(
   documentId: string,
   file: { name: string; type: string; size: number; bytes: Uint8Array },
 ) {
+  requirePrincipalScope('admin');
   await requireAdmin();
   if (!(await scopeExists(scope))) return { error: 'Knowledge library or agent not found.' };
   const setupError = indexingError(scope);
@@ -313,6 +316,7 @@ export async function reprocessKnowledgeDocument(
   scope: KnowledgeScope,
   documentId: string,
 ) {
+  requirePrincipalScope('admin');
   await requireAdmin();
   const setupError = indexingError(scope);
   if (setupError) return setupError;
@@ -352,6 +356,7 @@ export async function deleteKnowledgeDocument(
   scope: KnowledgeScope,
   documentId: string,
 ) {
+  requirePrincipalScope('admin');
   await requireAdmin();
   const removed = await db().transaction(async (tx) => {
     const document = (
@@ -381,6 +386,7 @@ export async function inspectKnowledgeRetrieval(
     limit?: number;
   },
 ) {
+  requirePrincipalScope('admin');
   await requireAdmin();
   if (!(await requireAgent(agentId))) return { error: 'Agent not found.' as const };
   const trimmed = query.trim();

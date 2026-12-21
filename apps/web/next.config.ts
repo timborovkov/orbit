@@ -10,6 +10,18 @@ const nextConfig: NextConfig = {
   devIndicators: false,
   // 10 MB knowledge + multipart overhead for knowledge uploads through Server Actions.
   experimental: { serverActions: { bodySizeLimit: '12mb' } },
+  // The OAuth consent screen must never be framed (clickjacking an Approve).
+  async headers() {
+    return [
+      {
+        source: '/oauth/authorize',
+        headers: [
+          { key: 'X-Frame-Options', value: 'DENY' },
+          { key: 'Content-Security-Policy', value: "frame-ancestors 'none'" },
+        ],
+      },
+    ];
+  },
   outputFileTracingRoot: join(import.meta.dirname, '../..'),
   turbopack: { root: join(import.meta.dirname, '../..') },
   serverExternalPackages: [

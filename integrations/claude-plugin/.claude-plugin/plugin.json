@@ -1,0 +1,10 @@
+{
+  "name": "orbit",
+  "version": "0.1.0",
+  "description": "Connect Claude Code to your Orbit instance's MCP endpoint, with guidance for managing agents safely. Set ORBIT_URL and ORBIT_API_TOKEN before starting Claude Code.",
+  "author": {
+    "name": "Orbit maintainers"
+  },
+  "license": "MIT",
+  "keywords": ["orbit", "mcp", "agents"]
+}

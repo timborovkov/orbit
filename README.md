@@ -37,3 +37,4 @@ Simulation and e2e need extra local setup; see [testing](docs/testing/README.md)
 - [Development](docs/development.md)
 - [Deployment](docs/deployment.md)
 - [Contributing](CONTRIBUTING.md)
+- [Claude Code plugin](integrations/claude-plugin/skills/orbit/SKILL.md) (optional): `/plugin marketplace add timborovkov/orbit`, then `/plugin install orbit@orbit` with `ORBIT_URL` and `ORBIT_API_TOKEN` set

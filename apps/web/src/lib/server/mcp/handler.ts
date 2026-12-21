@@ -13,23 +13,33 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 
+import { bearerChallenge } from '@/lib/oauth';
 import { reportFailure } from '@/lib/observability/errors';
 import type { Principal } from '@/lib/principal';
 import { mcpInstructions } from '@/lib/server/mcp/instructions';
 import { operations } from '@/lib/server/operations';
 import { type Operation, operationsForScope, runOperation } from '@/lib/server/operations/registry';
+import { readLimitedText } from '@/lib/server/request-body';
 
 export type Authenticate = (
   authorizationHeader: string | null,
 ) => Promise<{ ok: true; principal: Principal } | { ok: false; status: 401 | 429; reason: string }>;
 
+/** MCP requires object schemas at the top level; unions keep their anyOf under it. */
+function objectSchema(schema: z.ZodType, io: 'input' | 'output') {
+  const { $schema: _schema, ...json } = z.toJSONSchema(schema, { io });
+  return { ...json, type: 'object' as const };
+}
+
 function describeTool(operation: Operation): Tool {
-  const { $schema: _schema, ...inputSchema } = z.toJSONSchema(operation.input, { io: 'input' });
   return {
     name: operation.name,
     title: operation.title,
     description: operation.description,
-    inputSchema: { ...inputSchema, type: 'object' } as Tool['inputSchema'],
+    inputSchema: objectSchema(operation.input, 'input') as Tool['inputSchema'],
+    ...(operation.output
+      ? { outputSchema: objectSchema(operation.output, 'output') as Tool['outputSchema'] }
+      : {}),
     annotations: { title: operation.title, ...operation.annotations },
   };
 }
@@ -72,6 +82,8 @@ function createServer(principal: Principal, registry: readonly Operation[]) {
 export function createMcpHandler(
   authenticate: Authenticate,
   registry: readonly Operation[] = operations,
+  /** RFC 9728 metadata URL advertised in 401 challenges so OAuth clients can discover Orbit. */
+  resourceMetadataUrl?: () => string,
 ) {
   return async function handleMcpRequest(request: Request): Promise<Response> {
     if (request.method !== 'POST')
@@ -79,18 +91,32 @@ export function createMcpHandler(
         { error: 'Use POST. This endpoint is stateless and has no event stream.' },
         { status: 405, headers: { Allow: 'POST' } },
       );
-    const auth = await authenticate(request.headers.get('authorization'));
-    if (!auth.ok)
+    const authorization = request.headers.get('authorization');
+    const auth = await authenticate(authorization);
+    if (!auth.ok) {
+      const challenge = bearerChallenge({
+        resourceMetadataUrl: resourceMetadataUrl?.(),
+        invalidToken: Boolean(authorization),
+      });
       return Response.json(
         { error: auth.reason },
         {
           status: auth.status,
-          headers: auth.status === 401 ? { 'WWW-Authenticate': 'Bearer realm="Orbit"' } : {},
+          headers: auth.status === 401 ? { 'WWW-Authenticate': challenge } : {},
         },
       );
+    }
     // The rate limit counts HTTP requests, so each request may carry only one
     // JSON-RPC message; MCP itself dropped batching in 2025-06-18.
-    const body: unknown = await request.json().catch(() => undefined);
+    const text = await readLimitedText(request);
+    if (text === null)
+      return Response.json({ error: 'The request body is larger than 12 MB.' }, { status: 413 });
+    let body: unknown;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      body = undefined;
+    }
     if (body === undefined || Array.isArray(body))
       return Response.json({ error: 'Send one JSON-RPC message per request.' }, { status: 400 });
     const server = createServer(auth.principal, registry);
