@@ -2,13 +2,14 @@ import 'server-only';
 
 import { randomBytes } from 'node:crypto';
 
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { db } from '@/lib/db';
 import {
   cleanDisplayName,
   isCodeChallenge,
+  isMetadataDocumentClientId,
   mcpResourceUrl,
   OAUTH_CODE_SECONDS,
   OAUTH_GRANT_NAME_MAX,
@@ -19,11 +20,17 @@ import {
 } from '@/lib/oauth';
 import { type Scope, SCOPES } from '@/lib/principal';
 import { audit, oauthClients, oauthCodes, oauthGrants } from '@/lib/schema';
+import {
+  type ClientMetadataFetcher,
+  resolveMetadataDocumentClient,
+} from '@/lib/server/oauth/client-metadata';
 import { hashSecret } from '@/lib/server/oauth/secrets';
 
 export type AuthorizationRequest = {
   clientId: string;
   clientName: string;
+  /** The client ID URL's host for a metadata document client; null for a registered one. */
+  publisherHost: string | null;
   redirectUri: string;
   redirectHost: string;
   codeChallenge: string;
@@ -37,7 +44,9 @@ type Validation =
   /** Shown on the page, never redirected: the redirect target is not trusted. */
   | { kind: 'invalid'; message: string }
   /** An RFC 6749 error sent back to the client's registered redirect URI. */
-  | { kind: 'redirect'; url: string };
+  | { kind: 'redirect'; url: string }
+  /** The client's metadata document must be fetched, which needs an administrator session. */
+  | { kind: 'sign_in' };
 
 const singleValued = [
   'response_type',
@@ -50,20 +59,36 @@ const singleValued = [
   'resource',
 ] as const;
 
-/** Validates an authorization request (RFC 6749 §4.1.1 with PKCE and RFC 8707). */
+async function registeredClient(clientId: string) {
+  const [client] = await db()
+    .select({ clientName: oauthClients.clientName, redirectUris: oauthClients.redirectUris })
+    .from(oauthClients)
+    .where(and(eq(oauthClients.clientId, clientId), eq(oauthClients.kind, 'registered')));
+  return client;
+}
+
+/**
+ * Validates an authorization request (RFC 6749 §4.1.1 with PKCE and RFC 8707).
+ * A client_id URL is resolved through its metadata document, fetched only when
+ * `allowFetch` says an administrator is signed in.
+ */
 export async function validateAuthorizationRequest(
   params: URLSearchParams,
   appUrl: string,
+  options: { allowFetch: boolean; fetchDocument?: ClientMetadataFetcher } = { allowFetch: false },
 ): Promise<Validation> {
   const one = (key: string) => params.get(key) ?? undefined;
   const clientId = one('client_id');
   const redirectUri = one('redirect_uri');
   if (!clientId || params.getAll('client_id').length > 1)
     return { kind: 'invalid', message: 'The request does not name a registered client.' };
-  const [client] = await db()
-    .select({ name: oauthClients.clientName, redirectUris: oauthClients.redirectUris })
-    .from(oauthClients)
-    .where(eq(oauthClients.clientId, clientId));
+  const isDocument = isMetadataDocumentClientId(clientId);
+  let client: { clientName: string; redirectUris: string[] } | undefined;
+  if (isDocument) {
+    const resolved = await resolveMetadataDocumentClient(clientId, appUrl, options);
+    if (resolved.kind !== 'client') return resolved;
+    client = resolved.client;
+  } else client = await registeredClient(clientId);
   if (!client)
     return {
       kind: 'invalid',
@@ -72,7 +97,10 @@ export async function validateAuthorizationRequest(
   if (!redirectUri || params.getAll('redirect_uri').length > 1)
     return { kind: 'invalid', message: 'The request does not include a redirect URI.' };
   if (!client.redirectUris.includes(redirectUri))
-    return { kind: 'invalid', message: 'The redirect URI does not match the client registration.' };
+    return {
+      kind: 'invalid',
+      message: 'The redirect URI is not one the client registered or published.',
+    };
 
   const state = one('state');
   const fail = (error: string, description: string): Validation => ({
@@ -104,7 +132,8 @@ export async function validateAuthorizationRequest(
     kind: 'ok',
     request: {
       clientId,
-      clientName: client.name,
+      clientName: client.clientName,
+      publisherHost: isDocument ? new URL(clientId).host : null,
       redirectUri,
       redirectHost: redirectDisplayHost(redirectUri),
       codeChallenge,

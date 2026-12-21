@@ -1,6 +1,6 @@
 import 'server-only';
 
-import { and, desc, eq, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 
 import { requireAdmin } from '@/lib/auth';
 import { db } from '@/lib/db';
@@ -37,9 +37,42 @@ export async function revokeGrantWith(
     .where(and(eq(oauthTokens.grantId, grantId), isNull(oauthTokens.revokedAt)));
   await tx.insert(audit).values({
     actor: actor ?? oauthGrantActor(grant.name, grant.scope),
-    action: `Revoked OAuth grant ${grant.name}${reason ? ` because ${reason}` : ''}`,
+    action: revocationAction(grant.name, reason),
   });
   return true;
+}
+
+const revocationAction = (name: string, reason: string | null) =>
+  `Revoked OAuth grant ${name}${reason ? ` because ${reason}` : ''}`;
+
+/** Revokes every live grant of a client and their tokens, audited per grant. */
+export async function revokeClientGrants(clientId: string, reason: string) {
+  await db().transaction(async (tx) => {
+    const grants = await tx
+      .update(oauthGrants)
+      .set({ revokedAt: sql`now()` })
+      .where(and(eq(oauthGrants.clientId, clientId), isNull(oauthGrants.revokedAt)))
+      .returning({ id: oauthGrants.id, name: oauthGrants.name, scope: oauthGrants.scope });
+    if (!grants.length) return;
+    await tx
+      .update(oauthTokens)
+      .set({ revokedAt: sql`now()` })
+      .where(
+        and(
+          inArray(
+            oauthTokens.grantId,
+            grants.map((grant) => grant.id),
+          ),
+          isNull(oauthTokens.revokedAt),
+        ),
+      );
+    await tx.insert(audit).values(
+      grants.map((grant) => ({
+        actor: oauthGrantActor(grant.name, grant.scope),
+        action: revocationAction(grant.name, reason),
+      })),
+    );
+  });
 }
 
 export async function revokeOAuthGrant(actor: string, grantId: string) {

@@ -15,16 +15,22 @@ import {
 } from '@/lib/server/oauth/authorize';
 import { revokeOAuthGrant } from '@/lib/server/oauth/grants';
 
-/** Re-validates the authorization request the consent form carries. */
+/**
+ * Re-validates the authorization request the consent form carries. Callers
+ * have already required the administrator, so a stale metadata document may
+ * be fetched again.
+ */
 async function authorizationRequest(form: FormData) {
   const appUrl = env().APP_URL;
   const request = form.get('request');
   const validation = await validateAuthorizationRequest(
     new URLSearchParams(typeof request === 'string' ? request : ''),
     appUrl,
+    { allowFetch: true },
   );
   if (validation.kind === 'redirect') redirect(validation.url);
   if (validation.kind === 'invalid') throw new Error(validation.message);
+  if (validation.kind === 'sign_in') throw new Error('Sign in again to continue.');
   return { appUrl, request: validation.request };
 }
 

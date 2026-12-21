@@ -2,7 +2,7 @@ import 'server-only';
 
 import { randomBytes } from 'node:crypto';
 
-import { and, isNull, lt, sql } from 'drizzle-orm';
+import { and, eq, isNull, lt, sql } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { db } from '@/lib/db';
@@ -19,6 +19,12 @@ export const OAUTH_PENDING_CLIENT_LIMIT = 50;
 const PENDING_CLIENT_HOURS = 24;
 // Serialises the pending-client cap across concurrent registrations.
 const REGISTRATION_LOCK_KEY = 712_663;
+// Metadata document clients are cached only after a signed-in administrator's
+// request fetched them, so they neither count toward the cap nor expire here.
+const pendingRegistration = and(
+  isNull(oauthClients.authorizedAt),
+  eq(oauthClients.kind, 'registered'),
+);
 
 const registrationInput = z.object({
   redirect_uris: z.array(z.string()).min(1).max(10),
@@ -86,14 +92,14 @@ export async function registerOAuthClient(
       .delete(oauthClients)
       .where(
         and(
-          isNull(oauthClients.authorizedAt),
+          pendingRegistration,
           lt(oauthClients.createdAt, sql`now() - make_interval(hours => ${PENDING_CLIENT_HOURS})`),
         ),
       );
     const [pending] = await tx
       .select({ count: sql<number>`count(*)::int` })
       .from(oauthClients)
-      .where(isNull(oauthClients.authorizedAt));
+      .where(pendingRegistration);
     if ((pending?.count ?? 0) >= OAUTH_PENDING_CLIENT_LIMIT)
       return {
         ok: false as const,

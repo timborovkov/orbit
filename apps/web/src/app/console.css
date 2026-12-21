@@ -850,6 +850,11 @@ html:has(.console-bar) {
     monospace;
   overflow-wrap: anywhere;
 }
+.consent-target-divider {
+  margin-top: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
 .consent-form {
   display: grid;
   gap: 20px;

@@ -62,6 +62,7 @@ export function authorizationServerMetadata(appUrl: string) {
     revocation_endpoint_auth_methods_supported: ['none'],
     scopes_supported: [...SCOPES],
     authorization_response_iss_parameter_supported: true,
+    client_id_metadata_document_supported: true,
   };
 }
 
@@ -113,6 +114,119 @@ export function redirectUriProblem(value: string): string | null {
       : 'HTTP redirect URIs are allowed only for loopback hosts.';
   if (blockedSchemes.has(scheme)) return `The ${scheme} scheme is not allowed.`;
   return /^[a-z][a-z0-9+.-]*:$/.test(scheme) ? null : 'Redirect URIs need a valid scheme.';
+}
+
+/** Largest Client ID Metadata Document Orbit reads, in bytes. */
+export const CLIENT_METADATA_MAX_BYTES = 5 * 1024;
+const CLIENT_METADATA_MIN_SECONDS = 5 * 60;
+const CLIENT_METADATA_MAX_SECONDS = 24 * 3600;
+const CLIENT_METADATA_DEFAULT_SECONDS = 3600;
+const GRANT_TYPES = ['authorization_code', 'refresh_token'];
+
+/**
+ * Whether a client_id names a Client ID Metadata Document rather than a
+ * registration. Registered IDs are base64url and never contain a scheme.
+ */
+export function isMetadataDocumentClientId(value: string) {
+  return /^[a-z][a-z0-9+.-]*:\/\//i.test(value);
+}
+
+/**
+ * Client ID Metadata Document URL policy: an https URL with a path, no
+ * credentials, query, fragment or dot segments, in the canonical form so the
+ * exact-string comparison with the document's client_id is unambiguous, and
+ * not on Orbit's own host. Returns a reason when refused, otherwise null.
+ */
+export function clientIdUrlProblem(value: string, appUrl: string): string | null {
+  if (value.length > 2000) return 'The client ID URL must be at most 2000 characters.';
+  if (/[\p{Cc}\s\\]/u.test(value) || !URL.canParse(value))
+    return 'The client ID is not a valid URL.';
+  const url = new URL(value);
+  if (url.protocol !== 'https:') return 'A client ID URL must use https.';
+  if (url.username || url.password) return 'A client ID URL must not contain credentials.';
+  if (value.includes('#')) return 'A client ID URL must not contain a fragment.';
+  if (value.includes('?')) return 'A client ID URL must not contain a query.';
+  const rawPath = value.slice(url.origin.length);
+  if (rawPath.split('/').some((segment) => /^(?:\.|%2e){1,2}$/i.test(segment)))
+    return 'A client ID URL must not contain dot segments.';
+  if (url.pathname === '/') return 'A client ID URL must have a path.';
+  if (url.href !== value) return 'A client ID URL must be written in its canonical form.';
+  if (url.hostname === new URL(appUrl).hostname)
+    return 'A client ID URL must not be on Orbit’s own host.';
+  return null;
+}
+
+export type ClientMetadata = { clientName: string; redirectUris: string[] };
+
+const stringList = (value: unknown): string[] | null =>
+  Array.isArray(value) && value.every((item) => typeof item === 'string') ? value : null;
+
+/**
+ * Validates a fetched Client ID Metadata Document for a public client. The
+ * logo is ignored: Orbit never shows client-supplied images.
+ */
+export function parseClientMetadataDocument(
+  document: unknown,
+  clientId: string,
+): { ok: true; metadata: ClientMetadata } | { ok: false; message: string } {
+  const fail = (message: string) => ({ ok: false as const, message });
+  if (typeof document !== 'object' || document === null || Array.isArray(document))
+    return fail('The client metadata document is not a JSON object.');
+  const doc = document as Record<string, unknown>;
+  if (doc.client_id !== clientId)
+    return fail('The client metadata document names a different client_id.');
+  if ('client_secret' in doc || 'client_secret_expires_at' in doc)
+    return fail('A client metadata document must not contain a client secret.');
+  const clientName =
+    typeof doc.client_name === 'string'
+      ? cleanDisplayName(doc.client_name, OAUTH_CLIENT_NAME_MAX)
+      : '';
+  if (!clientName) return fail('The client metadata document needs a client_name.');
+  const redirectUris = stringList(doc.redirect_uris);
+  if (!redirectUris?.length || redirectUris.length > 10)
+    return fail('The client metadata document needs one to ten redirect_uris.');
+  for (const uri of redirectUris) {
+    const problem = redirectUriProblem(uri);
+    if (problem) return fail(problem);
+  }
+  const methods =
+    doc.token_endpoint_auth_methods_supported !== undefined
+      ? stringList(doc.token_endpoint_auth_methods_supported)
+      : doc.token_endpoint_auth_method !== undefined
+        ? stringList([doc.token_endpoint_auth_method])
+        : ['none'];
+  if (!methods?.includes('none'))
+    return fail('Orbit accepts public clients only: the token endpoint auth method must be none.');
+  const grantTypes = doc.grant_types === undefined ? GRANT_TYPES : stringList(doc.grant_types);
+  if (!grantTypes?.includes('authorization_code'))
+    return fail('The client must support the authorization_code grant type.');
+  const responseTypes =
+    doc.response_types === undefined ? ['code'] : stringList(doc.response_types);
+  if (!responseTypes?.includes('code'))
+    return fail('The client must support the code response type.');
+  return { ok: true, metadata: { clientName, redirectUris: [...new Set(redirectUris)] } };
+}
+
+/**
+ * Seconds to cache a valid metadata document: Cache-Control max-age clamped
+ * to five minutes through a day, or an hour without one. `no-store` and
+ * `no-cache` get the minimum, so a busy consent screen still fetches rarely.
+ */
+export function clientMetadataCacheSeconds(cacheControl: string | null) {
+  const directives = (cacheControl ?? '')
+    .toLowerCase()
+    .split(',')
+    .map((part) => part.trim());
+  if (directives.some((part) => part === 'no-store' || part === 'no-cache'))
+    return CLIENT_METADATA_MIN_SECONDS;
+  const maxAge = directives
+    .map((part) => /^max-age\s*=\s*"?(\d+)"?$/.exec(part)?.[1])
+    .find((value) => value !== undefined);
+  if (maxAge === undefined) return CLIENT_METADATA_DEFAULT_SECONDS;
+  return Math.min(
+    Math.max(Number(maxAge), CLIENT_METADATA_MIN_SECONDS),
+    CLIENT_METADATA_MAX_SECONDS,
+  );
 }
 
 /** Host shown on the consent screen, or the scheme for a native app's URI. */

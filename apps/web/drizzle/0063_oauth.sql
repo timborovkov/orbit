@@ -1,19 +1,27 @@
 -- Orbit as an OAuth 2.1 authorization server for hosted MCP clients.
--- Clients register themselves (public clients only, PKCE is the proof); a grant
--- is the administrator's consent; codes and tokens store only SHA-256 hashes.
+-- Public clients only, PKCE is the proof. A client either registers itself
+-- (RFC 7591) or is an https URL serving its Client ID Metadata Document, cached
+-- here after a validated fetch. A grant is the administrator's consent; codes
+-- and tokens store only SHA-256 hashes.
 CREATE TABLE oauth_clients (
   client_id text PRIMARY KEY,
+  kind text NOT NULL DEFAULT 'registered',
   client_name text NOT NULL,
   redirect_uris text[] NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   -- Set at the first consent. Unconsented registrations expire after a day.
   authorized_at timestamptz,
+  -- Metadata document clients: when the cached document was fetched and until
+  -- when it may be used without fetching it again.
+  metadata_fetched_at timestamptz,
+  metadata_expires_at timestamptz,
   window_start timestamptz NOT NULL DEFAULT now(),
-  window_requests integer NOT NULL DEFAULT 0
+  window_requests integer NOT NULL DEFAULT 0,
+  CONSTRAINT oauth_clients_kind CHECK (kind IN ('registered', 'metadata_document'))
 );
 
 CREATE INDEX oauth_clients_unauthorized_idx ON oauth_clients (created_at)
-  WHERE authorized_at IS NULL;
+  WHERE authorized_at IS NULL AND kind = 'registered';
 
 CREATE TABLE oauth_grants (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

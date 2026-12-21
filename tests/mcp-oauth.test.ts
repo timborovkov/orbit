@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { afterAll, beforeAll, expect, setSystemTime, test } from 'bun:test';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 
 import {
@@ -27,6 +27,10 @@ import { POST as token } from '@/app/oauth/token/route';
 import { budgetDefaults } from '@/lib/budgets';
 import { runAsPrincipal } from '@/lib/principal';
 import { approveAuthorization, validateAuthorizationRequest } from '@/lib/server/oauth/authorize';
+import type {
+  ClientMetadataFetcher,
+  ClientMetadataResponse,
+} from '@/lib/server/oauth/client-metadata';
 import { OAUTH_PENDING_CLIENT_LIMIT } from '@/lib/server/oauth/clients';
 import {
   authenticateManagementBearer,
@@ -70,6 +74,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  setSystemTime();
   try {
     await sql`DELETE FROM jobs WHERE payload->>'agentId' = ${agentId}`;
     await sql`DELETE FROM agent_configurations WHERE agent_id = ${agentId}`;
@@ -121,12 +126,51 @@ function authorizationParams(clientId: string, challenge: string, extra = {}) {
   });
 }
 
+/** Client ID Metadata Documents the injected fetcher serves, by URL. */
+const documents = new Map<string, () => ClientMetadataResponse>();
+const fetched: string[] = [];
+const fetchDocument: ClientMetadataFetcher = async (url) => {
+  fetched.push(url.href);
+  const respond = documents.get(url.href);
+  return respond ? respond() : { status: 404, cacheControl: null, body: 'Not found' };
+};
+const withFetch = { allowFetch: true, fetchDocument };
+
+function documentUrl(name: string) {
+  const url = `https://tools.example/${tag}/${name}.json`;
+  clientIds.push(url);
+  return url;
+}
+
+function serveDocument(
+  url: string,
+  extra: Record<string, unknown> = {},
+  cacheControl = 'max-age=600',
+) {
+  const body = JSON.stringify({
+    client_id: url,
+    client_name: `Published ${tag}`,
+    redirect_uris: [redirectUri],
+    ...extra,
+  });
+  documents.set(url, () => ({ status: 200, cacheControl, body }));
+}
+
+// The fetch limiter allows one fetch per URL per 30 seconds of wall time.
+let clockSkew = 0;
+const clockStart = Date.now();
+function passFetchWindow() {
+  clockSkew += 31_000;
+  setSystemTime(new Date(clockStart + clockSkew));
+}
+
 /** Simulates the administrator approving the consent screen. */
-async function consent(clientId: string, name: string) {
+async function consent(clientId: string, name: string, options = withFetch) {
   const { verifier, challenge } = pkce();
   const validation = await validateAuthorizationRequest(
     authorizationParams(clientId, challenge),
     appUrl,
+    options,
   );
   if (validation.kind !== 'ok') throw new Error(`Unexpected ${validation.kind}`);
   const target = new URL(
@@ -212,6 +256,7 @@ test('metadata documents point MCP clients at Orbit', async () => {
     revocation_endpoint: `${appUrl}/oauth/revoke`,
     code_challenge_methods_supported: ['S256'],
     grant_types_supported: ['authorization_code', 'refresh_token'],
+    client_id_metadata_document_supported: true,
   });
 
   const challenge = await mcp(new Request(`${appUrl}/api/mcp`, { method: 'POST', body: '{}' }));
@@ -513,7 +558,8 @@ test('the MCP SDK client completes discovery, registration, consent and token ex
 test('unconsented registrations are capped until older ones expire', async () => {
   const [{ pending }] = await sql`
     SELECT count(*)::int AS pending FROM oauth_clients
-    WHERE authorized_at IS NULL AND created_at > now() - interval '24 hours'
+    WHERE authorized_at IS NULL AND kind = 'registered'
+      AND created_at > now() - interval '24 hours'
   `;
   const filler = Array.from(
     { length: Math.max(OAUTH_PENDING_CLIENT_LIMIT - pending, 0) },
@@ -539,4 +585,293 @@ test('unconsented registrations are capped until older ones expire', async () =>
   expect(remaining).toBe(0);
   // The consented client survives pruning.
   expect((await sql`SELECT 1 FROM oauth_clients WHERE client_id = ${clientId}`).length).toBe(1);
+});
+
+test('a metadata document client is fetched only for a signed-in administrator', async () => {
+  const url = documentUrl('client');
+  serveDocument(url, { logo_uri: 'https://tools.example/logo.png' });
+  const { challenge } = pkce();
+  const anonymous = await validateAuthorizationRequest(
+    authorizationParams(url, challenge),
+    appUrl,
+    { allowFetch: false, fetchDocument },
+  );
+  expect(anonymous.kind).toBe('sign_in');
+  expect(fetched).not.toContain(url);
+  expect((await sql`SELECT 1 FROM oauth_clients WHERE client_id = ${url}`).length).toBe(0);
+
+  const validation = await validateAuthorizationRequest(
+    authorizationParams(url, challenge),
+    appUrl,
+    withFetch,
+  );
+  if (validation.kind !== 'ok') throw new Error(`Unexpected ${validation.kind}`);
+  expect(validation.request).toMatchObject({
+    clientId: url,
+    clientName: `Published ${tag}`,
+    publisherHost: 'tools.example',
+    redirectHost: 'claude.example',
+  });
+  expect(fetched.filter((item) => item === url)).toHaveLength(1);
+  const [row] = await sql`
+    SELECT kind, authorized_at, metadata_expires_at - metadata_fetched_at AS ttl
+    FROM oauth_clients WHERE client_id = ${url}
+  `;
+  expect(row).toMatchObject({ kind: 'metadata_document', authorized_at: null });
+  expect(String(row?.ttl)).toBe('00:10:00');
+
+  // A registered client shows no publisher.
+  const registered = await validateAuthorizationRequest(
+    authorizationParams(clientId, challenge),
+    appUrl,
+  );
+  expect(registered.kind === 'ok' && registered.request.publisherHost).toBeNull();
+});
+
+test('a metadata document client completes the code exchange and calls MCP', async () => {
+  const url = documentUrl('client');
+  const name = `Published grant ${tag}`;
+  const { code, verifier } = await consent(url, name);
+  const { response, body } = await exchange(url, code, verifier);
+  expect(response.status).toBe(200);
+  expect((await mcpRequest(String(body.access_token))).status).toBe(200);
+  const refreshed = await token(
+    form('/oauth/token', {
+      grant_type: 'refresh_token',
+      client_id: url,
+      refresh_token: String(body.refresh_token),
+    }),
+  );
+  expect(refreshed.status).toBe(200);
+  const [row] = await sql`SELECT authorized_at FROM oauth_clients WHERE client_id = ${url}`;
+  expect(row?.authorized_at).not.toBeNull();
+  const consentAudit = await sql`SELECT action FROM audit WHERE actor = ${admin}`;
+  expect(consentAudit.map((entry) => entry.action)).toContain(
+    `Connected Published ${tag} (claude.example) as operate grant ${name}`,
+  );
+});
+
+test('metadata document problems are shown on the page, never redirected', async () => {
+  const { challenge } = pkce();
+  const validate = (url: string, extra = {}) =>
+    validateAuthorizationRequest(authorizationParams(url, challenge, extra), appUrl, withFetch);
+
+  const elsewhere = await validate(documentUrl('client'), {
+    redirect_uri: 'https://evil.example/cb',
+  });
+  expect(elsewhere).toMatchObject({ kind: 'invalid' });
+
+  const missing = documentUrl('missing');
+  expect(await validate(missing)).toMatchObject({
+    kind: 'invalid',
+    message: expect.stringContaining('HTTP 404'),
+  });
+  const unreachable = documentUrl('unreachable');
+  documents.set(unreachable, () => {
+    throw new Error('ECONNREFUSED');
+  });
+  expect(await validate(unreachable)).toMatchObject({
+    kind: 'invalid',
+    message: 'Orbit could not reach the client ID URL.',
+  });
+  // A second attempt within the window does not fetch again.
+  const before = fetched.length;
+  expect(await validate(unreachable)).toMatchObject({
+    kind: 'invalid',
+    message: expect.stringContaining('moments ago'),
+  });
+  expect(fetched.length).toBe(before);
+
+  for (const [label, extra] of [
+    ['mismatch', { client_id: 'https://tools.example/other.json' }],
+    ['secret', { client_secret: 'shh' }],
+    ['confidential', { token_endpoint_auth_method: 'client_secret_basic' }],
+    ['unnamed', { client_name: undefined }],
+  ] as const) {
+    const url = documentUrl(label);
+    serveDocument(url, extra);
+    expect(await validate(url)).toMatchObject({ kind: 'invalid' });
+  }
+  const huge = documentUrl('huge');
+  serveDocument(huge, { padding: 'x'.repeat(6000) });
+  expect(await validate(huge)).toMatchObject({
+    kind: 'invalid',
+    message: expect.stringContaining('5 KB'),
+  });
+  for (const url of [
+    'https://tools.example/',
+    'https://tools.example/client.json?x=1',
+    `${appUrl.replace('http:', 'https:')}/client.json`,
+    'http://tools.example/client.json',
+  ])
+    expect(await validate(url)).toMatchObject({ kind: 'invalid' });
+  const invalidRows = await sql`
+    SELECT client_id FROM oauth_clients WHERE client_id LIKE ${`https://tools.example/${tag}/%`}
+      AND client_id <> ${documentUrl('client')}
+  `;
+  expect(invalidRows).toHaveLength(0);
+});
+
+test('the token endpoint never fetches and refuses an unknown metadata document client', async () => {
+  const url = documentUrl('never-authorized');
+  serveDocument(url);
+  const before = fetched.length;
+  const response = await token(
+    form('/oauth/token', {
+      grant_type: 'authorization_code',
+      client_id: url,
+      code: 'x',
+      code_verifier: pkce().verifier,
+      redirect_uri: redirectUri,
+    }),
+  );
+  expect(response.status).toBe(401);
+  expect((await response.json()).error).toBe('invalid_client');
+  expect(fetched.length).toBe(before);
+});
+
+test('a cached document is reused until it expires, then fetched again', async () => {
+  const url = documentUrl('cached');
+  serveDocument(url, {}, 'max-age=3600');
+  const { challenge } = pkce();
+  const validate = () =>
+    validateAuthorizationRequest(authorizationParams(url, challenge), appUrl, withFetch);
+  const count = () => fetched.filter((item) => item === url).length;
+
+  expect((await validate()).kind).toBe('ok');
+  passFetchWindow();
+  expect((await validate()).kind).toBe('ok');
+  expect(count()).toBe(1);
+
+  await sql`UPDATE oauth_clients SET metadata_expires_at = now() - interval '1 second' WHERE client_id = ${url}`;
+  // Within the fetch window the expired copy is still used.
+  serveDocument(url, { client_name: `Renamed ${tag}` }, 'max-age=3600');
+  expect((await validate()).kind).toBe('ok');
+  passFetchWindow();
+  const renamed = await validate();
+  expect(renamed.kind === 'ok' && renamed.request.clientName).toBe(`Renamed ${tag}`);
+  expect(count()).toBe(2);
+
+  // A transient failure keeps the previously valid document.
+  await sql`UPDATE oauth_clients SET metadata_expires_at = now() - interval '1 second' WHERE client_id = ${url}`;
+  documents.set(url, () => ({ status: 503, cacheControl: null, body: '' }));
+  passFetchWindow();
+  const kept = await validate();
+  expect(kept.kind === 'ok' && kept.request.clientName).toBe(`Renamed ${tag}`);
+  expect(count()).toBe(3);
+});
+
+test('a refetched document that no longer matches revokes the client grants', async () => {
+  const url = documentUrl('changed');
+  serveDocument(url);
+  const { code, verifier } = await consent(url, `Changed ${tag}`);
+  const { body } = await exchange(url, code, verifier);
+  const accessToken = String(body.access_token);
+  expect((await mcpRequest(accessToken)).status).toBe(200);
+
+  await sql`UPDATE oauth_clients SET metadata_expires_at = now() - interval '1 second' WHERE client_id = ${url}`;
+  serveDocument(url, { client_id: `${url}.evil` });
+  passFetchWindow();
+  const { challenge } = pkce();
+  const refused = await validateAuthorizationRequest(
+    authorizationParams(url, challenge),
+    appUrl,
+    withFetch,
+  );
+  expect(refused).toMatchObject({
+    kind: 'invalid',
+    message: expect.stringContaining('different client_id'),
+  });
+  expect((await mcpRequest(accessToken)).status).toBe(401);
+  const rotated = await token(
+    form('/oauth/token', {
+      grant_type: 'refresh_token',
+      client_id: url,
+      refresh_token: String(body.refresh_token),
+    }),
+  );
+  expect(rotated.status).toBe(400);
+  const audits =
+    await sql`SELECT action FROM audit WHERE actor = ${`Changed ${tag} (operate grant)`}`;
+  expect(audits.map((row) => row.action)).toContain(
+    `Revoked OAuth grant Changed ${tag} because its client metadata document is no longer valid`,
+  );
+});
+
+test('the MCP SDK client uses a client ID metadata URL instead of registering', async () => {
+  const url = documentUrl('sdk');
+  serveDocument(url, { client_name: `SDK document ${tag}` });
+  const route = async (input: string | URL | Request, init?: RequestInit) => {
+    const request = new Request(input, init);
+    const path = new URL(request.url).pathname;
+    if (path === '/.well-known/oauth-protected-resource/api/mcp')
+      return protectedResourceDocument(request, {
+        params: Promise.resolve({ path: ['api', 'mcp'] }),
+      });
+    if (path === '/.well-known/oauth-authorization-server') return authorizationServerDocument();
+    if (path === '/oauth/register') throw new Error('The SDK should not register');
+    if (path === '/oauth/token') return token(request);
+    if (path === '/api/mcp') return mcp(request);
+    return new Response('Not found', { status: 404 });
+  };
+  let information: OAuthClientInformationMixed | undefined;
+  let tokens: OAuthTokens | undefined;
+  let verifier = '';
+  let authorizationUrl: URL | undefined;
+  const provider: OAuthClientProvider = {
+    redirectUrl: redirectUri,
+    clientMetadataUrl: url,
+    clientMetadata: { client_name: `SDK document ${tag}`, redirect_uris: [redirectUri] },
+    clientInformation: () => information,
+    saveClientInformation: (value) => {
+      information = value;
+    },
+    tokens: () => tokens,
+    saveTokens: (value) => {
+      tokens = value;
+    },
+    redirectToAuthorization: (value) => {
+      authorizationUrl = value;
+    },
+    saveCodeVerifier: (value) => {
+      verifier = value;
+    },
+    codeVerifier: () => verifier,
+  };
+  const transport = new StreamableHTTPClientTransport(new URL(`${appUrl}/api/mcp`), {
+    authProvider: provider,
+    fetch: route,
+  });
+  await expect(
+    new Client({ name: 'mcp-oauth-cimd', version: '1.0.0' }).connect(transport),
+  ).rejects.toBeInstanceOf(UnauthorizedError);
+  if (!authorizationUrl) throw new Error('The SDK did not start authorization');
+  expect(authorizationUrl.searchParams.get('client_id')).toBe(url);
+
+  const validation = await validateAuthorizationRequest(
+    authorizationUrl.searchParams,
+    appUrl,
+    withFetch,
+  );
+  if (validation.kind !== 'ok') throw new Error(`Unexpected ${validation.kind}`);
+  expect(validation.request.publisherHost).toBe('tools.example');
+  const target = new URL(
+    await approveAuthorization(
+      admin,
+      validation.request,
+      { name: `SDK document ${tag}`, scope: 'read' },
+      appUrl,
+    ),
+  );
+  await transport.finishAuth(target.searchParams.get('code') ?? '');
+  expect(tokens?.access_token).toMatch(/^orbit_oat_/);
+  const connected = new Client({ name: 'mcp-oauth-cimd', version: '1.0.0' });
+  await connected.connect(
+    new StreamableHTTPClientTransport(new URL(`${appUrl}/api/mcp`), {
+      authProvider: provider,
+      fetch: route,
+    }),
+  );
+  expect((await connected.listTools()).tools.map((tool) => tool.name)).toContain('list_agents');
+  await connected.close();
 });

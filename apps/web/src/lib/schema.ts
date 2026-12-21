@@ -1295,24 +1295,34 @@ export const apiTokens = pgTable(
   ],
 );
 
-/** Self-registered public OAuth clients (RFC 7591). `clientId` is not a secret. */
+export type OAuthClientKind = 'registered' | 'metadata_document';
+
+/**
+ * Public OAuth clients: self-registered (RFC 7591) or identified by the https
+ * URL of a Client ID Metadata Document, cached after a validated fetch.
+ * `clientId` is not a secret.
+ */
 export const oauthClients = pgTable(
   'oauth_clients',
   {
     clientId: text('client_id').primaryKey(),
+    kind: text('kind').$type<OAuthClientKind>().notNull().default('registered'),
     clientName: text('client_name').notNull(),
     redirectUris: text('redirect_uris').array().notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     // Set at the first consent; unconsented registrations are pruned after a day.
     authorizedAt: timestamp('authorized_at', { withTimezone: true }),
+    metadataFetchedAt: timestamp('metadata_fetched_at', { withTimezone: true }),
+    metadataExpiresAt: timestamp('metadata_expires_at', { withTimezone: true }),
     // Fixed-window limit on token endpoint requests per client.
     windowStart: timestamp('window_start', { withTimezone: true }).defaultNow().notNull(),
     windowRequests: integer('window_requests').notNull().default(0),
   },
   (table) => [
+    check('oauth_clients_kind', sql`${table.kind} IN ('registered', 'metadata_document')`),
     index('oauth_clients_unauthorized_idx')
       .on(table.createdAt)
-      .where(sql`authorized_at IS NULL`),
+      .where(sql`authorized_at IS NULL AND kind = 'registered'`),
   ],
 );
 

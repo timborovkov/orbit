@@ -4,7 +4,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 
-import { ExternalLink, PlugZap, TriangleAlert } from 'lucide-react';
+import { ExternalLink, Globe, PlugZap, TriangleAlert } from 'lucide-react';
 
 import { BrandMark } from '@/app/brand-mark';
 import { ConsentForm } from '@/app/oauth/authorize/consent-form';
@@ -64,7 +64,15 @@ export default async function AuthorizePage({
   for (const [key, value] of Object.entries(await searchParams))
     for (const item of [value ?? []].flat()) params.append(key, item);
   const appUrl = env().APP_URL;
-  const validation = await validateAuthorizationRequest(params, appUrl);
+  // The session cookie is SameSite=Strict, so the cross-site arrival from the
+  // client carries none: sign in, then come back here same-site. Without a
+  // session Orbit never fetches a client's metadata document.
+  const admin = await getAdminEmail();
+  const signIn = `/login?next=${encodeURIComponent(`/oauth/authorize?${params}`)}`;
+  const validation = await validateAuthorizationRequest(params, appUrl, {
+    allowFetch: Boolean(admin),
+  });
+  if (validation.kind === 'sign_in') redirect(signIn);
   if (validation.kind === 'redirect') redirect(validation.url);
   if (validation.kind === 'invalid')
     return (
@@ -83,10 +91,7 @@ export default async function AuthorizePage({
       </ConsentShell>
     );
 
-  // The session cookie is SameSite=Strict, so the cross-site arrival from the
-  // client carries none: sign in, then come back here same-site.
-  const admin = await getAdminEmail();
-  if (!admin) redirect(`/login?next=${encodeURIComponent(`/oauth/authorize?${params}`)}`);
+  if (!admin) redirect(signIn);
 
   const { request } = validation;
   return (
@@ -101,7 +106,19 @@ export default async function AuthorizePage({
         </p>
       </div>
       <div className="consent-target">
-        <span className="muted">After you decide, Orbit sends you to</span>
+        {request.publisherHost ? (
+          <>
+            <span className="muted">Identity published by</span>
+            <strong>
+              <Globe size={14} aria-hidden="true" />
+              {request.publisherHost}
+            </strong>
+            <span className="muted">Its name and return addresses come from a document there.</span>
+          </>
+        ) : (
+          <span className="muted">The client chose this name itself. Orbit cannot verify it.</span>
+        )}
+        <span className="muted consent-target-divider">After you decide, Orbit sends you to</span>
         <strong>
           <ExternalLink size={14} aria-hidden="true" />
           {request.redirectHost}
