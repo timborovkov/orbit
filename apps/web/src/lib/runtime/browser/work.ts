@@ -6,11 +6,8 @@ import { BudgetError } from '@/lib/budgets';
 import { db } from '@/lib/db';
 import { reserveRequestQuota } from '@/lib/policy/gateway';
 import { activeConfiguration } from '@/lib/runtime/active-configuration';
-import {
-  type BrowserAgentResult,
-  looksLoggedIn,
-  runBrowserAgent,
-} from '@/lib/runtime/browser/agent';
+import { looksLoggedIn, runBrowserAgent } from '@/lib/runtime/browser/agent';
+import { browserBudget } from '@/lib/runtime/browser/budget';
 import {
   BrowserBusyError,
   BrowserSession,
@@ -100,7 +97,7 @@ async function recordSeenPosts(
 
 /**
  * One piece of browser work for an agent: hold its session, log in on its own when needed, run
- * the browser model and save the profile. Usage is reserved and settled like other model calls.
+ * the browser model and save the profile. Model calls are reserved a few at a time (see budget.ts).
  */
 export async function performBrowserWork(options: {
   agentId: string;
@@ -156,23 +153,23 @@ export async function performBrowserWork(options: {
       summary: `${site.label} asked for a check only an administrator can complete. It is waiting in the Browser tab.`,
     };
   const { profile, apiKey } = await modelFor(agentId);
-  const providerCalls = options.maxSteps * 2 + 1;
   const quote = await openRouterInference(apiKey, options.fetchImpl).quote?.(
     profile.modelId,
     signal,
     { requireTools: true, plannerLoop: true, profile },
   );
-  const settle = await reserveRequestQuota(
-    agentId,
-    quote && quote.upperBoundMicros * providerCalls,
-    { providerCalls, signal, requiredTool: options.requiredTool },
-  );
-  let spent = 0;
-  let calls = 0;
-  const charge = (result: BrowserAgentResult) => {
-    spent += result.costMicros ?? (quote?.upperBoundMicros ?? 0) * result.providerCalls;
-    calls += result.providerCalls;
-  };
+  const budget = browserBudget({
+    perCallMicros: quote?.upperBoundMicros,
+    reserve: (upperBoundMicros, providerCalls) =>
+      reserveRequestQuota(agentId, upperBoundMicros, {
+        providerCalls,
+        signal,
+        requiredTool: options.requiredTool,
+      }),
+  });
+  // Reserve the first calls before opening the browser, so a spent budget fails fast.
+  await budget.beforeCall();
+  const calls = { beforeCall: budget.beforeCall, afterCall: budget.afterCall };
   let session: BrowserSession | undefined;
   let save = false;
   try {
@@ -204,10 +201,10 @@ export async function performBrowserWork(options: {
           maxSteps: options.maxSteps,
           signal,
           account,
+          ...calls,
           fetchImpl: options.fetchImpl,
         }),
       );
-      charge(login);
       if (site.home) await session.goto(site.home);
       page = await session.observe();
       if (!looksLoggedIn(site, page, account)) {
@@ -239,9 +236,9 @@ export async function performBrowserWork(options: {
       maxSteps: options.maxSteps,
       signal,
       account,
+      ...calls,
       fetchImpl: options.fetchImpl,
     });
-    charge(result);
     if (result.status === 'challenge' && account)
       await setBrowserAccountStatus(account.id, 'challenge', result.summary);
     await recordSeenPosts(agentId, site.key, result.posts, options.runId ?? null);
@@ -264,8 +261,7 @@ export async function performBrowserWork(options: {
     };
   } catch (error) {
     await settleRateLimit(error, (micros, extra) => {
-      spent += micros;
-      calls += extra;
+      budget.add(micros, extra);
       return Promise.resolve();
     }).catch(() => undefined);
     if (error instanceof BrowserBusyError)
@@ -281,6 +277,6 @@ export async function performBrowserWork(options: {
     throw error;
   } finally {
     await session?.close(save).catch(() => undefined);
-    await settle(spent, Math.max(1, calls));
+    await budget.settle();
   }
 }
