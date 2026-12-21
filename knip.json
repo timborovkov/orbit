@@ -6,6 +6,9 @@
         "src/components/ui/**/*.{ts,tsx}",
         "src/components/ai-elements/**/*.{ts,tsx}"
       ]
+    },
+    "apps/worker": {
+      "entry": ["src/index.ts", "src/instrument.ts"]
     }
   }
 }

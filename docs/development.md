@@ -1,6 +1,6 @@
 # Development and testing
 
-Use Bun canary (1.4.6+, see `.bun-version`). Follow the [README setup](../README.md) for the local PostgreSQL database and application.
+Use Bun 1.5.0 (see `.bun-version`). Follow the [README setup](../README.md) for the local PostgreSQL database and application.
 
 ## Local development without login
 
