@@ -204,7 +204,7 @@ test('template copies, independent versions, encrypted keys and durable manual r
   const main = models
     .locator('details.model-profile-row')
     .filter({ has: page.getByText('Main', { exact: true }) });
-  await expect(models.locator('details.model-profile-row')).toHaveCount(2);
+  await expect(models.locator('details.model-profile-row')).toHaveCount(3);
   await evaluator.locator(':scope > summary').press('Enter');
   await main.locator(':scope > summary').press('Enter');
   await expect(evaluator.getByLabel('Model ID', { exact: true })).toHaveValue(
@@ -243,7 +243,7 @@ test('template copies, independent versions, encrypted keys and durable manual r
   await expect(emailMain.locator(':scope > summary')).toContainText('8,000 tokens');
   await emailMain.locator(':scope > summary').click();
   await emailMain.getByRole('button', { name: /^Remove override/ }).click();
-  await expect(models.locator('details.model-profile-row')).toHaveCount(2);
+  await expect(models.locator('details.model-profile-row')).toHaveCount(3);
   await page.getByRole('button', { name: 'Save configuration', exact: true }).click();
   await expect(page.getByText('Version 4', { exact: true })).toBeVisible();
   await openConfigurationSection(page, 'Identity');
