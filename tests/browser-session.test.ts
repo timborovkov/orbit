@@ -7,7 +7,10 @@ import { join } from 'node:path';
 import postgres from 'postgres';
 
 import { planBrowserSubmit } from '@/lib/browser/submit';
+import { budgetDefaults, BudgetError } from '@/lib/budgets';
+import { reserveRequestQuota } from '@/lib/policy/gateway';
 import { runBrowserAgent } from '@/lib/runtime/browser/agent';
+import { browserBudget } from '@/lib/runtime/browser/budget';
 import { startEgressProxy } from '@/lib/runtime/browser/egress';
 import {
   BrowserBusyError,
@@ -287,6 +290,7 @@ afterAll(async () => {
     await sql`delete from browser_leases where agent_id = ${id}`;
     await sql`delete from browser_profiles where agent_id = ${id}`;
     await sql`delete from browser_accounts where agent_id = ${id}`;
+    await sql`delete from usage_counters where agent_id = ${id}`;
     await sql`delete from agents where id = ${id}`;
   }
   await sql`delete from audit where actor = ${actor}`;
@@ -740,6 +744,86 @@ test('the browser model runs without forced tool choice and keeps a plain-text e
     }
   }
   expect(bodies.map((body) => body.tool_choice)).toEqual(['auto', 'auto']);
+}, 30_000);
+
+test('browser work reserves a few calls at a time and is charged only what it used', async () => {
+  // $1 a call worst case, $6 a day. The old worst case for five steps with a log-in was $11.
+  const perCallMicros = 1_000_000;
+  const agentId = await agent();
+  await sql`update agents set budgets = ${sql.json({ ...budgetDefaults, dailySpendCents: 600 })}
+    where id = ${agentId}`;
+  await addedSite(agentId, 'example.com', 'read');
+  const usage = async () => {
+    const [row] = await sql`select spend_micros, requests from usage_counters
+      where agent_id = ${agentId} and period = 'day'`;
+    return { spend: Number(row?.spend_micros ?? 0), requests: Number(row?.requests ?? 0) };
+  };
+  const observe = { id: 'o', type: 'function', function: { name: 'observe', arguments: '{}' } };
+  const finish = {
+    id: 'f',
+    type: 'function',
+    function: { name: 'finish', arguments: JSON.stringify({ status: 'done', summary: 'Read.' }) },
+  };
+  const run = async (turns: (typeof observe)[][]) => {
+    let providerCalls = 0;
+    const fetchImpl = (async () => {
+      providerCalls++;
+      return Response.json({
+        id: randomUUID(),
+        object: 'chat.completion',
+        created: 0,
+        model: 'test/model',
+        choices: [
+          {
+            index: 0,
+            message: { role: 'assistant', content: null, tool_calls: turns.shift() },
+            finish_reason: 'tool_calls',
+          },
+        ],
+        usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+      });
+    }) as unknown as typeof fetch;
+    const budget = browserBudget({
+      perCallMicros,
+      reserve: (upperBound, calls) =>
+        reserveRequestQuota(agentId, upperBound, { providerCalls: calls }),
+    });
+    await budget.beforeCall();
+    const session = await open(agentId, 'example.com', 'task');
+    try {
+      await session.goto('https://example.com/');
+      return await runBrowserAgent({
+        session,
+        mode: 'task',
+        goal: 'Read the front page.',
+        apiKey: 'test',
+        profile: { modelId: 'test/model', maxOutputTokens: 1000 },
+        maxSteps: 10,
+        signal: new AbortController().signal,
+        beforeCall: budget.beforeCall,
+        afterCall: budget.afterCall,
+        fetchImpl,
+      }).then(
+        (result) => ({ result, providerCalls }),
+        (error: unknown) => ({ error, providerCalls }),
+      );
+    } finally {
+      await session.close(false);
+      await budget.settle();
+    }
+  };
+
+  // A short task fits its first reservation and is charged its two calls.
+  const short = await run([[observe], [finish]]);
+  expect(short).toMatchObject({ result: { status: 'done' }, providerCalls: 2 });
+  expect(await usage()).toEqual({ spend: 2_000_000, requests: 2 });
+
+  // A long one tops up after four calls; the next top-up would pass the cap, so it stops there
+  // without making the call, and is charged the calls it made.
+  const long = await run([[observe], [observe], [observe], [observe], [observe], [finish]]);
+  expect(long.providerCalls).toBe(4);
+  expect(long).toMatchObject({ error: expect.any(BudgetError) });
+  expect(await usage()).toEqual({ spend: 6_000_000, requests: 6 });
 }, 30_000);
 
 test('the browser model’s actions in one turn run in order and log their own changes', async () => {
