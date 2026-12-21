@@ -3,6 +3,8 @@
 import { useId, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
+import { ChoiceSelect } from '@/components/ui/choice-select';
+import { Input } from '@/components/ui/input';
 import { type ModelCapability, modelProfileIssues } from '@/lib/runtime/model-capabilities';
 import {
   describeReasoning,
@@ -67,12 +69,10 @@ function NumberSetting({
     <div className="model-setting">
       <label>
         <span>{label}</span>
-        <select
-          data-slot="input"
+        <ChoiceSelect
           className="model-input"
           value={explicit ? 'value' : allowInherit && value === undefined ? 'inherit' : 'default'}
-          onChange={(event) => {
-            const choice = event.target.value;
+          onValueChange={(choice) => {
             onChange(
               choice === 'value'
                 ? (effective ?? parameterDefaults[field])
@@ -81,16 +81,16 @@ function NumberSetting({
                   : undefined,
             );
           }}
-        >
-          {allowInherit && <option value="inherit">Inherit</option>}
-          <option value="default">Provider default</option>
-          <option value="value">Set value</option>
-        </select>
+          options={[
+            ...(allowInherit ? [{ value: 'inherit', label: 'Inherit' }] : []),
+            { value: 'default', label: 'Provider default' },
+            { value: 'value', label: 'Set value' },
+          ]}
+        />
       </label>
       {explicit && (
-        <input
+        <Input
           key={`${label}-value`}
-          data-slot="input"
           className="model-input"
           aria-label={`${label} value`}
           type="number"
@@ -167,29 +167,22 @@ function ReasoningSetting({
     <div className="model-setting">
       <label>
         <span>Reasoning</span>
-        <select
-          data-slot="input"
+        <ChoiceSelect
           className="model-input"
           value={selected}
-          onChange={(event) => onChange(choices.get(event.target.value)?.setting)}
-        >
-          {!choices.has(selected) && (
-            <option value={selected} disabled>
-              Saved setting ({selected})
-            </option>
-          )}
-          {[...choices].map(([key, { label }]) => (
-            <option key={key} value={key}>
-              {label}
-            </option>
-          ))}
-        </select>
+          onValueChange={(key) => onChange(choices.get(key)?.setting)}
+          options={[
+            ...(choices.has(selected)
+              ? []
+              : [{ value: selected, label: `Saved setting (${selected})`, disabled: true }]),
+            ...[...choices].map(([key, { label }]) => ({ value: key, label })),
+          ]}
+        />
       </label>
       {value?.mode === 'budget' && (
         <label>
           <span>Reasoning token budget</span>
-          <input
-            data-slot="input"
+          <Input
             className="model-input"
             type="number"
             required
@@ -248,8 +241,7 @@ function ProfileFields({
     <div className="model-profile-fields">
       <label>
         <span>Model ID</span>
-        <input
-          data-slot="input"
+        <Input
           className="model-input"
           aria-label="Model ID"
           type="text"
@@ -277,8 +269,7 @@ function ProfileFields({
       </label>
       <label>
         <span>Total output cap (tokens)</span>
-        <input
-          data-slot="input"
+        <Input
           className="model-input"
           type="number"
           min={1}
@@ -564,47 +555,39 @@ export function ModelProfilesEditor({
         <div className="model-add-controls">
           <label>
             <span>Channel</span>
-            <select
-              data-slot="input"
+            <ChoiceSelect
               className="model-input"
               aria-label="Channel"
               value={channelId}
-              onChange={(event) => {
-                setChannelId(event.target.value);
+              onValueChange={(value) => {
+                setChannelId(value);
                 setStage('');
               }}
-            >
-              <option value="">Choose channel</option>
-              {addable.map(({ id, label }) => (
-                <option key={id} value={id}>
-                  {label}
-                </option>
-              ))}
-            </select>
+              options={[
+                { value: '', label: 'Choose channel' },
+                ...addable.map(({ id, label }) => ({ value: id, label })),
+              ]}
+            />
           </label>
           {channelId && (
             <label>
               <span>Stage</span>
-              <select
-                data-slot="input"
+              <ChoiceSelect
                 className="model-input"
                 aria-label="Stage"
                 value={stage}
-                onChange={(event) => {
-                  const selected = modelStages.find((item) => item === event.target.value);
-                  setStage(selected ?? '');
+                onValueChange={(value) => {
+                  setStage(modelStages.find((item) => item === value) ?? '');
                 }}
-              >
-                <option value="">Choose stage</option>
-                {addable
-                  .find(({ id }) => id === channelId)
-                  ?.stages.filter((item) => !profiles.overrides[channelId]?.[item])
-                  .map((item) => (
-                    <option key={item} value={item}>
-                      {modelStageLabels[item]}
-                    </option>
-                  ))}
-              </select>
+                options={[
+                  { value: '', label: 'Choose stage' },
+                  ...(
+                    addable
+                      .find(({ id }) => id === channelId)
+                      ?.stages.filter((item) => !profiles.overrides[channelId]?.[item]) ?? []
+                  ).map((item) => ({ value: item, label: modelStageLabels[item] })),
+                ]}
+              />
             </label>
           )}
           <Button

@@ -7,7 +7,6 @@ import { z } from 'zod';
 import { AgentOnboarding } from '@/app/agent-onboarding';
 import { AgentWorkspaceHeader } from '@/app/agent-workspace-header';
 import { AgentWorkspaceTabs } from '@/app/agent-workspace-tabs';
-import { ApprovalPendingNotice } from '@/app/approval-pending-notice';
 import { BrowserTab } from '@/app/browser-tab';
 import { DraftPendingNotice } from '@/app/draft-pending-notice';
 import { LoadingStatus } from '@/app/loading-status';
@@ -31,7 +30,11 @@ import { listAgentMemories } from '@/lib/server/memory-queries';
 import { getModelEditorOptions } from '@/lib/server/model-catalog';
 import { getWebResearchAccess, getWebResearchActivity } from '@/lib/server/research-queries';
 import { listSkillSummaries } from '@/lib/server/skills-queries';
-import { getAgentOnboarding, getAgentWorkspace } from '@/lib/server/workspace-queries';
+import {
+  getAgentOnboarding,
+  getAgentWorkspace,
+  getInboxPresence,
+} from '@/lib/server/workspace-queries';
 import { getDmInbox } from '@/lib/server/x-dm';
 import { getXReplyConnection } from '@/lib/server/x-reply-connection';
 
@@ -123,6 +126,7 @@ export default async function AgentWorkspace({
     recipientSettings,
     modelOptions,
     dmInbox,
+    inboxPresence,
   ] = await Promise.all([
     listKnowledgeDocuments(id),
     listGrantedKnowledgeLibraries(id),
@@ -150,6 +154,7 @@ export default async function AgentWorkspace({
       dmMessagePage,
       z.uuid().safeParse(search.dmIntent).data,
     ),
+    getInboxPresence(id),
   ]);
   const lifecycle = agent.lifecycle;
   const canSimulate = canEnqueueSimulation(lifecycle);
@@ -207,10 +212,6 @@ export default async function AgentWorkspace({
           draftVersion={current.version}
           runningVersion={runningVersion}
         />
-        <ApprovalPendingNotice
-          agentId={id}
-          pendingCount={reviews.filter((review) => review.status === 'pending').length}
-        />
         <Suspense
           fallback={
             <div className="workspace-tab-panel">
@@ -244,6 +245,8 @@ export default async function AgentWorkspace({
             sharedLibraries={sharedLibraries}
             librarySkills={librarySkills}
             libraryMcp={libraryMcp}
+            inboxPresence={inboxPresence}
+            recentFailures={workspace.recentFailures}
             dmInbox={
               <DmInbox
                 agentId={id}

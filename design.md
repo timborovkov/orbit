@@ -198,6 +198,12 @@ agent names and missions. Combine search with a lifecycle filter and retain
 both in the URL. Show the result count, provide a clear-filters action for
 any active filter and return focus to search after clearing it. Keep agent creation available when the workspace is empty.
 
+Each row says what the agent is waiting on: pending approvals and runs that
+failed in the last 24 hours link to where they are handled, followed by the
+time of the last run. A postponed run is not a failure. **Needs you** narrows
+the list to agents with either signal, shows how many there are and is kept
+in the URL with the other filters.
+
 ### Sign-in and appearance
 
 Use a two-column sign-in screen with the orbital horizon and original emblem
@@ -250,7 +256,7 @@ selection and participate in native undo. Keep the source value in the form
 when changing modes. Email and approval drafts use the shared plain text
 textarea.
 
-Use the shared Select for choice lists and compact section navigation. Choose compact or desktop navigation in CSS so the correct controls and current section are visible before hydration. Browser checks at 320px, 768px and 1440px verified both navigation levels with application JavaScript blocked.
+Use the shared Select for choice lists and compact section navigation, and the shared Input for form fields. Do not ship browser-default selects, checkboxes or text inputs. A form that posts a choice uses the choice Select, which submits its value, reports edits and follows resets like a native field. Form checkboxes stay native inputs restyled in CSS: the Radix Checkbox emits a change when a saved form resets, which dismisses the save confirmation and shows the stale value, so keep it for selection lists outside forms. File pickers and the appearance and query-type radio segments stay native. Choose compact or desktop navigation in CSS so the correct controls and current section are visible before hydration. Browser checks at 320px, 768px and 1440px verified both navigation levels with application JavaScript blocked.
 Menus align to the trigger and match its width. Flip or scroll the menu
 when space is tight, allow long option labels to wrap and place the menu
 above its dialog. Escape closes the menu first and restores focus to its
@@ -277,17 +283,50 @@ After creation, show one onboarding step at a time: connect a model, optionally 
 ## Agent workspace
 
 Show agent identity, lifecycle, current configuration version and OpenRouter
-status above the task tabs. Link the provider status to its Access settings. Group Configuration, Playground, Access and Routines under Setup. Group Knowledge and Memory under Resources. Operations holds X DMs, Email, Follow-ups, Following, Browser, History and Approvals. Save evaluation cases from History or Email
-and open comparisons from global Evaluations.
+status above the workspace navigation. Link the provider status to its Access settings.
 
-Use wrapping tabs with Left, Right, Home and End support above 600px and a
-labelled, grouped Select on smaller screens. Store the active task in the URL
-so refresh, Back, Forward and direct links restore it. Keep panels mounted
-while switching tasks to preserve drafts.
+An agent opens on **Overview**, which answers what the agent is doing and what
+it needs before any settings appear. Lead with the lifecycle in a sentence and
+the one-step moves out of it, with All modes linking to the full Lifecycle
+section. Needs you lists pending approvals, a missing model key, an X account
+that must be reconnected, recent failed runs and failed knowledge documents,
+each with a link to where it is resolved. Say so plainly when nothing is
+waiting. Recent runs, channels and routine states, usage against budgets and
+the mission sit beside it, and each panel links to the place that edits it.
+Count attention items and runs in progress over all runs, not the History
+preview. When the agent runs an older version than the one being edited, say
+that routine states describe the saved version.
+
+Navigate in two levels. The first row holds seven areas: Overview, Inbox,
+Activity, Knowledge, Memory, Playground and Settings. An area with several
+views shows them in a second row. Inbox holds Approvals, X Reply Review,
+Email, X DMs and Follow-ups. Leave a channel view out of the navigation while
+that channel is off and holds nothing to review; links still open it, and it
+shows in the row while open. Email is set up from its own view, so the Overview
+and the Email reply routine link there. Activity holds History, Following and Browser. Badge an
+area only with counts that wait on the administrator. Returning to an area reopens the view last used
+there. Save evaluation cases from History or Email and open comparisons from
+global Evaluations.
+
+Both rows are tab lists with Left, Right, Home and End support above 600px.
+Smaller screens use one labelled Select that lists every view under its area
+and Settings as a single entry.
+Store the active view in the URL so refresh, Back, Forward and direct links
+restore it. Keep panels mounted while switching to preserve drafts.
+
+### Settings
+
+Settings has no second row. One section list sits beside every settings
+editor and names what the administrator wants to change, not which editor
+saves it: Agent holds Identity, Behaviour and Models. Channels holds Routines
+and Discovery. Operation, Permissions and Tools and connections hold the
+Access sections. At 900px and below the list becomes one labelled Select with
+the same groups. Configuration, Routines and Access keep their own save
+actions and URLs, so existing links still open the right section.
 
 ### Routines
 
-Place Routines in Setup. Give each built-in routine its own save action. For
+List Routines under Channels in Settings. Give each built-in routine its own save action. For
 inbound routines, show sending mode and minimum response delay in seconds.
 Show cadence and publishing controls when the registered routine supports them.
 Reflect the Email mailbox’s enabled state until the routine has its own setting.
@@ -508,7 +547,7 @@ send-outcome rendering, and the mobile layout in both themes at 1440px and 390px
 
 ### Browser
 
-The Browser operations tab has one card per site (X, Reddit) with the login,
+The Browser view under Activity has one card per site (X, Reddit) with the login,
 an optional authenticator secret and a required “labelled as automated”
 confirmation. Passwords and authenticator secrets are write-only: the form shows
 whether one is stored, never its value. Account status (unknown, active, needs
@@ -527,7 +566,7 @@ Choose a browser model sets a separate profile for browser sub-runs.
 
 Group Lifecycle and Budgets under Operation. Permissions holds Approval rules,
 Commitments and Consent. Tools and connections holds Skills, MCP, Social feeds, Web research,
-Treg and OpenRouter. Use the same groups in the compact Select at 900px and below.
+Treg and OpenRouter.
 Keep the selected section in the URL and preserve drafts while switching panels.
 
 - **Lifecycle** shows the current mode and a button for each alternative. Explain that the choice applies immediately.
@@ -713,7 +752,7 @@ horizontal overflow at 320, 390, 768 and 1024px. Captures are in
 
 ### Manual X reply review
 
-Use **X Reply Review** under agent Operations, with the toggle under
+Use **X Reply Review** in the agent Inbox, with the toggle under
 **Access → Approval rules → X account**. Group drafts beneath their source
 post. At desktop widths, put the source in a quiet left column beside the
 reply editor; stack source above drafts on smaller screens. Expand the first
@@ -851,7 +890,7 @@ Browser verification covered creating and removing a tag at 390px, then comparin
 
 The console review exercised fleet filters, all agent tabs, the Configuration, Access and Knowledge sections, routine disclosures, and the four creation dialogs. Seeded pages fit at 320px in light appearance and 1440px in dark appearance. The knowledge readiness badge also passed a contrast check in system appearance with each device preference.
 
-The Following operations tab shows the connected X account, list limits and relationship history. Following settings opens the X following routine and focuses its strategy field. Keep handle lists and account limits paired on larger screens and stack the fields on phones. Chromium verified keyboard focus and horizontal fit at 320, 390, 1024 and 1440px.
+The Following view in Activity shows the connected X account, list limits and relationship history. Following settings opens the X following routine and focuses its strategy field. Keep handle lists and account limits paired on larger screens and stack the fields on phones. Chromium verified keyboard focus and horizontal fit at 320, 390, 1024 and 1440px.
 
 With the X following routine enabled, a daily paginated scan tracks the connected account’s followers. The first complete scan establishes a baseline. Later scans surface up to 12 newly observed followers at a time for the agent to evaluate against its strategy. Follow-back proposals verify the incoming relationship by X account ID and use the usual approval and capacity checks.
 

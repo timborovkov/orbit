@@ -14,6 +14,7 @@ import { InternalEmailForm } from '@/app/internal-email-form';
 import { WorkspaceForm } from '@/app/workspace-form';
 import { ExternalLink } from '@/components/external-link';
 import { Button } from '@/components/ui/button';
+import { ChoiceSelect } from '@/components/ui/choice-select';
 import { Input } from '@/components/ui/input';
 import { formatUtcTimestamp } from '@/lib/format';
 import { channelAdapter, channelItemHref, channelLabel } from '@/lib/runtime/channels/registry';
@@ -345,19 +346,16 @@ function PersonTimeline({ person, page }: { person: PersonView; page: number }) 
         <h2 id="person-timeline">Timeline</h2>
         <form action={personHref(person.id)} method="get" className="people-control-row">
           <label htmlFor="people-agent">Agent</label>
-          <select
+          <ChoiceSelect
             id="people-agent"
             name="agent"
             className="people-agent-select"
             defaultValue={person.selectedAgent?.id ?? ''}
-          >
-            <option value="">All agents</option>
-            {person.agents.map((agent) => (
-              <option key={agent.id} value={agent.id}>
-                {agent.name}
-              </option>
-            ))}
-          </select>
+            options={[
+              { value: '', label: 'All agents' },
+              ...person.agents.map((agent) => ({ value: agent.id, label: agent.name })),
+            ]}
+          />
           <Button type="submit" variant="outline">
             Set agent
           </Button>

@@ -4,7 +4,12 @@ import postgres from 'postgres';
 
 import { truncateWorkspaceFixtures } from './fixture-cleanup';
 import { capturePage } from './screenshot';
-import { openAccessSection, openConfigurationSection, openWorkspaceTab } from './workspace-nav';
+import {
+  chooseOption,
+  openAccessSection,
+  openConfigurationSection,
+  openWorkspaceTab,
+} from './workspace-nav';
 
 const sql = postgres('postgres://orbit:orbit_dev@localhost:5432/orbit_test');
 test.afterAll(async () => {
@@ -38,6 +43,7 @@ test('template copies, independent versions, encrypted keys and durable manual r
   }
   await page.getByRole('link', { name: 'John', exact: true }).click();
   await expect(page).toHaveURL(/\/agents\//);
+  await openWorkspaceTab(page, 'Configuration');
   const staleTab = await page.context().newPage();
 
   await staleTab.goto(page.url());
@@ -92,7 +98,7 @@ test('template copies, independent versions, encrypted keys and durable manual r
   );
   await staleTab.close();
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.getByRole('tab', { name: 'Configuration', exact: true }).focus();
+  await page.getByRole('tab', { name: 'Memory', exact: true }).focus();
   await page.keyboard.press('ArrowRight');
   await expect(page.getByRole('tab', { name: 'Playground', exact: true })).toHaveAttribute(
     'aria-selected',
@@ -111,8 +117,8 @@ test('template copies, independent versions, encrypted keys and durable manual r
   await expect(page.getByText('Treg access saved.')).toBeVisible();
   await capturePage(page, 'test-results/treg-grants-desktop.png');
   await openAccessSection(page, 'Tool availability');
-  await page.getByLabel('Tool', { exact: true }).selectOption('treg.people.search');
-  await page.getByLabel('Flow', { exact: true }).selectOption('introductions');
+  await chooseOption(page.getByLabel('Tool', { exact: true }), 'treg.people.search');
+  await chooseOption(page.getByLabel('Flow', { exact: true }), 'introductions');
   await page.getByRole('button', { name: 'Add exception' }).click();
   await page.getByRole('button', { name: 'Save exceptions' }).click();
   await expect(page.getByText('Tool exceptions saved.')).toBeVisible();
@@ -218,12 +224,12 @@ test('template copies, independent versions, encrypted keys and durable manual r
   const addOverride = models.getByRole('button', { name: 'Add override' });
   await addOverride.press('Enter');
   await expect(addOverride).toHaveAttribute('aria-expanded', 'true');
-  await models.getByRole('combobox', { name: 'Channel', exact: true }).selectOption('x_dm');
-  await expect(
-    models.getByRole('combobox', { name: 'Stage', exact: true }).locator('option'),
-  ).toHaveText(['Choose stage', 'Main']);
-  await models.getByRole('combobox', { name: 'Channel', exact: true }).selectOption('email');
-  await models.getByRole('combobox', { name: 'Stage', exact: true }).selectOption('main');
+  await chooseOption(models.getByRole('combobox', { name: 'Channel', exact: true }), 'x_dm');
+  await models.getByRole('combobox', { name: 'Stage', exact: true }).click();
+  await expect(page.getByRole('option')).toHaveText(['Choose stage', 'Main']);
+  await page.keyboard.press('Escape');
+  await chooseOption(models.getByRole('combobox', { name: 'Channel', exact: true }), 'email');
+  await chooseOption(models.getByRole('combobox', { name: 'Stage', exact: true }), 'main');
   await models.getByRole('button', { name: 'Add', exact: true }).press('Enter');
   const emailMain = models
     .locator('details.model-profile-row')

@@ -1,5 +1,6 @@
 import { AgentDirectory } from '@/app/agent-directory';
 import { CreateAgent } from '@/app/create-agent';
+import { formatRelativeTime } from '@/lib/format';
 import { getAgentDirectory } from '@/lib/server/workspace-queries';
 
 export default async function AgentsPage() {
@@ -10,7 +11,12 @@ export default async function AgentsPage() {
         <h1>Agents</h1>
         <CreateAgent templates={presets} />
       </div>
-      <AgentDirectory agents={team} />
+      <AgentDirectory
+        agents={team.map(({ lastRunAt, ...agent }) => ({
+          ...agent,
+          lastRun: lastRunAt && formatRelativeTime(lastRunAt),
+        }))}
+      />
     </main>
   );
 }
