@@ -1,18 +1,27 @@
 import { z } from 'zod';
 
 import {
+  addedSiteDomain,
   type BrowserSiteId,
-  browserSiteIds,
+  type BrowserSiteKey,
   browserSites,
   type BrowserSubmitKind,
   browserSubmitKinds,
+  isBrowserSite,
   normalizeHandle,
   onSiteDomain,
 } from '@/lib/browser/sites';
 
 export const browserSubmitInput = z.object({
-  site: z.enum(browserSiteIds),
-  kind: z.enum(browserSubmitKinds),
+  site: z
+    .string()
+    .trim()
+    .min(1)
+    .max(253)
+    .describe('x, reddit, or the domain of an added site whose writes ask first.'),
+  kind: z
+    .enum([...browserSubmitKinds, 'action'])
+    .describe('On X and Reddit: post, reply, like, follow or dm. On an added site: action.'),
   target: z
     .string()
     .trim()
@@ -27,14 +36,23 @@ export const browserSubmitInput = z.object({
     .max(10_000)
     .optional()
     .describe(
-      'Exact text for a post, reply or message. A Reddit post puts its title on the first line.',
+      'Exact text for a post, reply or message. A Reddit post puts its title on the first line. On an added site, the exact text the action enters, if any.',
+    ),
+  summary: z
+    .string()
+    .trim()
+    .max(300)
+    .optional()
+    .describe(
+      'An added site’s action only: what it does, in one sentence, such as “Comment on the release thread”. The administrator approves this.',
     ),
 });
 export type BrowserSubmitInput = z.infer<typeof browserSubmitInput>;
 
 export type BrowserSubmitPlan = {
-  site: BrowserSiteId;
-  kind: BrowserSubmitKind;
+  site: BrowserSiteKey;
+  /** `action` is a declared write on an added site whose writes ask first. */
+  kind: BrowserSubmitKind | 'action';
   /** The page the submission starts from. */
   url: string;
   /** The platform object acted on: a post, comment, account or community. */
@@ -44,6 +62,8 @@ export type BrowserSubmitPlan = {
   /** The account or community whose content is acted on, when known from the target. */
   handle: string | null;
   text: string | null;
+  /** An added site's action: what the administrator approves. */
+  summary?: string;
 };
 
 const textLimits: Record<BrowserSiteId, Record<'post' | 'reply' | 'dm', number>> = {
@@ -123,7 +143,11 @@ function checkText(site: BrowserSiteId, kind: 'post' | 'reply' | 'dm', text: str
 export function planBrowserSubmit(
   input: BrowserSubmitInput,
 ): { plan: BrowserSubmitPlan } | { error: string } {
-  const { site, kind } = input;
+  if (!isBrowserSite(input.site)) return planAddedSiteAction(input);
+  const site = input.site;
+  const kind = input.kind;
+  if (kind === 'action')
+    return { error: `On ${browserSites[site].label}, choose post, reply, like, follow or dm.` };
   const label = browserSites[site].label;
   if (kind === 'post') {
     const textError = checkText(site, 'post', input.text);
@@ -193,18 +217,58 @@ export function planBrowserSubmit(
 }
 
 /**
+ * A declared write on an added site. Orbit cannot read what the site's own requests target,
+ * so the administrator approves the page, the summary and the exact text.
+ */
+function planAddedSiteAction(
+  input: BrowserSubmitInput,
+): { plan: BrowserSubmitPlan } | { error: string } {
+  const site = addedSiteDomain(input.site);
+  if ('error' in site || site.domain !== input.site.trim().toLowerCase())
+    return { error: 'Use x, reddit or an added site’s domain exactly as listed.' };
+  if (input.kind !== 'action') return { error: 'On an added site, the kind is action.' };
+  const url = input.target ? URL.parse(input.target) : null;
+  const host = url?.hostname.toLowerCase();
+  if (
+    !url ||
+    url.protocol !== 'https:' ||
+    !host ||
+    (host !== site.domain && !host.endsWith('.' + site.domain))
+  )
+    return { error: `Give the https page on ${site.domain} where the action starts.` };
+  if (!input.summary) return { error: 'Say what the action does in summary.' };
+  if (input.text && [...input.text].length > 5000)
+    return { error: 'The action’s text is limited to 5000 characters.' };
+  url.hash = '';
+  return {
+    plan: {
+      site: site.domain,
+      kind: 'action',
+      url: url.href,
+      targetId: url.href,
+      threadId: null,
+      handle: null,
+      text: input.text || null,
+      summary: input.summary,
+    },
+  };
+}
+
+/**
  * Idempotency is keyed by the platform target, not by the path that reached it: a like, follow
  * or reply on the same object is the same action, whichever run proposed it.
  */
 export function browserSubmitKey(agentId: string, plan: BrowserSubmitPlan, runId: string) {
   const base = `browser.submit:${plan.site}:${plan.kind}:${agentId}`;
-  if (plan.kind === 'post' || plan.kind === 'dm')
+  if (plan.kind === 'post' || plan.kind === 'dm' || plan.kind === 'action')
     return `${base}:${plan.targetId ?? plan.handle ?? 'home'}:${runId}`;
   return `${base}:${plan.targetId}`;
 }
 
 /** The browser model's goal for preparing the approved action. */
 export function browserSubmitGoal(plan: BrowserSubmitPlan) {
+  if (plan.kind === 'action' || !isBrowserSite(plan.site))
+    return `Approved action on ${plan.site}: ${plan.summary ?? ''} Start at ${plan.url}. Prepare exactly this action and nothing else. ${plan.text ? 'Insert the approved text with type_approved_text. ' : ''}Then hand over the one control that completes it with ready. If the page does not offer this action, finish with status failed.`;
   const kind = browserSites[plan.site].kinds[plan.kind];
   const steps: Record<BrowserSubmitKind, string> = {
     post:

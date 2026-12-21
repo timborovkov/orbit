@@ -1,6 +1,6 @@
 import type { z } from 'zod';
 
-import { browserSites } from '@/lib/browser/sites';
+import { OPEN_WEB } from '@/lib/browser/sites';
 import {
   type TakeoverInput,
   takeoverInputSchema,
@@ -13,7 +13,11 @@ import {
   latestFrame,
   openSession,
 } from '@/lib/runtime/browser/session';
-import { loadBrowserAccount, setBrowserAccountStatus } from '@/lib/runtime/browser/store';
+import {
+  loadBrowserAccount,
+  resolveBrowserSite,
+  setBrowserAccountStatus,
+} from '@/lib/runtime/browser/store';
 
 const takeoverIdleMs = 10 * 60_000;
 const takeovers = new Map<
@@ -36,7 +40,7 @@ function browserLiveStatus(agentId: string) {
   const session = openSession(agentId);
   const frame = latestFrame(agentId);
   return {
-    session: session ? { purpose: session.purpose, site: session.site } : null,
+    session: session ? { purpose: session.purpose, site: session.site.key } : null,
     frameAt: frame?.at ?? null,
   };
 }
@@ -47,12 +51,16 @@ async function startTakeover(agentId: string, input: z.infer<typeof takeoverStar
   // A takeover whose session closed on its own (a lost lease) no longer blocks a new one.
   if (existing && !existing.session.isClosed) return browserLiveStatus(agentId);
   if (existing) forget(agentId);
-  const account = await loadBrowserAccount(agentId, input.site);
-  if (!account)
-    throw new BrowserSessionError(`This agent has no ${browserSites[input.site].label} account.`);
+  const site = await resolveBrowserSite(agentId, input.site);
+  if (!site?.home || site.key === OPEN_WEB)
+    throw new BrowserSessionError(`${input.site} is not one of this agent’s sites.`);
+  // An added site can be taken over without a stored account, so an administrator can log in.
+  if (site.builtIn && !(await loadBrowserAccount(agentId, site.key)))
+    throw new BrowserSessionError(`This agent has no ${site.label} account.`);
+  const home = site.home;
   const session = await BrowserSession.open({
     agentId,
-    site: input.site,
+    site,
     purpose: 'takeover',
     holder: `admin:${input.admin}`,
     signal: new AbortController().signal,
@@ -62,7 +70,7 @@ async function startTakeover(agentId: string, input: z.infer<typeof takeoverStar
   takeovers.set(agentId, { session, refresh, idle: setTimeout(() => undefined, 0) });
   touch(agentId);
   try {
-    await session.goto(browserSites[input.site].home);
+    await session.goto(home);
     await session.record('takeover started', { admin: input.admin });
   } catch (error) {
     // Nothing was handed over yet: release the lease and the browser slot now.
@@ -96,7 +104,7 @@ async function stopTakeover(agentId: string) {
   const { session } = entry;
   await session.record('takeover handed back').catch(() => undefined);
   await session.close(true);
-  const account = await loadBrowserAccount(agentId, session.site);
+  const account = await loadBrowserAccount(agentId, session.site.key);
   if (account)
     await setBrowserAccountStatus(account.id, 'unknown', 'Handed back by an administrator.');
 }

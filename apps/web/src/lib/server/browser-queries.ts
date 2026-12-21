@@ -6,13 +6,13 @@ import { requireAdmin } from '@/lib/auth';
 import { browserSiteIds, browserSites } from '@/lib/browser/sites';
 import { db } from '@/lib/db';
 import { env } from '@/lib/env';
-import { agents, browserAccounts, browserSteps } from '@/lib/schema';
+import { agentBrowserSites, agents, browserAccounts, browserSteps } from '@/lib/schema';
 import { getObject, storageConfigured } from '@/lib/storage/objects';
 
 /** Accounts without secrets, recent steps, and whether live view can reach the worker. */
 export async function getBrowserWorkspace(agentId: string) {
   await requireAdmin();
-  const [accounts, steps, [agent]] = await Promise.all([
+  const [accounts, steps, [agent], added] = await Promise.all([
     db()
       .select({
         id: browserAccounts.id,
@@ -45,8 +45,28 @@ export async function getBrowserWorkspace(agentId: string) {
       .where(eq(browserSteps.agentId, agentId))
       .orderBy(desc(browserSteps.createdAt))
       .limit(40),
-    db().select({ enabledTools: agents.enabledTools }).from(agents).where(eq(agents.id, agentId)),
+    db()
+      .select({ enabledTools: agents.enabledTools, openWeb: agents.browserOpenWeb })
+      .from(agents)
+      .where(eq(agents.id, agentId)),
+    db()
+      .select({
+        domain: agentBrowserSites.domain,
+        homeUrl: agentBrowserSites.homeUrl,
+        loginUrl: agentBrowserSites.loginUrl,
+        writeMode: agentBrowserSites.writeMode,
+        writesPerHour: agentBrowserSites.writesPerHour,
+      })
+      .from(agentBrowserSites)
+      .where(eq(agentBrowserSites.agentId, agentId))
+      .orderBy(agentBrowserSites.domain),
   ]);
+  const withSecrets = (account: (typeof accounts)[number] | undefined) =>
+    account && {
+      ...account,
+      hasPassword: Boolean(account.hasPassword),
+      hasTotp: Boolean(account.hasTotp),
+    };
   return {
     browsingEnabled: Boolean(agent?.enabledTools.includes('browser.task')),
     sites: browserSiteIds.map((site) => {
@@ -55,13 +75,14 @@ export async function getBrowserWorkspace(agentId: string) {
         site,
         label: browserSites[site].label,
         automationLabelHelp: browserSites[site].automationLabelHelp,
-        account: account && {
-          ...account,
-          hasPassword: Boolean(account.hasPassword),
-          hasTotp: Boolean(account.hasTotp),
-        },
+        account: withSecrets(account),
       };
     }),
+    addedSites: added.map((site) => ({
+      ...site,
+      account: withSecrets(accounts.find((entry) => entry.site === site.domain)),
+    })),
+    openWeb: Boolean(agent?.openWeb),
     steps: steps.map((step) => ({ ...step, hasScreenshot: Boolean(step.hasScreenshot) })),
     liveConfigured: Boolean(env().WORKER_INTERNAL_URL && env().ORBIT_ENCRYPTION_KEY),
     storageReady: storageConfigured(),

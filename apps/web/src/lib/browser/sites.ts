@@ -162,3 +162,114 @@ export function normalizeHandle(value: string) {
     .replace(/^\/?u(?:ser)?\//i, '')
     .toLowerCase();
 }
+
+/** The key of any site an agent's browser can use: a built-in id, an added domain, or the web. */
+export type BrowserSiteKey = string;
+export const OPEN_WEB = 'web';
+export const browserWriteModes = ['read', 'ask', 'full'] as const;
+export type BrowserWriteMode = (typeof browserWriteModes)[number];
+
+/**
+ * What a session may do on one site. Built-in sites publish only through declared actions with
+ * exact checks; an added site follows its write mode; the open web never writes.
+ */
+export interface BrowserSiteRules {
+  key: BrowserSiteKey;
+  label: string;
+  /** Empty for the open web, whose pages are any public site. */
+  domains: readonly string[];
+  home: string | null;
+  login: string | null;
+  codeSenders: readonly string[];
+  builtIn: BrowserSite | null;
+  writeMode: BrowserWriteMode | null;
+  writesPerHour: number;
+}
+
+export function builtInSiteRules(id: BrowserSiteId): BrowserSiteRules {
+  const site = browserSites[id];
+  return {
+    key: id,
+    label: site.label,
+    domains: site.domains,
+    home: site.home,
+    login: site.login,
+    codeSenders: site.codeSenders,
+    builtIn: site,
+    writeMode: null,
+    writesPerHour: 0,
+  };
+}
+
+export function addedSiteRules(site: {
+  domain: string;
+  homeUrl: string;
+  loginUrl: string | null;
+  writeMode: BrowserWriteMode;
+  writesPerHour: number;
+}): BrowserSiteRules {
+  return {
+    key: site.domain,
+    label: site.domain,
+    domains: [site.domain],
+    home: site.homeUrl,
+    login: site.loginUrl,
+    codeSenders: [site.domain],
+    builtIn: null,
+    writeMode: site.writeMode,
+    writesPerHour: site.writesPerHour,
+  };
+}
+
+export const openWebRules: BrowserSiteRules = {
+  key: OPEN_WEB,
+  label: 'the open web',
+  domains: [],
+  home: null,
+  login: null,
+  codeSenders: [],
+  builtIn: null,
+  writeMode: 'read',
+  writesPerHour: 0,
+};
+
+/** True for pages under the rules' domains; any public HTTP(S) page for the open web. */
+export function onRulesDomain(rules: BrowserSiteRules, value: string | URL) {
+  if (rules.key === OPEN_WEB) {
+    const url = typeof value === 'string' ? URL.parse(value) : value;
+    return url?.protocol === 'https:' || url?.protocol === 'http:';
+  }
+  const host = hostOf(value);
+  return (
+    host !== null && rules.domains.some((domain) => host === domain || host.endsWith('.' + domain))
+  );
+}
+
+export function isWriteMethod(method: string) {
+  return method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS';
+}
+
+const domainShape = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+
+/**
+ * An administrator's site as its domain: the host of a URL or a bare name, lowercased and
+ * without `www.`. Built-in sites keep their own exact rules and cannot be added again.
+ */
+export function addedSiteDomain(value: string): { domain: string } | { error: string } {
+  const trimmed = value.trim().toLowerCase();
+  const host = (/^https?:\/\//.test(trimmed) ? URL.parse(trimmed)?.hostname : trimmed.split('/')[0])
+    ?.replace(/\.$/, '')
+    .replace(/^www\./, '');
+  if (!host || host.length > 253 || !domainShape.test(host))
+    return { error: 'Enter a site’s domain, such as news.ycombinator.com.' };
+  const builtIn = browserSiteIds.find((id) =>
+    browserSites[id].domains.some((domain) => host === domain || host.endsWith('.' + domain)),
+  );
+  if (builtIn) return { error: `${browserSites[builtIn].label} is already a built-in site.` };
+  return { domain: host };
+}
+
+/** Two sites must not cover the same pages: neither domain may contain the other. */
+export function domainsOverlap(a: string, b: string) {
+  return a === b || a.endsWith('.' + b) || b.endsWith('.' + a);
+}

@@ -250,3 +250,78 @@ test('log-in mail from the agent’s own sites is not treated as a conversation'
   expect(await skip(self, 'noreply@x.com.evil.example')).toBeNull();
   expect(await skip(none, 'verify@x.com')).toBeNull();
 });
+
+async function site(
+  agentId: string,
+  domain: string,
+  writeMode: 'read' | 'ask' | 'full',
+  perHour = 10,
+) {
+  await sql`insert into browser_sites (agent_id, domain, home_url, write_mode, writes_per_hour)
+    values (${agentId}, ${domain}, ${`https://${domain}/`}, ${writeMode}, ${perHour})`;
+}
+
+const action = (domain: string, path = '/') => ({
+  site: domain,
+  kind: 'action' as const,
+  target: `https://${domain}${path}`,
+  summary: 'Upvote the welcome thread.',
+});
+
+test('an added site takes approved actions only in Ask first, and each one waits for review', async () => {
+  const self = await agent();
+  const domain = `forum-${postId().slice(0, 8)}.example.com`;
+  expect(await bind(self, action(domain))).toEqual({
+    error: `${domain} is not one of this agent’s sites.`,
+  });
+  await site(self, domain, 'read');
+  expect(await bind(self, action(domain))).toEqual({
+    error: `${domain} is read-only for this agent.`,
+  });
+  await sql`update browser_sites set write_mode = 'full' where agent_id = ${self}`;
+  expect(await bind(self, action(domain))).toMatchObject({
+    error: expect.stringContaining('use browser_task there'),
+  });
+  await sql`update browser_sites set write_mode = 'ask' where agent_id = ${self}`;
+  const bound = await bind(self, action(domain, '/t/1#reply'));
+  if (!('candidate' in bound)) throw new Error(bound.error);
+  expect(bound.candidate.requiresReview).toBe(true);
+  expect(bound.candidate.payload).toMatchObject({
+    site: domain,
+    kind: 'action',
+    url: `https://${domain}/t/1`,
+    summary: 'Upvote the welcome thread.',
+    reason: `Upvote the welcome thread. · https://${domain}/t/1`,
+  });
+  // A target off the site is refused before anything is stored.
+  expect(
+    await bind(self, { ...action(domain), target: 'https://elsewhere.example.org/' }),
+  ).toMatchObject({ error: expect.stringContaining(`https page on ${domain}`) });
+});
+
+test('an added site’s actions need a labelled account, avoid other agents and keep the limit', async () => {
+  const self = await agent();
+  const other = await agent();
+  const domain = `club-${postId().slice(0, 8)}.example.com`;
+  await site(self, domain, 'ask', 2);
+  await sql`insert into browser_accounts
+    (agent_id, site, username, handle, encrypted_password, automation_disclosed)
+    values (${self}, ${domain}, 'self', 'self_agent', 'unused', false)`;
+  expect(await bind(self, action(domain))).toMatchObject({
+    error: expect.stringContaining('labelled as automated'),
+  });
+  await sql`update browser_accounts set automation_disclosed = true where agent_id = ${self}`;
+  await sql`insert into browser_accounts (agent_id, site, username, handle, encrypted_password)
+    values (${other}, ${domain}, 'other', 'other_agent', 'unused')`;
+  expect(await bind(self, action(domain, '/u/@Other_Agent'))).toMatchObject({
+    error: expect.stringContaining('operated by another Orbit agent'),
+  });
+  for (let index = 0; index < 2; index++)
+    await intent(self, 'browser.submit', `browser.submit:${domain}:${randomUUID()}`, {
+      site: domain,
+      kind: 'action',
+    });
+  expect(await bind(self, action(domain))).toEqual({
+    error: `This agent reached 2 ${domain} approved actions this hour.`,
+  });
+});

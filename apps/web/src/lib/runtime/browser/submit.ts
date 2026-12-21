@@ -19,6 +19,7 @@ import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 import { X_PROVIDER } from '@/lib/runtime/x/types';
 import {
   actionIntents,
+  agentBrowserSites,
   browserAccounts,
   outboundActions,
   sourceEvents,
@@ -30,13 +31,19 @@ const threadWindowMs = 7 * 24 * 60 * 60 * 1000;
 
 /** The plan stored on an intent, re-checked when an administrator edits or approves it. */
 export function storedPlan(intent: Pick<ActionIntent, 'payload'>) {
-  const { site, kind, url, draft } = intent.payload;
-  if (!isBrowserSite(site) || typeof kind !== 'string' || typeof url !== 'string') return null;
+  const { site, kind, url, draft, summary } = intent.payload;
+  if (typeof site !== 'string' || typeof kind !== 'string' || typeof url !== 'string') return null;
   const parsed = planBrowserSubmit({
     site,
     kind: kind as BrowserSubmitInput['kind'],
-    target: site === 'x' && kind === 'post' ? undefined : url.replace(/submit$/, ''),
+    target:
+      site === 'x' && kind === 'post'
+        ? undefined
+        : isBrowserSite(site)
+          ? url.replace(/submit$/, '')
+          : url,
     text: typeof draft === 'string' && draft.trim() ? draft.trim() : undefined,
+    summary: typeof summary === 'string' ? summary : undefined,
   });
   return 'plan' in parsed ? parsed.plan : null;
 }
@@ -184,8 +191,38 @@ async function otherAgentInThread(tx: Tx, agentId: string, plan: BrowserSubmitPl
   return Boolean(api);
 }
 
+type SiteLimit = { hour: number; day: number; label: string; kind: string };
+
+/** A built-in site's limits per kind; an added site's writes per hour, and eight hours of them a day. */
+async function siteLimit(
+  tx: Tx,
+  agentId: string,
+  plan: BrowserSubmitPlan,
+): Promise<SiteLimit | null> {
+  if (isBrowserSite(plan.site) && plan.kind !== 'action') {
+    const site = browserSites[plan.site];
+    return {
+      ...site.limits[plan.kind],
+      label: site.label,
+      kind: site.kinds[plan.kind].toLowerCase(),
+    };
+  }
+  const [row] = await tx
+    .select({ writesPerHour: agentBrowserSites.writesPerHour })
+    .from(agentBrowserSites)
+    .where(and(eq(agentBrowserSites.agentId, agentId), eq(agentBrowserSites.domain, plan.site)));
+  if (!row) return null;
+  return {
+    hour: row.writesPerHour,
+    day: row.writesPerHour * 8,
+    label: plan.site,
+    kind: 'approved',
+  };
+}
+
 async function limitReached(tx: Tx, agentId: string, plan: BrowserSubmitPlan) {
-  const limit = browserSites[plan.site].limits[plan.kind];
+  const limit = await siteLimit(tx, agentId, plan);
+  if (!limit) return `${plan.site} is not one of this agent’s sites.`;
   const [counts] = await tx
     .select({
       hour: sql<number>`count(*) filter (where ${actionIntents.createdAt} > now() - interval '1 hour')::int`,
@@ -202,11 +239,10 @@ async function limitReached(tx: Tx, agentId: string, plan: BrowserSubmitPlan) {
         sql`${actionIntents.createdAt} > now() - interval '1 day'`,
       ),
     );
-  const kind = browserSites[plan.site].kinds[plan.kind].toLowerCase();
   if ((counts?.hour ?? 0) >= limit.hour)
-    return `This agent reached ${limit.hour} ${browserSites[plan.site].label} ${kind} actions this hour.`;
+    return `This agent reached ${limit.hour} ${limit.label} ${limit.kind} actions this hour.`;
   if ((counts?.day ?? 0) >= limit.day)
-    return `This agent reached ${limit.day} ${browserSites[plan.site].label} ${kind} actions today.`;
+    return `This agent reached ${limit.day} ${limit.label} ${limit.kind} actions today.`;
   return null;
 }
 
@@ -215,7 +251,8 @@ async function limitReached(tx: Tx, agentId: string, plan: BrowserSubmitPlan) {
  * actions when they are sent, not when they were proposed.
  */
 async function deliveryLimit(tx: Tx, agentId: string, plan: BrowserSubmitPlan, outboundId: string) {
-  const limit = browserSites[plan.site].limits[plan.kind];
+  const limit = await siteLimit(tx, agentId, plan);
+  if (!limit) return { error: `${plan.site} is no longer one of this agent’s sites.` };
   const [counts] = await tx
     .select({
       hour: sql<number>`count(*) filter (where ${outboundActions.dispatchedAt} > now() - interval '1 hour')::int`,
@@ -234,8 +271,7 @@ async function deliveryLimit(tx: Tx, agentId: string, plan: BrowserSubmitPlan, o
         sql`${actionIntents.payload}->>'kind' = ${plan.kind}`,
       ),
     );
-  const kind = browserSites[plan.site].kinds[plan.kind].toLowerCase();
-  const label = browserSites[plan.site].label;
+  const { kind, label } = limit;
   if ((counts?.day ?? 0) >= limit.day)
     return {
       error: `Waiting: this agent sent ${limit.day} ${label} ${kind} actions in the last day.`,
@@ -263,6 +299,7 @@ export async function bindBrowserSubmit(
     parsed.plan.site === 'x' && parsed.plan.targetId && parsed.plan.threadId
       ? { ...parsed.plan, threadId: await xConversation(tx, parsed.plan.targetId) }
       : parsed.plan;
+  if (!isBrowserSite(plan.site)) return bindAddedSiteAction(tx, policy, plan, runId);
   const site = browserSites[plan.site];
   const [account] = await tx
     .select({
@@ -307,6 +344,73 @@ export async function bindBrowserSubmit(
         targetId: plan.targetId,
         threadId: plan.threadId,
         handle: plan.handle,
+        draft: plan.text,
+      },
+    },
+  };
+}
+
+/**
+ * An added site's declared write. Only an Ask-first site takes one, and it always waits for an
+ * administrator: Orbit cannot check what the site's own requests target.
+ */
+async function bindAddedSiteAction(
+  tx: Tx,
+  policy: PolicyContext,
+  plan: BrowserSubmitPlan,
+  runId: string,
+): Promise<{ candidate: CandidateAction } | { error: string }> {
+  const { agentId } = policy;
+  const [site] = await tx
+    .select({ writeMode: agentBrowserSites.writeMode })
+    .from(agentBrowserSites)
+    .where(and(eq(agentBrowserSites.agentId, agentId), eq(agentBrowserSites.domain, plan.site)));
+  if (!site) return { error: `${plan.site} is not one of this agent’s sites.` };
+  if (site.writeMode === 'read') return { error: `${plan.site} is read-only for this agent.` };
+  if (site.writeMode === 'full')
+    return { error: `${plan.site} allows changes directly: use browser_task there.` };
+  const [account] = await tx
+    .select({ disclosed: browserAccounts.automationDisclosed })
+    .from(browserAccounts)
+    .where(and(eq(browserAccounts.agentId, agentId), eq(browserAccounts.site, plan.site)));
+  if (account && !account.disclosed)
+    return {
+      error: `An administrator must confirm the ${plan.site} account is labelled as automated before it can act.`,
+    };
+  const others = await tx
+    .select({ handle: browserAccounts.handle })
+    .from(browserAccounts)
+    .where(and(eq(browserAccounts.site, plan.site), ne(browserAccounts.agentId, agentId)));
+  const segments = new Set(
+    (URL.parse(plan.url)?.pathname ?? '')
+      .toLowerCase()
+      .split('/')
+      .map((segment) => segment.replace(/^@/, '')),
+  );
+  const other = others.find(({ handle }) => segments.has(handle.toLowerCase()));
+  if (other)
+    return {
+      error: `${other.handle} is operated by another Orbit agent. Orbit agents do not interact with each other.`,
+    };
+  const limit = await limitReached(tx, agentId, plan);
+  if (limit) return { error: limit };
+  return {
+    candidate: {
+      type: BROWSER_SUBMIT,
+      toolTargetRunId: runId,
+      idempotencyKey: browserSubmitKey(agentId, plan, runId),
+      requiresReview: true,
+      recipients: [],
+      payload: {
+        site: plan.site,
+        kind: plan.kind,
+        url: plan.url,
+        targetId: plan.targetId,
+        threadId: null,
+        handle: null,
+        summary: plan.summary,
+        // Shown on the approval: what the agent says it will do, and the page it will do it on.
+        reason: `${plan.summary} · ${plan.url}`,
         draft: plan.text,
       },
     },
@@ -409,7 +513,7 @@ export async function dispatchBrowserSubmit(job: JobRecord, signal: AbortSignal)
                 return {
                   ok: false,
                   retryable: false,
-                  error: `${browserSites[plan.site].label} rejected the action (HTTP ${published.status}).`,
+                  error: `${isBrowserSite(plan.site) ? browserSites[plan.site].label : plan.site} rejected the action (HTTP ${published.status}).`,
                   raw,
                 };
               return { ok: true, id: publishedId(published.body) ?? intent.id, raw };

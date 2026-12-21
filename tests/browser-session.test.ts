@@ -14,7 +14,7 @@ import {
   BrowserSessionError,
   useTestBrowserNetwork,
 } from '@/lib/runtime/browser/session';
-import { loadBrowserProfile } from '@/lib/runtime/browser/store';
+import { loadBrowserProfile, resolveBrowserSite } from '@/lib/runtime/browser/store';
 import { removeBrowserAccount } from '@/lib/server/browser-mutations';
 
 // Real Chromium, the real session guards and real PostgreSQL. X and Reddit are local HTTPS
@@ -64,7 +64,27 @@ const dmComposer = (recipient: string) => `<textarea aria-label="Start a new mes
   body: JSON.stringify({ conversation_id: '7-${recipient}',
     text: document.querySelector('textarea').value }) })">Send</button>`;
 
+/** An added forum: a vote button that writes, and an analytics beacon to a third party. */
+const forumPage = (title: string) => `<!doctype html><title>${title}</title>
+<h1>${title}</h1>
+<input aria-label="Comment">
+<input type="password" aria-label="Password">
+<button onclick="fetch('/vote', { method: 'POST', body: 'id=1' })">Upvote</button>
+<button onclick="fetch('https://iana.org/collect', { method: 'POST', body: 'e=vote', mode: 'no-cors' })">Track</button>
+<script>document.cookie = 'forum_session=1; path=/; max-age=3600';</script>`;
+
 const pages: Record<string, Record<string, string>> = {
+  'example.com': {
+    '/': forumPage('Forum'),
+    '/u/other_agent': forumPage('Another agent'),
+  },
+  'example.org': { '/': forumPage('Other site') },
+  'example.net': {
+    '/': `<!doctype html><title>Open page</title>
+<input type="text" aria-label="Email">
+<button onclick="fetch('/subscribe', { method: 'POST', body: 'e=1' })">Subscribe</button>
+<script>document.cookie = 'tracker=1; path=/; max-age=3600';</script>`,
+  },
   'x.com': {
     '/alice': profilePage('alice', '11'),
     '/bob': profilePage('bob', '22'),
@@ -117,7 +137,7 @@ beforeAll(async () => {
     '-subj',
     '/CN=x.com',
     '-addext',
-    'subjectAltName=DNS:x.com,DNS:*.x.com,DNS:reddit.com,DNS:*.reddit.com',
+    'subjectAltName=DNS:x.com,DNS:*.x.com,DNS:reddit.com,DNS:*.reddit.com,DNS:example.com,DNS:example.org,DNS:example.net,DNS:iana.org',
     '-keyout',
     join(certDir, 'key.pem'),
     '-out',
@@ -157,7 +177,10 @@ beforeAll(async () => {
   const port = fixture.port!;
   proxy = await startEgressProxy((host, requested) =>
     Promise.resolve(
-      requested === 443 && (host === 'x.com' || host.endsWith('reddit.com'))
+      requested === 443 &&
+        (host === 'x.com' ||
+          host.endsWith('reddit.com') ||
+          ['example.com', 'example.org', 'example.net', 'iana.org'].includes(host))
         ? [{ host: '127.0.0.1', port }]
         : null,
     ),
@@ -193,12 +216,14 @@ async function account(agentId: string, site: 'x' | 'reddit') {
     values (${agentId}, ${site}, ${'fixture-' + site}, ${'fixture_' + site}, 'unused')`;
 }
 
-function open(
+async function open(
   agentId: string,
-  site: 'x' | 'reddit',
+  key: string,
   purpose: 'task' | 'submit',
   submission?: Parameters<typeof BrowserSession.open>[0]['submission'],
 ) {
+  const site = await resolveBrowserSite(agentId, key);
+  if (!site) throw new Error(`${key} is not one of the agent's sites.`);
   return BrowserSession.open({
     agentId,
     site,
@@ -208,6 +233,23 @@ function open(
     waitMs: 2000,
     submission,
   });
+}
+
+async function addedSite(
+  agentId: string,
+  domain: string,
+  writeMode: 'read' | 'ask' | 'full',
+  writesPerHour = 10,
+) {
+  await sql`insert into browser_sites (agent_id, domain, home_url, write_mode, writes_per_hour)
+    values (${agentId}, ${domain}, ${`https://${domain}/`}, ${writeMode}, ${writesPerHour})`;
+}
+
+async function control(session: BrowserSession, label: string) {
+  const page = await session.observe();
+  const element = page.elements.find((entry) => entry.label === label);
+  if (!element) throw new Error(`No ${label} control.`);
+  return element.ref;
 }
 
 function plan(input: Parameters<typeof planBrowserSubmit>[0]) {
@@ -532,3 +574,165 @@ test('stored log-in values are typed only into the field they belong in', async 
     await session.close(false);
   }
 }, 60_000);
+
+test('a read-only added site is browsed but never written to', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'read');
+  const session = await open(agentId, 'example.com', 'task');
+  try {
+    received.length = 0;
+    await session.goto('https://example.com/');
+    expect(session.canWrite).toBe(false);
+    await session.click(await control(session, 'Upvote'));
+    await session.click(await control(session, 'Track'));
+    await session.settle();
+    expect(await pagePost(session, '/vote')).toBe('blocked');
+    await expect(session.typeText(await control(session, 'Comment'), 'hi')).rejects.toBeInstanceOf(
+      BrowserSessionError,
+    );
+    expect(writes('/vote')).toEqual([]);
+    expect(writes('/collect')).toEqual([]);
+    expect(received.some(({ host, path }) => host === 'example.com' && path === '/')).toBe(true);
+  } finally {
+    await session.close();
+  }
+});
+
+test('full control writes on its own site and stops at the hourly limit', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'full', 2);
+  const session = await open(agentId, 'example.com', 'task');
+  try {
+    received.length = 0;
+    await session.goto('https://example.com/');
+    expect(session.canWrite).toBe(true);
+    await session.typeText(await control(session, 'Comment'), 'Thanks for this.');
+    await expect(
+      session.typeText(await control(session, 'Password'), 'not a password'),
+    ).rejects.toBeInstanceOf(BrowserSessionError);
+    await session.click(await control(session, 'Upvote'));
+    await session.settle();
+    expect(writes('/vote')).toHaveLength(1);
+    expect(session.takeWrites()).toBe(1);
+    await session.record('click', { writes: 1 });
+    await session.record('click', { writes: 1 });
+    // Two steps with changes in the last hour: the third change is refused before it happens.
+    await expect(session.click(await control(session, 'Upvote'))).rejects.toThrow(
+      'made 2 changes on example.com in the last hour',
+    );
+    expect(writes('/vote')).toHaveLength(1);
+  } finally {
+    await session.close();
+  }
+});
+
+test('ask first sends exactly one write, for the approved page, when Orbit clicks', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'ask');
+  const approved = plan({
+    site: 'example.com',
+    kind: 'action',
+    target: 'https://example.com/',
+    summary: 'Upvote the welcome thread.',
+  });
+  const browsing = await open(agentId, 'example.com', 'task');
+  try {
+    received.length = 0;
+    await browsing.goto('https://example.com/');
+    await browsing.click(await control(browsing, 'Upvote'));
+    await browsing.settle();
+    expect(writes('/vote')).toEqual([]);
+  } finally {
+    await browsing.close();
+  }
+  const session = await open(agentId, 'example.com', 'submit', approved);
+  try {
+    await session.goto('https://example.com/');
+    expect(await pagePost(session, '/vote')).toBe('blocked');
+    const result = await session.publish(await control(session, 'Upvote'));
+    expect(result.sent).toBe(true);
+    expect(writes('/vote')).toHaveLength(1);
+    // The one write is spent: the page cannot send another.
+    expect(await pagePost(session, '/vote')).toBe('blocked');
+    expect((await session.publish(await control(session, 'Upvote'))).sent).toBe(false);
+    expect(writes('/vote')).toHaveLength(1);
+  } finally {
+    await session.close();
+  }
+});
+
+test('the open web is read-only, cannot open the agent’s sites and keeps no cookies', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'full');
+  await sql`update agents set browser_open_web = true where id = ${agentId}`;
+  const forum = await open(agentId, 'example.com', 'task');
+  try {
+    await forum.goto('https://example.com/');
+    // A full-control site may open public pages, but writes nothing and types no secret there.
+    await forum.goto('https://example.net/');
+    await forum.click(await control(forum, 'Subscribe'));
+    await expect(
+      forum.typeSecret(await control(forum, 'Email'), 'me', 'username'),
+    ).rejects.toBeInstanceOf(BrowserSessionError);
+  } finally {
+    await forum.close();
+  }
+  const web = await open(agentId, 'web', 'task');
+  try {
+    received.length = 0;
+    await web.goto('https://example.net/');
+    await web.click(await control(web, 'Subscribe'));
+    await web.settle();
+    expect(await pagePost(web, '/subscribe')).toBe('blocked');
+    await expect(web.goto('https://example.com/')).rejects.toThrow('another of this agent');
+    await expect(web.goto('https://x.com/home')).rejects.toBeInstanceOf(BrowserSessionError);
+    await expect(
+      web.typeSecret(await control(web, 'Email'), 'me', 'username'),
+    ).rejects.toBeInstanceOf(BrowserSessionError);
+  } finally {
+    await web.close();
+  }
+  expect(writes('/subscribe')).toEqual([]);
+  const domains = ((await loadBrowserProfile(agentId))?.cookies ?? []).map(({ domain }) => domain);
+  expect(domains).toContain('example.com');
+  expect(domains.some((domain) => domain.includes('example.net'))).toBe(false);
+});
+
+test('an added site cannot open or write to the agent’s other sites', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'full');
+  await addedSite(agentId, 'example.org', 'full');
+  const session = await open(agentId, 'example.com', 'task');
+  try {
+    received.length = 0;
+    await session.goto('https://example.com/');
+    await expect(session.goto('https://example.org/')).rejects.toThrow('another of this agent');
+    expect(await pagePost(session, 'https://example.org/vote')).toBe('blocked');
+    expect(writes('/vote')).toEqual([]);
+  } finally {
+    await session.close();
+  }
+});
+
+test('full control does not write on a page of another Orbit agent’s account', async () => {
+  const agentId = await agent();
+  const otherAgent = await agent();
+  await addedSite(agentId, 'example.com', 'full');
+  await addedSite(otherAgent, 'example.com', 'read');
+  await sql`insert into browser_accounts (agent_id, site, username, handle, encrypted_password)
+    values (${otherAgent}, 'example.com', 'other', 'other_agent', 'unused')`;
+  const session = await open(agentId, 'example.com', 'task');
+  try {
+    received.length = 0;
+    await session.goto('https://example.com/u/other_agent');
+    await session.click(await control(session, 'Upvote'));
+    await session.settle();
+    expect(writes('/vote')).toEqual([]);
+    await session.goto('https://example.com/');
+    await session.click(await control(session, 'Upvote'));
+    await session.settle();
+    expect(writes('/vote')).toHaveLength(1);
+  } finally {
+    await session.close();
+  }
+});

@@ -1,7 +1,5 @@
 import { z } from 'zod';
 
-import { browserSiteIds } from '@/lib/browser/sites';
-
 const takeoverKeys = [
   'Enter',
   'Tab',
@@ -25,7 +23,8 @@ export const takeoverInputSchema = z.discriminatedUnion('type', [
 export type TakeoverInput = z.infer<typeof takeoverInputSchema>;
 
 export const takeoverStartSchema = z.object({
-  site: z.enum(browserSiteIds),
+  /** x, reddit or one of the agent's added domains. */
+  site: z.string().trim().min(1).max(253),
   admin: z.string().max(320),
 });
 

@@ -1,6 +1,6 @@
 import { desc, eq } from 'drizzle-orm';
 
-import { type BrowserSiteId, browserSites, normalizeHandle } from '@/lib/browser/sites';
+import { type BrowserSiteKey, normalizeHandle, OPEN_WEB } from '@/lib/browser/sites';
 import type { BrowserSubmitPlan } from '@/lib/browser/submit';
 import { BudgetError } from '@/lib/budgets';
 import { db } from '@/lib/db';
@@ -17,7 +17,11 @@ import {
   BrowserSessionError,
   type ObservedSitePost,
 } from '@/lib/runtime/browser/session';
-import { loadBrowserAccount, setBrowserAccountStatus } from '@/lib/runtime/browser/store';
+import {
+  loadBrowserAccount,
+  resolveBrowserSite,
+  setBrowserAccountStatus,
+} from '@/lib/runtime/browser/store';
 import { configSchema } from '@/lib/runtime/config';
 import { resolveBrowserModelProfile } from '@/lib/runtime/model-profiles';
 import { openRouterInference, settleRateLimit } from '@/lib/runtime/openrouter';
@@ -69,7 +73,7 @@ function isPageError(error: unknown) {
 /** Record posts the agent saw so they appear in Conversations and People like the API path's. */
 async function recordSeenPosts(
   agentId: string,
-  site: BrowserSiteId,
+  site: BrowserSiteKey,
   posts: readonly ObservedSitePost[],
   runId: string | null,
 ) {
@@ -100,7 +104,8 @@ async function recordSeenPosts(
  */
 export async function performBrowserWork(options: {
   agentId: string;
-  site: BrowserSiteId;
+  /** x, reddit, one of the agent's added domains, or web for the open web. */
+  site: BrowserSiteKey;
   mode: 'task' | 'submit';
   goal: string;
   approvedText?: string;
@@ -119,20 +124,31 @@ export async function performBrowserWork(options: {
   onReady?: (publish: () => ReturnType<BrowserSession['publish']>) => Promise<void>;
   fetchImpl?: typeof fetch;
 }): Promise<BrowserWorkOutcome> {
-  const { agentId, site, signal } = options;
-  const account = await loadBrowserAccount(agentId, site);
+  const { agentId, signal } = options;
   const empty = { posts: [], published: 0 };
-  if (!account)
+  const site = await resolveBrowserSite(agentId, options.site);
+  if (!site)
     return {
       ...empty,
       status: 'unavailable',
-      summary: `This agent has no ${browserSites[site].label} account in Orbit.`,
+      summary:
+        options.site === OPEN_WEB
+          ? 'This agent may not read the open web. An administrator can allow it in the Browser tab.'
+          : `${options.site} is not one of this agent’s sites.`,
     };
-  if (account.status === 'challenge')
+  // Built-in sites need the agent's own account; added sites log in only when one is stored.
+  const account = site.key === OPEN_WEB ? undefined : await loadBrowserAccount(agentId, site.key);
+  if (!account && site.builtIn)
+    return {
+      ...empty,
+      status: 'unavailable',
+      summary: `This agent has no ${site.label} account in Orbit.`,
+    };
+  if (account?.status === 'challenge')
     return {
       ...empty,
       status: 'challenge',
-      summary: `${browserSites[site].label} asked for a check only an administrator can complete. It is waiting in the Browser tab.`,
+      summary: `${site.label} asked for a check only an administrator can complete. It is waiting in the Browser tab.`,
     };
   const { profile, apiKey } = await modelFor(agentId);
   const providerCalls = options.maxSteps * 2 + 1;
@@ -165,17 +181,18 @@ export async function performBrowserWork(options: {
       intentId: options.intentId,
       submission: options.submission,
     });
-    await session.goto(browserSites[site].home);
+    // The open web has no home: the agent opens the pages it needs.
+    if (site.home) await session.goto(site.home);
     let page = await session.observe();
-    await session.record('open home');
+    await session.record(site.home ? 'open home' : 'start');
     save = true;
-    if (!looksLoggedIn(site, page)) {
+    if (account && !looksLoggedIn(site, page)) {
       const opened = session;
       const login = await opened.duringLogin(() =>
         runBrowserAgent({
           session: opened,
           mode: 'login',
-          goal: `Log in to ${browserSites[site].label} as ${account.username}. Start from ${browserSites[site].login}.`,
+          goal: `Log in to ${site.label} as ${account.username}. Start from ${site.login ?? site.home}.`,
           apiKey,
           profile,
           maxSteps: options.maxSteps,
@@ -185,7 +202,7 @@ export async function performBrowserWork(options: {
         }),
       );
       charge(login);
-      await session.goto(browserSites[site].home);
+      if (site.home) await session.goto(site.home);
       page = await session.observe();
       if (!looksLoggedIn(site, page)) {
         const challenged = login.status === 'challenge' || page.challenge;
@@ -198,14 +215,14 @@ export async function performBrowserWork(options: {
           ...empty,
           status: challenged ? 'challenge' : 'needs_login',
           summary: challenged
-            ? `${browserSites[site].label} asked for a human check. An administrator can take over in the Browser tab.`
+            ? `${site.label} asked for a human check. An administrator can take over in the Browser tab.`
             : `Log-in did not complete: ${login.summary}`,
         };
       }
       // Save right after a successful log-in so a later failure does not lose it.
       await session.saveProfile();
     }
-    await setBrowserAccountStatus(account.id, 'active', null);
+    if (account) await setBrowserAccountStatus(account.id, 'active', null);
     const result = await runBrowserAgent({
       session,
       mode: options.mode,
@@ -219,9 +236,9 @@ export async function performBrowserWork(options: {
       fetchImpl: options.fetchImpl,
     });
     charge(result);
-    if (result.status === 'challenge')
+    if (result.status === 'challenge' && account)
       await setBrowserAccountStatus(account.id, 'challenge', result.summary);
-    await recordSeenPosts(agentId, site, result.posts, options.runId ?? null);
+    await recordSeenPosts(agentId, site.key, result.posts, options.runId ?? null);
     const ready = result.readyRef;
     if (options.mode === 'submit' && ready === undefined && result.status === 'done')
       return { ...empty, status: 'failed', summary: 'The action was not prepared for publishing.' };
@@ -252,7 +269,7 @@ export async function performBrowserWork(options: {
       return {
         ...empty,
         status: 'failed',
-        summary: `${browserSites[site].label} did not respond in time or the page closed. Try again later.`,
+        summary: `${site.label} did not respond in time or the page closed. Try again later.`,
       };
     throw error;
   } finally {

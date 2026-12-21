@@ -547,11 +547,18 @@ send-outcome rendering, and the mobile layout in both themes at 1440px and 390px
 
 ### Browser
 
-The Browser view under Activity has one card per site (X, Reddit) with the login,
-an optional authenticator secret and a required “labelled as automated”
-confirmation. Passwords and authenticator secrets are write-only: the form shows
-whether one is stored, never its value. Account status (unknown, active, needs
-login, challenge, failed) sits beside the handle with its last check time.
+The Browser view under Activity has one card per built-in site (X, Reddit) with
+the login, an optional authenticator secret and a required “labelled as
+automated” confirmation. Passwords and authenticator secrets are write-only: the
+form shows whether one is stored, never its value. Account status (unknown,
+active, needs login, challenge, failed) sits beside the handle with its last
+check time.
+
+Below them, each added site has its own section: write mode (Read-only, Ask
+first, Full control) as a select with one line of help, changes per hour,
+optional start and log-in pages, and the log-in folded into a disclosure because
+most sites need none. Add a site sits last. Reading the open web is a separate
+toggle above the sites, stating that it never logs in, writes or keeps cookies.
 
 Live view shows the latest frame while a session runs. Take over opens an
 administrator session on that site; the frame becomes a click target and

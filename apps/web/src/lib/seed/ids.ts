@@ -168,5 +168,6 @@ export function isDemoAgentId(id: string): boolean {
 export const DEMO_BROWSER = {
   scoutX: '00000000-0000-4000-a980-000000000001',
   mayaReddit: '00000000-0000-4000-a980-000000000002',
+  scoutSite: '00000000-0000-4000-a980-000000000003',
   session: '00000000-0000-4000-a980-000000000010',
 } as const;

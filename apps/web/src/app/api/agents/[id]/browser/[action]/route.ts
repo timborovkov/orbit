@@ -1,8 +1,7 @@
 import { z } from 'zod';
 
 import { checkOrigin, getAdminEmail } from '@/lib/auth';
-import { browserSiteIds } from '@/lib/browser/sites';
-import { takeoverInputSchema } from '@/lib/browser/takeover';
+import { takeoverInputSchema, takeoverStartSchema } from '@/lib/browser/takeover';
 import { db } from '@/lib/db';
 import { audit } from '@/lib/schema';
 import { workerBrowserLive } from '@/lib/server/browser-live';
@@ -53,7 +52,8 @@ export async function POST(request: Request, context: Context) {
   if ('response' in auth) return auth.response;
   const body: unknown = await request.json().catch(() => null);
   if (auth.action === 'takeover') {
-    const site = z.object({ site: z.enum(browserSiteIds) }).safeParse(body);
+    // The worker resolves the site against this agent's own sites and refuses any other.
+    const site = takeoverStartSchema.pick({ site: true }).safeParse(body);
     if (!site.success) return new Response(null, { status: 400 });
     const response = await workerBrowserLive(auth.agentId, 'takeover', {
       method: 'POST',

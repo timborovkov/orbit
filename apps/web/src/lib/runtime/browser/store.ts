@@ -1,10 +1,21 @@
 import { and, eq, inArray, isNotNull, lt, sql } from 'drizzle-orm';
 import type { BrowserContextOptions } from 'playwright-core';
 
-import { type BrowserSiteId, browserSiteIds, browserSites } from '@/lib/browser/sites';
+import {
+  addedSiteRules,
+  browserSiteIds,
+  type BrowserSiteKey,
+  type BrowserSiteRules,
+  builtInSiteRules,
+  isBrowserSite,
+  OPEN_WEB,
+  openWebRules,
+} from '@/lib/browser/sites';
 import { db, type Tx } from '@/lib/db';
 import { decryptSecret, encryptSecret } from '@/lib/runtime/secrets';
 import {
+  agentBrowserSites,
+  agents,
   browserAccounts,
   type BrowserAccountStatus,
   browserLeases,
@@ -56,21 +67,58 @@ export async function loadBrowserProfile(agentId: string) {
   return (await openBrowserProfile(agentId)).state;
 }
 
-function onSiteHost(site: BrowserSiteId, host: string) {
-  const bare = host.replace(/^\./, '').toLowerCase();
-  return browserSites[site].domains.some(
-    (domain) => bare === domain || bare.endsWith('.' + domain),
-  );
+/** The agent's sites: the built-in ones, the domains an administrator added, and open web. */
+export async function loadAgentBrowserSites(
+  agentId: string,
+  tx: Tx | ReturnType<typeof db> = db(),
+) {
+  const [rows, [agent]] = await Promise.all([
+    tx.select().from(agentBrowserSites).where(eq(agentBrowserSites.agentId, agentId)),
+    tx.select({ openWeb: agents.browserOpenWeb }).from(agents).where(eq(agents.id, agentId)),
+  ]);
+  return {
+    builtIn: browserSiteIds.map(builtInSiteRules),
+    added: rows.map(addedSiteRules),
+    openWeb: Boolean(agent?.openWeb),
+  };
 }
 
-function withoutSite(state: BrowserStorageState, site: BrowserSiteId): BrowserStorageState {
+/** The rules for one of the agent's sites, or null when the agent cannot use it. */
+export async function resolveBrowserSite(
+  agentId: string,
+  key: BrowserSiteKey,
+): Promise<BrowserSiteRules | null> {
+  if (isBrowserSite(key)) return builtInSiteRules(key);
+  const sites = await loadAgentBrowserSites(agentId);
+  if (key === OPEN_WEB) return sites.openWeb ? openWebRules : null;
+  return sites.added.find((site) => site.key === key) ?? null;
+}
+
+function domainsOf(key: BrowserSiteKey) {
+  return isBrowserSite(key) ? builtInSiteRules(key).domains : [key];
+}
+
+function onDomains(domains: readonly string[], host: string) {
+  const bare = host.replace(/^\./, '').toLowerCase();
+  return domains.some((domain) => bare === domain || bare.endsWith('.' + domain));
+}
+
+function filterState(
+  state: BrowserStorageState,
+  keep: (host: string) => boolean,
+): BrowserStorageState {
   return {
-    cookies: (state.cookies ?? []).filter(({ domain }) => !onSiteHost(site, domain)),
+    cookies: (state.cookies ?? []).filter(({ domain }) => keep(domain)),
     origins: (state.origins ?? []).filter(({ origin }) => {
       const host = URL.parse(origin)?.hostname;
-      return !host || !onSiteHost(site, host);
+      return Boolean(host) && keep(host!);
     }),
   };
+}
+
+function withoutSite(state: BrowserStorageState, key: BrowserSiteKey): BrowserStorageState {
+  const domains = domainsOf(key);
+  return filterState(state, (host) => !onDomains(domains, host));
 }
 
 /**
@@ -83,15 +131,20 @@ export async function saveBrowserProfile(
   since?: number,
 ) {
   await db().transaction(async (tx) => {
-    const [row] = await tx
-      .select({ siteResets: browserProfiles.siteResets })
-      .from(browserProfiles)
-      .where(eq(browserProfiles.agentId, agentId))
-      .for('update');
-    let kept = state;
+    const [[row], sites] = await Promise.all([
+      tx
+        .select({ siteResets: browserProfiles.siteResets })
+        .from(browserProfiles)
+        .where(eq(browserProfiles.agentId, agentId))
+        .for('update'),
+      loadAgentBrowserSites(agentId, tx),
+    ]);
+    // Only the agent's own sites keep cookies: pages read on the open web leave nothing behind.
+    const domains = [...sites.builtIn, ...sites.added].flatMap((site) => site.domains);
+    let kept = filterState(state, (host) => onDomains(domains, host));
     if (since !== undefined && row)
-      for (const site of browserSiteIds)
-        if ((row.siteResets[site] ?? 0) > since) kept = withoutSite(kept, site);
+      for (const [site, reset] of Object.entries(row.siteResets))
+        if ((reset ?? 0) > since) kept = withoutSite(kept, site);
     const encryptedState = encryptSecret(
       browserSecretSubject.profile(agentId),
       JSON.stringify(kept),
@@ -111,7 +164,7 @@ export async function saveBrowserProfile(
  * account must not log the agent out of the others. An open session may still hold the site's
  * cookies; the recorded reset keeps it from saving them back.
  */
-export async function forgetSiteInProfile(tx: Tx, agentId: string, site: BrowserSiteId) {
+export async function forgetSiteInProfile(tx: Tx, agentId: string, site: BrowserSiteKey) {
   const [row] = await tx
     .select({
       encryptedState: browserProfiles.encryptedState,
@@ -137,7 +190,7 @@ export async function forgetSiteInProfile(tx: Tx, agentId: string, site: Browser
     });
 }
 
-export async function loadBrowserAccount(agentId: string, site: BrowserSiteId) {
+export async function loadBrowserAccount(agentId: string, site: BrowserSiteKey) {
   const [row] = await db()
     .select()
     .from(browserAccounts)

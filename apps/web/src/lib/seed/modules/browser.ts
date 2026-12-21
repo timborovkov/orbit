@@ -1,6 +1,6 @@
 import { browserSecretSubject } from '@/lib/runtime/browser/store';
 import { encryptSecret } from '@/lib/runtime/secrets';
-import { browserAccounts, browserSteps, skills } from '@/lib/schema';
+import { agentBrowserSites, browserAccounts, browserSteps, skills } from '@/lib/schema';
 import { demoTime } from '@/lib/seed/clock';
 import { DEMO_ACTOR, DEMO_AGENTS, DEMO_BROWSER } from '@/lib/seed/ids';
 import type { SeedModule } from '@/lib/seed/types';
@@ -39,6 +39,21 @@ export const browserModule: SeedModule = {
         .insert(skills)
         .values({ ...skill, actor: DEMO_ACTOR })
         .onConflictDoNothing({ target: skills.name });
+
+    const site = {
+      id: DEMO_BROWSER.scoutSite,
+      agentId: DEMO_AGENTS.scout,
+      domain: 'news.ycombinator.com',
+      homeUrl: 'https://news.ycombinator.com/',
+      loginUrl: null,
+      writeMode: 'ask' as const,
+      writesPerHour: 4,
+      updatedAt: now,
+    };
+    await tx
+      .insert(agentBrowserSites)
+      .values(site)
+      .onConflictDoUpdate({ target: agentBrowserSites.id, set: site });
 
     if (!encryptionKeyConfigured) return;
     const accounts = [

@@ -1,6 +1,6 @@
 import { and, desc, eq, gte, isNotNull } from 'drizzle-orm';
 
-import { type BrowserSiteId, browserSites } from '@/lib/browser/sites';
+import { type BrowserSiteKey, browserSites, isBrowserSite } from '@/lib/browser/sites';
 import { db, type Tx } from '@/lib/db';
 import { extractEmailAddress } from '@/lib/runtime/email/headers';
 import { browserAccounts, emailMessages } from '@/lib/schema';
@@ -9,13 +9,12 @@ function senderDomain(sender: string) {
   return extractEmailAddress(sender)?.split('@')[1]?.toLowerCase() ?? null;
 }
 
-function fromSite(site: BrowserSiteId, sender: string) {
+function fromSite(site: BrowserSiteKey, sender: string) {
   const domain = senderDomain(sender);
+  // An added site's codes come from its own domain.
+  const senders = isBrowserSite(site) ? browserSites[site].codeSenders : [site];
   return Boolean(
-    domain &&
-    browserSites[site].codeSenders.some(
-      (owner) => domain === owner || domain.endsWith('.' + owner),
-    ),
+    domain && senders.some((owner) => domain === owner || domain.endsWith('.' + owner)),
   );
 }
 
@@ -30,7 +29,7 @@ export function extractLoginCode(subject: string, body: string) {
 }
 
 /** The newest code a site emailed to this agent since `since`, if any. */
-export async function latestLoginCode(agentId: string, site: BrowserSiteId, since: Date) {
+export async function latestLoginCode(agentId: string, site: BrowserSiteKey, since: Date) {
   const rows = await db()
     .select({
       sender: emailMessages.sender,
@@ -63,6 +62,6 @@ export async function browserLoginEmailSkip(tx: Tx, agentId: string, sender: str
     .where(eq(browserAccounts.agentId, agentId));
   const account = accounts.find(({ site }) => fromSite(site, sender));
   return account
-    ? `Account email from ${browserSites[account.site].label} for the agent’s browser log-in.`
+    ? `Account email from ${isBrowserSite(account.site) ? browserSites[account.site].label : account.site} for the agent’s browser log-in.`
     : null;
 }
