@@ -11,6 +11,22 @@ import { reportAction } from '@/lib/runtime/sessions/store';
 import { manualXReplyBlocksDelivery } from '@/lib/runtime/x/manual-reply-review';
 import { actionIntents, outboundActions } from '@/lib/schema';
 
+/** Sessions carry their own earliest delivery time. Runs take it from their routine. */
+export async function deliveryTiming(
+  tx: Tx,
+  intent: ActionIntent,
+): Promise<Awaited<ReturnType<typeof routineActionPolicy>> & { eligibleAt?: Date }> {
+  if (intent.sessionId) return { eligibleAt: intent.notBefore ?? undefined };
+  const timing = await routineActionPolicy(tx, {
+    agentId: intent.agentId,
+    type: intent.actionType,
+    runId: intent.runId,
+    targetRunId: intent.toolTargetRunId,
+    payload: intent.payload,
+  });
+  return { ...timing, eligibleAt: timing.response?.eligibleAt };
+}
+
 /** Queue a policy-approved intent while holding the agent lock. */
 export async function enqueueOutbound(
   tx: Tx,
@@ -21,17 +37,12 @@ export async function enqueueOutbound(
   if (!adapter || intent.actionType === INTRODUCTION_REVIEW || intent.decision !== 'allow')
     return null;
   if (await manualXReplyBlocksDelivery(tx, intent)) return null;
-  const timing = await routineActionPolicy(tx, {
-    agentId: intent.agentId,
-    type: intent.actionType,
-    runId: intent.runId,
-    targetRunId: intent.toolTargetRunId,
-    payload: intent.payload,
-  });
+  const timing = await deliveryTiming(tx, intent);
   if (
     timing.error ||
     (intent.reviewStatus !== 'approved' &&
-      (timing.requiresApproval || (adapter.alwaysRequiresApproval && !timing.automatic)))
+      (timing.requiresApproval ||
+        (adapter.alwaysRequiresApproval && !timing.automatic && !intent.sessionId)))
   )
     return null;
   const body = typeof intent.payload.draft === 'string' ? intent.payload.draft.trim() : '';
@@ -85,8 +96,8 @@ export async function enqueueOutbound(
 
   const job = await enqueueJob(tx, {
     type: adapter.jobType ?? CHANNEL_OUTBOUND_JOB,
-    availableAt: timing.response?.eligibleAt,
-    priority: timing.response ? inboundJobPriority : undefined,
+    availableAt: timing.eligibleAt,
+    priority: timing.eligibleAt ? inboundJobPriority : undefined,
     payload: {
       outboundId: outbound.id,
       intentId: intent.id,

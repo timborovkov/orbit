@@ -673,7 +673,10 @@ test('a mission proposes an action, hears the decision and the delivery, and nev
       input: z.object({ draft: z.string() }),
       effect: 'outbound',
       propose: (_tx, input) =>
-        Promise.resolve({ candidate: { type, payload: input, idempotencyKey: `${type}:1` } }),
+        Promise.resolve({
+          candidate: { type, payload: input, idempotencyKey: `${type}:1` },
+          respondsTo: new Date(),
+        }),
     });
     const results: unknown[] = [];
     const model = scripted([
@@ -695,6 +698,8 @@ test('a mission proposes an action, hears the decision and the delivery, and nev
     // The same target finds the same action.
     const intents = await sql`SELECT * FROM action_intents WHERE agent_id=${agent.id}`;
     expect(intents).toHaveLength(1);
+    expect(intents[0].not_before.getTime()).toBeGreaterThan(Date.now() + 40_000);
+    await sql`UPDATE action_intents SET not_before=now() WHERE id=${intents[0].id}`;
     // A mission always has a next look at its work.
     expect(await read(sessionId)).toMatchObject({ status: 'sleeping' });
     expect((await read(sessionId)).wake_at).not.toBeNull();

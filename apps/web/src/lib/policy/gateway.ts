@@ -75,6 +75,7 @@ export interface CandidateAction {
   idempotencyKey: string;
   /** The session tool call making the proposal. */
   callKey?: string;
+  notBefore?: Date;
   /** When true, this is a read-only tool invocation rather than an external write. */
   readOnly?: boolean;
   webCrawlUrl?: string;
@@ -777,16 +778,18 @@ export async function authorizeAction(
           )
           .limit(1)
       ).length > 0;
-    const routine = action.readOnly
-      ? {}
-      : await routineActionPolicy(tx, {
-          agentId: current.agentId,
-          type: action.type,
-          runId: current.runId,
-          targetRunId: action.toolTargetRunId,
-          payload: action.payload,
-          introductionWork: current.toolContext?.introductionWork,
-        });
+    // A session decides for itself what to answer. Approval and limits come from the agent's policy.
+    const routine =
+      action.readOnly || ctx.session
+        ? {}
+        : await routineActionPolicy(tx, {
+            agentId: current.agentId,
+            type: action.type,
+            runId: current.runId,
+            targetRunId: action.toolTargetRunId,
+            payload: action.payload,
+            introductionWork: current.toolContext?.introductionWork,
+          });
     if (routine.response)
       action = {
         ...action,
@@ -908,6 +911,7 @@ export async function authorizeAction(
       runId: ctx.runId ?? null,
       sessionId: ctx.session?.id,
       callKey: action.callKey,
+      notBefore: action.notBefore,
       actionType: action.type,
       payload: action.payload ?? {},
       recipients,

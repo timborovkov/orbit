@@ -92,6 +92,8 @@ ALTER TABLE action_intents ADD COLUMN session_id uuid
 -- The tool call that proposed the action, so a call repeated after a crash is recognised even
 -- when the idempotency key names the target.
 ALTER TABLE action_intents ADD COLUMN call_key text;
+-- When a response may be delivered at the earliest. An approval does not move it.
+ALTER TABLE action_intents ADD COLUMN not_before timestamptz;
 CREATE UNIQUE INDEX action_intents_call_idx ON action_intents (agent_id, call_key)
   WHERE call_key IS NOT NULL;
 ALTER TABLE policy_decisions ADD COLUMN session_id uuid

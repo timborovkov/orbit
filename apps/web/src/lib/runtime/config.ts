@@ -63,6 +63,13 @@ function normalizeDiscoveryConfig(raw: unknown): unknown {
   return next;
 }
 
+/** Limits the policy gateway and delivery enforce, whatever the agent decides. */
+const agentLimits = z.object({
+  /** The least time between an incoming message and the agent's answer to it. */
+  responseDelaySeconds: z.number().int().min(0).max(86_400).default(60),
+});
+export const defaultLimits = agentLimits.parse({});
+
 export const configValues = z.object({
   name: z.string().trim().min(1).max(80),
   role: prose,
@@ -85,6 +92,7 @@ export const configValues = z.object({
   /** Deterministic discovery filters applied before relevance and LLM evaluation. */
   xDiscoveryFilters: discoveryFiltersSchema.default(() => normalizeDiscoveryFilters(undefined)),
   routines: routineSettings.optional(),
+  limits: agentLimits.optional(),
   models: modelProfilesSchema,
 });
 export const configSchema = z.preprocess((raw) => {

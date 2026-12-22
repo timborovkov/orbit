@@ -765,6 +765,8 @@ export const actionIntents = pgTable('action_intents', {
   sessionId: uuid('session_id').references(() => agentSessions.id, { onDelete: 'set null' }),
   /** The session tool call that proposed this, so a retried call is recognised. */
   callKey: text('call_key'),
+  /** When a response may be delivered at the earliest. An approval does not move it. */
+  notBefore: timestamp('not_before', { withTimezone: true }),
   actionType: text('action_type').notNull(),
   recipients: jsonb('recipients').$type<string[]>().notNull().default([]),
   reviewStatus: text('review_status').$type<'pending' | 'approved' | 'rejected'>(),

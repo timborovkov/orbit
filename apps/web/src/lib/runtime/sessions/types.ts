@@ -47,6 +47,11 @@ export interface OutboundProposal {
    * on it twice whatever path it takes. Without one, only a retry of this call is recognised.
    */
   candidate: ToolAction & { idempotencyKey?: string };
+  /**
+   * When Orbit recorded what this answers. Delivery then waits for the agent's response delay,
+   * so that a newer message can still change the answer.
+   */
+  respondsTo?: Date;
   /** Runs in the same transaction, whatever the decision, to link the domain's own record. */
   onRecorded?: (intentId: string) => Promise<void>;
 }

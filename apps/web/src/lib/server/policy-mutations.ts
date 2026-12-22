@@ -199,7 +199,7 @@ export async function reviewProposedAction(
     }
 
     const approved = reviewStatus === 'approved';
-    if (approved) {
+    if (approved && !intent.sessionId) {
       const response = await routineActionPolicy(tx, {
         agentId,
         type: intent.actionType,

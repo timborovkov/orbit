@@ -11,13 +11,14 @@ import { RetryableInfrastructureError } from '@/lib/runtime/errors';
 import { INTRODUCTION_REVIEW } from '@/lib/runtime/introductions/types';
 import {
   claimOutboundForSending,
+  deliveryTiming,
   loadOutboundForDispatch,
   markOutboundStatus,
 } from '@/lib/runtime/outbound/dispatch';
 import { CHANNEL_OUTBOUND_JOB, OUTBOUND_PAUSE_LOCK } from '@/lib/runtime/outbound/types';
 import { recordOutboundUsage } from '@/lib/runtime/outbound/usage';
 import { schedulePublicationMetrics } from '@/lib/runtime/routines/metrics';
-import { recordRoutineResponseSent, routineActionPolicy } from '@/lib/runtime/routines/responses';
+import { recordRoutineResponseSent } from '@/lib/runtime/routines/responses';
 import { unconfirmedDmHoldsBudget } from '@/lib/runtime/x/dm/reconcile';
 import {
   manualXReplyActive,
@@ -211,19 +212,13 @@ export async function processOutboundJob(
       });
       return { deferUntil };
     };
-    const timing = await routineActionPolicy(tx, {
-      agentId: intent.agentId,
-      type: intent.actionType,
-      runId: intent.runId,
-      targetRunId: intent.toolTargetRunId,
-      payload: intent.payload,
-    });
+    const timing = await deliveryTiming(tx, intent);
     if (timing.error && timing.response) {
       await block(timing.error);
       return null;
     }
-    if (timing.response && timing.response.eligibleAt.getTime() > Date.now())
-      return deferBeforeSend('Waiting for the routine response delay.', timing.response.eligibleAt);
+    if (timing.eligibleAt && timing.eligibleAt.getTime() > Date.now())
+      return deferBeforeSend('Waiting for the response delay.', timing.eligibleAt);
     const delivery = await prepare(tx, row, intent);
     if ('error' in delivery) {
       if (delivery.deferUntil && !timing.error)

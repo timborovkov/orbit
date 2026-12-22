@@ -7,7 +7,7 @@ import { authorizeAction, loadPolicyContext, type PolicyContext } from '@/lib/po
 import type { JobRecord } from '@/lib/queue/types';
 import { agentClock, agentTimeZone } from '@/lib/runtime/agent-clock';
 import { lockApprovalAgent } from '@/lib/runtime/approval-work';
-import { type AgentConfig, configSchema } from '@/lib/runtime/config';
+import { type AgentConfig, configSchema, defaultLimits } from '@/lib/runtime/config';
 import { MissingOpenRouterCredentialError, ProviderInferenceError } from '@/lib/runtime/errors';
 import { modelProfiles, resolveModelProfile } from '@/lib/runtime/model-profiles';
 import { enqueueOutbound } from '@/lib/runtime/outbound/dispatch';
@@ -353,11 +353,21 @@ async function deliver(
     const proposal = await propose(tx);
     if ('error' in proposal) return { result: proposal };
     const { idempotencyKey, ...candidate } = proposal.candidate;
+    let notBefore: Date | undefined;
+    if (proposal.respondsTo) {
+      const [{ config }] = await tx
+        .select({ config: configurations.config })
+        .from(configurations)
+        .where(eq(configurations.id, session.configurationId));
+      const limits = configSchema.parse(config).limits ?? defaultLimits;
+      notBefore = new Date(proposal.respondsTo.getTime() + limits.responseDelaySeconds * 1000);
+    }
     const verdict = await authorizeAction(
       context,
       {
         ...candidate,
         callKey: key,
+        notBefore,
         // A test must never occupy a real target.
         idempotencyKey:
           idempotencyKey && session.simulated
@@ -377,7 +387,7 @@ async function deliver(
     if (!queued) return { result: { error: 'Orbit could not queue this action.' } };
     return {
       result: verdict.created
-        ? { status: 'queued', actionId: intent.id }
+        ? { status: 'queued', actionId: intent.id, notBefore: notBefore?.toISOString() }
         : { status: 'already recorded', actionId: intent.id, delivery: queued.status },
     };
   });
