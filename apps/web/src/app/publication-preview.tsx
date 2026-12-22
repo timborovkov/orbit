@@ -6,13 +6,13 @@ import { parsePublication } from '@/lib/runtime/x/publication-input';
 export function PublicationPreview({ draft }: { draft: string }) {
   const plan = parsePublication(draft, true);
   if (!plan || plan.format === 'text')
-    return <blockquote className="approvals-preview">{draft}</blockquote>;
+    return <blockquote className="decision-text">{draft}</blockquote>;
   if (plan.format === 'thread')
     return (
       <ol aria-label="Thread segments">
         {plan.segments.map((text, index) => (
           <li key={String(index) + text}>
-            <blockquote className="approvals-preview">{text}</blockquote>
+            <blockquote className="decision-text">{text}</blockquote>
           </li>
         ))}
       </ol>
@@ -38,7 +38,7 @@ export function PublicationPreview({ draft }: { draft: string }) {
           <figcaption>Alt text · {plan.alt}</figcaption>
         </figure>
       )}
-      {'text' in plan && <blockquote className="approvals-preview">{plan.text}</blockquote>}
+      {'text' in plan && <blockquote className="decision-text">{plan.text}</blockquote>}
     </div>
   );
 }
