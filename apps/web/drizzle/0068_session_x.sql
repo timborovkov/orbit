@@ -3,12 +3,13 @@ ALTER TABLE x_reply_reviews ALTER COLUMN run_id DROP NOT NULL,
   ADD COLUMN session_id uuid REFERENCES agent_sessions(id) ON DELETE SET NULL;
 
 -- A direct message that was waiting for its evaluation goes to the agent's inbox with the next
--- check. One whose evaluation had already failed or been cancelled stays unanswered.
+-- check, also when a draft was saved but not yet decided on. One whose evaluation had already failed
+-- or been cancelled stays unanswered.
 UPDATE x_dm_messages m SET status = CASE WHEN EXISTS (
     SELECT 1 FROM jobs j WHERE j.idempotency_key = 'x_dm.evaluate:' || m.id
       AND j.status IN ('pending', 'claimed')
   ) THEN 'received' ELSE 'History' END
-WHERE m.status IN ('Queued for evaluation', 'Evaluating') AND m.intent_id IS NULL;
+WHERE m.status IN ('Queued for evaluation', 'Evaluating', 'Evaluated') AND m.intent_id IS NULL;
 
 -- Nothing searches, scores or reviews on a timer any more: the agent does it when it wants to.
 UPDATE jobs SET status = 'cancelled', finished_at = now(), claimed_by = NULL,
