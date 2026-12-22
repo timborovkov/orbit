@@ -437,11 +437,18 @@ section + section {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-height: 37px;
   padding: 6px 11px;
   border-radius: 8px;
   background: var(--raised);
   font-size: 1rem;
   font-weight: 500;
+}
+
+/* The X logo already reads as its name, so the name is only for screen readers. */
+.unseen {
+  position: absolute;
+  clip-path: inset(50%);
 }
 
 .places svg {
