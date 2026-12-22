@@ -1,6 +1,4 @@
-import type { ReactNode } from 'react';
-
-import { Loader, Play, Trash2 } from 'lucide-react';
+import { Trash2 } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { Field, FieldLabel } from '@/components/ui/field';
@@ -26,20 +24,12 @@ export function DiscoveryQueryEditor({
   row,
   update,
   remove,
-  test,
-  testing,
-  pending,
-  children,
 }: {
   id: string;
   index: number;
   row: XSearchQuery;
   update: (change: Partial<XSearchQuery>) => void;
   remove?: () => void;
-  test?: (form: HTMLFormElement | null) => void;
-  testing: boolean;
-  pending: boolean;
-  children: ReactNode;
 }) {
   return (
     <div className="discovery-query-card" role="group" aria-label={`Search ${index + 1}`}>
@@ -66,21 +56,6 @@ export function DiscoveryQueryEditor({
             placeholder="coffee shop recommendations"
             onChange={(event) => update({ query: event.target.value })}
           />
-          {test && (
-            <Button
-              type="button"
-              variant="outline"
-              disabled={pending || !row.query.trim()}
-              onClick={(event) => test(event.currentTarget.form)}
-            >
-              {testing ? (
-                <Loader size={14} className="animate-spin" aria-hidden="true" />
-              ) : (
-                <Play size={14} aria-hidden="true" />
-              )}
-              {testing ? 'Searching…' : 'Try it'}
-            </Button>
-          )}
         </div>
         <details className="discovery-query-narrow">
           <summary>{narrowed(row)}</summary>
@@ -123,7 +98,6 @@ export function DiscoveryQueryEditor({
           </div>
         </details>
       </div>
-      {children}
     </div>
   );
 }

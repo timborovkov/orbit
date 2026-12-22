@@ -7,13 +7,7 @@ import { canAcceptBackgroundWork } from '@/lib/lifecycle';
 import { scheduleChannelWork } from '@/lib/runtime/channels/registry';
 import { configSchema } from '@/lib/runtime/config';
 import { activeConfig, configurationActivated } from '@/lib/runtime/sessions/mission';
-import {
-  agents,
-  audit,
-  configurations,
-  configurationTags,
-  discoveryCursors,
-} from '@/lib/schema';
+import { agents, audit, configurations, configurationTags, discoveryCursors } from '@/lib/schema';
 import { lockConfiguration } from '@/lib/server/workspace-mutations';
 
 export async function versionSummaries(agentId?: string) {
@@ -91,13 +85,7 @@ export async function changeRef(
         .set({ untilId: null, highWaterId: null })
         .where(and(eq(discoveryCursors.agentId, agentId), eq(discoveryCursors.provider, 'x')));
       if (previous)
-        await configurationActivated(
-          tx,
-          agentId,
-          previous,
-          version.config,
-          version.version,
-        );
+        await configurationActivated(tx, agentId, previous, version.config, version.version);
       if (canAcceptBackgroundWork(latest.agent.lifecycle)) {
         await scheduleChannelWork(tx, agentId, configSchema.parse(version.config));
       }

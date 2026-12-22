@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 export const X_REPLY_ACTION = 'x.reply';
-/** Permission for a reply that joins a conversation nobody invited the agent to. */
+/** Permission to reply to someone who did not address the agent. The action is still `x.reply`. */
 export const X_ENGAGE_GRANT = 'x.engage';
 export const xPostId = z.string().regex(/^[1-9][0-9]{0,18}$/);
 export const xRecipientId = z.string().regex(/^x:[1-9][0-9]{0,18}$/);

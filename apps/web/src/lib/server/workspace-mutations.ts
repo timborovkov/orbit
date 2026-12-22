@@ -22,7 +22,7 @@ import { modelProfileIssueLabel, modelProfileIssues } from '@/lib/runtime/model-
 import { modelProfiles } from '@/lib/runtime/model-profiles';
 import { environmentOpenRouterKey } from '@/lib/runtime/openrouter-key';
 import { encryptCredential } from '@/lib/runtime/secrets';
-import { configurationActivated, activeConfig } from '@/lib/runtime/sessions/mission';
+import { activeConfig, configurationActivated } from '@/lib/runtime/sessions/mission';
 import {
   agents,
   type ApprovalSettings,

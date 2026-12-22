@@ -69,7 +69,9 @@ const listActions = sessionTool({
             proposedAt: intent.createdAt.toISOString(),
             ...(delivery === 'queued' && dueAt && { deliveryFrom: dueAt.toISOString() }),
             ...(delivery === 'sent' && sentAt && { sentAt: sentAt.toISOString() }),
-            ...((reason ?? intent.reasons.length) && { reason: reason ?? intent.reasons.join(' ') }),
+            ...((reason ?? intent.reasons.length) && {
+              reason: reason ?? intent.reasons.join(' '),
+            }),
             ...(intent.reviewNote && { note: intent.reviewNote }),
             target: { url, targetId, emailMessageId, sourceEventId },
             text: typeof draft === 'string' ? draft.slice(0, 500) : undefined,

@@ -9,9 +9,9 @@ import { requirePrincipalScope } from '@/lib/principal';
 import { scheduleChannelWork } from '@/lib/runtime/channels/registry';
 import { configSchema } from '@/lib/runtime/config';
 import { EMAIL_SEND_ACTION } from '@/lib/runtime/outbound/types';
+import { startMission } from '@/lib/runtime/sessions/mission';
 import { DM_ACTION } from '@/lib/runtime/x/dm/input';
 import { X_POST_ACTION } from '@/lib/runtime/x/publication-input';
-import { startMission } from '@/lib/runtime/sessions/mission';
 import {
   agentMcpConnections,
   agents,

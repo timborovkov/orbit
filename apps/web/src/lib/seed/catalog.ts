@@ -4,8 +4,9 @@ import type { LifecycleState } from '@/lib/lifecycle';
 import { actionIdempotencyKey } from '@/lib/runtime/action-idempotency';
 import type { AgentConfig, StoredAgentConfig } from '@/lib/runtime/config';
 import { PEOPLE_INTRODUCE, PEOPLE_SEARCH } from '@/lib/runtime/introductions/types';
+import { EMAIL_SEND_ACTION } from '@/lib/runtime/outbound/types';
 import type { SimulationResult } from '@/lib/runtime/simulation';
-import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
+import { X_ENGAGE_GRANT, X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 import type { ApprovalOnReject, ApprovalSettings, RunStatus } from '@/lib/schema';
 import { demoTime, utcDay, utcMonthStart } from '@/lib/seed/clock';
 import {
@@ -169,11 +170,11 @@ export function demoAgents(): DemoAgentSpec[] {
         dailySpendCents: 800,
         monthlySpendCents: 8000,
       },
-      approvalTools: [],
+      approvalTools: [X_REPLY_ACTION, X_ENGAGE_GRANT],
       approvalExpiresAfterHours: null,
       approvalOnReject: 'continue',
       approvalSpendCents: null,
-      enabledTools: [KNOWLEDGE_SEARCH_TOOL, X_REPLY_ACTION],
+      enabledTools: [KNOWLEDGE_SEARCH_TOOL, X_REPLY_ACTION, X_ENGAGE_GRANT],
       fakeOpenRouterKey: 'sk-or-demo-john-not-a-real-key',
     },
     {
@@ -184,11 +185,11 @@ export function demoAgents(): DemoAgentSpec[] {
       templateId: 'support',
       lifecycle: 'live',
       budgets: { ...budgetDefaults },
-      approvalTools: ['escalate'],
+      approvalTools: ['escalate', EMAIL_SEND_ACTION],
       approvalExpiresAfterHours: 48,
       approvalOnReject: 'continue',
       approvalSpendCents: 2_500,
-      enabledTools: [KNOWLEDGE_SEARCH_TOOL],
+      enabledTools: [KNOWLEDGE_SEARCH_TOOL, EMAIL_SEND_ACTION],
     },
     {
       id: DEMO_AGENTS.maya,
@@ -249,13 +250,13 @@ export function demoConfigurations(): DemoConfigSpec[] {
     evaluatorModel: 'deepseek/deepseek-v4.1-flash-1017',
   };
   const johnApproval: ApprovalSettings = {
-    approvalTools: [],
+    approvalTools: [X_REPLY_ACTION, X_ENGAGE_GRANT],
     approvalExpiresAfterHours: null,
     approvalOnReject: 'continue',
     approvalSpendCents: null,
   };
   const sarahApproval: ApprovalSettings = {
-    approvalTools: ['escalate'],
+    approvalTools: ['escalate', EMAIL_SEND_ACTION],
     approvalExpiresAfterHours: 48,
     approvalOnReject: 'continue',
     approvalSpendCents: 2_500,

@@ -20,7 +20,7 @@ export function ActivityTimeline({ events }: { events: ActivityEventRow[] }) {
     <section className="activity-timeline" aria-labelledby="activity-timeline-heading">
       <div className="editor-section-heading">
         <h2 id="activity-timeline-heading">What it sent</h2>
-        <p className="muted">Messages, posts and follow-ups, and what came of them.</p>
+        <p className="muted">Messages and posts, and what came of them.</p>
       </div>
       <ol className="activity-timeline-list">
         {events.map((event) => (

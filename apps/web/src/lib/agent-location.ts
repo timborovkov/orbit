@@ -22,6 +22,7 @@ export function workspaceLocation(search: URLSearchParams, hash = ''): Workspace
   // Each channel page used to hold the settings of its routines.
   if (named && (tab === 'x-channel' || tab === 'email-channel'))
     return { tab: 'routines', routine: named };
+  if (tab === 'follow-ups') return { tab: 'schedules' };
   if (tab === 'access') {
     if (access === 'feeds') return { tab: 'routines', routine: 'timeline' };
     if (hash === '#x-account' || search.has('xConnection')) return { tab: 'x-channel' };

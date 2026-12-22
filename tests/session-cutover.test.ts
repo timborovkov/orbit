@@ -78,7 +78,8 @@ async function seed({
       approvalOnReject: 'continue',
       approvalSpendCents: null,
     };
-    const [row] = await sql`INSERT INTO agent_configurations(agent_id,version,config,actor,approval_settings)
+    const [row] =
+      await sql`INSERT INTO agent_configurations(agent_id,version,config,actor,approval_settings)
       SELECT ${id},${index + 1},config || ${sql.json({ xSearchQueries: ['audit'], xDiscoveryPaused: false, ...version.config } as Json)},
         'test',${settings ? sql.json(settings) : null} FROM templates WHERE id='sales' RETURNING id`;
     if (pinned === index + 1)
@@ -233,7 +234,9 @@ test('each mode becomes a grant and an approval, whatever the lifecycle', async 
 
 test('an agent that never had routines asks before it writes to anyone', async () => {
   const row = await agent(ids.bare);
-  expect(row.approval_tools).toEqual(expect.arrayContaining(['email.send', 'x.post', 'x_dm.reply']));
+  expect(row.approval_tools).toEqual(
+    expect.arrayContaining(['email.send', 'x.post', 'x_dm.reply']),
+  );
   expect(row.enabled_tools).not.toContain('x_dm.reply');
 });
 
@@ -315,7 +318,11 @@ test('publishing timers, limits and guidance survive, and nothing starts', async
   expect(ana?.text).toContain('thread-9');
   expect(rows.find((row) => row.text.includes('pricing'))?.owner).toBe('administrator');
   const history = await sql`SELECT status, note FROM follow_ups WHERE agent_id=${ids.publisher}`;
-  expect(history.map((row) => row.status).toSorted()).toEqual(['cancelled', 'cancelled', 'completed']);
+  expect(history.map((row) => row.status).toSorted()).toEqual([
+    'cancelled',
+    'cancelled',
+    'completed',
+  ]);
 
   expect((await agent(ids.publisher)).lifecycle).toBe('paused');
   expect(await sql`SELECT 1 FROM jobs WHERE status IN ('pending','claimed')`).toHaveLength(0);

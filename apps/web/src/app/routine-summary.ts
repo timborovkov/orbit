@@ -46,11 +46,7 @@ const activities: Record<string, { title: string; description: string }> = {
   },
 };
 
-function missing(
-  routine: string,
-  sends: boolean,
-  { connection, manualXReplyReview }: XAccount,
-) {
+function missing(routine: string, sends: boolean, { connection, manualXReplyReview }: XAccount) {
   if (routine === EMAIL_REPLY_ROUTINE) return undefined;
   if (!connection) return 'Needs an X account';
   if (connection.revokedAt) return 'Reconnect the X account';
@@ -126,8 +122,7 @@ export function routineState(
     settings: configuredRoutine(config, routine.id),
     choice,
     summary,
-    problem:
-      choice === 'off' ? undefined : missing(routine.id, choice !== 'read', xAccount),
+    problem: choice === 'off' ? undefined : missing(routine.id, choice !== 'read', xAccount),
     held,
   };
 }

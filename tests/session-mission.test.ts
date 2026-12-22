@@ -86,7 +86,12 @@ const change = async (agentId: string, values: Partial<AgentConfig>) =>
   });
 
 async function call(name: string, input: Record<string, unknown>, scope: Scope = 'operate') {
-  const result = await runOperation({ actor, scope, credentialId: 'test' }, operations, name, input);
+  const result = await runOperation(
+    { actor, scope, credentialId: 'test' },
+    operations,
+    name,
+    input,
+  );
   if (!result.ok) throw new Error(result.message);
   return result.data;
 }
@@ -189,7 +194,9 @@ test('an administrator writes to the agent, who reads it as theirs', async () =>
     message: 'Sent. Mission reads it when you resume it.',
   });
   await persistLifecycle(actor, agent.id, 'stopped');
-  await expect(call('message_agent', { agentId: agent.id, text: 'Gone' })).rejects.toThrow('stopped');
+  await expect(call('message_agent', { agentId: agent.id, text: 'Gone' })).rejects.toThrow(
+    'stopped',
+  );
 });
 
 test('the agent keeps its own schedules and only sees the administrator’s', async () => {
@@ -226,13 +233,13 @@ test('the agent keeps its own schedules and only sees the administrator’s', as
     { error: 'Schedule not found.' },
     { error: 'Schedule not found.' },
   ]);
-  expect((results[5].schedules as { owner: string }[]).map(({ owner }) => owner).toSorted()).toEqual(
-    ['administrator', 'you'],
-  );
+  expect(
+    (results[5].schedules as { owner: string }[]).map(({ owner }) => owner).toSorted(),
+  ).toEqual(['administrator', 'you']);
   const own = (await schedules(agent.id)).find(({ owner }) => owner === 'agent')!;
-  await expect(
-    call('delete_schedule', { agentId: agent.id, scheduleId: own.id }),
-  ).rejects.toThrow('not found');
+  await expect(call('delete_schedule', { agentId: agent.id, scheduleId: own.id })).rejects.toThrow(
+    'not found',
+  );
 
   await sql`INSERT INTO agent_schedules(agent_id, owner, text, next_at, created_by)
     SELECT ${agent.id}, 'agent', 'More', now() + interval '1 day', 'agent'

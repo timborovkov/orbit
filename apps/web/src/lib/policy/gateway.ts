@@ -32,8 +32,8 @@ import {
   MEMORY_SEARCH,
   memoryCaptureOrigin,
 } from '@/lib/runtime/memory/types';
-import { crawlAllowed, publicPageUrl } from '@/lib/runtime/research/urls';
 import { postLimitRefusal } from '@/lib/runtime/outbound/limits';
+import { crawlAllowed, publicPageUrl } from '@/lib/runtime/research/urls';
 import { routineActionPolicy } from '@/lib/runtime/routines/responses';
 import { countCompetingActiveRuns } from '@/lib/runtime/run-lanes';
 import { modelToolStage } from '@/lib/runtime/tool-context';
@@ -515,16 +515,10 @@ export function evaluateCandidate(
   ) {
     return { decision: 'deny', reasons: ['Action is unavailable for this run’s channel.'] };
   }
-  if (
-    registered &&
-    !ctx.enabledTools.includes(action.type)
-  ) {
+  if (registered && !ctx.enabledTools.includes(action.type)) {
     return { decision: 'deny', reasons: [`Tool ${action.type} is not enabled for this agent.`] };
   }
-  if (
-    action.toolTargetRunId &&
-    !ctx.enabledTools.includes(action.type)
-  )
+  if (action.toolTargetRunId && !ctx.enabledTools.includes(action.type))
     return { decision: 'deny', reasons: ['The action is no longer granted to this agent.'] };
   const toolDenied = isMcp
     ? !mcpGranted
@@ -532,8 +526,7 @@ export function evaluateCandidate(
       ? false
       : meteredLookup || action.type === KNOWLEDGE_SEARCH_TOOL
         ? !ctx.enabledTools.includes(followingGrant ?? action.type)
-        : !registered &&
-          !nativeToolGranted(ctx.enabledTools, action.type);
+        : !registered && !nativeToolGranted(ctx.enabledTools, action.type);
   if (toolDenied) {
     reasons.push(`Tool ${action.type} is not enabled for this agent.`);
     return { decision: 'deny', reasons };

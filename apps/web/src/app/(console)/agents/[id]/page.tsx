@@ -20,9 +20,8 @@ import {
   type LifecycleState,
 } from '@/lib/lifecycle';
 import { ACTIVE_CRAWL_STATES, type CrawlStatus } from '@/lib/research';
-import { followUpWorkspaceRefresh } from '@/lib/runtime/follow-ups/refresh';
+import { listActivityEventsForAgent } from '@/lib/server/activity-queries';
 import { getEmailInbox } from '@/lib/server/email-queries';
-import { listActivityEventsForAgent, listFollowUpsForAgent } from '@/lib/server/follow-up-queries';
 import { getIntroductionRecipientSettings } from '@/lib/server/introduction-recipient-queries';
 import {
   listGrantedKnowledgeLibraries,
@@ -30,6 +29,7 @@ import {
 } from '@/lib/server/knowledge-queries';
 import { listMcpConnections } from '@/lib/server/mcp-queries';
 import { listAgentMemories } from '@/lib/server/memory-queries';
+import { getMissionLog } from '@/lib/server/mission-log';
 import { getModelEditorOptions } from '@/lib/server/model-catalog';
 import { getWebResearchAccess, getWebResearchActivity } from '@/lib/server/research-queries';
 import { getRoutineBoard, type RoutineBoard } from '@/lib/server/routine-board';
@@ -46,6 +46,8 @@ interface WorkspaceSearch {
   messagePage?: string;
   followingPage?: string;
   memoryPage?: string;
+  /** Shows the log before this entry. */
+  logBefore?: string;
   xConnection?: string;
   dmThread?: string;
   dmIntent?: string;
@@ -61,6 +63,7 @@ function loadedRecords(search: WorkspaceSearch) {
   const selectedThread = z.uuid().safeParse(search.emailThread).data;
   const pageNumber = z.coerce.number().int().min(1).max(100_000);
   return {
+    logBefore: z.coerce.number().int().positive().safeParse(search.logBefore).data,
     focusRunId,
     selectedThread,
     memoryPage: pageNumber.safeParse(search.memoryPage).data ?? 1,
@@ -76,43 +79,26 @@ function loadedRecords(search: WorkspaceSearch) {
 /** When the page should look again: soon while something runs, else at the next known time. */
 function workspaceRefresh({
   hasActiveWork,
-  followUps,
-  board,
+  board: { mission, schedules, delayed },
   lifecycle,
   now,
 }: {
   hasActiveWork: boolean;
-  followUps: Awaited<ReturnType<typeof listFollowUpsForAgent>>;
   board: RoutineBoard;
   lifecycle: LifecycleState;
   now: Date;
 }) {
-  const followUpRefresh = followUpWorkspaceRefresh({
-    now,
-    scheduled: followUps
-      .filter((item) => item.status === 'scheduled')
-      .map((item) => ({
-        dueAt: item.dueAt,
-        jobStatus: item.jobStatus,
-        waitForReply: item.waitForEvent === 'reply',
-      })),
-  });
-  // A routine whose time has come is about to run, and a paused agent's never is.
-  const planned = canAcceptBackgroundWork(lifecycle)
-    ? board.planned.map(({ at }) => at.getTime())
-    : [];
-  const routineDue = planned.some((at) => at <= now.getTime());
-  const refreshTimes = planned.filter((at) => at > now.getTime());
-  if (followUpRefresh.refreshAt) refreshTimes.push(followUpRefresh.refreshAt.getTime());
-  const active = hasActiveWork || followUpRefresh.pollFrequently;
-  let intervalMs = followUpRefresh.intervalMs;
-  if (hasActiveWork) intervalMs = undefined;
-  else if (routineDue && !active) intervalMs = 5000;
-  return {
-    active: active || routineDue,
-    refreshAt: refreshTimes.length ? new Date(Math.min(...refreshTimes)) : null,
-    intervalMs,
-  };
+  if (hasActiveWork) return { active: true };
+  // Nothing happens to a paused agent by itself.
+  if (!canAcceptBackgroundWork(lifecycle)) return { active: false };
+  const times = [
+    mission?.wakeAt,
+    ...schedules.map(({ nextAt }) => nextAt),
+    ...delayed.map(({ at }) => at),
+  ].flatMap((at) => at?.getTime() ?? []);
+  if (mission?.status === 'awake' || times.some((at) => at <= now.getTime()))
+    return { active: true, intervalMs: 5000 };
+  return { active: false, refreshAt: times.length ? new Date(Math.min(...times)) : null };
 }
 
 export const dynamic = 'force-dynamic';
@@ -128,6 +114,7 @@ export default async function AgentWorkspace({
   if (!z.uuid().safeParse(id).success) notFound();
   const search = await searchParams;
   const {
+    logBefore,
     focusRunId,
     selectedThread,
     focusMessageId,
@@ -162,7 +149,7 @@ export default async function AgentWorkspace({
     { items: librarySkills },
     { items: libraryMcp },
     inbox,
-    followUps,
+    missionLog,
     activityEvents,
     xReplyConnection,
     memory,
@@ -179,7 +166,7 @@ export default async function AgentWorkspace({
     listSkillSummaries(),
     listMcpConnections(),
     getEmailInbox(id, selectedThread, emailPage, messagePage, focusMessageId),
-    listFollowUpsForAgent(id),
+    getMissionLog(id, logBefore),
     listActivityEventsForAgent(id),
     getXReplyConnection(
       id,
@@ -236,9 +223,7 @@ export default async function AgentWorkspace({
           version={current.version}
           runningVersion={runningVersion}
         />
-        <PendingRunRefresh
-          {...workspaceRefresh({ hasActiveWork, followUps, board, lifecycle, now })}
-        />
+        <PendingRunRefresh {...workspaceRefresh({ hasActiveWork, board, lifecycle, now })} />
         <DraftPendingNotice
           agentId={id}
           held={agent.draftHold}
@@ -311,7 +296,8 @@ export default async function AgentWorkspace({
               </Suspense>
             }
             inbox={inbox}
-            followUps={followUps}
+            missionLog={missionLog}
+            workspaceApprovalTools={workspace.workspaceApprovalTools}
             activityEvents={activityEvents}
             xAccount={xReplyConnection}
             board={board}

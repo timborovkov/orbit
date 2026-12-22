@@ -9,6 +9,7 @@ import { db, type Tx } from '@/lib/db';
 import { requirePrincipalScope } from '@/lib/principal';
 import { agentTimeZone } from '@/lib/runtime/agent-clock';
 import { lockApprovalAgent } from '@/lib/runtime/approval-work';
+import { nextOccurrence } from '@/lib/runtime/schedules/cadence';
 import {
   deleteSchedule,
   listSchedules,
@@ -17,7 +18,7 @@ import {
 } from '@/lib/runtime/schedules/store';
 import { activeConfig } from '@/lib/runtime/sessions/mission';
 import { postToMission } from '@/lib/runtime/sessions/store';
-import { agentSessions, audit } from '@/lib/schema';
+import { agentSchedules, agentSessions, audit } from '@/lib/schema';
 
 const missing = { error: 'Agent not found.' };
 
@@ -79,6 +80,51 @@ export async function persistSchedule(
       action: `${scheduleId ? 'Changed' : 'Added'} a schedule for ${agent.name}`,
     });
     return { message: 'Schedule saved.', schedule: saved };
+  });
+}
+
+/** Move the next time of a reminder, or leave it out. The repetition stays as it is. */
+export async function moveSchedule(
+  actor: string,
+  agentId: string,
+  scheduleId: string,
+  to: Date | 'skip',
+): Promise<{ message: string } | { error: string }> {
+  requirePrincipalScope('operate');
+  if (to !== 'skip' && to <= new Date()) return { error: 'Choose a time in the future.' };
+  return await db().transaction(async (tx) => {
+    const agent = await lockApprovalAgent(tx, agentId);
+    if (!agent) return missing;
+    const chosen = and(
+      eq(agentSchedules.id, scheduleId),
+      eq(agentSchedules.agentId, agentId),
+      eq(agentSchedules.owner, 'administrator'),
+    );
+    const [schedule] = await tx.select().from(agentSchedules).where(chosen).for('update');
+    if (!schedule) return { error: 'This reminder has just come up. Reload the page.' };
+    const { cadence, nextAt } = schedule;
+    if (to !== 'skip' || cadence)
+      await tx
+        .update(agentSchedules)
+        .set({
+          nextAt:
+            to === 'skip' && cadence
+              ? nextOccurrence(
+                  cadence,
+                  new Date(Math.max(nextAt.getTime(), Date.now())),
+                  await timeZoneOf(tx, agentId),
+                  nextAt,
+                )
+              : (to as Date),
+          updatedAt: new Date(),
+        })
+        .where(chosen);
+    else await tx.delete(agentSchedules).where(chosen);
+    await tx.insert(audit).values({
+      actor,
+      action: `${to === 'skip' ? 'Skipped' : 'Moved'} a reminder of ${agent.name}`,
+    });
+    return { message: to === 'skip' ? 'Skipped.' : 'Moved.' };
   });
 }
 

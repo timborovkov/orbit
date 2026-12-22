@@ -6,8 +6,8 @@ import { cadenceSchema, cadenceText, scheduleText } from '@/lib/runtime/schedule
 import {
   deleteSchedule,
   listSchedules,
-  type Schedule,
   saveSchedule,
+  type Schedule,
 } from '@/lib/runtime/schedules/store';
 import { sessionTool, type ToolSource } from '@/lib/runtime/sessions/types';
 

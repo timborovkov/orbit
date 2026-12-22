@@ -15,7 +15,6 @@ import {
   settleApprovalRun,
 } from '@/lib/runtime/approval-work';
 import { channelAction } from '@/lib/runtime/channels/registry';
-import { isCommitmentTool } from '@/lib/runtime/follow-ups/types';
 import { introductionDisclosureFailure } from '@/lib/runtime/introductions/disclosure';
 import { INTRODUCTION_REVIEW } from '@/lib/runtime/introductions/types';
 import { enqueueOutbound } from '@/lib/runtime/outbound/dispatch';
@@ -113,16 +112,6 @@ export function persistBrowserTaskGrant(actor: string, agentId: string, enabled:
     enabled,
     'Browsing permission saved.',
   );
-}
-
-export async function persistCommitmentGrant(
-  actor: string,
-  agentId: string,
-  type: string,
-  enabled: boolean,
-) {
-  if (!isCommitmentTool(type)) return { error: 'Choose a valid commitment tool.' };
-  return persistAgentToolGrant(actor, agentId, type, enabled, 'Commitment permission saved.');
 }
 
 async function persistAgentToolGrant(

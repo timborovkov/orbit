@@ -8,36 +8,34 @@ import { AgentSetupPanel, AgentSetupStrip } from '@/app/agent-setup-panel';
 import type { BudgetUsageView } from '@/app/budget-settings';
 import { EmailChannel } from '@/app/email-channel';
 import { EmailInbox } from '@/app/email-inbox';
-import { FollowUpsWorkbench } from '@/app/follow-ups-workbench';
 import { HistoryWorkbench } from '@/app/history-workbench';
 import { KnowledgeWorkbench } from '@/app/knowledge-workbench';
 import { LoadingStatus } from '@/app/loading-status';
 import { MemoryWorkbench } from '@/app/memory-workbench';
+import { MissionLog } from '@/app/mission-log';
 import type { ModelEditorOptions } from '@/app/model-profiles-editor';
 import { Clock } from '@/app/moment';
 import { PlaygroundPanel } from '@/app/playground-panel';
 import { ProposalReview } from '@/app/proposal-review';
 import { PublicationActivity } from '@/app/publication-activity';
 import { RoutineWorkbench } from '@/app/routine-workbench';
+import { SchedulesWorkbench } from '@/app/schedules-workbench';
 import { WorkspaceTabs } from '@/app/workspace-tabs';
 import { XChannel } from '@/app/x-channel';
 import { FollowingList } from '@/app/x-following';
 import { type AgentSetup, agentSetup } from '@/lib/agent-setup';
 import { KNOWLEDGE_SEARCH_TOOL } from '@/lib/knowledge/types';
 import type { LifecycleState } from '@/lib/lifecycle';
+import { agentTimeZone } from '@/lib/runtime/agent-clock';
 import { channelGrantOptions } from '@/lib/runtime/channels/registry';
 import { discoverySettings } from '@/lib/runtime/config';
-import { isCommitmentTool } from '@/lib/runtime/follow-ups/types';
 import { modelProfiles } from '@/lib/runtime/model-profiles';
 import type { OpenRouterKeySource } from '@/lib/runtime/openrouter-key';
 import { configuredRoutine, EMAIL_REPLY_ROUTINE } from '@/lib/runtime/routines/settings';
 import { followingRoutine } from '@/lib/runtime/x/following/settings';
 import { configuredXQueries } from '@/lib/runtime/x/search-query';
+import type { listActivityEventsForAgent } from '@/lib/server/activity-queries';
 import type { getEmailInbox } from '@/lib/server/email-queries';
-import type {
-  listActivityEventsForAgent,
-  listFollowUpsForAgent,
-} from '@/lib/server/follow-up-queries';
 import type { getIntroductionRecipientSettings } from '@/lib/server/introduction-recipient-queries';
 import type {
   listGrantedKnowledgeLibraries,
@@ -45,6 +43,7 @@ import type {
 } from '@/lib/server/knowledge-queries';
 import type { listMcpConnections } from '@/lib/server/mcp-queries';
 import type { listAgentMemories } from '@/lib/server/memory-queries';
+import type { MissionLogPage } from '@/lib/server/mission-log';
 import type { getWebResearchAccess, getWebResearchActivity } from '@/lib/server/research-queries';
 import type { RoutineBoard } from '@/lib/server/routine-board';
 import type { listSkillSummaries } from '@/lib/server/skills-queries';
@@ -81,7 +80,8 @@ interface AgentWorkspaceTabsInput {
   librarySkills: Awaited<ReturnType<typeof listSkillSummaries>>['items'];
   libraryMcp: Awaited<ReturnType<typeof listMcpConnections>>['items'];
   inbox: Awaited<ReturnType<typeof getEmailInbox>>;
-  followUps: Awaited<ReturnType<typeof listFollowUpsForAgent>>;
+  missionLog: MissionLogPage | null;
+  workspaceApprovalTools: string[];
   activityEvents: Awaited<ReturnType<typeof listActivityEventsForAgent>>;
   xAccount: Awaited<ReturnType<typeof getXReplyConnection>>;
   board: RoutineBoard;
@@ -132,7 +132,8 @@ export function AgentWorkspaceTabs({
   librarySkills,
   libraryMcp,
   inbox,
-  followUps,
+  missionLog,
+  workspaceApprovalTools,
   activityEvents,
   xAccount,
   board,
@@ -182,6 +183,7 @@ export function AgentWorkspaceTabs({
     xAccount,
     emailAddress,
     approvalTools: approvalSettings.approvalTools,
+    workspaceApprovalTools,
     enabledTools: agent.enabledTools,
     board,
   };
@@ -212,10 +214,24 @@ export function AgentWorkspaceTabs({
             lifecycle,
             globalPaused,
             knowledgeDocuments,
-            followUps,
             renderedAt,
           }),
           routinesTab({ id, agent, current, reviews, routines, input: routineInput, renderedAt }),
+          {
+            id: 'schedules',
+            area: 'Routines',
+            label: 'Schedules',
+            count: board.schedules.length,
+            content: (
+              <SchedulesWorkbench
+                agentId={id}
+                agentName={agent.name}
+                timeZone={agentTimeZone(current.config)}
+                schedules={board.schedules}
+                lifecycle={lifecycle}
+              />
+            ),
+          },
           {
             id: 'approvals',
             area: 'Inbox',
@@ -241,6 +257,12 @@ export function AgentWorkspaceTabs({
             replyReview,
             dmInbox,
           }),
+          {
+            id: 'log',
+            area: 'Activity',
+            label: 'What it did',
+            content: <MissionLog agentId={id} agentName={agent.name} log={missionLog} />,
+          },
           historyTab({
             id,
             history,
@@ -250,13 +272,6 @@ export function AgentWorkspaceTabs({
             focusRunId,
             renderedAt,
           }),
-          {
-            id: 'follow-ups',
-            area: 'Activity',
-            label: 'Follow-ups',
-            count: followUps.length,
-            content: <FollowUpsWorkbench agentId={id} items={followUps} />,
-          },
           followingTab(id, followingPage, xAccount, current),
           { id: 'browser', area: 'Activity', label: 'Browser', content: browser },
           {
@@ -324,7 +339,6 @@ export function AgentWorkspaceTabs({
                   models={modelProfiles(current.config)}
                   modelOptions={modelOptions}
                   configurationId={current.id}
-                  enabledCommitmentTools={agent.enabledTools.filter(isCommitmentTool)}
                   channelActions={channelGrantOptions()}
                   consentRequiredTools={agent.consentRequiredTools}
                   enabledTools={agent.enabledTools}
@@ -334,7 +348,6 @@ export function AgentWorkspaceTabs({
                   keySource={keySource}
                   tregKeySource={tregKeySource}
                   tregGrants={tregGrants}
-                  mailboxEnabled={mailboxEnabled}
                   tregActivity={tregActivity}
                   tregCaps={{ day: agent.tregDailyCents, month: agent.tregMonthlyCents }}
                   toolExceptions={agent.toolExceptions}
@@ -467,7 +480,6 @@ function overviewTab({
   lifecycle,
   globalPaused,
   knowledgeDocuments,
-  followUps,
   renderedAt,
 }: {
   id: string;
@@ -489,7 +501,6 @@ function overviewTab({
   lifecycle: LifecycleState;
   globalPaused: boolean;
   knowledgeDocuments: Awaited<ReturnType<typeof listKnowledgeDocuments>>;
-  followUps: Awaited<ReturnType<typeof listFollowUpsForAgent>>;
   renderedAt: string;
 }) {
   return {
@@ -529,7 +540,6 @@ function overviewTab({
         routines={routines}
         board={board}
         failedKnowledge={knowledgeDocuments.filter((doc) => doc.status === 'failed').length}
-        followUps={followUps.filter((item) => item.status === 'scheduled')}
         renderedAt={renderedAt}
       />
     ),

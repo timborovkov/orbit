@@ -124,9 +124,15 @@ export async function saveRoutine(
   let shared: Partial<AgentConfig> = parsed.data;
   if (routineId === X_DISCOVERY_ROUTINE) {
     const discovery = parseDiscoveryForm(form);
-    if (!discovery.success) return { error: 'Check the searches and filters.' };
-    shared = { ...shared, ...discovery.data };
-    if (choice === 'ask' || choice === 'auto') shared.xDiscoveryPaused = false;
+    if (!discovery.success) return { error: 'Check the searches.' };
+    const { xSearchQuerySettings, xSearchQueries, xSearchQuery, xDiscoveryPaused } = discovery.data;
+    shared = {
+      ...shared,
+      xSearchQuerySettings,
+      xSearchQueries,
+      xSearchQuery,
+      xDiscoveryPaused: choice ? choice === 'off' : xDiscoveryPaused,
+    };
   }
   const result = await persistRoutineSetting(actor, agentId, version, routineId, input.data, {
     choice,

@@ -161,7 +161,7 @@ describe('demo seed idempotency and markers', () => {
     expect(names).toContain('knowledge');
     expect(names).toContain('email');
     expect(names).toContain('evaluations');
-    expect(names).toContain('follow-ups');
+    expect(names).toContain('mission');
     expect(names).toContain('usage');
     expect(names).toContain('credentials');
     expect(names).toContain('controls');

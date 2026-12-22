@@ -17,6 +17,8 @@ export interface ScheduleInput {
   cadence: Cadence | null;
   /** The first time. A repeating reminder without one starts at its next regular time. */
   at?: Date;
+  /** The routine it belongs to. A change keeps the one it has. */
+  routineId?: string;
 }
 
 const owned = (agentId: string, owner: ScheduleOwner) =>
@@ -49,7 +51,8 @@ export async function saveSchedule(
 ): Promise<Schedule | { error: string }> {
   const nextAt = firstTime(input, target.timeZone);
   if (!nextAt) return needsTime;
-  const values = { text: input.text, cadence: input.cadence, nextAt };
+  const { text, cadence, routineId } = input;
+  const values = { text, cadence, nextAt, routineId };
   if (id) {
     const [changed] = await tx
       .update(agentSchedules)

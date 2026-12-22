@@ -6,22 +6,18 @@ import { saveChannelGrant, saveFeedGrant } from '@/actions/policy';
 import { type AgentRoutine, type AgentRoutinesInput, problemHref } from '@/app/agent-routines';
 import { Moment } from '@/app/moment';
 import { type PostSlot, PostWeek } from '@/app/post-week';
-import { ChangePostTime, CheckNow, DraftPost } from '@/app/routine-actions';
+import { AskRoutine, ChangeScheduleTime } from '@/app/routine-actions';
 import { RoutineBrowser, type RoutineEntry } from '@/app/routine-browser';
 import { RoutineLine } from '@/app/routine-links';
-import { AllowRoutine, type ModeOption, RoutineMode } from '@/app/routine-mode';
+import { type ModeOption, RoutineMode } from '@/app/routine-mode';
 import { RoutineSettings } from '@/app/routine-settings';
-import { postingInterval, routineValues } from '@/app/routine-values';
+import { routineValues } from '@/app/routine-values';
+import { ScheduleDialog } from '@/app/schedule-dialog';
 import { SettingSwitch } from '@/app/setting-switch';
 import { ExternalLink } from '@/components/external-link';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
-import {
-  everyMinutes,
-  laterPosts,
-  type Outcome,
-  outcomeLabels,
-  postingRhythm,
-} from '@/lib/routine-plan';
+import { laterTimes, type Outcome, outcomeLabels } from '@/lib/routine-plan';
+import { agentTimeZone } from '@/lib/runtime/agent-clock';
 import type { channelRoutines } from '@/lib/runtime/channels/registry';
 import { EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
 import {
@@ -31,6 +27,7 @@ import {
   X_PUBLISH_ROUTINE,
   X_REPLY_ROUTINE,
 } from '@/lib/runtime/routines/settings';
+import type { Schedule } from '@/lib/runtime/schedules/store';
 import { followingRoutine } from '@/lib/runtime/x/following/settings';
 import { X_POST_ACTION } from '@/lib/runtime/x/publication-input';
 import type { RoutineBoard, RoutineItem, RoutineWeek } from '@/lib/server/routine-board';
@@ -39,13 +36,6 @@ import { plainTextSnippet } from '@/lib/text/plain-snippet';
 
 type XAccount = Awaited<ReturnType<typeof getXReplyConnection>>;
 type Routine = ReturnType<typeof channelRoutines>[number];
-
-/** Mentions, own-post replies and direct messages have a fixed pace. */
-const fixedPace: Record<string, string> = {
-  [X_REPLY_ROUTINE]: 'Checks every 15 minutes, and its own posts every minute',
-  [X_DM_ROUTINE]: 'Checks every 15 minutes',
-  [followingRoutine]: 'Checks once a day',
-};
 
 interface PendingDraft {
   id: string;
@@ -61,13 +51,15 @@ interface WorkbenchInput extends AgentRoutinesInput {
   drafts: PendingDraft[];
 }
 
-function modeOptions(routine: Routine): ModeOption[] {
+function modeOptions(routine: Routine, mailbox: boolean): ModeOption[] {
   const off = { value: 'off', label: 'Off', hint: 'It leaves this alone.' } as const;
+  if (routine.id === EMAIL_REPLY_ROUTINE && !mailbox) return [off];
   if (routine.id === followingRoutine)
     return [off, { value: 'ask', label: 'Ask me first', hint: 'You approve every change.' }];
   const thing = routine.publication ? 'post' : 'reply';
   return [
-    off,
+    // Its address decides whether it gets mail at all.
+    ...(routine.id === EMAIL_REPLY_ROUTINE ? [] : [off]),
     ...(routine.trigger === 'inbound'
       ? [
           {
@@ -100,7 +92,6 @@ const replySteps = (found: string, read = 'Read'): Step[] => [
 ];
 const steps: Record<string, Step[]> = {
   [X_PUBLISH_ROUTINE]: [
-    ['found', 'Times to post'],
     ['chosen', 'Wrote a post'],
     ['sent', 'Published'],
   ],
@@ -108,7 +99,6 @@ const steps: Record<string, Step[]> = {
   [X_REPLY_ROUTINE]: replySteps('Mentions and comments'),
   [X_DM_ROUTINE]: replySteps('Messages received'),
   [followingRoutine]: [
-    ['found', 'Reviews'],
     ['chosen', 'Suggested a change'],
     ['sent', 'Changes made'],
   ],
@@ -217,64 +207,50 @@ function WaitingDrafts({ agentId, drafts }: { agentId: string; drafts: WaitingDr
 function postSlots(
   agentId: string,
   board: RoutineBoard,
-  { state, planned }: Pick<AgentRoutine, 'state' | 'planned'>,
-  connection: XAccount['connection'],
+  schedules: Schedule[],
+  timeZone: string,
   now: Date,
 ): PostSlot[] {
-  const recurring = planned.find((run) => !run.oneOff);
   const until = new Date(now.getTime() + 5 * 86_400_000);
+  const slot = (at: Date, state: PostSlot['state'], id: string, href?: string) => ({
+    id,
+    at: at.toISOString(),
+    state,
+    href,
+  });
   return [
-    ...board.published.toReversed().flatMap(({ id, sentAt, runId }) =>
-      sentAt
-        ? [
-            {
-              id,
-              at: sentAt.toISOString(),
-              state: 'sent' as const,
-              href: runId ? `/agents/${agentId}?run=${runId}` : undefined,
-            },
-          ]
-        : [],
-    ),
-    ...planned.map(({ jobId, at }) => ({
-      id: jobId,
-      at: at.toISOString(),
-      state: 'planned' as const,
-    })),
-    ...(recurring
-      ? laterPosts(
-          recurring.at,
-          {
-            intervalHours: postingInterval(state, connection),
-            editorialPolicy: state.settings.editorialPolicy,
-          },
-          until,
-        ).map((at) => ({
-          id: at.toISOString(),
-          at: at.toISOString(),
-          state: 'likely' as const,
-        }))
-      : []),
+    ...board.published
+      .toReversed()
+      .flatMap(({ id, sentAt, runId }) =>
+        sentAt
+          ? [slot(sentAt, 'sent', id, runId ? `/agents/${agentId}?run=${runId}` : undefined)]
+          : [],
+      ),
+    ...schedules.flatMap(({ id, nextAt, cadence }) => [
+      slot(nextAt, 'planned', id),
+      ...laterTimes(nextAt, cadence, timeZone, until).map((at) =>
+        slot(at, 'likely', `${id}:${at.toISOString()}`),
+      ),
+    ]),
   ];
 }
 
 function NextPosts({
   agentId,
-  entry: { state, planned },
-  connection,
-  allowed,
+  agentName,
+  entry: { state, schedules },
   board,
+  timeZone,
   now,
 }: {
   agentId: string;
+  agentName: string;
   entry: AgentRoutine;
-  connection: XAccount['connection'];
-  allowed: boolean;
   board: RoutineBoard;
+  timeZone: string;
   now: Date;
 }) {
-  const next = planned.find((run) => !run.running);
-  const rhythm = postingRhythm(postingInterval(state, connection), state.settings.editorialPolicy);
+  const next = schedules.at(0);
   return (
     <>
       <div className="routine-next">
@@ -282,56 +258,61 @@ function NextPosts({
           <p className="routine-next-time">
             {next ? (
               <>
-                <Moment at={next.at.toISOString()} />{' '}
+                <Moment at={next.nextAt.toISOString()} />{' '}
                 <span className="muted">
-                  <Moment at={next.at.toISOString()} as="due" />
+                  <Moment at={next.nextAt.toISOString()} as="due" />
                 </span>
               </>
             ) : (
-              'No post is planned'
+              'When it sees a good moment'
             )}
           </p>
           <p className="muted">
             {next
-              ? `It writes the post at that time, ${state.choice === 'ask' || state.held ? 'then asks for your yes' : 'then publishes it'}. It skips the time if it has nothing worth saying.`
-              : rhythm === 'none'
-                ? 'Choose how often below, or let it plan a post itself when something comes up.'
-                : 'The next time appears once the agent can work.'}
+              ? `It is reminded to post then, and ${state.choice === 'ask' || state.held ? 'asks for your yes' : 'publishes by itself'}. It skips the time if it has nothing worth saying.`
+              : 'It chooses its own times. Add a reminder if you want posts at a fixed time.'}{' '}
+            {next && (
+              <Link className="person-source-link" href={`/agents/${agentId}?tab=schedules`}>
+                Change the schedule
+              </Link>
+            )}
           </p>
         </div>
         <div className="routine-next-actions">
-          {connection && !connection.revokedAt && allowed && (
-            <DraftPost agentId={agentId} connectionId={connection.connectionId} />
-          )}
-          {next && (
-            <ChangePostTime
-              key={next.at.toISOString()}
+          {!state.problem && (
+            <AskRoutine
               agentId={agentId}
-              jobId={next.jobId}
-              at={next.at.toISOString()}
+              label="Ask for a post now"
+              text="Please write a post for X now, if you have something worth saying."
+            />
+          )}
+          {!next && (
+            <ScheduleDialog
+              agentId={agentId}
+              agentName={agentName}
+              timeZone={timeZone}
+              routineId={X_PUBLISH_ROUTINE}
+              text="Write a post for X if you have something worth saying."
+            >
+              Add a reminder
+            </ScheduleDialog>
+          )}
+          {next?.owner === 'administrator' && (
+            <ChangeScheduleTime
+              key={next.nextAt.toISOString()}
+              agentId={agentId}
+              scheduleId={next.id}
+              at={next.nextAt.toISOString()}
             />
           )}
         </div>
       </div>
-      <PostWeek slots={postSlots(agentId, board, { state, planned }, connection, now)} />
+      <PostWeek slots={postSlots(agentId, board, schedules, timeZone, now)} />
     </>
   );
 }
 
-const searchStatus: Record<string, string> = {
-  ok: 'The last search went well.',
-  waiting_capacity: 'It is busy, so new posts wait until it has room.',
-  waiting_budget: 'A spending limit is holding new posts back.',
-  waiting_model: 'The AI model is busy, so new posts wait.',
-  x_read_cap: 'It reached today’s limit for reading X.',
-};
-
 function lastCheck(routineId: string, board: RoutineBoard, connection: XAccount['connection']) {
-  if (routineId === X_DISCOVERY_ROUTINE)
-    return {
-      at: board.search.at,
-      result: board.search.error ?? searchStatus[board.search.status ?? ''],
-    };
   if (routineId === X_REPLY_ROUTINE)
     return {
       at: connection?.mentionsPolledAt,
@@ -344,9 +325,20 @@ function lastCheck(routineId: string, board: RoutineBoard, connection: XAccount[
   if (routineId === followingRoutine) return { at: board.followingCheckedAt, result: null };
 }
 
-function NextCheck({
+const ask: Record<string, { label: string; text: string }> = {
+  [X_DISCOVERY_ROUTINE]: {
+    label: 'Ask it to look now',
+    text: 'Please look for conversations on X worth joining now.',
+  },
+  [followingRoutine]: {
+    label: 'Ask it to look now',
+    text: 'Please review whom you follow on X now.',
+  },
+};
+
+function NextWork({
   agentId,
-  entry: { routine, state, planned },
+  entry: { routine, state, schedules },
   board,
   connection,
   emailAddress,
@@ -357,41 +349,45 @@ function NextCheck({
   connection: XAccount['connection'];
   emailAddress?: string;
 }) {
-  if (routine.id === EMAIL_REPLY_ROUTINE)
-    return (
-      <div className="routine-next">
-        <div>
-          <p className="routine-next-time">As mail arrives</p>
-          <p className="muted">
-            It reads what people send to <span className="email-address">{emailAddress}</span>.{' '}
-            <Link className="person-source-link" href={`/agents/${agentId}?tab=email`}>
-              Open the inbox
-            </Link>
-          </p>
-        </div>
-      </div>
-    );
+  const { mission } = board;
   const last = lastCheck(routine.id, board, connection);
-  const next = planned.at(0);
-  const pace =
-    fixedPace[routine.id] ??
-    `Searches ${everyMinutes(state.settings.intervalMinutes ?? routine.intervalMinutesDefault ?? 5).toLowerCase()}`;
+  const next = schedules.at(0);
+  const question = ask[routine.id];
   return (
     <div className="routine-next">
       <div>
         <p className="routine-next-time">
-          {next?.running ? (
-            'Checking now'
+          {routine.trigger === 'inbound' ? (
+            routine.id === EMAIL_REPLY_ROUTINE ? (
+              'As mail arrives'
+            ) : (
+              'As messages arrive'
+            )
           ) : next ? (
             <>
-              Checks <Moment at={next.at.toISOString()} as="due" />
+              Reminded <Moment at={next.nextAt.toISOString()} as="sentence" />
+            </>
+          ) : mission?.status === 'awake' ? (
+            'It is working now'
+          ) : mission?.wakeAt ? (
+            <>
+              Looks at its work <Moment at={mission.wakeAt.toISOString()} as="due" />
             </>
           ) : (
-            'No check is planned'
+            'When something wakes it'
           )}
         </p>
         <p className="muted">
-          {pace}.{' '}
+          {routine.id === EMAIL_REPLY_ROUTINE ? (
+            <>
+              It reads what people send to <span className="email-address">{emailAddress}</span>.{' '}
+              <Link className="person-source-link" href={`/agents/${agentId}?tab=email`}>
+                Open the inbox
+              </Link>
+            </>
+          ) : (
+            routine.trigger !== 'inbound' && 'It decides itself when this is worth doing. '
+          )}
           {last?.at && (
             <>
               Last checked <Moment at={last.at.toISOString()} as="distance" />.{' '}
@@ -400,45 +396,31 @@ function NextCheck({
           {last?.result}
         </p>
       </div>
-      {next && !next.running && (
+      {question && !state.problem && (
         <div className="routine-next-actions">
-          <CheckNow agentId={agentId} routineId={routine.id} />
+          <AskRoutine agentId={agentId} {...question} />
         </div>
       )}
     </div>
   );
 }
 
-function ProblemNote({
-  agentId,
-  entry,
-  values,
-}: {
-  agentId: string;
-  entry: AgentRoutine;
-  values: ReturnType<typeof routineValues>;
-}) {
+function ProblemNote({ agentId, entry }: { agentId: string; entry: AgentRoutine }) {
   const { routine, state } = entry;
-  const { problem, held, choice, title } = state;
-  if (held)
+  if (state.held)
     return (
       <p className="routine-note">
-        It still asks first, because you chose that for every{' '}
-        {routine.publication ? 'post' : 'reply'} in{' '}
-        <Link href={`/agents/${agentId}?tab=access&access=approvals`}>Settings, Ask me first</Link>.
+        It still asks first, because every {routine.publication ? 'post' : 'reply'} in this
+        workspace needs a yes. <Link href="/settings">Change it in Settings</Link>.
       </p>
     );
-  if (!problem) return null;
+  if (!state.problem) return null;
   return (
     <div className="routine-note" data-tone="problem">
-      <p>{problem}.</p>
-      {problem.startsWith('Not allowed') ? (
-        <AllowRoutine title={title} choice={choice} values={values} />
-      ) : (
-        <Link className="text-action" href={problemHref(agentId, entry)}>
-          Fix it <ArrowRight size={14} aria-hidden="true" />
-        </Link>
-      )}
+      <p>{state.problem}.</p>
+      <Link className="text-action" href={problemHref(agentId, entry)}>
+        Fix it <ArrowRight size={14} aria-hidden="true" />
+      </Link>
     </div>
   );
 }
@@ -525,7 +507,7 @@ function routineDrafts(
 
 function NextSection({
   entry,
-  input: { agentId, agentName, lifecycle, xAccount, board, emailAddress, enabledTools },
+  input: { agentId, agentName, lifecycle, config, xAccount, board, emailAddress },
   drafts,
   now,
 }: {
@@ -542,7 +524,7 @@ function NextSection({
       <h3>Next</h3>
       {on && !canAcceptBackgroundWork(lifecycle) && (
         <p className="muted">
-          {agentName} is {lifecycle}, so nothing is planned.{' '}
+          {agentName} is {lifecycle}, so nothing happens yet.{' '}
           <Link className="person-source-link" href={`/agents/${agentId}?tab=overview`}>
             Resume it
           </Link>
@@ -553,14 +535,14 @@ function NextSection({
         (routine.id === X_PUBLISH_ROUTINE ? (
           <NextPosts
             agentId={agentId}
+            agentName={agentName}
             entry={entry}
-            connection={xAccount.connection}
-            allowed={enabledTools.includes(X_POST_ACTION)}
             board={board}
+            timeZone={agentTimeZone(config)}
             now={now}
           />
         ) : (
-          <NextCheck
+          <NextWork
             agentId={agentId}
             entry={entry}
             board={board}
@@ -570,7 +552,10 @@ function NextSection({
         ))}
       {delayed.map((reply) => (
         <p key={reply.id} className="routine-delayed">
-          Answers {reply.author ?? 'a message'} <Moment at={reply.at.toISOString()} as="due" />
+          {routine.id === X_PUBLISH_ROUTINE
+            ? 'Publishes a post'
+            : `Answers ${reply.author ?? 'a message'}`}{' '}
+          <Moment at={reply.at.toISOString()} as="due" />
         </p>
       ))}
       <WaitingDrafts agentId={agentId} drafts={drafts} />
@@ -597,7 +582,6 @@ function RoutineDetail({
     routine,
     state,
     config,
-    connection,
     enabledTools,
   });
   const on = state.choice !== 'off';
@@ -617,10 +601,10 @@ function RoutineDetail({
         <RoutineMode
           title={state.title}
           choice={state.choice}
-          options={modeOptions(routine)}
+          options={modeOptions(routine, input.emailAddress !== undefined)}
           values={values}
         />
-        <ProblemNote agentId={agentId} entry={entry} values={values} />
+        <ProblemNote agentId={agentId} entry={entry} />
       </header>
       {(on || drafts.length > 0) && (
         <NextSection entry={entry} input={input} drafts={drafts} now={now} />
@@ -633,7 +617,6 @@ function RoutineDetail({
           state={state}
           config={config}
           connection={connection}
-          enabledTools={enabledTools}
           values={values}
         />
         {routine.id === followingRoutine && (
@@ -647,7 +630,7 @@ function RoutineDetail({
           <WeekFlow routineId={routine.id} week={week} />
           {Boolean(decided?.length) && (
             <section className="routine-section" aria-label="What it decided">
-              <h3>{publishing ? 'Times it did not post' : 'What it decided'}</h3>
+              <h3>{publishing ? 'Posts it did not publish' : 'What it decided'}</h3>
               <ul className="decisions" role="list">
                 {decided?.map((item) => (
                   <Decision
@@ -680,20 +663,17 @@ function TimelineDetail({
   agentId,
   on,
   connected,
-  feed,
 }: {
   agentId: string;
   on: boolean;
   connected: boolean;
-  feed: RoutineBoard['feed'];
 }) {
   return (
     <article className="routine-detail" aria-labelledby="routine-timeline-heading">
       <header>
         <h2 id="routine-timeline-heading">Read the home timeline</h2>
         <p className="muted">
-          It scrolls the account’s own feed before it writes a post or reviews who to follow, so it
-          knows what people are talking about.
+          It may scroll the account’s own feed, so it knows what people are talking about.
         </p>
       </header>
       <div className="setting-list">
@@ -702,34 +682,9 @@ function TimelineDetail({
           fields={{ agentId, type: 'social.feed' }}
           enabled={on}
           title="Read its home timeline"
-          description={on && !connected ? 'Needs an X account.' : 'It has no schedule of its own.'}
+          description={on && !connected ? 'Needs an X account.' : 'It looks when it wants to.'}
         />
       </div>
-      {feed ? (
-        <section className="routine-section" aria-label="What it read last">
-          <h3>
-            What it read last, <Moment at={feed.at.toISOString()} as="distance" />
-          </h3>
-          <ul className="decisions" role="list">
-            {feed.posts.map((post) => (
-              <li key={post.url} className="decision">
-                <p className="decision-heading">
-                  {post.author && <strong>@{post.author}</strong>}
-                  <ExternalLink className="person-source-link" href={post.url}>
-                    Open on X
-                  </ExternalLink>
-                </p>
-                <blockquote>{plainTextSnippet(post.text, 280)}</blockquote>
-              </li>
-            ))}
-          </ul>
-          <Link className="person-source-link" href={`/agents/${agentId}?run=${feed.runId}`}>
-            See what it did with it
-          </Link>
-        </section>
-      ) : (
-        on && <p className="muted">What it read before its last post shows here.</p>
-      )}
     </article>
   );
 }
@@ -796,12 +751,7 @@ export function RoutineWorkbench({
         : 'Needs an X account',
     tone: !reading ? 'off' : xAccount.connection ? 'on' : 'problem',
     content: (
-      <TimelineDetail
-        agentId={agentId}
-        on={reading}
-        connected={Boolean(xAccount.connection)}
-        feed={board.feed}
-      />
+      <TimelineDetail agentId={agentId} on={reading} connected={Boolean(xAccount.connection)} />
     ),
   };
   const introductions: RoutineEntry = {

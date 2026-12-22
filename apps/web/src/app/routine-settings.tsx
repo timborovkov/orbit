@@ -1,31 +1,28 @@
-import type { ReactNode } from 'react';
-
 import { saveRoutine } from '@/actions/routines';
 import { updateXPublicMaterial } from '@/actions/x-reply';
 import { XSearchFields } from '@/app/discovery-fields';
-import { DiscoveryFilterFields } from '@/app/discovery-filter-fields';
 import {
   CheckField,
-  PostingHoursFields,
-  PostingRhythmFields,
+  NumberField,
   PresetField,
-  SearchPaceFields,
+  TimeRange,
+  TimeZoneField,
 } from '@/app/routine-fields';
 import { RoutineSetting } from '@/app/routine-setting';
 import type { RoutineState } from '@/app/routine-summary';
-import { type FormValues, postingInterval } from '@/app/routine-values';
+import type { FormValues } from '@/app/routine-values';
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import { everyMinutes, postingRhythm, rhythmText, waitText } from '@/lib/routine-plan';
+import { rhythmText, waitText } from '@/lib/routine-plan';
 import type { channelRoutines } from '@/lib/runtime/channels/registry';
-import { discoverySettings, type StoredAgentConfig } from '@/lib/runtime/config';
+import { defaultLimits, type StoredAgentConfig } from '@/lib/runtime/config';
 import {
-  defaultResponseDelaySeconds,
   X_DISCOVERY_ROUTINE,
   X_PUBLISH_ROUTINE,
   X_REPLY_ROUTINE,
 } from '@/lib/runtime/routines/settings';
+import type { TimeWindow } from '@/lib/runtime/time-zone';
 import type { EditorialPolicy } from '@/lib/runtime/x/editorial-policy';
 import { followingRoutine, followingSettings } from '@/lib/runtime/x/following/settings';
 import { configuredXQueries } from '@/lib/runtime/x/search-query';
@@ -39,7 +36,6 @@ export interface RoutineSettingsInput {
   state: RoutineState;
   config: StoredAgentConfig;
   connection: XConnection;
-  enabledTools: ReadonlySet<string>;
   values: FormValues;
 }
 
@@ -85,14 +81,33 @@ function list(items: string[], none: string) {
     : items.join(', ');
 }
 
-function hoursText(policy?: EditorialPolicy) {
-  const parts = [
-    policy?.preferred && `Best ${policy.preferred.start} to ${policy.preferred.end}`,
-    policy?.quiet && `never ${policy.quiet.start} to ${policy.quiet.end}`,
-  ].filter(Boolean);
-  if (!policy || !parts.length) return 'Any time of day';
-  const text = parts.join(', ');
-  return `${text.slice(0, 1).toUpperCase()}${text.slice(1)} (${policy.timezone.replaceAll('_', ' ')})`;
+function hoursText(window: TimeWindow | undefined, timeZone: string | undefined, none: string) {
+  if (!window) return none;
+  return `${window.start} to ${window.end} (${(timeZone ?? 'UTC').replaceAll('_', ' ')})`;
+}
+
+/** Nothing leaves then, whichever routine wrote it. */
+function QuietHoursRow({ config, values }: Pick<RoutineSettingsInput, 'config' | 'values'>) {
+  const quiet = config.limits?.quietHours;
+  return (
+    <RoutineSetting
+      label="Quiet hours"
+      value={hoursText(quiet, config.timeZone, 'None')}
+      unset={!quiet}
+      hint="Nothing it writes is sent during these hours, on any channel. It goes out when they end."
+      values={values}
+      owns={['quietStart', 'quietEnd', 'timeZone']}
+      action={saveRoutine}
+    >
+      <TimeRange
+        name="quiet"
+        legend="Quiet hours"
+        hint="Leave both empty to send at any time."
+        {...{ start: '', end: '', ...quiet }}
+      />
+      <TimeZoneField value={config.timeZone} />
+    </RoutineSetting>
+  );
 }
 
 const formatNames = {
@@ -183,67 +198,16 @@ function TopicFields({
   );
 }
 
-/** Both belong to regular posting, so they appear once it has a rhythm. */
-function PostingPlanRows({
-  policy,
-  connection,
-  values,
-}: Pick<RoutineSettingsInput, 'connection' | 'values'> & { policy?: EditorialPolicy }) {
+function PublishingRows({ agentId, state, config, connection, values }: RoutineSettingsInput) {
+  const { settings } = state;
+  const policy = settings.editorialPolicy;
+  const limits = config.limits ?? defaultLimits;
+  const field = new Map(values);
   const topics = [
     policy?.topics && plainTextSnippet(policy.topics, 90),
     policy?.formats?.length && policy.formats.map((format) => formatNames[format]).join(', '),
     policy?.providerTrends && 'Follows trends',
   ].filter(Boolean);
-  return (
-    <>
-      <RoutineSetting
-        label="Time of day"
-        value={hoursText(policy)}
-        unset={!policy?.preferred && !policy?.quiet}
-        values={values}
-        owns={[
-          'editorialEnabled',
-          'timezone',
-          'preferredStart',
-          'preferredEnd',
-          'quietStart',
-          'quietEnd',
-        ]}
-        action={saveRoutine}
-      >
-        <PostingHoursFields
-          timezone={policy?.timezone}
-          preferred={{ start: '', end: '', ...policy?.preferred }}
-          quiet={{ start: '', end: '', ...policy?.quiet }}
-        />
-      </RoutineSetting>
-      <RoutineSetting
-        label="Topics and formats"
-        value={topics.length ? topics.join(' · ') : 'Its own choice, short posts'}
-        unset={!topics.length}
-        values={values}
-        owns={['editorialEnabled', 'topics', 'formatMix', 'formats', 'providerTrends']}
-        action={saveRoutine}
-      >
-        <TopicFields policy={policy} connection={connection} />
-      </RoutineSetting>
-    </>
-  );
-}
-
-function PublishingRows({
-  agentId,
-  routine,
-  state,
-  connection,
-  values,
-}: RoutineSettingsInput): ReactNode {
-  const { settings } = state;
-  const policy = settings.editorialPolicy;
-  const interval = postingInterval(state, connection);
-  const rhythm = postingRhythm(interval, policy);
-  const minimumHours = routine.publication?.minimumIntervalHours ?? 1;
-  const field = new Map(values);
   const guidance = settings.publishingInstructions;
   const facts = connection?.postPublicMaterial;
   return (
@@ -267,33 +231,83 @@ function PublishingRows({
       </RoutineSetting>
       <RoutineSetting
         label="How often"
-        value={rhythmText(interval, policy)}
+        value={rhythmText(limits, policy)}
+        hint="It aims for the number a week. The other two are limits it cannot pass."
         values={values}
         owns={[
-          'rhythm',
-          'intervalHours',
           'editorialEnabled',
           'weeklyMinimum',
           'weeklyMaximum',
-          'dailyLimit',
-          'spacingHours',
+          'maxPostsPerDay',
+          'postSpacingHours',
         ]}
         action={saveRoutine}
       >
-        <PostingRhythmFields
-          initial={rhythm}
-          hours={interval ?? 24}
-          minimumHours={minimumHours}
-          hasPlan={Boolean(policy)}
-          weeklyMinimum={field.get('weeklyMinimum') ?? '3'}
-          weeklyMaximum={field.get('weeklyMaximum') ?? '5'}
-          dailyLimit={field.get('dailyLimit') ?? '2'}
-          spacingHours={field.get('spacingHours') ?? '6'}
-        />
+        <input type="hidden" name="editorialEnabled" value="on" />
+        <div className="field-pair">
+          <NumberField
+            name="weeklyMinimum"
+            label="At least per week"
+            value={field.get('weeklyMinimum') ?? ''}
+            min={0}
+            max={168}
+          />
+          <NumberField
+            name="weeklyMaximum"
+            label="At most per week"
+            value={field.get('weeklyMaximum') ?? ''}
+            min={1}
+            max={168}
+          />
+        </div>
+        <div className="field-pair">
+          <NumberField
+            name="maxPostsPerDay"
+            label="Never more per day than"
+            value={field.get('maxPostsPerDay') ?? ''}
+            min={1}
+            max={24}
+            required={false}
+            placeholder="No limit"
+          />
+          <NumberField
+            name="postSpacingHours"
+            label="Hours apart, at least"
+            value={field.get('postSpacingHours') ?? ''}
+            min={0}
+            max={168}
+            required={false}
+            placeholder="No limit"
+          />
+        </div>
       </RoutineSetting>
-      {rhythm !== 'none' && (
-        <PostingPlanRows policy={policy} connection={connection} values={values} />
-      )}
+      <RoutineSetting
+        label="Best time to post"
+        value={hoursText(policy?.preferred, config.timeZone, 'Any time of day')}
+        unset={!policy?.preferred}
+        values={values}
+        owns={['editorialEnabled', 'preferredStart', 'preferredEnd', 'timeZone']}
+        action={saveRoutine}
+      >
+        <input type="hidden" name="editorialEnabled" value="on" />
+        <TimeRange
+          name="preferred"
+          legend="Best time to post"
+          hint="It aims for these hours."
+          {...{ start: '', end: '', ...policy?.preferred }}
+        />
+        <TimeZoneField value={config.timeZone} />
+      </RoutineSetting>
+      <RoutineSetting
+        label="Topics and formats"
+        value={topics.length ? topics.join(' · ') : 'Its own choice, short posts'}
+        unset={!topics.length}
+        values={values}
+        owns={['editorialEnabled', 'topics', 'formatMix', 'formats', 'providerTrends']}
+        action={saveRoutine}
+      >
+        <TopicFields policy={policy} connection={connection} />
+      </RoutineSetting>
       {connection && (
         <RoutineSetting
           label="Facts it may share"
@@ -321,71 +335,30 @@ function PublishingRows({
   );
 }
 
-function SearchRows({ agentId, routine, state, config, values }: RoutineSettingsInput) {
+function SearchRow({ config, values }: RoutineSettingsInput) {
   const queries = configuredXQueries(config);
-  const { maxPosts, filters } = discoverySettings(config);
-  const minutes = state.settings.intervalMinutes ?? routine.intervalMinutesDefault ?? 5;
-  const skips = [
-    `Older than ${filters.maxPostAgeHours} hours`,
-    filters.skipRecentlyEngagedAuthors && 'people it just talked to',
-    filters.rules.length > 0 &&
-      `${filters.rules.length} ${filters.rules.length === 1 ? 'rule' : 'rules'}`,
-  ].filter(Boolean);
   return (
-    <>
-      <RoutineSetting
-        label="What it searches for"
-        value={list(
-          queries.map(({ query }) => plainTextSnippet(query, 60)),
-          'Nothing yet',
-        )}
-        unset={!queries.length}
-        hint="Each search looks through new posts on X. Try one to see what it finds."
-        values={values}
-        owns={['xSearchQuerySettings']}
-        action={saveRoutine}
-        wide
-      >
-        <XSearchFields
-          agentId={agentId}
-          prefix="agent"
-          initialQueries={queries}
-          initialMaxPosts={maxPosts}
-          initialFilters={filters}
-          searchesOnly
-        />
-      </RoutineSetting>
-      <RoutineSetting
-        label="Posts it skips"
-        value={skips.join(', ')}
-        hint="These are left out before the agent reads them, which also saves money."
-        values={values}
-        owns={['xDiscoveryFilters']}
-        action={saveRoutine}
-        wide
-      >
-        <DiscoveryFilterFields prefix="agent" initial={filters} open />
-      </RoutineSetting>
-      <RoutineSetting
-        label="How often"
-        value={`${everyMinutes(minutes)}, up to ${maxPosts} posts`}
-        values={values}
-        owns={['intervalMinutes', 'xDiscoveryMaxPostsPerPoll']}
-        action={saveRoutine}
-      >
-        <SearchPaceFields
-          minutes={minutes}
-          initialMaxPosts={maxPosts}
-          queryCount={queries.length}
-        />
-      </RoutineSetting>
-    </>
+    <RoutineSetting
+      label="What it searches for"
+      value={list(
+        queries.map(({ query }) => plainTextSnippet(query, 60)),
+        'Its own choice',
+      )}
+      unset={!queries.length}
+      hint="It starts from these, and may search for other things too."
+      values={values}
+      owns={['xSearchQuerySettings']}
+      action={saveRoutine}
+      wide
+    >
+      <XSearchFields prefix="agent" initialQueries={queries} />
+    </RoutineSetting>
   );
 }
 
-function ReplyRows({ routine, state, connection, values }: RoutineSettingsInput) {
+function ReplyRows({ routine, state, config, connection, values }: RoutineSettingsInput) {
   const { settings } = state;
-  const delay = settings.delaySeconds ?? defaultResponseDelaySeconds;
+  const delay = (config.limits ?? defaultLimits).responseDelaySeconds;
   const looks = [
     settings.inspectPublicMedia && 'Images and links',
     settings.monitorEngagement && 'Quotes and reposts',
@@ -395,13 +368,13 @@ function ReplyRows({ routine, state, connection, values }: RoutineSettingsInput)
       <RoutineSetting
         label="How fast it answers"
         value={waitText(delay)}
-        hint="A short wait lets people finish. A newer message in the same conversation starts it again."
+        hint="A short wait lets people finish. It applies to every channel the agent answers on."
         values={values}
-        owns={['delaySeconds']}
+        owns={['responseDelaySeconds']}
         action={saveRoutine}
       >
         <PresetField
-          name="delaySeconds"
+          name="responseDelaySeconds"
           label="Answer"
           unit="Seconds to wait"
           value={delay}
@@ -558,9 +531,10 @@ export function RoutineSettings(input: RoutineSettingsInput) {
   return (
     <div className="setting-rows">
       {id === X_PUBLISH_ROUTINE && <PublishingRows {...input} />}
-      {id === X_DISCOVERY_ROUTINE && <SearchRows {...input} />}
+      {id === X_DISCOVERY_ROUTINE && <SearchRow {...input} />}
       {id === followingRoutine && <FollowingRows {...input} />}
       {trigger === 'inbound' && <ReplyRows {...input} />}
+      {id !== followingRoutine && <QuietHoursRow config={input.config} values={input.values} />}
     </div>
   );
 }

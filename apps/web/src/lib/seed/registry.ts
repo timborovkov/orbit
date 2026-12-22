@@ -10,15 +10,14 @@ import { credentialsModule } from '@/lib/seed/modules/credentials';
 import { discoveryModule } from '@/lib/seed/modules/discovery';
 import { emailModule } from '@/lib/seed/modules/email';
 import { evaluationsModule } from '@/lib/seed/modules/evaluations';
-import { followUpsModule } from '@/lib/seed/modules/follow-ups';
 import { introductionRecipientsModule } from '@/lib/seed/modules/introduction-recipients';
 import { introductionsModule } from '@/lib/seed/modules/introductions';
 import { knowledgeModule } from '@/lib/seed/modules/knowledge';
 import { knowledgeLibrariesModule } from '@/lib/seed/modules/knowledge-libraries';
 import { memoryModule } from '@/lib/seed/modules/memory';
+import { missionModule } from '@/lib/seed/modules/mission';
 import { peopleModule } from '@/lib/seed/modules/people';
 import { researchModule } from '@/lib/seed/modules/research';
-import { routinesModule } from '@/lib/seed/modules/routines';
 import { runsModule } from '@/lib/seed/modules/runs';
 import { tregModule } from '@/lib/seed/modules/treg';
 import { usageModule } from '@/lib/seed/modules/usage';
@@ -51,11 +50,10 @@ export const seedModules: SeedModule[] = [
   discoveryModule,
   xReplyReviewsModule,
   xAccountsModule,
-  routinesModule,
   peopleModule,
   introductionsModule,
   introductionRecipientsModule,
-  followUpsModule,
+  missionModule,
   browserModule,
   evaluationsModule,
   auditModule,

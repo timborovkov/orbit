@@ -32,7 +32,6 @@ import {
   usageCounters,
 } from '@/lib/schema';
 import {
-  DEMO_ACTIVITY_IDS,
   DEMO_ACTOR,
   DEMO_AGENT_IDS,
   DEMO_AUDIT,
@@ -41,27 +40,26 @@ import {
   DEMO_EVAL_CASE_IDS,
   DEMO_EVAL_COMPARISON_IDS,
   DEMO_EVAL_REPLAY_RUN_IDS,
-  DEMO_FOLLOW_UP_IDS,
-  DEMO_FOLLOW_UP_JOB_IDS,
   DEMO_INTENTS,
   DEMO_JOBS,
   DEMO_KNOWLEDGE_CHUNK_IDS,
   DEMO_KNOWLEDGE_DOC_IDS,
   DEMO_KNOWLEDGE_LIBRARY_ID,
+  DEMO_MISSIONS,
   DEMO_POLICY,
   DEMO_RUNS,
   DEMO_SOURCE_EVENT_IDS,
 } from '@/lib/seed/ids';
 import type { SeedContext } from '@/lib/seed/types';
 
-const demoJobIds = [...Object.values(DEMO_JOBS), ...DEMO_FOLLOW_UP_JOB_IDS];
+const demoJobIds = Object.values(DEMO_JOBS);
+const demoMissionIds = Object.values(DEMO_MISSIONS);
 const demoRunIds = [...Object.values(DEMO_RUNS), ...DEMO_EVAL_REPLAY_RUN_IDS];
 const demoIntentIds = Object.values(DEMO_INTENTS);
 const demoPolicyIds = Object.values(DEMO_POLICY);
 const demoAuditIds = Object.values(DEMO_AUDIT);
 const demoAgentIds = [...DEMO_AGENT_IDS];
 const demoKnowledgeDocIds = [...DEMO_KNOWLEDGE_DOC_IDS];
-const demoFollowUpIds = [...DEMO_FOLLOW_UP_IDS];
 
 /**
  * Whether a job row belongs to the demo seed. Matches fixed demo job IDs,
@@ -77,12 +75,12 @@ export function isDemoOwnedJob(job: {
   if (job.idempotencyKey?.startsWith('orbit-demo:')) return true;
   const runId = typeof job.payload.runId === 'string' ? job.payload.runId : null;
   const agentId = typeof job.payload.agentId === 'string' ? job.payload.agentId : null;
+  const sessionId = typeof job.payload.sessionId === 'string' ? job.payload.sessionId : null;
   const documentId = typeof job.payload.documentId === 'string' ? job.payload.documentId : null;
-  const followUpId = typeof job.payload.followUpId === 'string' ? job.payload.followUpId : null;
   if (runId && (demoRunIds as readonly string[]).includes(runId)) return true;
   if (agentId && (demoAgentIds as readonly string[]).includes(agentId)) return true;
   if (documentId && (demoKnowledgeDocIds as readonly string[]).includes(documentId)) return true;
-  if (followUpId && (demoFollowUpIds as readonly string[]).includes(followUpId)) return true;
+  if (sessionId && (demoMissionIds as readonly string[]).includes(sessionId)) return true;
   const comparisonId =
     typeof job.payload.comparisonId === 'string' ? job.payload.comparisonId : null;
   if (comparisonId && (DEMO_EVAL_COMPARISON_IDS as readonly string[]).includes(comparisonId)) {
@@ -124,12 +122,7 @@ export async function resetDemoData(ctx: SeedContext): Promise<void> {
   await tx.delete(evaluationCases).where(inArray(evaluationCases.id, [...DEMO_EVAL_CASE_IDS]));
   await tx.delete(evaluationCases).where(inArray(evaluationCases.agentId, demoAgentIds));
 
-  await tx
-    .delete(agentActivityEvents)
-    .where(inArray(agentActivityEvents.id, [...DEMO_ACTIVITY_IDS]));
   await tx.delete(agentActivityEvents).where(inArray(agentActivityEvents.agentId, demoAgentIds));
-  await tx.update(followUps).set({ jobId: null }).where(inArray(followUps.id, demoFollowUpIds));
-  await tx.delete(followUps).where(inArray(followUps.id, demoFollowUpIds));
   await tx.delete(followUps).where(inArray(followUps.agentId, demoAgentIds));
 
   await tx.delete(sourceEvents).where(inArray(sourceEvents.id, [...DEMO_SOURCE_EVENT_IDS]));
@@ -162,9 +155,9 @@ export async function resetDemoData(ctx: SeedContext): Promise<void> {
         inArray(jobs.id, demoJobIds),
         sql`${jobs.idempotencyKey} LIKE ${'orbit-demo:%'}`,
         sqlTextInList(sql`${jobs.payload}->>'runId'`, demoRunIds),
+        sqlTextInList(sql`${jobs.payload}->>'sessionId'`, demoMissionIds),
         sqlTextInList(sql`${jobs.payload}->>'agentId'`, demoAgentIds),
         sqlTextInList(sql`${jobs.payload}->>'documentId'`, demoKnowledgeDocIds),
-        sqlTextInList(sql`${jobs.payload}->>'followUpId'`, demoFollowUpIds),
         sqlTextInList(sql`${jobs.payload}->>'comparisonId'`, [...DEMO_EVAL_COMPARISON_IDS]),
       ),
     );

@@ -6,7 +6,12 @@ import { z } from 'zod';
 
 import { checkOrigin, requireAdmin } from '@/lib/auth';
 import { cadenceSchema, scheduleText } from '@/lib/runtime/schedules/cadence';
-import { messageMission, persistSchedule, removeSchedule } from '@/lib/server/mission';
+import {
+  messageMission,
+  moveSchedule,
+  persistSchedule,
+  removeSchedule,
+} from '@/lib/server/mission';
 
 const message = z.object({ agentId: z.uuid(), text: z.string().trim().min(1).max(16_000) });
 
@@ -23,6 +28,7 @@ export async function sendMissionMessage(form: FormData) {
 const schedule = z.object({
   agentId: z.uuid(),
   scheduleId: z.uuid().optional(),
+  routineId: z.string().max(80).optional(),
   text: scheduleText,
   every: z.enum(['once', 'hours', 'day', 'week', 'month']),
   /** An instant, because only the browser knows the reader's time zone. */
@@ -37,7 +43,7 @@ export async function saveSchedule(form: FormData) {
   const actor = await requireAdmin();
   const parsed = schedule.safeParse(Object.fromEntries(form));
   if (!parsed.success) return { error: 'Write what to remind it of, and choose when.' };
-  const { agentId, scheduleId, text, every, at } = parsed.data;
+  const { agentId, scheduleId, routineId, text, every, at } = parsed.data;
   const cadence =
     every === 'once'
       ? null
@@ -52,11 +58,28 @@ export async function saveSchedule(form: FormData) {
   const result = await persistSchedule(
     actor,
     agentId,
-    { text, cadence: cadence?.data ?? null, at },
+    { text, cadence: cadence?.data ?? null, at, routineId },
     scheduleId,
   );
   revalidatePath(`/agents/${agentId}`);
   return 'error' in result ? { error: result.error } : { message: result.message };
+}
+
+const move = z.object({
+  agentId: z.uuid(),
+  scheduleId: z.uuid(),
+  at: z.union([z.literal('skip'), z.iso.datetime().transform((at) => new Date(at))]),
+});
+
+export async function changeScheduleTime(form: FormData) {
+  await checkOrigin();
+  const actor = await requireAdmin();
+  const parsed = move.safeParse(Object.fromEntries(form));
+  if (!parsed.success) return { error: 'Choose a time in the future.' };
+  const { agentId, scheduleId, at } = parsed.data;
+  const result = await moveSchedule(actor, agentId, scheduleId, at);
+  revalidatePath(`/agents/${agentId}`);
+  return result;
 }
 
 export async function deleteSchedule(form: FormData) {
