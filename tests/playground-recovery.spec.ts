@@ -14,11 +14,12 @@ test.afterAll(async () => {
 });
 
 /** The next message reaches Orbit, but the page never hears so. */
-async function loseNextAnswer(page: Page, path: string) {
+async function loseNextAnswer(page: Page, path: string, whileSending?: () => Promise<void>) {
   await page.route(
     (url) => url.pathname === path,
     async (route) => {
       await route.fetch();
+      await whileSending?.();
       await route.abort();
     },
     { times: 1 },
@@ -62,7 +63,10 @@ test('Try it out keeps a try over a reload and shows what the agent did', async 
   const request = page.waitForRequest(
     (candidate) => candidate.method() === 'POST' && new URL(candidate.url()).pathname === route,
   );
-  await loseNextAnswer(page, route);
+  // An example chosen now would make the text that comes back count as another message.
+  await loseNextAnswer(page, route, () =>
+    expect(page.locator('.try-examples button').first()).toBeDisabled(),
+  );
   const submit = page.getByRole('button', { name: 'Submit', exact: true });
   await submit.click();
   expect((await request).postDataJSON()).toMatchObject({

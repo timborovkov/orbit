@@ -190,7 +190,7 @@ export function PlaygroundChat({
           session={session}
           lost={lost}
           agentName={agentName}
-          canTry={canSimulate}
+          canTry={canWrite}
           onExample={changeDraft}
         />
         <div className="conversation-foot">
