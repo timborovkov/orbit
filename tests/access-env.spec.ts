@@ -32,7 +32,7 @@ test('Access tab shows environment default and agent override without revealing 
   await page.getByLabel(/^Password/).fill('test-only-password-123456');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await openNewAgent(page);
-  await page.getByRole('radio', { name: 'Something else', exact: true }).check();
+  await page.getByRole('radio', { name: 'None', exact: true }).check();
   await page.getByLabel(/^Name/).fill('Env Default Agent');
   await page.getByLabel('What should it do?').fill('Use the server OpenRouter key by default.');
   await page.getByRole('button', { name: 'Create agent', exact: true }).click();

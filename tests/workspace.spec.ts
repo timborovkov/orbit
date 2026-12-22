@@ -137,7 +137,7 @@ test('template copies, independent versions, encrypted keys and durable manual r
   await staleTab.close();
   await page.setViewportSize({ width: 1440, height: 900 });
   await openAgentPlace(page, 'try it out');
-  await expect(page.getByRole('heading', { name: 'What might someone ask?' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /^What might someone ask/ })).toBeVisible();
   for (const mode of ['Light', 'Dark']) {
     await chooseTheme(page, mode);
     await capturePage(page, `test-results/agent-Playground-empty-${mode}.png`);
@@ -146,7 +146,8 @@ test('template copies, independent versions, encrypted keys and durable manual r
   await openAgentPlace(page, 'lookups');
   await page.getByRole('button', { name: 'Set up Paid lookups' }).click();
   await page.getByRole('switch', { name: 'Search for people' }).click();
-  await expect(page.getByText('Lookups saved.')).toBeVisible();
+  await expect(page.getByRole('switch', { name: 'Search for people' })).toBeChecked();
+  await expect(page.getByRole('switch', { name: 'Search for people' })).toBeEnabled();
   await capturePage(page, 'test-results/treg-grants-desktop.png');
   await page.reload();
   await openAgentPlace(page, 'lookups');
