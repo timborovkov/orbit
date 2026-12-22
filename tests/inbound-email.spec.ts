@@ -71,6 +71,10 @@ test('the admin can enable Sarah’s inbox and inspect a draft on mobile', async
       .toEqual({ granted: true, asks: true });
     const pace = emailRoutine.getByRole('button', { name: /^How fast it answers/ });
     await expect(pace).toContainText('After 1 minute');
+    // Next adds a second history entry when a routine opens while a save still settles, so load
+    // the page again before going back. The choice is still there.
+    await page.reload();
+    await expect(emailRoutine.getByRole('radio', { name: 'Ask me first' })).toBeChecked();
     // The list and its routines work from the keyboard.
     const discovery = page.getByRole('article', { name: 'Find conversations to join' });
     await page
