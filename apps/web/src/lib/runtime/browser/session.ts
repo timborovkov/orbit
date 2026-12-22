@@ -108,6 +108,11 @@ async function browser() {
     ([{ chromium }, proxy]) =>
       chromium.launch({
         headless: true,
+        // The worker owns shutdown: it saves open sessions, then calls closeBrowser. Playwright's
+        // own handlers would close Chromium on the signal, before the profiles are saved.
+        handleSIGINT: false,
+        handleSIGTERM: false,
+        handleSIGHUP: false,
         executablePath: process.env.BROWSER_EXECUTABLE_PATH || undefined,
         // Every connection, WebSockets included, leaves through Orbit's egress proxy, which
         // resolves the host itself and connects only to public addresses.
@@ -153,8 +158,14 @@ async function slot(signal: AbortSignal) {
   active++;
 }
 
-/** Close the shared Chromium on worker shutdown. */
+/** Save the log-ins of every open session, which stays open. */
+export async function saveOpenSessions() {
+  await Promise.allSettled([...open.values()].map((session) => session.saveProfile()));
+}
+
+/** Close the shared Chromium on worker shutdown, saving any session still open. */
 export async function closeBrowser() {
+  await Promise.allSettled([...open.values()].map((session) => session.close()));
   const current = shared;
   shared = undefined;
   await (await current?.catch(() => undefined))?.close().catch(() => undefined);

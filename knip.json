@@ -1,7 +1,7 @@
 {
   "workspaces": {
     ".": {
-      "entry": ["site/main.js", "site/analytics.js"]
+      "entry": ["site/main.js", "site/analytics.js", "tests/fixtures/worker-browser.ts"]
     },
     "apps/web": {
       "entry": [
