@@ -43,7 +43,7 @@ export const discoveryModule: SeedModule = {
         actor: X_DISCOVERY_ACTOR,
         origin: 'discovery',
         channel: X_PROVIDER,
-        input: `X post ${found.id} by @${found.authorUsername}:\n${found.text}`,
+        input: `X discovery post ${found.id} by @${found.authorUsername}:\n${found.text}`,
         status: 'completed',
         expiresAt: now,
         finishedAt: now,
