@@ -7,14 +7,8 @@ import postgres from 'postgres';
 
 import { closeDb } from '@/lib/db';
 import { claimJobs, completeJob } from '@/lib/queue/jobs';
-import { startJobWorker } from '@/lib/queue/worker';
-import { CHANNEL_EVENT_JOB, processChannelEventJob } from '@/lib/runtime/channels/ingest';
-import { processSimulationJob } from '@/lib/runtime/execute';
 import { processOutboundJob } from '@/lib/runtime/outbound/process';
 import { CHANNEL_OUTBOUND_JOB } from '@/lib/runtime/outbound/types';
-import { enqueueSimulation } from '@/lib/runtime/run-admission';
-import { SIMULATION_JOB_TYPE } from '@/lib/runtime/simulation';
-import type { ModelCall } from '@/lib/runtime/simulation';
 import { FIXTURE_X_REPLY_POST } from '@/lib/runtime/x/fixture';
 import { validateXPublication } from '@/lib/runtime/x/publication';
 import { X_POST_ACTION } from '@/lib/runtime/x/publication-input';
@@ -25,9 +19,9 @@ import { DEMO_AGENTS, DEMO_INTENTS } from '@/lib/seed/ids';
 
 import { completeTry } from './completed-try';
 import { truncateWorkspaceFixtures } from './fixture-cleanup';
+import { act } from './session-harness';
 import {
   chooseMode,
-  chooseOption,
   openAccessSection,
   openChannel,
   openRoutine,
@@ -105,16 +99,15 @@ async function seedApprovals() {
   for (const name of ['Approval Screens', 'Second Agent']) {
     const [agent] = await sql`
       INSERT INTO agents(
-        name, mission, lifecycle, budgets, enabled_tools, approval_tools, approval_on_reject
+        name, mission, lifecycle, budgets, enabled_tools, approval_tools
       )
       VALUES (
         ${name},
         'Capture approval UI screenshots.',
         'shadow',
-        '{"dailySpendCents":null,"monthlySpendCents":null,"dailyRequests":1000,"monthlyRequests":10000,"dailyOutboundActions":100,"monthlyOutboundActions":1000,"maxConcurrentRuns":2,"maxToolStepsPerRun":8}'::jsonb,
+        '{"dailySpendCents":null,"monthlySpendCents":null,"dailyRequests":1000,"monthlyRequests":10000,"dailyOutboundActions":100,"monthlyOutboundActions":1000,"maxToolStepsPerRun":8}'::jsonb,
         '[]'::jsonb,
-        '["reply"]'::jsonb,
-        'continue'
+        '["reply"]'::jsonb
       )
       RETURNING id, name
     `;
@@ -274,7 +267,7 @@ test('John reviews a discovered X reply and sees its fixture delivery in History
     const activity = page.getByRole('region', { name: 'What it sent' });
     const outcome = activity.getByRole('listitem').filter({ hasText: 'Fixture X reply sent' });
     await expect(outcome.getByText('Reply ID 90001')).toBeVisible();
-    await expect(outcome.getByRole('link', { name: 'View originating run' })).toHaveAttribute(
+    await expect(outcome.getByRole('link', { name: 'See how it got here' })).toHaveAttribute(
       'href',
       origin!,
     );
@@ -406,108 +399,6 @@ test('Approvals page and agent approval settings screenshots', async ({ page }) 
   });
 });
 
-test('a suspended run goes to Approvals and resumes with no repeat inference', async ({ page }) => {
-  const agent = await seedApprovals();
-  await sql`DELETE FROM action_intents`;
-  await sql`UPDATE controls SET paused=false`;
-  const originalDatabaseUrl = process.env.DATABASE_URL;
-  const originalOpenRouterKey = process.env.OPENROUTER_API_KEY;
-  process.env.DATABASE_URL = databaseUrl;
-  process.env.OPENROUTER_API_KEY = 'playwright-approval-fixture';
-  let modelCalls = 0;
-  const workerId = 'playwright-approval-worker';
-  const startWorker = () =>
-    startJobWorker({
-      workerId,
-      pollMs: 40,
-      leaseMs: 5000,
-      handlers: {
-        [SIMULATION_JOB_TYPE]: async (job, signal) => {
-          await processSimulationJob(
-            job.payload,
-            () => async () => {
-              modelCalls++;
-              return {
-                decision: {
-                  relevant: true,
-                  priority: 0.6,
-                  reason: 'Playwright review fixture',
-                  actions: [
-                    { type: 'reply', reason: 'Review this reply', draft: 'Original draft' },
-                  ],
-                },
-                inputTokens: 3,
-                outputTokens: 2,
-              };
-            },
-            signal,
-            { jobId: job.id, workerId },
-          );
-        },
-      },
-    });
-
-  let worker = startWorker();
-
-  try {
-    const [configuration] = await sql`
-      SELECT id FROM agent_configurations WHERE agent_id=${agent.id} ORDER BY version DESC LIMIT 1`;
-    const admitted = await enqueueSimulation({
-      actor: 'admin@example.com',
-      agentId: agent.id,
-      configurationId: configuration.id,
-      input: 'Please review my reply',
-      recipients: ['browser-recipient'],
-    });
-    expect(admitted).toHaveProperty('runId');
-    await expect
-      .poll(
-        async () =>
-          (
-            await sql`SELECT status FROM simulation_runs WHERE agent_id=${agent.id} AND input='Please review my reply'`
-          )[0]?.status,
-      )
-      .toBe('awaiting_approval');
-    const [waiting] = await sql`
-      SELECT r.id, r.job_id, j.status AS job_status, j.claim_expires_at
-      FROM simulation_runs r JOIN jobs j ON j.id=r.job_id
-      WHERE r.agent_id=${agent.id} AND r.status='awaiting_approval'
-    `;
-    expect(waiting.job_status).toBe('completed');
-    expect(waiting.claim_expires_at).toBeNull();
-    expect(modelCalls).toBe(2);
-    await worker.stop();
-
-    await page.goto(`/approvals?agent=${agent.id}&run=${waiting.id}`);
-    const pending = page.getByRole('list', { name: 'Pending approvals' });
-    await expect(pending).toContainText('browser-recipient');
-    await pending.getByRole('button', { name: 'Edit', exact: true }).click();
-    await pending.getByRole('textbox', { name: 'Draft' }).fill('Approved in the browser');
-    await pending.getByRole('button', { name: 'Save & approve' }).click();
-
-    const history = page.getByRole('list', { name: 'Resolved approvals' });
-    await expect(history).toContainText('Approved in the browser');
-    const [queued] = await sql`SELECT status FROM simulation_runs WHERE id=${waiting.id}`;
-    expect(queued.status).toBe('queued');
-    worker = startWorker();
-    await history.getByRole('link', { name: 'See how it got here' }).click();
-    const run = page.locator(`#run-${waiting.id}`);
-    await expect(run.locator(':scope > summary').getByText('Done', { exact: true })).toBeVisible();
-    await expect(run).toContainText('Approved in the browser');
-    const [completed] =
-      await sql`SELECT job_id, result FROM simulation_runs WHERE id=${waiting.id}`;
-    expect(completed.job_id).not.toBe(waiting.job_id);
-    expect(completed.result.steps).toHaveLength(2);
-    expect(modelCalls).toBe(2);
-  } finally {
-    await worker.stop();
-    if (originalOpenRouterKey === undefined) delete process.env.OPENROUTER_API_KEY;
-    else process.env.OPENROUTER_API_KEY = originalOpenRouterKey;
-    if (originalDatabaseUrl === undefined) delete process.env.DATABASE_URL;
-    else process.env.DATABASE_URL = originalDatabaseUrl;
-  }
-});
-
 test('bulk limits and agent filters clear discarded edits without a hydration error', async ({
   page,
 }) => {
@@ -560,7 +451,6 @@ test('two X accounts expose isolated settings and a practice preview', async ({ 
   try {
     await runDemoSeed();
     await sql`UPDATE x_reply_credentials SET revoked_at=NULL WHERE agent_id IN (${DEMO_AGENTS.john},${DEMO_AGENTS.sarah})`;
-    await sql`UPDATE agents SET budgets = budgets || '{"maxConcurrentRuns": 8}'::jsonb WHERE id=${DEMO_AGENTS.john}`;
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(john);
     await preparePage(page, 'light');
@@ -572,15 +462,17 @@ test('two X accounts expose isolated settings and a practice preview', async ({ 
       '',
     );
     const publishing = await openRoutine(page, 'Publish posts');
-    // A draft only makes sense once the agent may write posts.
-    await expect(publishing.getByRole('button', { name: 'Draft one now' })).toHaveCount(0);
+    // Asking for a post only makes sense once the agent may write posts.
+    const askForPost = publishing.getByRole('button', { name: 'Ask for a post now' });
+    await expect(askForPost).toHaveCount(0);
     await chooseMode(publishing, 'Ask me first');
     const rhythm = await openSetting(publishing, 'How often');
-    await rhythm.getByRole('radio', { name: /^At a fixed interval/ }).check();
-    await chooseOption(rhythm.getByRole('combobox', { name: 'Post' }), '24');
+    await rhythm.getByLabel('Never more per day than').fill('1');
     await saveSetting(rhythm);
-    await expect(publishing.getByRole('button', { name: /^How often/ })).toContainText('Every day');
-    await expect(publishing.getByRole('button', { name: 'Draft one now' })).toBeEnabled();
+    await expect(publishing.getByRole('button', { name: /^How often/ })).toContainText(
+      'at most 1 a day',
+    );
+    await expect(askForPost).toBeEnabled();
     const facts = await openSetting(publishing, 'Facts it may share');
     await facts.getByRole('textbox').fill('Public changelogs explain what shipped and when.');
     await saveSetting(facts);
@@ -595,67 +487,40 @@ test('two X accounts expose isolated settings and a practice preview', async ({ 
     await screenshotToArtifacts(page, 'x-lantern-desktop.png');
 
     await openRoutine(page, 'Publish posts');
-    await publishing.getByRole('button', { name: 'Draft one now' }).click();
-    await expect(page.getByText(/^Writing a draft/)).toBeVisible();
+    await askForPost.click();
     const worker = 'browser-x-publication-fixture';
-    const [eventJob] = await claimJobs({ workerId: worker, types: [CHANNEL_EVENT_JOB] });
-    expect(eventJob?.payload.agentId).toBe(DEMO_AGENTS.john);
-    await processChannelEventJob(eventJob!);
-    await completeJob(eventJob!.id, worker);
-    const [source] =
-      await sql`SELECT run_id FROM source_events WHERE agent_id=${DEMO_AGENTS.john} AND payload->>'kind'='publication'`;
+    const askedFor = async () =>
+      (
+        await sql`SELECT s.id FROM agent_sessions s JOIN session_inbox i ON i.session_id=s.id
+          WHERE s.agent_id=${DEMO_AGENTS.john} AND s.kind='mission' AND i.body LIKE 'Please write a post for X now%'`
+      )[0]?.id;
+    await expect.poll(askedFor).toBeTruthy();
     const draft = 'Share a changelog entry with the date, what shipped, and the audience it helps.';
-    const inference: ModelCall = Object.assign<ModelCall, Pick<ModelCall, 'quote'>>(
-      async ({ stage, grounded, useMemory }) => ({
-        decision: {
-          relevant: true,
-          priority: 1,
-          reason: 'Share a public tip.',
-          ...(grounded && { answer: null, citations: [] }),
-          ...(useMemory && { memoryCitations: [] }),
-          actions: [
-            {
-              type: X_POST_ACTION,
-              draft: stage === 'main' ? draft : null,
-              reason: 'Publish a practical tip.',
-            },
-          ],
-        },
-        inputTokens: 1,
-        outputTokens: 1,
-        costMicros: 1,
-      }),
-      {
-        quote: async () => ({
-          upperBoundMicros: 1,
-          endpoint: 'fixture',
-          maxPrice: { prompt: 0, completion: 0, request: 0 },
-        }),
-      },
-    );
-    await processSimulationJob({ runId: source!.run_id }, () => inference);
-    const [preview] = await sql`SELECT result FROM simulation_runs WHERE id=${source!.run_id}`;
-    expect(preview?.result.error).toBeNull();
-    const inbox = `/approvals?agent=${DEMO_AGENTS.john}&run=${source!.run_id}`;
+    const { results } = await act(sql, await askedFor(), [['x_post', { text: draft }]]);
+    expect(results).toMatchObject([{ status: 'waiting for approval' }]);
+    const inbox = `/approvals?agent=${DEMO_AGENTS.john}`;
     await page.goto(inbox);
-    await expect(page.getByText(draft, { exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Approve', exact: true })).toBeDisabled();
-    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    const proposal = page.locator('li.approvals-card').filter({ hasText: draft });
+    await expect(proposal.getByRole('button', { name: 'Approve', exact: true })).toBeDisabled();
+    const origin = await proposal
+      .getByRole('link', { name: 'See how it got here' })
+      .getAttribute('href');
+    expect(origin).toMatch(/tab=log.*#log-\d+$/);
+    await proposal.getByRole('button', { name: 'Edit', exact: true }).click();
     await page.getByLabel('Draft', { exact: true }).fill('界'.repeat(141));
     await expect(page.getByText('282 / 280 weighted characters')).toBeVisible();
     await screenshotToArtifacts(page, 'x-post-shadow-preview.png');
 
     const [shadowDelivery] =
-      await sql`SELECT id FROM outbound_actions WHERE agent_id=${DEMO_AGENTS.john}`;
+      await sql`SELECT id FROM outbound_actions WHERE agent_id=${DEMO_AGENTS.john} AND action_type=${X_POST_ACTION}`;
     expect(shadowDelivery).toBeUndefined();
-    // The run that wrote the post still waits for its decision.
     await completeTry(sql, DEMO_AGENTS.john);
     await page.goto(`/agents/${DEMO_AGENTS.john}?tab=access`);
     await page.getByRole('button', { name: 'Go live', exact: true }).click();
     await expect(page.locator('#lifecycle .lifecycle-card.is-selected h3')).toHaveText('Live');
     await sql`UPDATE controls SET paused=false WHERE id=1`;
     await page.goto(inbox);
-    await page.getByRole('button', { name: 'Approve', exact: true }).click();
+    await proposal.getByRole('button', { name: 'Approve', exact: true }).click();
     await expect(
       page.getByText('Approved. It goes out shortly.', { exact: true }).first(),
     ).toBeVisible();
@@ -674,7 +539,11 @@ test('two X accounts expose isolated settings and a practice preview', async ({ 
       },
     });
     await completeJob(sendJob!.id, worker);
-    await page.goto(`/agents/${DEMO_AGENTS.john}?run=${source!.run_id}`);
+    await page.goto(origin!);
+    const entry = page.locator(new URL(origin!, page.url()).hash);
+    await expect(entry).toBeInViewport();
+    await expect(entry).toContainText(draft);
+    await openWorkspaceTab(page, 'History');
     const delivery = page.getByRole('region', { name: 'What it sent' });
     await expect(delivery.getByText('X post sent', { exact: true })).toBeVisible();
     await expect(delivery.getByText('Post ID 95001', { exact: true })).toBeVisible();
@@ -682,6 +551,9 @@ test('two X accounts expose isolated settings and a practice preview', async ({ 
       'href',
       'https://x.com/i/web/status/95001',
     );
+    await expect(
+      delivery.getByRole('link', { name: 'See how it got here' }).first(),
+    ).toHaveAttribute('href', origin!);
     await screenshotToArtifacts(page, 'x-post-fixture-activity.png');
 
     await page.setViewportSize({ width: 390, height: 844 });
@@ -694,7 +566,9 @@ test('two X accounts expose isolated settings and a practice preview', async ({ 
     const replies = await openRoutine(page, 'Reply to mentions and comments');
     await expect(replies.getByRole('radio', { name: 'Off', exact: true })).toBeChecked();
     const posts = await openRoutine(page, 'Publish posts');
-    await expect(posts.getByRole('button', { name: /^How often/ })).toContainText('Only when');
+    await expect(posts.getByRole('button', { name: /^How often/ })).toContainText(
+      'When it has something to say',
+    );
     const posting = await openSetting(posts, 'What to post about');
     await posting.getByRole('textbox').focus();
     await page.keyboard.press('Tab');
@@ -803,7 +677,6 @@ test('X publishing shows account formats and saves a flexible editorial policy',
   const form = await openRoutine(page, 'Publish posts');
   await chooseMode(form, 'Ask me first');
   const rhythm = await openSetting(form, 'How often');
-  await rhythm.getByRole('radio', { name: /^A few times a week/ }).check();
   await rhythm.getByLabel('At least per week').fill('2');
   await saveSetting(rhythm);
   await expect(form.getByRole('button', { name: /^How often/ })).toContainText('2 to 5 a week');
@@ -818,7 +691,9 @@ test('X publishing shows account formats and saves a flexible editorial policy',
     .getByLabel('Mix of formats')
     .fill('Mostly short takes; an occasional sourced link or thread');
   await saveSetting(topics);
-  const hours = await openSetting(form, 'Time of day');
+  const hours = await openSetting(form, 'Best time to post');
+  await hours.getByLabel('From').fill('09:00');
+  await hours.getByLabel('Until').fill('17:00');
   await hours.getByLabel('Timezone').fill('Europe/London');
   await saveSetting(hours);
   // Each of these saved on its own and left the others as they were.
@@ -826,13 +701,20 @@ test('X publishing shows account formats and saves a flexible editorial policy',
     .poll(async () => {
       const [latest] =
         await sql`SELECT config FROM agent_configurations WHERE agent_id=${agent.id} ORDER BY version DESC LIMIT 1`;
-      return latest?.config?.routines?.['x.publication']?.editorialPolicy;
+      return latest?.config;
     })
     .toMatchObject({
-      topics: 'Open source infrastructure',
-      timezone: 'Europe/London',
-      weeklyMinimum: 2,
-      formats: ['thread'],
+      timeZone: 'Europe/London',
+      routines: {
+        'x.publication': {
+          editorialPolicy: {
+            topics: 'Open source infrastructure',
+            preferred: { start: '09:00', end: '17:00' },
+            weeklyMinimum: 2,
+            formats: ['thread'],
+          },
+        },
+      },
     });
   await page.reload();
   await openSetting(form, 'Topics and formats');
