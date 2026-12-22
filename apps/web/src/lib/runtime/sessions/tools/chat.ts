@@ -1,4 +1,4 @@
-import { and, desc, eq, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
+import { and, desc, eq, isNotNull, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { db } from '@/lib/db';
@@ -137,6 +137,12 @@ const listActions = sessionTool({
         and(
           eq(actionIntents.agentId, session.agentId),
           or(isNull(agentSessions.id), eq(agentSessions.simulated, false)),
+          // Reads pass the gateway too, and are no actions.
+          or(
+            isNotNull(actionIntents.callKey),
+            isNotNull(outboundActions.id),
+            ne(actionIntents.decision, 'allow'),
+          ),
           waiting ? eq(actionIntents.reviewStatus, 'pending') : undefined,
           before ? lt(actionIntents.createdAt, new Date(before)) : undefined,
         ),
@@ -199,7 +205,7 @@ const messageMission = sessionTool({
       .max(4000)
       .describe('Exact words from the administrator’s message to pass on.'),
   }),
-  execute: async ({ quote }, { session, key }) => {
+  execute: async ({ quote }, { session }) => {
     const said = await db()
       .select({ body: sessionInbox.body, at: sessionInbox.createdAt })
       .from(sessionInbox)

@@ -40,7 +40,7 @@ function comparisonBlocker(
 ): string | null {
   if (agentCount === 0) return 'Create an agent before starting a comparison.';
   if (caseCount === 0) {
-    return 'Save a run or inbound message as a case for this agent before comparing.';
+    return 'Save a try or an inbound message as a case for this agent before comparing.';
   }
   if (versionCount < 2) {
     return 'This agent needs at least two configuration versions. Save a configuration change to create another.';

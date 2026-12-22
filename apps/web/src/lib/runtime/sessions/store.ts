@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import type { ModelMessage } from 'ai';
-import { and, asc, eq, gte, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, isNull, or, sql } from 'drizzle-orm';
 
 import { db, type Tx } from '@/lib/db';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
@@ -511,6 +511,32 @@ export async function closeSession(
         body: `Task: ${session.objective}\n\n${failed ? `Failed: ${outcome.error}` : `Report: ${outcome.report}`}`,
       });
   });
+}
+
+/** End a session and its tasks, whoever holds them. */
+export async function endSession(tx: Tx, id: string) {
+  await tx
+    .select({ id: agentSessions.id })
+    .from(agentSessions)
+    .where(eq(agentSessions.id, id))
+    .for('update');
+  await tx
+    .update(agentSessions)
+    .set({
+      status: 'ended',
+      endedAt: new Date(),
+      executionToken: null,
+      wakeAt: null,
+      jobId: null,
+      preview: '',
+      updatedAt: new Date(),
+    })
+    .where(
+      and(
+        or(eq(agentSessions.id, id), eq(agentSessions.parentId, id)),
+        inArray(agentSessions.status, ['awake', 'sleeping']),
+      ),
+    );
 }
 
 /** The queue gave up on the job that was running this session. */

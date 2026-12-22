@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { EmailDraftReview } from '@/app/email-draft-review';
 import { KnowledgeCitations } from '@/app/knowledge-citations';
 import { MemoryCitations } from '@/app/memory-citations';
-import { SaveEmailCaseForm } from '@/app/save-evaluation-case-form';
+import { SaveCaseForm } from '@/app/save-evaluation-case-form';
 import { Button } from '@/components/ui/button';
 import { formatUtcTimestamp } from '@/lib/format';
 import type { getEmailInbox } from '@/lib/server/email-queries';
@@ -182,10 +182,10 @@ function SelectedThread({
           )}
           {message.sendOutcome && <SendOutcome outcome={message.sendOutcome} />}
           {!!message.body && (
-            <SaveEmailCaseForm
+            <SaveCaseForm
               agentId={agentId}
-              messageId={message.id}
-              input={message.body}
+              sourceKind="email"
+              sourceId={message.id}
               defaultTitle={message.subject || message.body.slice(0, 80)}
             />
           )}

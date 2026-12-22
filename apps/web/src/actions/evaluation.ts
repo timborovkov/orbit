@@ -8,7 +8,7 @@ import { checkOrigin, requireAdmin } from '@/lib/auth';
 import { redactValue } from '@/lib/observability/redact';
 import { hashContract } from '@/lib/runtime/treg/catalog';
 import {
-  createEvaluationCaseFromSource,
+  createEvaluationCase,
   enqueueEvaluationComparison,
 } from '@/lib/server/evaluation-mutations';
 
@@ -23,6 +23,7 @@ function parseFixtures(form: FormData) {
     return fixtureSchema.parse(JSON.parse(value)).map(({ tool, input, output }) => ({
       tool,
       inputHash: hashContract(input),
+      input,
       output: redactValue(output, { captureContent: true }),
     }));
   } catch {
@@ -30,73 +31,43 @@ function parseFixtures(form: FormData) {
   }
 }
 const titleSchema = z.string().trim().min(1).max(200);
-export async function saveCaseFromRun(form: FormData) {
+const sources = {
+  run: (id: string) => ({ runId: id }),
+  session: (id: string) => ({ sessionId: id }),
+  email: (id: string) => ({ emailMessageId: id }),
+};
+
+/** The case is copied from what Orbit stored, never from the form. */
+export async function saveCase(form: FormData) {
   await checkOrigin();
   const actor = await requireAdmin();
   const parsed = z
     .object({
       agentId: z.uuid(),
-      runId: z.uuid(),
+      sourceKind: z.enum(['run', 'session', 'email']),
+      sourceId: z.uuid(),
       title: titleSchema,
     })
     .safeParse({
       agentId: form.get('agentId'),
-      runId: form.get('runId'),
+      sourceKind: form.get('sourceKind'),
+      sourceId: form.get('sourceId'),
       title: form.get('title'),
     });
   if (!parsed.success) return { error: 'Invalid case details.' };
+  const { agentId, sourceKind, sourceId, title } = parsed.data;
 
-  const fixtures = parseFixtures(form);
-  if (!fixtures) return { error: 'Enter a JSON array of up to 20 tool fixtures (64 KB total).' };
-  const result = await createEvaluationCaseFromSource(actor, {
-    fixtures,
-    agentId: parsed.data.agentId,
-    title: parsed.data.title,
-    sourceKind: 'channel',
-    sourceRunId: parsed.data.runId,
-    caseInput: '',
+  const results = parseFixtures(form);
+  if (!results) return { error: 'Enter a JSON array of up to 20 tool fixtures (64 KB total).' };
+  const result = await createEvaluationCase(actor, {
+    agentId,
+    title,
+    source: sources[sourceKind](sourceId),
+    results,
   });
   if (!('error' in result)) {
     revalidatePath('/evaluations');
-    revalidatePath(`/agents/${parsed.data.agentId}`);
-  }
-  return result;
-}
-
-export async function saveCaseFromEmailMessage(form: FormData) {
-  await checkOrigin();
-  const actor = await requireAdmin();
-  // Body is rebuilt server-side from the message; do not apply the playground 16k limit.
-  const parsed = z
-    .object({
-      agentId: z.uuid(),
-      messageId: z.uuid(),
-      title: titleSchema,
-      input: z.string().optional(),
-    })
-    .safeParse({
-      agentId: form.get('agentId'),
-      messageId: form.get('messageId'),
-      title: form.get('title'),
-      input: form.get('input') ?? undefined,
-    });
-  if (!parsed.success) return { error: 'Invalid case details.' };
-
-  const fixtures = parseFixtures(form);
-  if (!fixtures) return { error: 'Enter a JSON array of up to 20 tool fixtures (64 KB total).' };
-  const result = await createEvaluationCaseFromSource(actor, {
-    fixtures,
-    agentId: parsed.data.agentId,
-    title: parsed.data.title,
-    sourceKind: 'email',
-    sourceEmailMessageId: parsed.data.messageId,
-    // Replaced server-side by buildEmailDraftInput(); body length is not validated here.
-    caseInput: parsed.data.input?.trim() ?? '',
-    recipients: [],
-  });
-  if (!('error' in result)) {
-    revalidatePath('/evaluations');
-    revalidatePath(`/agents/${parsed.data.agentId}`);
+    revalidatePath(`/agents/${agentId}`);
   }
   return result;
 }

@@ -309,6 +309,8 @@ async function perform(
       ...action,
       readOnly: tool.effect === 'read',
       idempotencyKey: key,
+      // Marks what the agent did, as opposed to what it looked at.
+      callKey: tool.effect === 'write' ? key : undefined,
       executionToken: token,
     });
     if (verdict.decision !== 'allow') return refusal(verdict);

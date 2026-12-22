@@ -12,6 +12,7 @@ import {
   runs,
   sourceEvents,
 } from '@/lib/schema';
+import { getSessionView } from '@/lib/server/session-queries';
 import { versionSummaries } from '@/lib/server/version-refs';
 
 const caseSourceSelection = {
@@ -41,8 +42,7 @@ export async function listEvaluationWorkspace(agentId?: string) {
         sourceKind: evaluationCases.sourceKind,
         sourceChannel: evaluationCases.sourceChannel,
         ...caseSourceSelection,
-        input: evaluationCases.input,
-        recipients: evaluationCases.recipients,
+        events: evaluationCases.events,
         createdAt: evaluationCases.createdAt,
         agentName: agents.name,
       })
@@ -61,15 +61,8 @@ export async function listEvaluationWorkspace(agentId?: string) {
         createdAt: evaluationComparisons.createdAt,
         finishedAt: evaluationComparisons.finishedAt,
         error: evaluationComparisons.error,
-        leftConfigurationId: evaluationComparisons.leftConfigurationId,
-        leftTag: evaluationComparisons.leftTag,
-        rightTag: evaluationComparisons.rightTag,
-        rightConfigurationId: evaluationComparisons.rightConfigurationId,
-        leftRunId: evaluationComparisons.leftRunId,
-        rightRunId: evaluationComparisons.rightRunId,
         agentName: agents.name,
         caseTitle: evaluationCases.title,
-        caseInput: evaluationCases.input,
       })
       .from(evaluationComparisons)
       .innerJoin(agents, eq(agents.id, evaluationComparisons.agentId))
@@ -82,10 +75,11 @@ export async function listEvaluationWorkspace(agentId?: string) {
 
   return {
     agents: agentRows,
-    cases: cases.map(({ sourceProvider, sourceProviderId, ...row }) => {
+    cases: cases.map(({ sourceProvider, sourceProviderId, events, ...row }) => {
       const id = row.sourceChannel ?? channelAdapter(row.sourceKind)?.id;
       return {
         ...row,
+        input: events.map(({ body }) => body).join('\n\n'),
         sourceLabel: id ? channelLabel(id) : 'Try-out',
         externalSourceHref: channelItemHref(sourceProvider, sourceProviderId),
       };
@@ -115,10 +109,11 @@ export async function getEvaluationComparison(comparisonId: string) {
         rightConfigurationId: evaluationComparisons.rightConfigurationId,
         leftRunId: evaluationComparisons.leftRunId,
         rightRunId: evaluationComparisons.rightRunId,
+        leftSessionId: evaluationComparisons.leftSessionId,
+        rightSessionId: evaluationComparisons.rightSessionId,
         agentName: agents.name,
         caseTitle: evaluationCases.title,
-        caseInput: evaluationCases.input,
-        caseRecipients: evaluationCases.recipients,
+        caseEvents: evaluationCases.events,
         caseSourceChannel: evaluationCases.sourceChannel,
         caseSourceKind: evaluationCases.sourceKind,
         ...caseSourceSelection,
@@ -156,9 +151,15 @@ export async function getEvaluationComparison(comparisonId: string) {
     return (await database.select().from(runs).where(eq(runs.id, runId))).at(0) ?? null;
   };
 
-  const [leftRun, rightRun] = await Promise.all([
+  const loadSession = async (sessionId: string | null) =>
+    sessionId ? await getSessionView(sessionId) : null;
+
+  // Comparisons made before sessions keep the runs they produced.
+  const [leftRun, rightRun, leftSession, rightSession] = await Promise.all([
     loadRun(comparison.leftRunId),
     loadRun(comparison.rightRunId),
+    loadSession(comparison.leftSessionId),
+    loadSession(comparison.rightSessionId),
   ]);
 
   const leftVersion = versionFor(comparison.leftConfigurationId);
@@ -175,12 +176,14 @@ export async function getEvaluationComparison(comparisonId: string) {
       version: leftVersion?.version ?? null,
       configName: comparison.leftTag ?? leftVersion?.config.name ?? '',
       run: leftRun,
+      session: leftSession,
     },
     right: {
       configurationId: comparison.rightConfigurationId,
       version: rightVersion?.version ?? null,
       configName: comparison.rightTag ?? rightVersion?.config.name ?? '',
       run: rightRun,
+      session: rightSession,
     },
   };
 }

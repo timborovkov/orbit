@@ -18,11 +18,7 @@ import { createPlaygroundStreamProgress, playgroundChunksFromResult } from '@/li
 import { fetchReceivedEmail } from '@/lib/runtime/email/provider';
 import { processEmailReceiveJob } from '@/lib/runtime/email/receive';
 import { EMAIL_DRAFT_JOB, EMAIL_RECEIVE_JOB } from '@/lib/runtime/email/settings';
-import {
-  processEvaluationReplayJob,
-  saveEvaluationCase,
-  startEvaluationComparison,
-} from '@/lib/runtime/evaluation';
+import { saveEvaluationCase, startEvaluationComparison } from '@/lib/runtime/evaluation';
 import { processEmailDraftJob, processSimulationJob } from '@/lib/runtime/execute';
 import { FOLLOW_UP_JOB_TYPE, processFollowUpJob } from '@/lib/runtime/follow-ups/process';
 import { observedProfiles } from '@/lib/runtime/introductions/profiles';
@@ -850,8 +846,7 @@ test('newer evidence updates a learned revision, corrections take precedence, an
     actor: admin,
     agentId: sarah.id,
     title: 'Pilot',
-    sourceKind: 'playground',
-    caseInput,
+    source: { text: caseInput },
   });
   if (!('caseId' in saved)) throw new Error(saved.error);
   const comparison = await startEvaluationComparison({
@@ -865,26 +860,22 @@ test('newer evidence updates a learned revision, corrections take precedence, an
 
   const key = { agentId: sarah.id, id: learned!.id, revision: learned!.revision };
   const correctedFact = 'Northstar requires a SAML integration for its pilot.';
-  let replayCalls = 0;
-  await processEvaluationReplayJob({ comparisonId: comparison.comparisonId }, () =>
-    memoryInference([memoryProposal(ssoRequirement)], async (request) => {
-      expect(request.captureMemory).toBe(false);
-      expect(JSON.parse(request.input).untrustedMemories).toMatchObject([{ fact: newest }]);
-      if (++replayCalls === 1) {
-        expect(
-          await saveAgentMemory(admin, key, {
-            fact: correctedFact,
-            expiresOn: null,
-            reviewOn: '2000-01-01',
-          }),
-        ).toHaveProperty('message');
-      }
+  expect(
+    await saveAgentMemory(admin, key, {
+      fact: correctedFact,
+      expiresOn: null,
+      reviewOn: '2000-01-01',
     }),
-  );
-  expect(replayCalls).toBe(4);
-  const [finished] =
-    await sql`SELECT status,memory_snapshot FROM evaluation_comparisons WHERE id=${comparison.comparisonId}`;
-  expect(finished).toEqual({ status: 'completed', memory_snapshot: null });
+  ).toHaveProperty('message');
+  // Both versions keep what was remembered when the comparison started.
+  const snapshots = await sql`SELECT i.body FROM session_inbox i JOIN evaluation_comparisons c
+    ON i.session_id IN (c.left_session_id, c.right_session_id)
+    WHERE c.id=${comparison.comparisonId} AND i.key='memory'`;
+  expect(snapshots).toHaveLength(2);
+  for (const { body } of snapshots) {
+    expect(body).toContain(newest);
+    expect(body).not.toContain(correctedFact);
+  }
   const [corrected] =
     await sql`SELECT id,revision,fact FROM agent_memories WHERE agent_id=${sarah.id}`;
   expect(corrected!.fact).toBe(correctedFact);

@@ -188,7 +188,8 @@ async function streamReply(
     await onPreview(text);
   }
   if (failure) {
-    if (APICallError.isInstance(failure) || request.abortSignal?.aborted) throw failure;
+    if (APICallError.isInstance(failure)) throw failure;
+    request.abortSignal?.throwIfAborted();
     throw new ProviderInferenceError('The model stopped before it finished answering.');
   }
   request.abortSignal?.throwIfAborted();
