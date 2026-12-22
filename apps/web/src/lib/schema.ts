@@ -258,7 +258,9 @@ export const tregCredentials = pgTable('agent_treg_credentials', {
   encryptedKey: text('encrypted_key').notNull(),
 });
 
-export type BrowserAccountStatus = 'unknown' | 'active' | 'needs_login' | 'challenge' | 'failed';
+/** `rejected`: a log-in with the stored password failed, so it waits for an administrator. */
+export type BrowserAccountStatus =
+  'unknown' | 'active' | 'needs_login' | 'rejected' | 'challenge' | 'failed';
 export type BrowserPurpose = 'task' | 'submit' | 'login' | 'takeover';
 export type BrowserWriteMode = 'read' | 'ask' | 'full';
 

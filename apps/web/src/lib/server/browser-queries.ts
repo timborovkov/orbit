@@ -97,6 +97,10 @@ export const getBrowserWorkspace = cache(async (agentId: string) => {
     signInFailed: accounts
       .filter((account) => account.status === 'needs_login')
       .map((account) => siteLabel(account.site)),
+    /** Sites Orbit no longer logs in to, because the stored password did not work. */
+    signInPaused: accounts
+      .filter((account) => account.status === 'rejected')
+      .map((account) => siteLabel(account.site)),
     /** Why sites refused the agent's browser, in the words saved with the account. */
     refusals: accounts
       .filter((account) => account.status === 'failed')

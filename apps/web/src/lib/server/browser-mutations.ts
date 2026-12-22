@@ -57,7 +57,13 @@ export async function saveBrowserAccount(actor: string, input: BrowserAccountInp
       .for('update');
     if (!current && !input.password) return { error: 'Enter the account password.' };
     const id = current?.id ?? randomUUID();
-    const changedLogin = !current || current.username !== input.username || Boolean(input.password);
+    const changedLogin =
+      !current ||
+      current.username !== input.username ||
+      Boolean(input.password || input.totpSecret) ||
+      // A wrong handle can hide a log-in that worked.
+      (current.status === 'rejected' && current.handle !== input.handle) ||
+      (input.removeTotp && Boolean(current.encryptedTotpSecret));
     const values = {
       username: input.username,
       handle: input.handle,
@@ -171,6 +177,18 @@ export async function saveBrowserSite(actor: string, input: BrowserSiteInput) {
       writesPerHour: input.writesPerHour ?? saved?.writesPerHour ?? 10,
       updatedAt: new Date(),
     };
+    // A wrong page can be why the log-in failed.
+    if (saved && (saved.homeUrl !== values.homeUrl || saved.loginUrl !== values.loginUrl))
+      await tx
+        .update(browserAccounts)
+        .set({ status: 'unknown', statusDetail: null })
+        .where(
+          and(
+            eq(browserAccounts.agentId, input.agentId),
+            eq(browserAccounts.site, domain),
+            eq(browserAccounts.status, 'rejected'),
+          ),
+        );
     await tx
       .insert(agentBrowserSites)
       .values({ agentId: input.agentId, domain, ...values })

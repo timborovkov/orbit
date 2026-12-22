@@ -295,6 +295,8 @@ During a takeover the window works like any browser: back, forward, reload and t
 also searches, sit on top, and pointer, wheel, keyboard, paste and touch go straight to the page. Never
 add buttons that stand in for keys or scrolling. Shift+Escape moves keyboard focus out of the page.
 **Hand back** resets the account status, so that the agent checks the log-in next time.
+A log-in that failed after the password was typed is paused, and its notice names both ways on: enter
+the password again, or take over and sign in.
 
 ### Chat and Try it out
 

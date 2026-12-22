@@ -159,6 +159,11 @@ export async function runBrowserAgent(options: {
   signal: AbortSignal;
   account?: BrowserAccount;
   approvedText?: string;
+  /**
+   * Log-in: whether the stored password is in and the site may refuse it. Told as it happens, so
+   * the caller knows even when the log-in ends by an error.
+   */
+  onPassword?: (typed: boolean) => void;
   /** Runs before each model call; throwing (for example BudgetError) stops the work there. */
   beforeCall?: () => Promise<void>;
   /** Runs after each model call with its billed cost when the provider reported it. */
@@ -349,15 +354,25 @@ export async function runBrowserAgent(options: {
               if (!value) await new Promise((resolve) => setTimeout(resolve, 10_000));
               signal.throwIfAborted();
             }
-            if (!value) return { error: 'No emailed code arrived in two minutes.' };
+            if (!value) {
+              const page = await session.observe();
+              // A page that no longer asks for the password took it and waits for the code.
+              if (!page.elements.some(({ role }) => role === 'input:password'))
+                options.onPassword?.(false);
+              return {
+                error: 'No emailed code arrived in two minutes.',
+                page: describeObservation(page),
+              };
+            }
           }
-          return step('type secret', { ref, secret }, () =>
-            session.typeSecret(
+          return step('type secret', { ref, secret }, async () => {
+            await session.typeSecret(
               ref,
               value,
               secret === 'username' ? 'username' : secret === 'password' ? 'password' : 'code',
-            ),
-          );
+            );
+            if (secret === 'password') options.onPassword?.(true);
+          });
         }),
     });
   }

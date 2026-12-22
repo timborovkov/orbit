@@ -90,7 +90,7 @@ export async function BrowserActivity({ agentId }: { agentId: string }) {
 }
 
 function BrowserNotices({ agentId, workspace }: { agentId: string; workspace: Workspace }) {
-  const { browsingEnabled, waiting, signInFailed, refusals } = workspace;
+  const { browsingEnabled, waiting, signInFailed, signInPaused, refusals } = workspace;
   const settings = agentLinks.abilities(agentId, 'browser');
   return (
     <>
@@ -109,6 +109,13 @@ function BrowserNotices({ agentId, workspace }: { agentId: string; workspace: Wo
         <p className="browser-notice" role="status">
           It could not sign in to {signInFailed.join(' and ')}.{' '}
           <Link href={settings}>Check the log-in</Link>
+        </p>
+      )}
+      {signInPaused.length > 0 && (
+        <p className="browser-notice" role="status">
+          Signing in to {signInPaused.join(' and ')} did not work, so it has stopped trying.{' '}
+          <Link href={settings}>Enter the password again</Link>, or take over below and sign in
+          yourself.
         </p>
       )}
       {refusals.map((refusal) => (

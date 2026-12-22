@@ -14,6 +14,7 @@ const statusLabels = {
   unknown: 'Not checked yet',
   active: 'Signed in',
   needs_login: 'Sign-in failed',
+  rejected: 'Log-in paused',
   challenge: 'Needs you',
   failed: 'Browser refused',
 } as const;
