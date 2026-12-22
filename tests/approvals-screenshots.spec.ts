@@ -255,8 +255,10 @@ test('John reviews a discovered X reply and sees its fixture delivery in History
     const replies = await openRoutine(page, 'Reply to mentions and comments');
     await expect(replies.getByRole('radio', { name: 'Off', exact: true })).toBeVisible();
     await openAgentPlace(page, 'x');
-    await page.locator('#x .group-header').getByRole('button', { name: 'Reconnect' }).click();
-    // Without a sign-in at X the token is the way in, so it is not tucked away.
+    // Signing in at X is the way back, right in the header. A token is the rare way.
+    await expect(page.getByRole('button', { name: 'Reconnect with X' })).toBeVisible();
+    await page.getByRole('button', { name: 'Account', exact: true }).click();
+    await page.getByRole('dialog').getByText('More options', { exact: true }).click();
     await expect(page.getByLabel('X user access token')).toHaveAccessibleDescription(
       'A user token with tweet.read, tweet.write and users.read access.',
     );
@@ -657,10 +659,11 @@ test('two X accounts expose isolated settings and a practice preview', async ({ 
 <a href="${cancellation.href.replaceAll('&', '&amp;')}">Cancel authorization</a>`,
       });
     });
+    await openAccount();
     await page.getByRole('button', { name: 'Reconnect with X', exact: true }).click();
     await page.waitForURL('https://x.com/i/oauth2/authorize**');
     const callback = page.waitForRequest('**/api/x/oauth/callback?**');
-    const completed = page.waitForRequest(`**${sarah}&xConnection=connected`);
+    const completed = page.waitForRequest('**/abilities?xConnection=connected');
     await page.getByRole('link', { name: 'Authorize Orbit', exact: true }).click();
     const callbackRequest = await callback;
     expect(callbackRequest.isNavigationRequest()).toBe(true);
@@ -671,14 +674,15 @@ test('two X accounts expose isolated settings and a practice preview', async ({ 
     const completedRequest = await completed;
     expect(await completedRequest.headerValue('cookie')).toContain('orbit-session=');
     expect(await completedRequest.headerValue('referer')).toBeNull();
-    await expect(page).toHaveURL(`${sarah}&xConnection=connected`);
+    await expect(page).toHaveURL(agentLinks.xConnection(DEMO_AGENTS.sarah, 'connected'));
     await expect(header).toContainText('@orbit_spare · OAuth connected');
     await expect(page.getByText(/@orbit_lantern|@orbit_compass/)).toHaveCount(0);
     expect((await page.request.get(callbackRequest.url())).status()).toBe(400);
 
+    await openAccount();
     await page.getByRole('button', { name: 'Reconnect with X', exact: true }).click();
     await page.getByRole('link', { name: 'Cancel authorization', exact: true }).click();
-    await expect(page).toHaveURL(`${sarah}&xConnection=cancelled`);
+    await expect(page).toHaveURL(agentLinks.xConnection(DEMO_AGENTS.sarah, 'cancelled'));
     await expect(
       page.getByRole('status').filter({ hasText: 'X authorization cancelled.' }),
     ).toBeVisible();
