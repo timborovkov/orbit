@@ -87,7 +87,7 @@ Confirm that exactly one reply appears on X.
 
 ## One-to-one direct messages
 
-Turn on **Answer direct messages** in Routines and reconnect with X when prompted.
+Turn on **Answer direct messages** on its Abilities page and reconnect with X when prompted.
 The app needs user authentication with DM access and the returned grant must include
 `dm.read` and `dm.write`. The default connection continues to request the original
 public scopes. Check DM endpoint entitlement, funding and limits in the X Developer

@@ -72,7 +72,7 @@ export async function recordProposal(
       return block('The introduction recipient changed. Look at your tools again.');
     if (assigned && !assigned.profile)
       return block(
-        'The assigned introduction recipient needs a current confirmed email. Check Agent Access.',
+        'The assigned introduction recipient needs a current confirmed email. Check who it introduces people to on its Abilities page.',
       );
     const first = await profileOf(tx, agentId, input.first.person);
     const second = input.second.person

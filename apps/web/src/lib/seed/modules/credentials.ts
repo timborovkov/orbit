@@ -5,7 +5,7 @@ import type { SeedModule } from '@/lib/seed/types';
 
 /**
  * Optional fake OpenRouter keys for agents that declare them.
- * Skipped when ORBIT_ENCRYPTION_KEY is unset so the Access tab still renders
+ * Skipped when ORBIT_ENCRYPTION_KEY is unset so the Settings page still renders
  * the "not connected" state cleanly.
  */
 export const credentialsModule: SeedModule = {

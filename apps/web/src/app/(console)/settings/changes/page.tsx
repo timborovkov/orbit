@@ -19,7 +19,7 @@ export default async function ChangesPage({
   const search = await searchParams;
   const page = z.coerce.number().int().min(1).max(100_000).safeParse(search.page).data ?? 1;
   const exact = search.exact === '1';
-  const { changes, more } = await listChanges(page);
+  const { changes, more } = await listChanges(page, exact);
   const href = (number: number, records: boolean) => {
     const query = new URLSearchParams();
     if (number > 1) query.set('page', String(number));
@@ -53,10 +53,10 @@ export default async function ChangesPage({
           more={more}
           href={(number) => href(number, exact)}
         />
-        {changes.length > 0 && (
+        {(changes.length > 0 || !exact) && (
           <p className="list-more">
-            <Link href={href(page, !exact)}>
-              {exact ? 'Show them in plain words' : 'Show the exact records'}
+            <Link href={href(1, !exact)}>
+              {exact ? 'Show them in plain words' : 'Show the exact records and sign-ins'}
             </Link>
           </p>
         )}
