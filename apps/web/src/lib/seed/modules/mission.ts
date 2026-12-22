@@ -105,7 +105,7 @@ export const missionModule: SeedModule = {
         agentId: DEMO_AGENTS.john,
         configurationId: DEMO_CONFIGS.johnV2,
         kind: 'mission',
-        simulated: true,
+        simulated: false,
         status: 'sleeping',
         objective:
           'Represent Acme Worklog, discover potential customers, and arrange demos with a human.',
@@ -161,7 +161,11 @@ export const missionModule: SeedModule = {
           key: `x:${post.id}`,
           source: 'external',
           type: 'x mention',
-          body: JSON.stringify({ postId: post.id, text: post.text }),
+          body: JSON.stringify({
+            postId: post.id,
+            author: { id: post.authorId, username: post.authorUsername },
+            text: post.text,
+          }),
         },
       },
       {

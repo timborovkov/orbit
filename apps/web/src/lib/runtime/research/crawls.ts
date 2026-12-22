@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { and, asc, eq, gte, inArray, sql } from 'drizzle-orm';
 
 import { db, type Tx } from '@/lib/db';
+import { inOrder } from '@/lib/in-order';
 import { enqueueJob } from '@/lib/queue/jobs';
 import type { JobRecord } from '@/lib/queue/types';
 import {
@@ -118,21 +119,23 @@ async function reportCrawl(
   tx: Tx,
   crawl: Pick<Crawl, 'id' | 'agentId' | 'sessionId' | 'runId' | 'seedUrl'>,
 ) {
-  const [{ status, reason }] = await tx
-    .select({ status: webCrawls.status, reason: webCrawls.reason })
-    .from(webCrawls)
-    .where(eq(webCrawls.id, crawl.id));
-  const pages = await tx
-    .select({
-      sourceId: webCitations.id,
-      url: webCitations.url,
-      title: webCitations.title,
-      excerpt: sql<string>`left(${webCitations.excerpt}, 160)`,
-    })
-    .from(webCitations)
-    .where(eq(webCitations.crawlId, crawl.id))
-    .orderBy(asc(webCitations.rank))
-    .limit(crawlLimits.maxPages);
+  const [[{ status, reason }], pages] = await Promise.all([
+    tx
+      .select({ status: webCrawls.status, reason: webCrawls.reason })
+      .from(webCrawls)
+      .where(eq(webCrawls.id, crawl.id)),
+    tx
+      .select({
+        sourceId: webCitations.id,
+        url: webCitations.url,
+        title: webCitations.title,
+        excerpt: sql<string>`left(${webCitations.excerpt}, 160)`,
+      })
+      .from(webCitations)
+      .where(eq(webCitations.crawlId, crawl.id))
+      .orderBy(asc(webCitations.rank))
+      .limit(crawlLimits.maxPages),
+  ]);
   await reportToOwner(tx, crawl, {
     key: `web.crawl:${crawl.id}`,
     source: 'external',
@@ -168,7 +171,7 @@ export async function requestCrawlCancellation(
     })
     .where(and(filter, eq(webCrawls.status, 'queued')))
     .returning();
-  for (const crawl of queued) await reportCrawl(tx, crawl);
+  await inOrder(queued, (crawl) => reportCrawl(tx, crawl));
   const pending = await tx
     .update(webCrawls)
     .set({

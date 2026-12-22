@@ -14,6 +14,7 @@ import type {
   SessionLogSource,
   SessionView,
 } from '@/lib/server/session-queries';
+import { logEntryId, sessionStatusLabel } from '@/lib/session-display';
 
 const plain = 'whitespace-pre-wrap wrap-anywhere';
 
@@ -27,25 +28,37 @@ export function SessionLog({
   session,
   agentName,
   administrator = 'Administrator',
+  linked = false,
   renderProposal,
 }: {
   session: Pick<SessionView, 'entries' | 'waiting' | 'preview'>;
   agentName: string;
   /** How to call whoever writes as the administrator. */
   administrator?: string;
+  /** Lets a link point at one entry. Only one log on a page can. */
+  linked?: boolean;
   renderProposal?: (proposal: SessionLogProposal) => ReactNode;
 }) {
   return (
     <>
-      {session.entries.map((entry) => (
-        <LogEntry
-          key={entry.seq}
-          entry={entry}
-          agentName={agentName}
-          administrator={administrator}
-          renderProposal={renderProposal}
-        />
-      ))}
+      {session.entries.map((entry) => {
+        const content = (
+          <LogEntry
+            key={entry.seq}
+            entry={entry}
+            agentName={agentName}
+            administrator={administrator}
+            renderProposal={renderProposal}
+          />
+        );
+        return linked ? (
+          <div key={entry.seq} id={logEntryId(entry.seq)} className="mission-log-entry">
+            {content}
+          </div>
+        ) : (
+          content
+        );
+      })}
       {session.waiting.map((event) => (
         <LogEvent key={event.id} event={event} administrator={administrator} />
       ))}
@@ -122,7 +135,9 @@ function LogEvent({ event, administrator }: { event: SessionLogEvent; administra
     <Message from="user">
       <MessageContent>
         <p className="flex flex-wrap items-baseline gap-x-2">
-          <strong>{event.source === 'administrator' ? administrator : 'From outside'}</strong>
+          <strong>
+            {event.source === 'administrator' ? administrator : (event.from ?? 'From outside')}
+          </strong>
           <span className="muted text-xs">
             {event.type !== 'message' && event.type !== 'test.event' && `${words(event.type)} · `}
             <Moment at={event.at} />
@@ -152,11 +167,9 @@ function LogCall({ call }: { call: SessionLogCall }) {
   const { action } = call;
   return (
     // What would go out is the point of a proposal, so it shows without opening anything.
-    <details className="run-detail rounded-md border border-border" open={Boolean(action)}>
+    <details className="session-step" open={Boolean(action)}>
       <summary>
-        <div>
-          <span className="run-title">{words(call.tool)}</span>
-        </div>
+        <span className="session-step-title">{words(call.tool)}</span>
         <span className="state-label">{callState(call)}</span>
         <ChevronDown size={14} className="disclosure-chevron" aria-hidden="true" />
       </summary>
@@ -246,11 +259,9 @@ export function SessionWork({
           <ul className="grid min-w-0 gap-2" role="list">
             {session.tasks.map((task) => (
               <li key={task.id} className="min-w-0">
-                <details className="run-detail rounded-md border border-border">
+                <details className="session-step">
                   <summary>
-                    <div>
-                      <span className="run-title">{task.objective}</span>
-                    </div>
+                    <span className="session-step-title">{task.objective}</span>
                     <span className="state-label">{sessionStatusLabel(task.status)}</span>
                     <ChevronDown size={14} className="disclosure-chevron" aria-hidden="true" />
                   </summary>
@@ -275,18 +286,4 @@ function WorkText({ label, text }: { label: string; text: string }) {
       {text ? <p className={plain}>{text}</p> : <p className="muted">Nothing written yet.</p>}
     </section>
   );
-}
-
-const statusLabels: Record<SessionView['status'], string> = {
-  awake: 'Working on it',
-  sleeping: 'Waiting',
-  ended: 'Ended',
-  failed: 'Failed',
-};
-export const sessionStatusLabel = (status: SessionView['status']) => statusLabels[status];
-
-/** AI spending in dollars. One try can cost a fraction of a cent. */
-export function sessionCost(spendMicros: number) {
-  const dollars = spendMicros / 1_000_000;
-  return `$${dollars.toFixed(dollars > 0 && dollars < 0.01 ? 4 : 2)}`;
 }

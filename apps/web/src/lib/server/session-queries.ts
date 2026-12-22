@@ -5,6 +5,7 @@ import { z } from 'zod';
 
 import { requireAdmin } from '@/lib/auth';
 import { db } from '@/lib/db';
+import { readableEvent } from '@/lib/readable-event';
 import { type ChatConfigReview, reviewableChatConfig } from '@/lib/runtime/chat-config-proposal';
 import {
   actionIntents,
@@ -30,6 +31,8 @@ export interface SessionLogEvent {
   at: string;
   source: SessionEventSource;
   type: string;
+  /** Who wrote it, when the event says so. */
+  from?: string;
   body: string;
 }
 
@@ -297,7 +300,7 @@ function logEvent(event: typeof sessionInbox.$inferSelect): SessionLogEvent {
     at: event.createdAt.toISOString(),
     source: event.source,
     type: event.type,
-    body: event.body,
+    ...readableEvent(event),
   };
 }
 

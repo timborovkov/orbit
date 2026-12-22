@@ -58,9 +58,23 @@ test('the admin can enable Sarah’s inbox and inspect a draft on mobile', async
     await expect(page.getByRole('button', { name: 'Turn off email' })).toBeVisible();
 
     const emailRoutine = await openRoutine(page, 'Reply to email');
-    await expect(emailRoutine.getByRole('radio', { name: 'Ask me first' })).toBeChecked();
+    // An address alone lets it read. Answering is a permission of its own.
+    await expect(emailRoutine.getByRole('radio', { name: 'Only read' })).toBeChecked();
+    await emailRoutine.getByRole('radio', { name: 'Ask me first' }).check();
+    await expect(page.getByText('Reply to email: ask me first')).toBeVisible();
+    await expect
+      .poll(async () => {
+        const [saved] = await sql`SELECT a.enabled_tools @> '["email.send"]' AS granted,
+          a.approval_tools @> '["email.send"]' AS asks FROM agents a WHERE a.id=${agentId}`;
+        return saved;
+      })
+      .toEqual({ granted: true, asks: true });
     const pace = emailRoutine.getByRole('button', { name: /^How fast it answers/ });
     await expect(pace).toContainText('After 1 minute');
+    // Next adds a second history entry when a routine opens while a save still settles, so load
+    // the page again before going back. The choice is still there.
+    await page.reload();
+    await expect(emailRoutine.getByRole('radio', { name: 'Ask me first' })).toBeChecked();
     // The list and its routines work from the keyboard.
     const discovery = page.getByRole('article', { name: 'Find conversations to join' });
     await page

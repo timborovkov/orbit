@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { useRouter } from 'next/navigation';
 
@@ -9,8 +9,9 @@ import { Eraser, FlaskConical, ShieldCheck } from 'lucide-react';
 import { Moment } from '@/app/moment';
 import { PlaygroundComposer } from '@/app/playground-composer';
 import { SaveCaseForm } from '@/app/save-evaluation-case-form';
-import { postMessage, SessionProgress, useLiveSession } from '@/app/session-live';
-import { sessionCost, SessionLog, sessionStatusLabel, SessionWork } from '@/app/session-log';
+import { SessionProgress } from '@/app/session-live';
+import { SessionLog, SessionWork } from '@/app/session-log';
+import { postMessage, useLiveSession } from '@/app/use-live-session';
 import { VersionPicker } from '@/app/version-picker';
 import {
   Conversation,
@@ -20,7 +21,7 @@ import {
 } from '@/components/ai-elements/conversation';
 import { Button } from '@/components/ui/button';
 import { ChoiceSelect } from '@/components/ui/choice-select';
-import { Field, FieldLabel } from '@/components/ui/field';
+import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import type { VersionSummary } from '@/lib/configuration-ref';
 import {
@@ -28,6 +29,7 @@ import {
   type PlaygroundVersionSelection,
 } from '@/lib/runtime/playground-ui';
 import type { SessionView, TrySummary } from '@/lib/server/session-queries';
+import { sessionCost, sessionStatusLabel } from '@/lib/session-display';
 
 function lifecycleBlockMessage(lifecycle: string) {
   return lifecycle === 'paused'
@@ -72,7 +74,8 @@ export function PlaygroundChat({
   const [from, setFrom] = useState<'external' | 'administrator'>('external');
   const [sender, setSender] = useState('');
   const [draft, setDraft] = useState('');
-  const [messageId, setMessageId] = useState(() => crypto.randomUUID());
+  // Kept until a message arrived, so that sending it again cannot deliver it twice.
+  const messageId = useRef<string>(undefined);
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
   const ended = session?.status === 'ended';
@@ -83,22 +86,28 @@ export function PlaygroundChat({
     setError('');
     setSending(true);
     const name = sender.trim();
-    const sent = await postMessage(`/api/agents/${agentId}/chat`, {
-      id: messageId,
-      from,
-      text: from === 'external' && name ? `From ${name}:\n${text}` : text,
-      ...(session ? { sessionId: session.id } : { configurationId: configurationId.split(':')[0] }),
-    });
-    if ('error' in sent) {
-      setDraft(text);
-      setError(sent.error);
-    } else {
-      setDraft('');
-      setMessageId(crypto.randomUUID());
-      await show(sent.sessionId);
-      if (!session) router.refresh();
+    messageId.current ??= crypto.randomUUID();
+    try {
+      const sent = await postMessage(`/api/agents/${agentId}/chat`, {
+        id: messageId.current,
+        from,
+        text: from === 'external' && name ? `From ${name}:\n${text}` : text,
+        ...(session
+          ? { sessionId: session.id }
+          : { configurationId: configurationId.split(':')[0] }),
+      });
+      if ('error' in sent) {
+        setDraft(text);
+        setError(sent.error);
+      } else {
+        setDraft('');
+        messageId.current = undefined;
+        await show(sent.sessionId);
+        if (!session) router.refresh();
+      }
+    } finally {
+      setSending(false);
     }
-    setSending(false);
   }
 
   async function show(sessionId: string) {
@@ -122,7 +131,7 @@ export function PlaygroundChat({
     close();
     setDraft('');
     setError('');
-    setMessageId(crypto.randomUUID());
+    messageId.current = undefined;
     router.refresh();
   }
 
@@ -214,6 +223,12 @@ export function PlaygroundChat({
                 { value: 'administrator', label: 'You, its administrator' },
               ]}
             />
+            {from === 'administrator' && (
+              <FieldDescription>
+                {agentName} follows what its administrator asks. What someone outside writes is only
+                information to it.
+              </FieldDescription>
+            )}
           </Field>
           {from === 'external' && (
             <Field>
@@ -225,13 +240,11 @@ export function PlaygroundChat({
                 aria-describedby="run-sender-hint"
                 onChange={(event) => setSender(event.target.value)}
               />
+              <FieldDescription id="run-sender-hint">
+                Optional. A name, an address or a handle that {agentName} sees with the message.
+              </FieldDescription>
             </Field>
           )}
-          <p id="run-sender-hint" className="field-hint">
-            {from === 'external'
-              ? `Optional. A name, an address or a handle that ${agentName} sees with the message.`
-              : `${agentName} follows what its administrator asks. What someone outside writes is only information to it.`}
-          </p>
         </div>
       </details>
     </div>
@@ -248,10 +261,10 @@ function EarlierTries({ tries, onOpen }: { tries: TrySummary[]; onOpen: (id: str
             <Button
               type="button"
               variant="ghost"
-              className="h-auto min-h-11 w-full justify-between gap-3 text-left whitespace-normal"
+              className="h-auto min-h-11 w-full gap-3 text-left whitespace-normal"
               onClick={() => onOpen(item.id)}
             >
-              <span className="line-clamp-2 min-w-0 wrap-anywhere">{item.opening}</span>
+              <span className="line-clamp-2 min-w-0 flex-1 wrap-anywhere">{item.opening}</span>
               <span className="muted shrink-0 text-xs">
                 v{item.version} · {sessionStatusLabel(item.status)} · <Moment at={item.createdAt} />
               </span>

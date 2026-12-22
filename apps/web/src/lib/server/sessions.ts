@@ -76,17 +76,19 @@ export async function messageTestSession(
 ): Promise<{ message: string } | { error: string }> {
   requirePrincipalScope('operate');
   return await db().transaction(async (tx) => {
-    const [agent] = await tx.select().from(agents).where(eq(agents.id, agentId)).for('update');
-    const [session] = await tx
-      .select({ id: agentSessions.id })
-      .from(agentSessions)
-      .where(
-        and(
-          eq(agentSessions.id, sessionId),
-          eq(agentSessions.agentId, agentId),
-          eq(agentSessions.kind, 'playground'),
+    const [[agent], [session]] = await Promise.all([
+      tx.select().from(agents).where(eq(agents.id, agentId)).for('update'),
+      tx
+        .select({ id: agentSessions.id })
+        .from(agentSessions)
+        .where(
+          and(
+            eq(agentSessions.id, sessionId),
+            eq(agentSessions.agentId, agentId),
+            eq(agentSessions.kind, 'playground'),
+          ),
         ),
-      );
+    ]);
     if (!agent || !session) return { error: 'Session not found.' };
     if (!canStartSession(agent.lifecycle)) return inactive(agent.lifecycle);
     return (await postEvent(tx, sessionId, toEvent(input))) === 'ended'

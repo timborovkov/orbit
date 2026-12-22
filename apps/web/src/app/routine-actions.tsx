@@ -1,40 +1,15 @@
 'use client';
 
-import { type FormEvent, useState, useTransition } from 'react';
+import { type FormEvent, useState } from 'react';
 
 import { changeScheduleTime, sendMissionMessage } from '@/actions/mission';
+import { useAction } from '@/app/use-action';
 import { useHydrated } from '@/app/use-hydrated';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Field, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
-import { useToast } from '@/components/ui/toast';
-
-type Action = (form: FormData) => Promise<{ error?: string; message?: string }>;
-
-export function useAction() {
-  const { toast } = useToast();
-  const [pending, startTransition] = useTransition();
-  function run(action: Action, fields: Record<string, string> | FormData, done?: () => void) {
-    startTransition(async () => {
-      const form = fields instanceof FormData ? fields : new FormData();
-      if (!(fields instanceof FormData))
-        for (const [name, value] of Object.entries(fields)) form.set(name, value);
-      try {
-        const result = await action(form);
-        if (result.error) {
-          toast(result.error, { variant: 'error' });
-          return;
-        }
-        toast(result.message ?? 'Done');
-        done?.();
-      } catch {
-        toast('That did not work. Check your connection and try again.', { variant: 'error' });
-      }
-    });
-  }
-  return [pending, run] as const;
-}
+import { localValue } from '@/lib/local-time';
 
 /** Asks the agent in a message. What comes of it follows the same rules as everything else. */
 export function AskRoutine({
@@ -61,11 +36,6 @@ export function AskRoutine({
       {pending ? 'Asking…' : label}
     </Button>
   );
-}
-
-/** A local date and time as `datetime-local` holds it. */
-export function localValue(at: Date) {
-  return new Date(at.getTime() - at.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 }
 
 /** Moves or skips a single time. How often it comes back stays as it is. */

@@ -1,6 +1,7 @@
 import { and, eq, inArray } from 'drizzle-orm';
 
 import { db, type Tx } from '@/lib/db';
+import { inOrder } from '@/lib/in-order';
 import { enqueueJob } from '@/lib/queue/jobs';
 import { channelAction } from '@/lib/runtime/channels/registry';
 import type { ActionIntent } from '@/lib/runtime/channels/types';
@@ -167,7 +168,7 @@ export async function reportOutcomes(store: Tx, outboundIds: string[]) {
     .leftJoin(jobs, eq(jobs.id, outboundActions.jobId))
     .innerJoin(actionIntents, eq(actionIntents.id, outboundActions.intentId))
     .where(inArray(outboundActions.id, outboundIds));
-  for (const { intent, outbound, job } of rows) {
+  await inOrder(rows, async ({ intent, outbound, job }) => {
     // While its job is claimed, the current attempt is the one that blocked it.
     const attempts = job?.status === 'claimed' ? job.attempts - 1 : job?.attempts;
     // An introduction is its own target, whose agreements and draft stay on record.
@@ -184,7 +185,7 @@ export async function reportOutcomes(store: Tx, outboundIds: string[]) {
           }
         : { type: 'action.not_sent', text: `Not delivered. ${outbound.reason ?? ''}` },
     );
-  }
+  });
 }
 
 export async function loadOutboundForDispatch(outboundId: string, store = db()) {

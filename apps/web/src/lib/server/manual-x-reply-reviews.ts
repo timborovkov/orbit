@@ -86,6 +86,7 @@ export async function getXReplyReviews(
     .select({
       id: xReplyReviews.id,
       runId: xReplyReviews.runId,
+      sessionId: xReplyReviews.sessionId,
       postId: xReplyReviews.postId,
       threadId: sourceEvents.threadId,
       source: sourceEvents.text,

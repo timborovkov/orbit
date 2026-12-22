@@ -110,7 +110,7 @@ export function WorkspaceTabs({
       return;
     }
     const target = url.hash && document.getElementById(url.hash.slice(1));
-    if (!target || !target.closest('.channel-page')) return;
+    if (!target || !target.closest('.channel-page, .mission-log')) return;
     const disclosure = target.closest('details');
     if (disclosure) disclosure.open = true;
     // A setting of an activity that is off stays hidden, so land on the activity instead.

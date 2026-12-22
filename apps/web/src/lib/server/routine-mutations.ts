@@ -59,6 +59,7 @@ export async function persistRoutineSetting(
   } = {},
 ): Promise<{ error?: string; message?: string; notice?: string }> {
   const permissions = routinePermissions[routineId];
+  const permitted = new Set(permissions);
   if (!permissions || !channelRoutines().some(({ id }) => id === routineId))
     return { error: 'Choose a built-in routine.' };
   return db().transaction(async (tx) => {
@@ -122,7 +123,7 @@ export async function persistRoutineSetting(
           approvalTools:
             choice === 'ask'
               ? [...new Set([...asksFirst, ...permissions])]
-              : asksFirst.filter((tool) => !permissions.includes(tool)),
+              : asksFirst.filter((tool) => !permitted.has(tool)),
         }),
       },
     );

@@ -88,13 +88,13 @@ export async function callSessionModel(options: {
       z.toJSONSchema(input, { io: 'input' }),
     ]),
   ]);
-  const rejected: string[] = [];
+  const rejected = new Set<string>();
   for (;;) {
     const quote = hasSpendCap(parseBudgets(agent.budgets))
       ? await quoteOpenRouter(
           profile,
           options.signal,
-          { throttledProviders: rejected, requireTools: hasTools, maxInputTokens },
+          { throttledProviders: [...rejected], requireTools: hasTools, maxInputTokens },
           options.fetchImpl,
         )
       : undefined;
@@ -163,8 +163,8 @@ export async function callSessionModel(options: {
       const refused = refusedUnbilled(error);
       if (refused) await settle(0, 0);
       const upstream = quote && upstreamProvider(quote.endpoint);
-      if (refused && upstream && !rejected.includes(upstream) && rejected.length < MAX_PROVIDERS) {
-        rejected.push(upstream);
+      if (refused && upstream && !rejected.has(upstream) && rejected.size < MAX_PROVIDERS) {
+        rejected.add(upstream);
         continue;
       }
       throw new ProviderInferenceError(

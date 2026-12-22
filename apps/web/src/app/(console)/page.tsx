@@ -38,7 +38,7 @@ type Overview = Awaited<Awaited<ReturnType<typeof getOverview>>['data']>;
 
 /** What the administrator has to decide or look into, one line for each agent and reason. */
 function waitingItems(team: Overview['team']) {
-  return team.flatMap(({ id, name, pendingApprovals, recentFailures }) => [
+  return team.flatMap(({ id, name, pendingApprovals, recentFailures, problem }) => [
     ...(pendingApprovals > 0
       ? [
           {
@@ -46,6 +46,16 @@ function waitingItems(team: Overview['team']) {
             text: `${name} has ${pendingApprovals} ${pendingApprovals === 1 ? 'request' : 'requests'} waiting for your approval`,
             action: 'Review',
             href: `/approvals?agent=${id}`,
+          },
+        ]
+      : []),
+    ...(problem
+      ? [
+          {
+            key: `${id}-problem`,
+            text: `${name} ran into a problem and will try again. ${problem}`,
+            action: 'See what it did',
+            href: `/agents/${id}?tab=log`,
           },
         ]
       : []),
@@ -141,9 +151,9 @@ async function OverviewContent({ data }: Awaited<ReturnType<typeof getOverview>>
           </div>
           <AgentRoster
             signals={false}
-            agents={team.slice(0, 5).map(({ lastRunAt, ...agent }) => ({
+            agents={team.slice(0, 5).map(({ lastWorkedAt, ...agent }) => ({
               ...agent,
-              lastRun: lastRunAt && formatRelativeTime(lastRunAt),
+              lastWorked: lastWorkedAt && formatRelativeTime(lastWorkedAt),
             }))}
           />
         </section>

@@ -142,10 +142,11 @@ export function HistoryWorkbench({
             <div className="history-empty">
               <History size={24} aria-hidden="true" />
               <p>
-                Nothing yet. Everything the agent works on is listed here.{' '}
-                <Link className="person-source-link" href={`/agents/${agentId}?tab=playground`}>
-                  Try it out
-                </Link>
+                No earlier work.{' '}
+                <Link className="person-source-link" href={`/agents/${agentId}?tab=log`}>
+                  What it did
+                </Link>{' '}
+                shows everything it works on now.
               </p>
             </div>
           )}

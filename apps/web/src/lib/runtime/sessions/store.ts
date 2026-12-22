@@ -4,6 +4,7 @@ import type { ModelMessage } from 'ai';
 import { and, asc, eq, gt, gte, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 
 import { db, type Tx } from '@/lib/db';
+import { inOrder } from '@/lib/in-order';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
 import { enqueueJob } from '@/lib/queue/jobs';
 import type { JobRecord } from '@/lib/queue/types';
@@ -640,10 +641,10 @@ export async function wakeAfterError(tx: Tx, agentId: string) {
     // Parents first, the order in which a finishing child locks them.
     .orderBy(asc(agentSessions.createdAt))
     .for('update');
-  for (const session of held) {
+  await inOrder(held, async (session) => {
     await change(tx, session.id, { failures: 0 });
     if (session.status === 'sleeping') await wake(tx, session);
-  }
+  });
 }
 
 /** Queue open sessions whose job is gone: after a resume, or after a worker let one go. */
@@ -696,13 +697,14 @@ export async function endSessionsForStop(tx: Tx, agentId: string) {
     // Parents first, the order in which a finishing child locks them.
     .orderBy(asc(agentSessions.createdAt))
     .for('update');
-  for (const { id, kind } of open)
-    await change(tx, id, {
+  await inOrder(open, ({ id, kind }) =>
+    change(tx, id, {
       ...(kind === 'mission' ? { status: 'sleeping' } : { status: 'ended', endedAt: new Date() }),
       executionToken: null,
       wakeAt: null,
       jobId: null,
       preview: '',
       lastError: 'The agent was stopped.',
-    });
+    }),
+  );
 }

@@ -260,7 +260,7 @@ export function MemoryWorkbench({
         <div className="follow-ups-empty">
           <p>
             {page === 1
-              ? 'No memories yet. Facts the agent learns during runs appear here.'
+              ? 'No memories yet. Facts the agent learns while it works appear here.'
               : 'No memories on this page.'}
           </p>
         </div>

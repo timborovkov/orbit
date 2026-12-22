@@ -42,10 +42,11 @@ export async function createAgentFromTemplate(
     const [workspace] = await tx.select().from(controls).where(eq(controls.id, 1)).for('share');
     const config = configSchema.parse({ ...template.config, ...data });
     const { options, skills, remote } = await startingToolLibrary(tx);
-    const { grant, remove } = template.toolDefaults;
+    const { grant } = template.toolDefaults;
+    const removed = new Set(template.toolDefaults.remove);
     const granted = new Set(
       [...(workspace?.toolDefaults.grant ?? []), ...grant].filter(
-        (id) => Object.hasOwn(options, id) && !remove.includes(id),
+        (id) => Object.hasOwn(options, id) && !removed.has(id),
       ),
     );
     const enabledTools = Array.from(granted).filter(

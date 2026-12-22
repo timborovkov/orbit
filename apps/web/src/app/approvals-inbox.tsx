@@ -40,6 +40,7 @@ import { INTRODUCTION_REVIEW } from '@/lib/runtime/introductions/types';
 import { EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
 import { dmReviewHref } from '@/lib/runtime/x/dm/input';
 import { parsePublication, X_POST_ACTION } from '@/lib/runtime/x/publication-input';
+import { originQuery } from '@/lib/session-display';
 import type { TregWriteReview } from '@/lib/treg';
 import { cn } from '@/lib/utils';
 
@@ -53,6 +54,8 @@ export interface ApprovalItem {
   agentLifecycle?: string;
   actionType: string;
   runId: string | null;
+  /** Where the agent's log shows it asking for this. */
+  logEntry?: number | null;
   introductionId: string | null;
   introduces: string[] | null;
   recipients: string[];
@@ -112,7 +115,8 @@ function AgeWithTooltip({ value, renderedAt }: { value: Date | string; renderedA
 }
 
 function ProposalContext({ item }: { item: ApprovalItem }) {
-  if (!item.runId && !item.introductionId) return null;
+  const source = originQuery(item);
+  if (!source && !item.introductionId) return null;
   return (
     <div className="approvals-proposal-context">
       {item.introductionId && (
@@ -126,11 +130,7 @@ function ProposalContext({ item }: { item: ApprovalItem }) {
           <span className="wrap-break-word">Subject {item.subject}</span>
         </>
       )}
-      {item.runId && (
-        <Link href={`/agents/${item.agentId}?run=${item.runId}#run-${item.runId}`}>
-          See how it got here
-        </Link>
-      )}
+      {source && <Link href={`/agents/${item.agentId}${source}`}>See how it got here</Link>}
     </div>
   );
 }

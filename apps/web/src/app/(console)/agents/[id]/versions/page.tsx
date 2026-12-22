@@ -117,7 +117,7 @@ export default async function VersionsPage({
                 new URLSearchParams({ agent: id, left: leftRef, right: rightRef }).toString()
               }
             >
-              Run eval on these versions
+              Compare these versions on your cases
             </Link>
           </>
         )}

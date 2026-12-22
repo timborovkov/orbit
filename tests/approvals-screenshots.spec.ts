@@ -263,7 +263,12 @@ test('John reviews a discovered X reply and sees its fixture delivery in History
     await completeJob(job!.id, workerId);
 
     await page.setViewportSize({ width: 390, height: 844 });
+    // The request opens the step of the log that asked for it.
     await page.goto(origin!);
+    const step = page.locator(new URL(page.url()).hash);
+    await expect(step).toBeInViewport();
+    await expect(step.getByText('X reply', { exact: true })).toBeVisible();
+    await openWorkspaceTab(page, 'History');
     const activity = page.getByRole('region', { name: 'What it sent' });
     const outcome = activity.getByRole('listitem').filter({ hasText: 'Fixture X reply sent' });
     await expect(outcome.getByText('Reply ID 90001')).toBeVisible();

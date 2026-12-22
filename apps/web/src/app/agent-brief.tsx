@@ -43,7 +43,7 @@ export function AgentBrief({
         action={saveConfiguration}
         label="Save brief"
         configurationDraft
-        saveHint={`${name} follows the new brief from its next run. You can always go back to an earlier brief.`}
+        saveHint={`${name} follows the new brief from now on. You can always go back to an earlier brief.`}
         saveState
       >
         <input type="hidden" name="agentId" value={id} />

@@ -27,7 +27,7 @@ const copy: Record<OpenRouterKeySource, { status: string; detail: ReactNode }> =
   },
   none: {
     status: 'Not connected',
-    detail: 'Nothing can run until you add a key from your OpenRouter account.',
+    detail: 'It cannot work until you add a key from your OpenRouter account.',
   },
 };
 

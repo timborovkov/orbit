@@ -67,15 +67,17 @@ test('template copies, independent versions, encrypted keys and durable manual r
   await expect(browsing).toBeEnabled();
   await browsing.click();
   await expect(browsing).not.toBeChecked();
-  const discovery = await openRoutine(page, 'Find conversations to join');
-  const pace = await openSetting(discovery, 'How often');
-  const cap = pace.getByLabel('Posts to read each time, at most');
-  await cap.fill('51');
+  const mentions = await openRoutine(page, 'Reply to mentions and comments');
+  const pace = await openSetting(mentions, 'How fast it answers');
+  await chooseOption(pace.getByRole('combobox'), 'custom');
+  const cap = pace.getByLabel('Seconds to wait');
+  await cap.fill('86401');
   await pace.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(cap).toBeFocused();
   await pace.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(pace).toBeHidden();
   // Working alone is confirmed first, and backing out changes nothing.
+  const discovery = await openRoutine(page, 'Find conversations to join');
   await discovery.getByRole('radio', { name: 'By itself' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click();
   await expect(discovery.getByRole('radio', { name: 'By itself' })).not.toBeChecked();
@@ -133,20 +135,9 @@ test('template copies, independent versions, encrypted keys and durable manual r
   await page.getByRole('button', { name: 'Save lookups' }).click();
   await expect(page.getByText('Lookups saved.')).toBeVisible();
   await capturePage(page, 'test-results/treg-grants-desktop.png');
-  await openAccessSection(page, 'Blocked tools');
-  await chooseOption(page.getByLabel('Tool', { exact: true }), 'treg.people.search');
-  await chooseOption(page.getByLabel('While doing', { exact: true }), 'introductions');
-  await page.getByRole('button', { name: 'Block it there' }).click();
-  await page.getByRole('button', { name: 'Save blocked tools' }).click();
-  await expect(page.getByText('Blocked tools saved.')).toBeVisible();
   await page.reload();
-  const removeException = page.getByRole('button', { name: /^Unblock Search for people/ });
-  await expect(removeException).toBeVisible();
-  await page.setViewportSize({ width: 390, height: 844 });
-  await capturePage(page, 'test-results/tool-exceptions-mobile.png');
-  await removeException.click();
-  await page.getByRole('button', { name: 'Save blocked tools' }).click();
-  await expect(page.getByText('Blocked tools saved.')).toBeVisible();
+  await openAccessSection(page, 'Company and people data');
+  await expect(page.getByRole('switch', { name: 'Search for people' })).toBeChecked();
   await page.setViewportSize({ width: 1440, height: 900 });
   await openAccessSection(page, 'AI model');
   await expect(page.getByRole('heading', { name: 'Not connected', exact: true })).toBeVisible();
@@ -215,16 +206,16 @@ test('template copies, independent versions, encrypted keys and durable manual r
   await openWorkspaceTab(page, 'Settings');
   await openAccessSection(page, 'AI model');
   const models = page.getByRole('region', { name: 'Which model it uses', exact: true });
-  const evaluator = models
+  const reading = models
     .locator('details.model-profile-row')
-    .filter({ has: page.getByText('Screening', { exact: true }) });
+    .filter({ has: page.getByText('Delegated reading', { exact: true }) });
   const main = models
     .locator('details.model-profile-row')
     .filter({ has: page.getByText('Main', { exact: true }) });
   await expect(models.locator('details.model-profile-row')).toHaveCount(3);
-  await evaluator.locator(':scope > summary').press('Enter');
+  await reading.locator(':scope > summary').press('Enter');
   await main.locator(':scope > summary').press('Enter');
-  await expect(evaluator.getByLabel('Model ID', { exact: true })).toHaveValue(
+  await expect(reading.getByLabel('Model ID', { exact: true })).toHaveValue(
     'deepseek/deepseek-v4.1-flash-1017',
   );
   await expect(main.getByLabel('Model ID', { exact: true })).toHaveValue(
@@ -232,35 +223,27 @@ test('template copies, independent versions, encrypted keys and durable manual r
   );
 
   await page.setViewportSize({ width: 390, height: 900 });
-  const addOverride = models.getByRole('button', { name: 'Add override' });
-  await addOverride.press('Enter');
-  await expect(addOverride).toHaveAttribute('aria-expanded', 'true');
-  await chooseOption(models.getByRole('combobox', { name: 'Channel', exact: true }), 'x_dm');
-  await models.getByRole('combobox', { name: 'Stage', exact: true }).click();
-  await expect(page.getByRole('option')).toHaveText(['Choose stage', 'Main']);
-  await page.keyboard.press('Escape');
-  await chooseOption(models.getByRole('combobox', { name: 'Channel', exact: true }), 'email');
-  await chooseOption(models.getByRole('combobox', { name: 'Stage', exact: true }), 'main');
-  await models.getByRole('button', { name: 'Add', exact: true }).press('Enter');
-  const emailMain = models
+  const browser = models
     .locator('details.model-profile-row')
-    .filter({ has: page.getByText('Email · Main', { exact: true }) });
-  await expect(emailMain.locator(':scope > summary')).toBeFocused();
-  await emailMain.getByLabel('Total output cap (tokens)').fill('8000');
+    .filter({ has: page.getByText('Browser', { exact: true }) });
+  await expect(browser.locator(':scope > summary')).toContainText('Uses the Main model');
+  await browser.locator(':scope > summary').press('Enter');
+  await browser.getByRole('button', { name: 'Choose a browser model' }).press('Enter');
+  await browser.getByLabel('Total output cap (tokens)').fill('8000');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect((await new AxeBuilder({ page }).include('.model-editor').analyze()).violations).toEqual(
     [],
   );
   await openAccessSection(page, 'Spending limits');
   await openAccessSection(page, 'AI model');
-  await expect(emailMain.getByLabel('Total output cap (tokens)')).toHaveValue('8000');
+  await expect(browser.getByLabel('Total output cap (tokens)')).toHaveValue('8000');
   await page.getByRole('button', { name: 'Save models', exact: true }).click();
   await expect(page.getByText('Version 3', { exact: true })).toBeVisible();
   await page.reload();
-  await expect(emailMain.locator(':scope > summary')).toContainText('8,000 tokens');
-  await emailMain.locator(':scope > summary').click();
-  await emailMain.getByRole('button', { name: /^Remove override/ }).click();
-  await expect(models.locator('details.model-profile-row')).toHaveCount(3);
+  await expect(browser.locator(':scope > summary')).toContainText('8,000 tokens');
+  await browser.locator(':scope > summary').click();
+  await browser.getByRole('button', { name: 'Use the Main model' }).click();
+  await expect(browser.locator(':scope > summary')).toContainText('Uses the Main model');
   await page.getByRole('button', { name: 'Save models', exact: true }).click();
   await expect(page.getByText('Version 4', { exact: true })).toBeVisible();
   await openWorkspaceTab(page, 'Brief');
@@ -331,9 +314,13 @@ test('template copies, independent versions, encrypted keys and durable manual r
   ]);
   await expect
     .poll(async () => {
-      const rows =
-        await sql`SELECT r.input,r.status,c.version FROM simulation_runs r JOIN agent_configurations c ON c.id=r.configuration_id`;
-      return rows.length === 2 && rows.every((r) => r.input === input && r.status === 'failed');
+      const rows = await sql`SELECT i.body,s.status,c.version FROM agent_sessions s
+        JOIN session_inbox i ON i.session_id=s.id
+        JOIN agent_configurations c ON c.id=s.configuration_id WHERE s.kind='playground'`;
+      return (
+        rows.length === 2 &&
+        rows.every((r) => r.body === input && r.status === 'failed' && r.version === 1)
+      );
     })
     .toBe(true);
   await page.goto('/agents');

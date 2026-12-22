@@ -46,6 +46,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   await sql`DELETE FROM jobs WHERE payload->>'agentId'=${id}`;
   for (const table of [
+    'usage_counters',
     'policy_decisions',
     'outbound_actions',
     'action_intents',

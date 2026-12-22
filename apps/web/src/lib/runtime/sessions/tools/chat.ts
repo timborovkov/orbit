@@ -248,6 +248,7 @@ const readRuns = sessionTool({
 });
 
 const words = (text: string) => text.replace(/\s+/g, ' ').trim().toLowerCase();
+const contains = (body: string, quote: string) => words(body).includes(words(quote));
 
 const passToMission = sessionTool({
   name: 'message_mission',
@@ -275,7 +276,7 @@ const passToMission = sessionTool({
       )
       .orderBy(desc(sessionInbox.createdAt))
       .limit(50);
-    const message = said.find(({ body }) => words(body).includes(words(quote)));
+    const message = said.find(({ body }) => contains(body, quote));
     if (!message)
       return {
         result: { error: 'Your administrator did not write that here. Quote them exactly.' },

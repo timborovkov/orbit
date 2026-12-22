@@ -117,12 +117,7 @@ function WeekFlow({ routineId, week }: { routineId: string; week: RoutineWeek })
           </li>
         ))}
       </ol>
-      {week.filtered > 0 && (
-        <p className="muted">
-          {week.filtered} {week.filtered === 1 ? 'was' : 'were'} skipped by your filters before it
-          read them.
-        </p>
-      )}
+      {week.filtered > 0 && <p className="muted">{week.filtered} never reached it.</p>}
     </section>
   );
 }
@@ -336,6 +331,32 @@ const ask: Record<string, { label: string; text: string }> = {
   },
 };
 
+function NextTime({
+  routine,
+  reminder,
+  mission,
+}: {
+  routine: Routine;
+  reminder?: Schedule;
+  mission: RoutineBoard['mission'];
+}) {
+  if (routine.id === EMAIL_REPLY_ROUTINE) return 'As mail arrives';
+  if (routine.trigger === 'inbound') return 'As messages arrive';
+  if (reminder)
+    return (
+      <>
+        Reminded <Moment at={reminder.nextAt.toISOString()} as="sentence" />
+      </>
+    );
+  if (mission?.status === 'awake') return 'It is working now';
+  if (!mission?.wakeAt) return 'When something wakes it';
+  return (
+    <>
+      Looks at its work <Moment at={mission.wakeAt.toISOString()} as="due" />
+    </>
+  );
+}
+
 function NextWork({
   agentId,
   entry: { routine, state, schedules },
@@ -349,33 +370,13 @@ function NextWork({
   connection: XAccount['connection'];
   emailAddress?: string;
 }) {
-  const { mission } = board;
   const last = lastCheck(routine.id, board, connection);
-  const next = schedules.at(0);
   const question = ask[routine.id];
   return (
     <div className="routine-next">
       <div>
         <p className="routine-next-time">
-          {routine.trigger === 'inbound' ? (
-            routine.id === EMAIL_REPLY_ROUTINE ? (
-              'As mail arrives'
-            ) : (
-              'As messages arrive'
-            )
-          ) : next ? (
-            <>
-              Reminded <Moment at={next.nextAt.toISOString()} as="sentence" />
-            </>
-          ) : mission?.status === 'awake' ? (
-            'It is working now'
-          ) : mission?.wakeAt ? (
-            <>
-              Looks at its work <Moment at={mission.wakeAt.toISOString()} as="due" />
-            </>
-          ) : (
-            'When something wakes it'
-          )}
+          <NextTime routine={routine} reminder={schedules.at(0)} mission={board.mission} />
         </p>
         <p className="muted">
           {routine.id === EMAIL_REPLY_ROUTINE ? (
@@ -552,10 +553,7 @@ function NextSection({
         ))}
       {delayed.map((reply) => (
         <p key={reply.id} className="routine-delayed">
-          {routine.id === X_PUBLISH_ROUTINE
-            ? 'Publishes a post'
-            : `Answers ${reply.author ?? 'a message'}`}{' '}
-          <Moment at={reply.at.toISOString()} as="due" />
+          {reply.text} <Moment at={reply.at.toISOString()} as="due" />
         </p>
       ))}
       <WaitingDrafts agentId={agentId} drafts={drafts} />
@@ -744,11 +742,7 @@ export function RoutineWorkbench({
     id: 'timeline',
     group: 'X',
     title: 'Read the home timeline',
-    line: !reading
-      ? 'Off'
-      : xAccount.connection
-        ? 'Before it posts or follows'
-        : 'Needs an X account',
+    line: !reading ? 'Off' : xAccount.connection ? 'When it wants to' : 'Needs an X account',
     tone: !reading ? 'off' : xAccount.connection ? 'on' : 'problem',
     content: (
       <TimelineDetail agentId={agentId} on={reading} connected={Boolean(xAccount.connection)} />

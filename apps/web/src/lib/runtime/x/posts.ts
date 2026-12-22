@@ -1,6 +1,7 @@
 import { and, desc, eq, gte, inArray, sql } from 'drizzle-orm';
 
 import { db } from '@/lib/db';
+import { inOrder } from '@/lib/in-order';
 import { lockApprovalAgent } from '@/lib/runtime/approval-work';
 import {
   lockPeople,
@@ -65,9 +66,8 @@ export async function rememberXPosts(reader: XPostReader, posts: XSearchPost[], 
   if (reader.simulated || !posts.length) return;
   await db().transaction(async (tx) => {
     if (!(await lockApprovalAgent(tx, reader.agentId))) return;
-    const recorded: (typeof sourceEvents.$inferSelect)[] = [];
-    for (const post of posts) {
-      if (!post.authorId) continue;
+    const stored = await inOrder(posts, async (post) => {
+      if (!post.authorId) return [];
       const source = await persistXPost(tx, {
         agentId: reader.agentId,
         providerEventId: post.id,
@@ -88,8 +88,9 @@ export async function rememberXPosts(reader: XPostReader, posts: XSearchPost[], 
           ...(query ? { discoveryQueries: [query] } : {}),
         },
       });
-      if (source?.personIdentityId) recorded.push(source);
-    }
+      return source?.personIdentityId ? [source] : [];
+    });
+    const recorded = stored.flat();
     if (!recorded.length) return;
     // A post can name its author's email address, or an email can name this X account.
     await lockPeople(tx);

@@ -55,8 +55,11 @@ async function lookUp(
 ): Promise<ToolOutcome> {
   const { agentId } = session;
   const reserved = await db().transaction(async (tx) => {
-    const ceiling = await tregAllowance(tx, agentId);
-    const [usage] = await tx.select().from(tregUsage).where(eq(tregUsage.intentId, intentId));
+    // The first takes the agent's lock, and a transaction runs its queries in this order.
+    const [ceiling, [usage]] = await Promise.all([
+      tregAllowance(tx, agentId),
+      tx.select().from(tregUsage).where(eq(tregUsage.intentId, intentId)),
+    ]);
     if (usage) return { usage };
     const key = await keyOf(tx, agentId);
     if (!key || ceiling === 0) return { error: 'Treg is unavailable or its limit is reached.' };

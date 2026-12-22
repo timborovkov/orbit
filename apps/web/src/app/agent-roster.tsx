@@ -13,8 +13,10 @@ export type AgentSummary = {
   lifecycle: LifecycleState;
   pendingApprovals: number;
   recentFailures: number;
+  /** Why its last step failed. */
+  problem: string | null;
   /** Formatted on the server so the first client render matches it. */
-  lastRun: string | null;
+  lastWorked: string | null;
 };
 
 export function AgentRoster({
@@ -59,12 +61,19 @@ export function AgentRoster({
                   {agent.pendingApprovals} waiting for you
                 </Link>
               )}
+              {signals && agent.problem && (
+                <Link href={`/agents/${agent.id}?tab=log`} data-tone="danger">
+                  Ran into a problem
+                </Link>
+              )}
               {signals && agent.recentFailures > 0 && (
                 <Link href={`/agents/${agent.id}?tab=history`} data-tone="danger">
                   {agent.recentFailures} failed in the last 24 hours
                 </Link>
               )}
-              <span>{agent.lastRun ? `Last worked ${agent.lastRun}` : 'Has not worked yet'}</span>
+              <span>
+                {agent.lastWorked ? `Last worked ${agent.lastWorked}` : 'Has not worked yet'}
+              </span>
             </div>
           </div>
           <span className="lifecycle-pill" data-state={agent.lifecycle}>

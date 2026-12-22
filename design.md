@@ -312,7 +312,7 @@ disclosure. The administrator cannot edit either. **Tell {name} something** sits
 below, because a message is how they change the agent’s mind. **See what it did**
 opens the log. **Up next** holds only what has a set time: reminders, and
 answers and posts that are written and wait to go out. **Routines** lists the
-kinds of work and what each may do. Spending against limits and the mission sit
+kinds of work and what each may do. Spending against limits sits
 beside it, and each panel links to the place that edits it. When the agent runs an older version than the one being edited, say
 that the routine states describe the saved version.
 
@@ -516,6 +516,10 @@ viewport height while leaving room to read the conversation. Explain that each
 try uses a little of the AI budget.
 
 ### What it did and History
+
+A request or a sent item links to the step in the log that led to it, and that step is
+highlighted. A step with a tool is a card with its state. What came from outside shows its
+author and text, with raw input and output only inside the card.
 
 **What it did** is the log of the agent’s one ongoing session, oldest first, opening at
 the newest page. Separate three voices: what arrived from outside, labelled **From

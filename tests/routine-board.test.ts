@@ -12,6 +12,8 @@ const databaseUrl =
 process.env.DATABASE_URL = databaseUrl;
 const sql = postgres(databaseUrl);
 const { getComingUp, getRoutineBoard } = await import('@/lib/server/routine-board');
+const { getAgentDirectory, getAgentWorkspace, getApprovalsInbox } =
+  await import('@/lib/server/workspace-queries');
 const { moveSchedule, persistSchedule } = await import('@/lib/server/mission');
 const { budgetDefaults } = await import('@/lib/budgets');
 
@@ -171,6 +173,77 @@ test('what the mission read and decided counts for the routine it belongs to', a
     outcome: 'review',
     draft: 'Our own post.',
   });
+});
+
+test('an approval shows the post it answers and the log entry it came from', async () => {
+  const other = randomUUID();
+  await sql`INSERT INTO agents(id,name,mission,lifecycle,budgets)
+    VALUES(${other},'Approval fixture','Fixture','live',${sql.json(budgetDefaults)})`;
+  try {
+    const [configuration] =
+      await sql`INSERT INTO agent_configurations(agent_id,version,config,actor)
+      SELECT ${other},1,config,${actor} FROM templates WHERE id='sales' RETURNING id`;
+    const session = async (kind: string, parent?: string, call?: string) => {
+      const [row] =
+        await sql`INSERT INTO agent_sessions(agent_id,configuration_id,kind,simulated,status,objective,actor,parent_id,parent_call)
+        VALUES(${other},${configuration!.id},${kind},false,'sleeping','Fixture',${actor},${parent ?? null},${call ?? null}) RETURNING id`;
+      return row!.id as string;
+    };
+    const mission = await session('mission');
+    const task = await session('child', mission, `session:${mission}:4:0`);
+    const chat = await session('admin_chat');
+    // The same post can be stored once for each account that received it.
+    for (const account of ['1', '2'])
+      await sql`INSERT INTO source_events(agent_id,provider,account_id,provider_event_id,payload,text,author_username)
+        VALUES(${other},'x',${account},'900','{"kind":"mention"}','How much is it?','asker')`;
+    const propose = (sessionId: string, seq: number) =>
+      sql`INSERT INTO action_intents(agent_id,session_id,call_key,action_type,payload,recipients,idempotency_key,decision,review_status)
+        VALUES(${other},${sessionId},${`session:${sessionId}:${seq}:0`},'x.reply',
+          ${sql.json({ postId: '900', draft: `From ${sessionId}` })},'[]',${randomUUID()},'needs-approval','pending')`;
+    await propose(mission, 12);
+    await propose(task, 2);
+    await propose(chat, 7);
+
+    const { items } = await getApprovalsInbox(other);
+    expect(items).toHaveLength(3);
+    const entry = (id: string) => items.find(({ draft }) => draft === `From ${id}`)?.logEntry;
+    expect([entry(mission), entry(task), entry(chat)]).toEqual([12, 4, null]);
+    for (const { sourcePost } of items)
+      expect(sourcePost).toMatchObject({ author: '@asker', text: 'How much is it?' });
+    expect((await getAgentWorkspace(other))?.reviews.at(0)?.sourcePost?.author).toBe('@asker');
+
+    const listed = async () => (await getAgentDirectory()).team.find(({ id }) => id === other);
+    expect(await listed()).toMatchObject({ problem: null, lastWorkedAt: null });
+    await sql`INSERT INTO session_entries(session_id,seq,kind,message)
+      VALUES(${mission},12,'assistant','{"role":"assistant","content":"Done."}')`;
+    await sql`UPDATE agent_sessions SET last_error='The model did not answer.', status='awake' WHERE id=${mission}`;
+    expect(await listed()).toMatchObject({
+      problem: 'The model did not answer.',
+      lastWorkedAt: expect.any(Date),
+    });
+    expect((await getAgentWorkspace(other))?.usage.activeRuns).toBe(1);
+  } finally {
+    await sql`DELETE FROM action_intents WHERE agent_id=${other}`;
+    await sql`DELETE FROM source_events WHERE agent_id=${other}`;
+    await sql`DELETE FROM agent_sessions WHERE agent_id=${other}`;
+    await sql`DELETE FROM agent_configurations WHERE agent_id=${other}`;
+    await sql`DELETE FROM agents WHERE id=${other}`;
+  }
+});
+
+test('what is written and waits for its time comes up on the agent and on Home', async () => {
+  const at = new Date(Date.now() + 60_000);
+  const [job] = await sql`INSERT INTO jobs(type,payload,available_at)
+    VALUES('fixture.send',${sql.json({ agentId })},${at}) RETURNING id`;
+  const [intent] =
+    await sql`INSERT INTO action_intents(agent_id,action_type,payload,recipients,idempotency_key,decision)
+    VALUES(${agentId},'x.follow','{"username":"builder"}','[]',${randomUUID()},'allow') RETURNING id`;
+  const [send] =
+    await sql`INSERT INTO outbound_actions(agent_id,intent_id,action_type,status,idempotency_key,body,job_id)
+    VALUES(${agentId},${intent!.id},'x.follow','queued',${randomUUID()},'',${job!.id}) RETURNING id`;
+  const expected = { id: send!.id, at, text: 'Follows @builder' };
+  expect((await getRoutineBoard(agentId, new Date())).delayed).toMatchObject([expected]);
+  expect(await getComingUp()).toContainEqual(expect.objectContaining(expected));
 });
 
 test('a busy week still loads', async () => {

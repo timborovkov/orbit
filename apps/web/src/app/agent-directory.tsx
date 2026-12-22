@@ -19,7 +19,7 @@ import {
 import { lifecycleLabels, lifecycleStates } from '@/lib/lifecycle';
 
 const needsAttention = (agent: AgentSummary) =>
-  agent.pendingApprovals > 0 || agent.recentFailures > 0;
+  agent.pendingApprovals > 0 || agent.recentFailures > 0 || agent.problem !== null;
 
 function subscribeToFilters(onChange: () => void) {
   window.addEventListener('orbit-directory-filter', onChange);

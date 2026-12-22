@@ -7,8 +7,9 @@ import Link from 'next/link';
 import { ArrowUp } from 'lucide-react';
 
 import { ChatConfigCard } from '@/app/chat-config-card';
-import { postMessage, SessionProgress, useLiveSession } from '@/app/session-live';
+import { SessionProgress } from '@/app/session-live';
 import { SessionLog } from '@/app/session-log';
+import { postMessage, useLiveSession } from '@/app/use-live-session';
 import {
   Conversation,
   ConversationContent,
@@ -52,21 +53,24 @@ export function AdminConversation({
     if (!question || sending || !enabled) return;
     setNotice('');
     setSending(true);
-    const sent = await postMessage(`/api/agents/${agentId}/admin-chat`, {
-      id: messageId,
-      text: runId ? `Run ${runId}\n\n${question}` : question,
-    });
-    if ('error' in sent) {
-      setDraft(question);
-      setNotice(sent.error);
-    } else {
-      setDraft('');
-      setMessageId(crypto.randomUUID());
-      await live
-        .open(sent.sessionId)
-        .catch(() => setNotice('Your message was sent. Reload the page to see the reply.'));
+    try {
+      const sent = await postMessage(`/api/agents/${agentId}/admin-chat`, {
+        id: messageId,
+        text: runId ? `Run ${runId}\n\n${question}` : question,
+      });
+      if ('error' in sent) {
+        setDraft(question);
+        setNotice(sent.error);
+      } else {
+        setDraft('');
+        setMessageId(crypto.randomUUID());
+        await live
+          .open(sent.sessionId)
+          .catch(() => setNotice('Your message was sent. Reload the page to see the reply.'));
+      }
+    } finally {
+      setSending(false);
     }
-    setSending(false);
   }
 
   const card = (proposal: SessionLogProposal) => (
@@ -174,7 +178,7 @@ function ChatLog({ empty, children }: { empty: boolean; children: ReactNode }) {
         {empty && (
           <ConversationEmptyState
             title="No messages yet"
-            description="Start here, or open a run in History to ask about a specific decision."
+            description="Ask what it is doing or why, or what you want to change."
           />
         )}
         {children}

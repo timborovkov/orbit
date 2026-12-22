@@ -1,6 +1,7 @@
 import { and, eq, inArray, lte } from 'drizzle-orm';
 
 import { db, type Tx } from '@/lib/db';
+import { inOrder } from '@/lib/in-order';
 import { ensureMission, reportAction } from '@/lib/runtime/sessions/store';
 import { recordApprovalDecision } from '@/lib/runtime/telemetry';
 import { actionIntents, agents, audit, policyDecisions } from '@/lib/schema';
@@ -60,8 +61,8 @@ export async function recordApprovalReviews(
     .returning();
   // An agent that has only worked in runs so far gets its mission here, to learn the decision.
   if (reviewed.some(({ runId }) => runId)) await ensureMission(tx, reviewed[0].agentId);
-  for (const intent of reviewed)
-    await reportAction(tx, intent, {
+  await inOrder(reviewed, (intent) =>
+    reportAction(tx, intent, {
       type: approved ? 'action.approved' : 'action.rejected',
       text: [
         review.reason,
@@ -72,7 +73,8 @@ export async function recordApprovalReviews(
       ]
         .filter(Boolean)
         .join(' '),
-    });
+    }),
+  );
   await tx.insert(policyDecisions).values(
     intents.map(({ id, agentId, runId, sessionId, actionType }) => ({
       intentId: id,

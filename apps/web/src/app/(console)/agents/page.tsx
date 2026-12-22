@@ -12,9 +12,9 @@ export default async function AgentsPage() {
         <CreateAgent templates={presets} />
       </div>
       <AgentDirectory
-        agents={team.map(({ lastRunAt, ...agent }) => ({
+        agents={team.map(({ lastWorkedAt, ...agent }) => ({
           ...agent,
-          lastRun: lastRunAt && formatRelativeTime(lastRunAt),
+          lastWorked: lastWorkedAt && formatRelativeTime(lastWorkedAt),
         }))}
       />
     </main>

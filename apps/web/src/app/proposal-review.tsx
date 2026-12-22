@@ -17,6 +17,7 @@ import { requestText } from '@/lib/approvals/request-text';
 import type { LifecycleState } from '@/lib/lifecycle';
 import { EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
 import type { getAgentWorkspace } from '@/lib/server/workspace-queries';
+import { originQuery } from '@/lib/session-display';
 
 type Workspace = NonNullable<Awaited<ReturnType<typeof getAgentWorkspace>>>;
 
@@ -63,64 +64,72 @@ export function ProposalReview({
         </Empty>
       ) : (
         <ul className="policy-records" aria-label="Requests, waiting ones first">
-          {reviews.map((proposal) => (
-            <li id={`proposal-${proposal.id}`} key={proposal.id}>
-              <div className="approvals-row-meta">
-                <h3 className="approvals-request">
-                  {proposal.status === 'pending' ? 'Wants to ' : 'Wanted to '}
-                  {requestText({
-                    actionType: proposal.actionType,
-                    recipients: proposal.recipients,
-                    author: proposal.sourcePost?.author,
-                    authorId: proposal.sourcePost?.authorId,
-                    introduces: proposal.introduces,
-                  })}
-                </h3>
-                {proposal.status !== 'pending' && (
-                  <span className="state-label">
-                    {proposal.status === 'approved'
-                      ? 'Approved'
-                      : proposal.status === 'rejected'
-                        ? 'Rejected'
-                        : proposal.status}
-                  </span>
+          {reviews.map((proposal) => {
+            const origin = originQuery(proposal);
+            return (
+              <li id={`proposal-${proposal.id}`} key={proposal.id}>
+                <div className="approvals-row-meta">
+                  <h3 className="approvals-request">
+                    {proposal.status === 'pending' ? 'Wants to ' : 'Wanted to '}
+                    {requestText({
+                      actionType: proposal.actionType,
+                      recipients: proposal.recipients,
+                      author: proposal.sourcePost?.author,
+                      authorId: proposal.sourcePost?.authorId,
+                      introduces: proposal.introduces,
+                    })}
+                  </h3>
+                  {proposal.status !== 'pending' && (
+                    <span className="state-label">
+                      {proposal.status === 'approved'
+                        ? 'Approved'
+                        : proposal.status === 'rejected'
+                          ? 'Rejected'
+                          : proposal.status}
+                    </span>
+                  )}
+                </div>
+                {proposal.reason && <p>{proposal.reason}</p>}
+                {proposal.introductionId && (
+                  <Link href={`/people/introductions/${proposal.introductionId}`}>
+                    What each person agreed to
+                  </Link>
                 )}
-              </div>
-              {proposal.reason && <p>{proposal.reason}</p>}
-              {proposal.introductionId && (
-                <Link href={`/people/introductions/${proposal.introductionId}`}>
-                  What each person agreed to
-                </Link>
-              )}
-              {proposal.actionType === EMAIL_INTRODUCTION_ACTION && (
-                <>
-                  <p className="wrap-break-word">To {proposal.recipients.join(', ')}</p>
-                  <p className="wrap-break-word">Subject {proposal.subject}</p>
-                </>
-              )}
-              <FollowingProposal
-                account={proposal.followingAccount}
-                evidence={proposal.followingEvidence}
-                recipients={proposal.recipients}
-              />
-              <ApprovalSourcePost post={proposal.sourcePost} />
-              {proposal.status === 'pending' ? (
-                <ProposalReviewCard
-                  agentId={agentId}
-                  proposal={proposal}
-                  lifecycle={lifecycle}
-                  globalPaused={globalPaused}
+                {proposal.actionType === EMAIL_INTRODUCTION_ACTION && (
+                  <>
+                    <p className="wrap-break-word">To {proposal.recipients.join(', ')}</p>
+                    <p className="wrap-break-word">Subject {proposal.subject}</p>
+                  </>
+                )}
+                <FollowingProposal
+                  account={proposal.followingAccount}
+                  evidence={proposal.followingEvidence}
+                  recipients={proposal.recipients}
                 />
-              ) : (
-                proposal.draft && (
-                  <blockquote className="approvals-preview">{proposal.draft}</blockquote>
-                )
-              )}
-              {proposal.reviewedBy && (
-                <p className="field-hint">Decided by {proposal.reviewedBy}</p>
-              )}
-            </li>
-          ))}
+                <ApprovalSourcePost post={proposal.sourcePost} />
+                {proposal.status === 'pending' ? (
+                  <ProposalReviewCard
+                    agentId={agentId}
+                    proposal={proposal}
+                    lifecycle={lifecycle}
+                    globalPaused={globalPaused}
+                  />
+                ) : (
+                  proposal.draft && (
+                    <blockquote className="approvals-preview">{proposal.draft}</blockquote>
+                  )
+                )}
+                {proposal.reviewedBy && (
+                  <p className="field-hint">Decided by {proposal.reviewedBy}</p>
+                )}
+                {origin && (
+                  <Link className="person-source-link" href={`/agents/${agentId}${origin}`}>
+                    See how it got here
+                  </Link>
+                )}
+              </li>
+            );
+          })}
         </ul>
       )}
     </section>

@@ -60,8 +60,7 @@ export function EmailDraftReview({
           aria-describedby={error ? `${draftId}-hint ${draftId}-error` : `${draftId}-hint`}
         />
         <FieldDescription id={`${draftId}-hint`}>
-          Sending requires Live lifecycle, released global pause, and an enabled mailbox.
-          Destination and threading come from the inbound message.
+          It goes out as a reply in this thread once the agent is live and sending is on.
         </FieldDescription>
         {error && (
           <FieldError className="form-error" id={`${draftId}-error`}>

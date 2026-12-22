@@ -4,6 +4,7 @@ import { FlaskConical, GitCompareArrows } from 'lucide-react';
 
 import { ExternalLink } from '@/components/external-link';
 import { LibraryEmpty } from '@/components/library-table';
+import { comparisonStatusLabel } from '@/lib/evaluation-status';
 import { formatUtcTimestamp } from '@/lib/format';
 
 export interface EvaluationCaseRow {
@@ -27,14 +28,6 @@ export interface EvaluationComparisonRow {
   agentName: string;
   error: string | null;
 }
-
-const statusLabels: Record<string, string> = {
-  queued: 'Waiting to start',
-  running: 'Working on it',
-  completed: 'Done',
-  failed: 'Failed',
-};
-export const comparisonStatusLabel = (status: string) => statusLabels[status] ?? 'Stopped early';
 
 function CaseSource({ sourceLabel, externalSourceHref }: EvaluationCaseRow) {
   return externalSourceHref ? (
@@ -139,7 +132,7 @@ export function EvaluationLists({
       <section aria-labelledby="comparisons-heading">
         <div className="editor-section-heading">
           <h2 id="comparisons-heading">Comparisons</h2>
-          <p className="muted">Open a past side-by-side replay to inspect drafts and policy.</p>
+          <p className="muted">Two versions side by side on the same case.</p>
         </div>
         {comparisons.length === 0 && (
           <LibraryEmpty
