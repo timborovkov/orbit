@@ -38,8 +38,8 @@ export async function proposeDmReply(
       idempotencyKey: `${DM_ACTION}:${message.id}`,
       recipients: ['x:' + message.peer_id],
       requiresReview: !message.automatic,
+      // The private text stays with the message; approvals only point at it.
       payload: {
-        draft: text,
         accountId: message.account_id,
         connectionId: message.connection_id,
         conversationId: message.conversation_id,
