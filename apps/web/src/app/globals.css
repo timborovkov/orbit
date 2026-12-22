@@ -12,6 +12,16 @@
   }
 }
 
+/* Tailwind draws a border in the text color unless told otherwise. */
+@layer base {
+  *,
+  ::before,
+  ::after,
+  ::backdrop {
+    border-color: var(--border);
+  }
+}
+
 /*
   shadcn/ui + AI Elements resolve colors via Tailwind v4 theme tokens
   (--color-*). Map those to Orbit tokens. Do not redefine Orbit --muted
@@ -2335,20 +2345,15 @@ fieldset[aria-disabled='true'] textarea {
   letter-spacing: 0.02em;
   text-transform: uppercase;
 }
-.research-tool-list,
 .research-seeds,
 .seed-list-editor {
   display: grid;
   gap: 16px;
 }
-.research-tool-row,
 .seed-list-row {
   display: flex;
   align-items: flex-end;
   gap: 12px;
-}
-.research-tool-list {
-  gap: 18px;
 }
 @media (max-width: 600px) {
   .seed-list-row {

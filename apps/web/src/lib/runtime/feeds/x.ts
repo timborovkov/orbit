@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { db } from '@/lib/db';
 import type { FeedProvider } from '@/lib/runtime/feeds/types';
+import { xFailure } from '@/lib/runtime/x/credits';
 import { mapXDiscoveryPage, setXDiscoveryFields } from '@/lib/runtime/x/live';
 import { getXUserToken } from '@/lib/runtime/x/oauth';
 
@@ -76,7 +77,7 @@ export async function fetchXFeedPage(
     redirect: 'error',
     signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
   });
-  if (!response.ok) throw new Error('X home timeline unavailable.');
+  if (!response.ok) throw new Error(xFailure(response.status, 'X home timeline unavailable.'));
   const page = pageSchema.parse(await response.json());
   if ((page.data?.length ?? 0) !== page.meta.result_count)
     throw new Error('Incomplete timeline response.');

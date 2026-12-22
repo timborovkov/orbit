@@ -8,6 +8,7 @@ import type { JobRecord } from '@/lib/queue/types';
 import { enqueueChannelEvent } from '@/lib/runtime/channels/ingest';
 import { latestRoutineSetting } from '@/lib/runtime/routines/responses';
 import { X_REPLY_ROUTINE } from '@/lib/runtime/routines/settings';
+import { xFailure } from '@/lib/runtime/x/credits';
 import { compareSnowflake } from '@/lib/runtime/x/fixture';
 import { createLiveXSearchAdapter, XSearchRequestError } from '@/lib/runtime/x/live';
 import { recentXPublications } from '@/lib/runtime/x/mention-context';
@@ -134,7 +135,10 @@ export async function processXOwnReplies(
         .set({
           ...observed,
           ownRepliesPollResult: availability.available
-            ? 'X recent search could not check replies. Orbit will retry.'
+            ? xFailure(
+                failure instanceof XSearchRequestError ? failure.status : undefined,
+                'X recent search could not check replies. Orbit will retry.',
+              )
             : 'X recent search access is unavailable for replies to own posts.',
         })
         .where(match);

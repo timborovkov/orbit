@@ -1111,9 +1111,6 @@ html:has(.console-bar) {
 .template-tool-settings {
   margin: 16px;
 }
-.template-tool-settings > form {
-  padding: 16px;
-}
 .evaluation-input summary {
   width: fit-content;
   color: var(--workspace-accent);
@@ -2763,6 +2760,87 @@ button.browser-live-frame {
   margin: 2px 0 0;
   font-size: 0.875rem;
   line-height: 1.5;
+}
+.badged-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.badged-title label {
+  margin: 0;
+}
+.price-list {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.price-list > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 24px;
+  padding: 12px 20px;
+}
+.price-list > li + li {
+  border-top: 1px solid var(--border);
+}
+.price-list p {
+  margin: 2px 0 0;
+  font-size: 0.875rem;
+}
+@media (width <= 600px) {
+  .price-list > li {
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 12px 16px;
+  }
+}
+/* One choice per tool: the name wraps, the control keeps its column. */
+.starting-tools {
+  display: grid;
+  gap: 28px;
+  padding: 20px;
+}
+.starting-tools .price-list > li {
+  flex-direction: row;
+  align-items: center;
+  padding: 12px 0;
+}
+.starting-tools h3 {
+  font-weight: 600;
+}
+.starting-tools li .badged-title {
+  min-width: 0;
+  font-size: 0.875rem;
+}
+.starting-tools [data-slot='select-trigger'] {
+  flex: none;
+  width: 8.5rem;
+  font-size: 0.875rem;
+}
+.starting-blocks {
+  display: grid;
+  gap: 12px;
+  padding: 20px;
+  border-top: 1px solid var(--border);
+}
+.template-tool-settings > form {
+  padding: 0;
+}
+/* A stacked label needs air above its control. */
+:is(.access-workbench, .research-access, .starting-blocks)
+  label:has(> [data-slot='select-trigger'], > [data-slot='input']) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  margin: 0;
+}
+.setting-list .setting-switch > label {
+  margin: 0;
+}
+.routine-detail > header > .badged-title {
+  margin-bottom: 6px;
 }
 .channel-more > .setting-switch {
   margin-top: 16px;

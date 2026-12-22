@@ -3,9 +3,15 @@ import Link from 'next/link';
 import { ArrowRight } from 'lucide-react';
 
 import { saveChannelGrant, saveFeedGrant } from '@/actions/policy';
-import { type AgentRoutine, type AgentRoutinesInput, problemHref } from '@/app/agent-routines';
+import {
+  type AgentRoutine,
+  type AgentRoutinesInput,
+  outOfCredits,
+  problemHref,
+} from '@/app/agent-routines';
 import { Moment } from '@/app/moment';
 import { type PostSlot, PostWeek } from '@/app/post-week';
+import { PriceBadge } from '@/app/price-badge';
 import { ChangePostTime, CheckNow, DraftPost } from '@/app/routine-actions';
 import { RoutineBrowser, type RoutineEntry } from '@/app/routine-browser';
 import { RoutineLine } from '@/app/routine-links';
@@ -31,11 +37,13 @@ import {
   X_PUBLISH_ROUTINE,
   X_REPLY_ROUTINE,
 } from '@/lib/runtime/routines/settings';
+import { X_CONSOLE_URL } from '@/lib/runtime/x/credits';
 import { followingRoutine } from '@/lib/runtime/x/following/settings';
 import { X_POST_ACTION } from '@/lib/runtime/x/publication-input';
 import type { RoutineBoard, RoutineItem, RoutineWeek } from '@/lib/server/routine-board';
 import type { getXReplyConnection } from '@/lib/server/x-reply-connection';
 import { plainTextSnippet } from '@/lib/text/plain-snippet';
+import { routinePrice, toolPrice } from '@/lib/tool-prices';
 
 type XAccount = Awaited<ReturnType<typeof getXReplyConnection>>;
 type Routine = ReturnType<typeof channelRoutines>[number];
@@ -432,7 +440,11 @@ function ProblemNote({
   return (
     <div className="routine-note" data-tone="problem">
       <p>{problem}.</p>
-      {problem.startsWith('Not allowed') ? (
+      {problem === outOfCredits ? (
+        <ExternalLink className="text-action" href={X_CONSOLE_URL}>
+          Add credits on X <ArrowRight size={14} aria-hidden="true" />
+        </ExternalLink>
+      ) : problem.startsWith('Not allowed') ? (
         <AllowRoutine title={title} choice={choice} values={values} />
       ) : (
         <Link className="text-action" href={problemHref(agentId, entry)}>
@@ -609,11 +621,17 @@ function RoutineDetail({
   );
   const drafts = routineDrafts(routine, input.drafts, week);
   const heading = `routine-${routine.id}-heading`;
+  const price = routinePrice(routine.id);
   return (
     <article className="routine-detail" aria-labelledby={heading}>
       <header>
-        <h2 id={heading}>{state.title}</h2>
-        <p className="muted">{state.description}</p>
+        <div className="badged-title">
+          <h2 id={heading}>{state.title}</h2>
+          <PriceBadge price={price} />
+        </div>
+        <p className="muted">
+          {state.description} {price?.detail}
+        </p>
         <RoutineMode
           title={state.title}
           choice={state.choice}
@@ -703,6 +721,7 @@ function TimelineDetail({
           enabled={on}
           title="Read its home timeline"
           description={on && !connected ? 'Needs an X account.' : 'It has no schedule of its own.'}
+          badge={<PriceBadge price={toolPrice('social.feed')} />}
         />
       </div>
       {feed ? (
@@ -749,6 +768,7 @@ function IntroductionsDetail({ agentId, on }: { agentId: string; on: boolean }) 
           fields={{ agentId, type: EMAIL_INTRODUCTION_ACTION }}
           enabled={on}
           title="Introduce people by email"
+          badge={<PriceBadge price={toolPrice(EMAIL_INTRODUCTION_ACTION)} />}
           description={
             <>
               Once both people agreed. You approve each email.{' '}

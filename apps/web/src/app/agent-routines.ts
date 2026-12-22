@@ -9,6 +9,7 @@ import {
   X_PUBLISH_ROUTINE,
   X_REPLY_ROUTINE,
 } from '@/lib/runtime/routines/settings';
+import { X_OUT_OF_CREDITS } from '@/lib/runtime/x/credits';
 import { followingRoutine } from '@/lib/runtime/x/following/settings';
 import type { RoutineBoard } from '@/lib/server/routine-board';
 import type { getXReplyConnection } from '@/lib/server/x-reply-connection';
@@ -51,7 +52,7 @@ export function agentRoutines({
   return channelRoutines()
     .toSorted((a, b) => order.indexOf(a.id) - order.indexOf(b.id))
     .map((routine) => {
-      const state = routineState(
+      const configured = routineState(
         routine,
         config,
         xAccount,
@@ -59,6 +60,13 @@ export function agentRoutines({
         approvals,
         tools,
       );
+      // Without credits nothing on X works, so this comes before what else is missing.
+      const state =
+        configured.choice !== 'off' &&
+        !xAccount.connection?.revokedAt &&
+        refusedForCredits(routine.id, xAccount.connection, board)
+          ? { ...configured, problem: outOfCredits }
+          : configured;
       const planned = board.planned.filter((run) => run.routineId === routine.id);
       return {
         routine,
@@ -74,9 +82,27 @@ export function agentRoutines({
     });
 }
 
+export const outOfCredits = 'X API credits have run out';
+
+/** Whether X turned down the last call this routine made because the balance is empty. */
+function refusedForCredits(
+  routineId: string,
+  connection: AgentRoutinesInput['xAccount']['connection'],
+  board: RoutineBoard,
+) {
+  if (routineId === X_DISCOVERY_ROUTINE) return board.search.error === X_OUT_OF_CREDITS;
+  if (routineId === X_DM_ROUTINE) return connection?.dmPollResult === X_OUT_OF_CREDITS;
+  return (
+    routineId === X_REPLY_ROUTINE &&
+    (connection?.mentionsPollResult === X_OUT_OF_CREDITS ||
+      connection?.ownRepliesPollResult === X_OUT_OF_CREDITS)
+  );
+}
+
 /** Where the thing a routine still needs can be given. */
 export function problemHref(agentId: string, { routine, state }: AgentRoutine) {
-  if (state.problem?.startsWith('Not allowed')) return routineHref(agentId, routine.id);
+  if (state.problem === outOfCredits || state.problem?.startsWith('Not allowed'))
+    return routineHref(agentId, routine.id);
   return `/agents/${agentId}?tab=${routine.id === EMAIL_REPLY_ROUTINE ? 'email-channel' : 'x-channel'}`;
 }
 

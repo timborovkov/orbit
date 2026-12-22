@@ -333,7 +333,7 @@ Keep panels mounted while switching to preserve drafts.
 
 Settings holds what applies across channels. One section list sits beside the
 editors, in three groups by what an administrator comes for: **Control** (On, off
-and practice; Ask me first; Spending limits), **What it can use**, and **Under
+and practice; Ask me first; Spending limits; What things cost), **What it can use**, and **Under
 the hood**. At 900px and below the
 list becomes one labelled Select with the same groups. Keep the selected
 section in the URL and preserve drafts while switching.
@@ -346,6 +346,7 @@ named after its contents.
 - **On, off and practice** shows the current mode and a button for each alternative. Explain that the choice applies immediately. Going live is refused with a reason until the version in use has a completed run and its newest evaluation has not failed.
 - **Ask me first** lists what must wait in Approvals whatever a routine chose, split into what happens on its channels and everything else. The spend threshold, expiry and rejection behavior sit in a disclosure. Whether an agent may do something at all belongs to the channel that does it.
 - **Spending limits** leads with money per day and per month, each with a No limit switch and what was spent so far beside it. Counts of calls, messages and searches sit in a disclosure. Spend totals include reservations and use UTC accounting periods.
+- **What things cost** lists every tool’s price by provider, with links to the pages the prices came from and the date they were checked. The same badge sits beside each tool, switch and routine that can spend. A filled badge means Free: nothing beyond the AI model. An outlined one gives the price of one use, or names the plan or balance that pays when there is no fixed price. A tool Orbit has no price for gets no badge, so it never looks free. When everything in a group costs the same, put one badge beside the group’s title instead of one on every row.
 - **AI model** holds the key and the models together. Identify the active key as the agent’s own, the server’s or missing; clear the password input after submission and display only the source. Lead with the Main and Screening rows. Channel overrides show only the channel-stage pairs the operator adds; choose the channel before the stage. In each expanded row, show the effective settings and where they come from. Keep Inherit and Provider default distinct so operators can omit a parameter explicitly. Put row-specific validation beside the affected summary, and stack fields when space is tight.
 - **Follow-ups** shows the two independent permissions as switches.
 - **People and introductions** shows the person the agent introduces others to and their confirmed email, with
@@ -378,7 +379,9 @@ Every routine reads top to bottom in the same order:
    permission it needs, and Off takes it back once no other routine uses it.
    Changing any other setting never grants one. Working by itself asks for
    confirmation. Below it, name what is still missing with the action that fixes
-   it, or the rule in Settings that holds it back.
+   it, or the rule in Settings that holds it back. When X refuses the last call
+   because the API credits ran out, say that before anything else that is
+   missing and link to X’s developer console.
 2. **Next**: the coming time with the actions on it. A post can be drafted now,
    moved or skipped; a check can run now. Publishing adds a week with what was
    posted, what is planned, and dashed times that only follow from the rhythm.
@@ -726,7 +729,9 @@ while awaiting the founder’s email.
 
 Templates are flat disclosure rows with title, role and revision. Expanded rows
 use the shared section editor and save bar. Saved defaults apply to future
-agent creation.
+agent creation. Starting tools are plain
+rows grouped by provider, with the choice in one column on the right at every
+width. Do not box each tool.
 
 Skills and Connected tools have list-first pages with one New action in the heading, a
 bordered table for saved entries and a concise empty state. Select a record name to edit it. Keep deletion in the row menu on desktop and phone. Skills, Connected tools and Knowledge combine text search with agent usage filters and retain both in the URL. Create and edit

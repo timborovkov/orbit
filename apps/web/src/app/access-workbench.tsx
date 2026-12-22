@@ -11,10 +11,12 @@ import { BudgetSettings, type BudgetUsageView } from '@/app/budget-settings';
 import { LifecycleControls } from '@/app/lifecycle-controls';
 import { type ModelEditorOptions, ModelProfilesEditor } from '@/app/model-profiles-editor';
 import { ConsentSettings, ReviewSettings } from '@/app/policy-settings';
+import { PriceBadge } from '@/app/price-badge';
 import { ResearchAccess } from '@/app/research-access';
 import { McpPicker, type McpPickerConnection, SkillPicker } from '@/app/resource-pickers';
 import { SettingSwitch } from '@/app/setting-switch';
 import { ToolExceptions } from '@/app/tool-exceptions';
+import { ToolPriceList } from '@/app/tool-price-list';
 import { TregAccess } from '@/app/treg-access';
 import { WorkspaceForm } from '@/app/workspace-form';
 import type { AgentBudgets } from '@/lib/budgets';
@@ -28,6 +30,7 @@ import { accessSectionPanelHidden } from '@/lib/runtime/playground-ui';
 import type { getIntroductionRecipientSettings } from '@/lib/server/introduction-recipient-queries';
 import type { getAgentWorkspace } from '@/lib/server/workspace-queries';
 import { startingTools } from '@/lib/starting-tools';
+import { toolPrice } from '@/lib/tool-prices';
 
 type Workspace = NonNullable<Awaited<ReturnType<typeof getAgentWorkspace>>>;
 
@@ -113,6 +116,7 @@ export function AccessWorkbench({
   const panels: Record<(typeof sections)[number]['id'], ReactNode> = {
     lifecycle: <LifecycleControls agentId={agentId} lifecycle={lifecycle} />,
     budgets: <BudgetSettings agentId={agentId} budgets={budgets} usage={usage} />,
+    prices: <ToolPriceList research={research.keySource} />,
     approvals: (
       <ReviewSettings
         tregWrites={tregGrants
@@ -145,6 +149,7 @@ export function AccessWorkbench({
               enabled={commitmentToolSet.has(type)}
               title={label}
               description={commitmentCopy[type]}
+              badge={<PriceBadge price={toolPrice(type)} />}
             />
           ))}
         </div>
