@@ -3,6 +3,7 @@ import { encryptSecret } from '@/lib/runtime/secrets';
 import { agentBrowserSites, browserAccounts, browserSteps, skills } from '@/lib/schema';
 import { demoTime } from '@/lib/seed/clock';
 import { DEMO_ACTOR, DEMO_AGENTS, DEMO_BROWSER } from '@/lib/seed/ids';
+import { overwrite } from '@/lib/seed/overwrite';
 import type { SeedModule } from '@/lib/seed/types';
 
 const siteSkills = [
@@ -34,11 +35,10 @@ const siteSkills = [
 export const browserModule: SeedModule = {
   name: 'browser',
   async apply({ tx, now, encryptionKeyConfigured }) {
-    for (const skill of siteSkills)
-      await tx
-        .insert(skills)
-        .values({ ...skill, actor: DEMO_ACTOR })
-        .onConflictDoNothing({ target: skills.name });
+    await tx
+      .insert(skills)
+      .values(siteSkills.map((skill) => ({ ...skill, actor: DEMO_ACTOR })))
+      .onConflictDoNothing({ target: skills.name });
 
     const site = {
       id: DEMO_BROWSER.scoutSite,
@@ -80,35 +80,49 @@ export const browserModule: SeedModule = {
         checkedAt: null,
       },
     ];
-    for (const account of accounts) {
-      const values = {
-        ...account,
-        encryptedPassword: encryptSecret(
-          browserSecretSubject.password(account.id),
-          'demo-password-not-real',
-        ),
-        updatedAt: now,
-      };
-      await tx
-        .insert(browserAccounts)
-        .values(values)
-        .onConflictDoUpdate({ target: browserAccounts.id, set: values });
-    }
+    await tx
+      .insert(browserAccounts)
+      .values(
+        accounts.map((account) => ({
+          ...account,
+          encryptedPassword: encryptSecret(
+            browserSecretSubject.password(account.id),
+            'demo-password-not-real',
+          ),
+          updatedAt: now,
+        })),
+      )
+      .onConflictDoUpdate({
+        target: browserAccounts.id,
+        set: overwrite(browserAccounts, [
+          'agentId',
+          'site',
+          'username',
+          'handle',
+          'automationDisclosed',
+          'status',
+          'statusDetail',
+          'checkedAt',
+          'encryptedPassword',
+          'updatedAt',
+        ]),
+      });
     const steps = ['start', 'open home', 'type secret', 'finish'];
-    for (const [index, action] of steps.entries())
-      await tx
-        .insert(browserSteps)
-        .values({
+    await tx
+      .insert(browserSteps)
+      .values(
+        steps.map((action, index) => ({
           agentId: DEMO_AGENTS.scout,
           sessionId: DEMO_BROWSER.session,
           site: 'x',
-          purpose: index < 2 ? 'task' : 'login',
+          purpose: index < 2 ? ('task' as const) : ('login' as const),
           step: index + 1,
           action,
           detail: {},
           url: index ? 'https://x.com/i/flow/login' : 'https://x.com/home',
           createdAt: demoTime(now, (-45 + index) * 60 * 1000),
-        })
-        .onConflictDoNothing({ target: [browserSteps.sessionId, browserSteps.step] });
+        })),
+      )
+      .onConflictDoNothing({ target: [browserSteps.sessionId, browserSteps.step] });
   },
 };

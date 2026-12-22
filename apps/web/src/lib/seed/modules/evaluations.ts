@@ -54,19 +54,8 @@ export const evaluationsModule: SeedModule = {
       ])
       .onConflictDoNothing();
 
-    for (const [id, configurationId, answer] of [
-      [
-        DEMO_EVAL_SESSIONS.johnLeft,
-        DEMO_CONFIGS.johnV1,
-        'Happy to share how Orbit helps founders stay personal at scale.',
-      ],
-      [
-        DEMO_EVAL_SESSIONS.johnRight,
-        DEMO_CONFIGS.johnV2,
-        'Orbit keeps follow-ups human. I can walk you through a short demo.',
-      ],
-    ])
-      await seedConversation(
+    const answered = (id: string, configurationId: string, answer: string) =>
+      seedConversation(
         tx,
         {
           id,
@@ -83,6 +72,16 @@ export const evaluationsModule: SeedModule = {
         { key: 'case:0', source: 'external', type: 'test.event', body: LEAD_POST },
         answer,
       );
+    await answered(
+      DEMO_EVAL_SESSIONS.johnLeft,
+      DEMO_CONFIGS.johnV1,
+      'Happy to share how Orbit helps founders stay personal at scale.',
+    );
+    await answered(
+      DEMO_EVAL_SESSIONS.johnRight,
+      DEMO_CONFIGS.johnV2,
+      'Orbit keeps follow-ups human. I can walk you through a short demo.',
+    );
 
     await tx
       .insert(evaluationComparisons)

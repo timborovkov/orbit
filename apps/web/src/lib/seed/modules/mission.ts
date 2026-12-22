@@ -23,6 +23,7 @@ import {
   DEMO_MISSIONS,
   DEMO_SCHEDULES,
 } from '@/lib/seed/ids';
+import { overwrite } from '@/lib/seed/overwrite';
 import type { SeedContext, SeedModule } from '@/lib/seed/types';
 
 const HOUR = 60 * 60 * 1000;
@@ -40,24 +41,24 @@ type LogStep = { at: Date } & (
 );
 
 async function log(tx: SeedContext['tx'], sessionId: string, steps: LogStep[]) {
-  let seq = 0;
+  const entries: (typeof sessionEntries.$inferInsert)[] = [];
+  const events: (typeof sessionInbox.$inferInsert)[] = [];
+  const calls: (typeof sessionToolCalls.$inferInsert)[] = [];
   const entry = (kind: 'events' | 'assistant' | 'tools', message: ModelMessage, createdAt: Date) =>
-    tx.insert(sessionEntries).values({ sessionId, seq: ++seq, kind, message, createdAt });
+    entries.push({ sessionId, seq: entries.length + 1, kind, message, createdAt });
   for (const step of steps) {
     if ('event' in step) {
-      await entry('events', { role: 'user', content: step.event.body }, step.at);
-      await tx
-        .insert(sessionInbox)
-        .values({ ...step.event, sessionId, createdAt: step.at, deliveredSeq: seq });
+      const deliveredSeq = entry('events', { role: 'user', content: step.event.body }, step.at);
+      events.push({ ...step.event, sessionId, createdAt: step.at, deliveredSeq });
       continue;
     }
     if (!step.call) {
-      await entry('assistant', { role: 'assistant', content: step.text }, step.at);
+      entry('assistant', { role: 'assistant', content: step.text }, step.at);
       continue;
     }
     const { tool, input, result } = step.call;
-    const toolCallId = `demo-${seq + 1}`;
-    await entry(
+    const toolCallId = `demo-${entries.length + 1}`;
+    const seq = entry(
       'assistant',
       {
         role: 'assistant',
@@ -68,7 +69,7 @@ async function log(tx: SeedContext['tx'], sessionId: string, steps: LogStep[]) {
       },
       step.at,
     );
-    await tx.insert(sessionToolCalls).values({
+    calls.push({
       sessionId,
       seq,
       position: 0,
@@ -79,12 +80,15 @@ async function log(tx: SeedContext['tx'], sessionId: string, steps: LogStep[]) {
       output: { result },
     });
     const output = { type: 'json' as const, value: result as JSONValue };
-    await entry(
+    entry(
       'tools',
       { role: 'tool', content: [{ type: 'tool-result', toolCallId, toolName: tool, output }] },
       step.at,
     );
   }
+  await tx.insert(sessionEntries).values(entries);
+  if (events.length) await tx.insert(sessionInbox).values(events);
+  if (calls.length) await tx.insert(sessionToolCalls).values(calls);
 }
 
 /** The ongoing work of John, who practises, and Sarah, who is live. Maya is paused and has none. */
@@ -209,7 +213,7 @@ export const missionModule: SeedModule = {
       createdAt: now,
     });
 
-    for (const proposal of [
+    const proposals = [
       {
         id: DEMO_INTENTS.johnXReply,
         agentId: DEMO_AGENTS.john,
@@ -236,20 +240,22 @@ export const missionModule: SeedModule = {
         idempotencyKey: `email.send:${DEMO_EMAIL.messageId}`,
         createdAt: hours(-2),
       },
-    ])
-      await tx
-        .insert(actionIntents)
-        .values({
+    ];
+    await tx
+      .insert(actionIntents)
+      .values(
+        proposals.map((proposal) => ({
           ...proposal,
-          reviewStatus: 'pending',
+          reviewStatus: 'pending' as const,
           decision: 'needs-approval',
           reasons: ['An administrator must review this proposal.'],
-        })
-        // Its session is new, and what an administrator decided meanwhile stays.
-        .onConflictDoUpdate({
-          target: actionIntents.id,
-          set: { sessionId: proposal.sessionId },
-        });
+        })),
+      )
+      // Its session is new, and what an administrator decided meanwhile stays.
+      .onConflictDoUpdate({
+        target: actionIntents.id,
+        set: overwrite(actionIntents, ['sessionId']),
+      });
     await tx.insert(agentSchedules).values([
       {
         id: DEMO_SCHEDULES.johnDemo,
