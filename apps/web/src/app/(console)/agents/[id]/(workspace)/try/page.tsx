@@ -17,17 +17,15 @@ export default async function AgentTryPage({ params }: { params: Promise<{ id: s
   if (!view) notFound();
   const { agent, current } = view;
   return (
-    <section id="simulation" className="playground-panel">
-      <PlaygroundChat
-        key={id}
-        agentId={id}
-        agentName={agent.name}
-        canSimulate={canStartSession(agent.lifecycle)}
-        lifecycle={agent.lifecycle}
-        versions={versions}
-        currentConfigurationId={agent.pinnedConfigurationId ?? current.id}
-        tries={tries}
-      />
-    </section>
+    <PlaygroundChat
+      key={id}
+      agentId={id}
+      agentName={agent.name}
+      canSimulate={canStartSession(agent.lifecycle)}
+      lifecycle={agent.lifecycle}
+      versions={versions}
+      currentConfigurationId={agent.pinnedConfigurationId ?? current.id}
+      tries={tries}
+    />
   );
 }

@@ -79,8 +79,8 @@ export function AdminConversation({
   );
   const { session } = live;
   return (
-    <div className="playground-chat-shell">
-      <ChatLog empty={!past.length && !session}>
+    <div className="conversation-shell">
+      <ChatLog name={name} empty={!past.length && !session}>
         {[...past, ...(session ? [session] : [])].map((part) => (
           <SessionLog
             key={part.id}
@@ -93,7 +93,7 @@ export function AdminConversation({
         {session && <SessionProgress session={session} lost={live.lost} />}
       </ChatLog>
       {writable && (
-        <div className="admin-chat-composer">
+        <div className="conversation-foot">
           <AdminPrompt
             agentId={agentId}
             runId={runId}
@@ -102,6 +102,7 @@ export function AdminConversation({
             submit={(text) => void submit(text)}
             disabled={!enabled || sending}
             notice={notice}
+            hint={`Ask ${name} something, or tell it what to change`}
             onAttachment={() => setNotice('Chat accepts text only.')}
           />
         </div>
@@ -118,6 +119,7 @@ function AdminPrompt({
   submit,
   disabled,
   notice,
+  hint,
   onAttachment,
 }: {
   agentId: string;
@@ -127,26 +129,23 @@ function AdminPrompt({
   submit: (text: string) => void;
   disabled: boolean;
   notice: string;
+  hint: string;
   onAttachment: () => void;
 }) {
   return (
     <>
       {runId && (
-        <div className="flex flex-wrap gap-3">
-          <Link className="person-source-link" href={agentLinks.run(agentId, runId)}>
-            Discussing run {runId.slice(0, 8)}
-          </Link>
-          <Link className="person-source-link" href={agentLinks.chat(agentId)}>
-            Remove run
-          </Link>
-        </div>
+        <p className="conversation-topic">
+          About <Link href={agentLinks.run(agentId, runId)}>one piece of its work</Link>
+          <Link href={agentLinks.chat(agentId)}>Ask about something else</Link>
+        </p>
       )}
-      <PromptInput className="admin-chat-prompt" onSubmit={submit} onAttachment={onAttachment}>
+      <PromptInput className="composer" onSubmit={submit} onAttachment={onAttachment}>
         <PromptInputTextarea
           aria-label="Your message"
-          placeholder="Write a message…"
+          placeholder={hint}
           rows={1}
-          maxLength={4000}
+          maxLength={16_000}
           value={draft}
           disabled={disabled}
           onChange={(event) => onDraft(event.target.value)}
@@ -155,7 +154,7 @@ function AdminPrompt({
           aria-label="Send message"
           disabled={disabled || !draft.trim()}
           size="icon-sm"
-          className="admin-chat-send"
+          className="composer-send"
         >
           <ArrowUp aria-hidden="true" />
         </PromptInputSubmit>
@@ -169,17 +168,17 @@ function AdminPrompt({
   );
 }
 
-function ChatLog({ empty, children }: { empty: boolean; children: ReactNode }) {
+function ChatLog({ name, empty, children }: { name: string; empty: boolean; children: ReactNode }) {
   return (
-    <Conversation className="admin-chat-transcript" aria-label="Private conversation">
+    <Conversation className="conversation-log" aria-label="Private conversation">
       <ConversationContent
-        className={empty ? 'min-h-full justify-center' : 'min-h-full justify-end'}
+        className={empty ? 'min-h-full px-0 justify-center' : 'min-h-full px-0 justify-end'}
         scrollClassName="overflow-y-auto"
       >
         {empty && (
           <ConversationEmptyState
-            title="No messages yet"
-            description="Ask what it is doing or why, or what you want to change."
+            title={`Talk to ${name}`}
+            description="Ask what it is doing or why. Tell it what to change, and it passes that on to its work."
           />
         )}
         {children}

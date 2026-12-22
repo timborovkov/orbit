@@ -5,539 +5,79 @@ import { useId, useMemo, useRef, useState, useTransition } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 
-import { Inbox, Pencil } from 'lucide-react';
+import { ChevronDown, Ellipsis, Inbox } from 'lucide-react';
 
-import { reviewProposal, reviewProposalsBulk } from '@/actions/policy';
-import { ApprovalDraftField } from '@/app/approval-draft-field';
-import { type ApprovalPost, ApprovalSourcePost } from '@/app/approval-source-post';
-import { FollowingProposal } from '@/app/following-proposal';
-import { PublicationPreview } from '@/app/publication-preview';
-import { SendingOffNotice } from '@/app/sending-off-notice';
-import { TregWritePreview } from '@/app/treg-write-preview';
+import { reviewProposalsBulk } from '@/actions/policy';
+import { DecisionContent } from '@/app/decision-content';
+import { Moment } from '@/app/moment';
+import { DecisionCard } from '@/components/decision-card';
 import { EmptyState } from '@/components/empty-state';
-import { Badge } from '@/components/ui/badge';
+import { Segment } from '@/components/segment';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { ChoiceSelect } from '@/components/ui/choice-select';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { agentLinks } from '@/lib/agent-links';
-import {
-  approvalBlockReason,
-  clarifyApprovalError,
-  sendingOff,
-} from '@/lib/approvals/block-reason';
-import { hasMessage, requestText } from '@/lib/approvals/request-text';
+import { clarifyApprovalError } from '@/lib/approvals/block-reason';
+import { describeRequest } from '@/lib/approvals/request-text';
 import { approvalReviewLimit } from '@/lib/approvals/rules';
-import { formatAge, formatUtcTimestamp } from '@/lib/format';
-import { INTRODUCTION_REVIEW } from '@/lib/runtime/introductions/types';
-import { EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
-import { parsePublication, X_POST_ACTION } from '@/lib/runtime/x/publication-input';
-import type { TregWriteReview } from '@/lib/treg';
-import { cn } from '@/lib/utils';
+import type { ApprovalItem } from '@/lib/server/approval-queries';
 
-export interface ApprovalItem {
-  richDraft?: boolean;
-  id: string;
-  tregWriteReview?: TregWriteReview | null;
-  dmThreadId?: string | null;
-  agentId: string;
-  agentName: string;
-  agentLifecycle?: string;
-  actionType: string;
-  runId: string | null;
-  /** Where the agent's log shows it asking for this. */
-  logEntry?: number | null;
-  introductionId: string | null;
-  introduces: string[] | null;
-  recipients: string[];
-  sourcePost: ApprovalPost | null;
-  draft: string | null;
-  subject?: string | null;
-  followingAccount?: string | null;
-  followingEvidence?: string | null;
-  reason: string | null;
-  blockedReason?: string;
-  status: 'pending' | 'approved' | 'rejected' | 'expired' | null;
-  createdAt: Date | string;
-  reviewedBy: string | null;
-  reviewedAt: Date | string | null;
-  reviewNote: string | null;
+const keyFor = (item: ApprovalItem) => `${item.agentId}:${item.id}`;
+
+const outcomes = { approved: 'Approved', rejected: 'Rejected', expired: 'Expired' } as const;
+
+function outcomeOf(item: ApprovalItem) {
+  if (item.reviewNote === 'expired') return 'expired';
+  return item.status === 'approved' ? 'approved' : 'rejected';
 }
 
-const requestFor = (item: ApprovalItem) =>
-  requestText({
-    actionType: item.actionType,
-    recipients: item.recipients,
-    author: item.sourcePost?.author,
-    authorId: item.sourcePost?.authorId,
-    introduces: item.introduces,
-  });
-
-function statusBadge(status: ApprovalItem['status']) {
-  if (status === 'approved') {
-    return (
-      <Badge className="border-transparent bg-emerald-600/15 text-emerald-800 dark:bg-emerald-400/15 dark:text-emerald-300">
-        Approved
-      </Badge>
-    );
-  }
-  if (status === 'rejected') {
-    return <Badge variant="destructive">Rejected</Badge>;
-  }
-  if (status === 'expired') {
-    return <Badge variant="secondary">Expired</Badge>;
-  }
-  return <Badge variant="outline">Waiting</Badge>;
-}
-
-function AgeWithTooltip({ value, renderedAt }: { value: Date | string; renderedAt: string }) {
-  const label = `${formatAge(value, new Date(renderedAt))} ago`;
-  const full = formatUtcTimestamp(value);
+function DecidedRow({ item }: { item: ApprovalItem }) {
+  const outcome = outcomeOf(item);
+  const origin = agentLinks.origin(item.agentId, item);
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <time className="muted approvals-age" dateTime={new Date(value).toISOString()} title={full}>
-          {label}
-        </time>
-      </TooltipTrigger>
-      <TooltipContent>{full}</TooltipContent>
-    </Tooltip>
-  );
-}
-
-function ProposalContext({ item }: { item: ApprovalItem }) {
-  const source = agentLinks.origin(item.agentId, item);
-  if (!source && !item.introductionId) return null;
-  return (
-    <div className="approvals-proposal-context">
-      {item.introductionId && (
-        <Link href={`/people/introductions/${item.introductionId}`}>
-          What each person agreed to
-        </Link>
-      )}
-      {item.actionType === EMAIL_INTRODUCTION_ACTION && (
-        <>
-          <span className="wrap-break-word">To {item.recipients.join(', ')}</span>
-          <span className="wrap-break-word">Subject {item.subject}</span>
-        </>
-      )}
-      {source && <Link href={source}>See how it got here</Link>}
-    </div>
-  );
-}
-
-function PendingDraftBlock({
-  item,
-  draftId,
-  editing,
-  draft,
-  pendingUi,
-  approveBlockedReason,
-  onCancel,
-  onChangeDraft,
-  onSaveApprove,
-  onStartEdit,
-}: {
-  item: ApprovalItem;
-  draftId: string;
-  editing: boolean;
-  draft: string;
-  pendingUi: boolean;
-  approveBlockedReason: string | null;
-  onCancel: () => void;
-  onChangeDraft: (value: string) => void;
-  onSaveApprove: () => void;
-  onStartEdit: () => void;
-}) {
-  if (item.tregWriteReview) return <TregWritePreview review={item.tregWriteReview} />;
-  if (editing) {
-    const isPost = item.actionType === X_POST_ACTION;
-    return (
-      <div className="approvals-draft-block">
-        <ApprovalDraftField
-          id={draftId}
-          actionType={item.actionType}
-          richDraft={item.richDraft}
-          draft={draft}
-          readOnly={pendingUi}
-          onChange={onChangeDraft}
-        />
-        <div className="approvals-draft-toolbar">
-          <Button type="button" size="sm" variant="ghost" onClick={onCancel}>
-            Cancel
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            disabled={
-              pendingUi ||
-              Boolean(approveBlockedReason) ||
-              (isPost && !parsePublication(draft, item.richDraft === true))
-            }
-            title={approveBlockedReason ?? undefined}
-            onClick={onSaveApprove}
-          >
-            {pendingUi ? 'Working…' : 'Save & approve'}
-          </Button>
-        </div>
-      </div>
-    );
-  }
-  return (
-    <div className="approvals-draft-block">
-      {item.richDraft && item.draft ? (
-        <PublicationPreview draft={item.draft} />
-      ) : (
-        <blockquote className="approvals-preview">
-          {(item.draft ?? '').trim() || 'Nothing written yet.'}
-        </blockquote>
-      )}
-      {item.actionType !== INTRODUCTION_REVIEW && item.actionType !== EMAIL_INTRODUCTION_ACTION && (
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          className="approvals-edit-button"
-          onClick={onStartEdit}
-        >
-          <Pencil aria-hidden="true" />
-          Edit
-        </Button>
-      )}
-    </div>
-  );
-}
-
-function PendingCard({
-  item,
-  selected,
-  disableSelection,
-  renderedAt,
-  pendingUi,
-  approveBlockedReason,
-  blockedForAll,
-  onToggle,
-  onEditingChange,
-  onReview,
-}: {
-  item: ApprovalItem;
-  selected: boolean;
-  disableSelection: boolean;
-  renderedAt: string;
-  pendingUi: boolean;
-  approveBlockedReason: string | null;
-  /** The page already says above the list why nothing can be approved. */
-  blockedForAll: boolean;
-  onToggle: (checked: boolean) => void;
-  onEditingChange: (editing: boolean) => void;
-  onReview: (decision: 'approved' | 'rejected', draft?: string) => void;
-}) {
-  const draftId = useId();
-  const selectId = useId();
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(item.draft ?? '');
-  const request = requestFor(item);
-  const setEditingState = (next: boolean) => {
-    setEditing(next);
-    onEditingChange(next);
-  };
-
-  return (
-    <li className="approvals-card">
-      <div className="approvals-card-select">
-        <Checkbox
-          id={selectId}
-          checked={selected}
-          disabled={disableSelection}
-          onCheckedChange={(value) => {
-            onToggle(value === true);
-          }}
-          aria-label={`Select: ${item.agentName} wants to ${request}`}
-        />
-      </div>
-      <div className="approvals-card-body">
-        <div className="approvals-card-top">
-          <div className="approvals-row-meta">
-            <h3 className="approvals-request">
-              <Link href={agentLinks.today(item.agentId)}>{item.agentName}</Link> wants to {request}
-            </h3>
-            <AgeWithTooltip value={item.createdAt} renderedAt={renderedAt} />
-          </div>
-          <div className="approvals-card-actions">
-            {!editing && (
-              <Button
-                type="button"
-                size="sm"
-                disabled={pendingUi || Boolean(approveBlockedReason)}
-                title={approveBlockedReason ?? undefined}
-                onClick={() => {
-                  onReview('approved');
-                }}
-              >
-                {pendingUi ? 'Working…' : 'Approve'}
-              </Button>
-            )}
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="text-destructive hover:bg-destructive/10"
-              disabled={pendingUi}
-              onClick={() => {
-                onReview('rejected');
-              }}
-            >
-              {pendingUi ? 'Working…' : 'Reject'}
-            </Button>
-          </div>
-        </div>
-        {item.reason && <p className="approvals-reason">{item.reason}</p>}
-        <FollowingProposal
-          account={item.followingAccount}
-          evidence={item.followingEvidence}
-          recipients={item.recipients}
-        />
-        <ApprovalSourcePost post={item.sourcePost} />
-        {hasMessage(item.actionType, item.draft) && (
-          <PendingDraftBlock
-            item={item}
-            draftId={draftId}
-            editing={editing}
-            draft={draft}
-            pendingUi={pendingUi}
-            approveBlockedReason={approveBlockedReason}
-            onCancel={() => {
-              setEditingState(false);
-              setDraft(item.draft ?? '');
-            }}
-            onChangeDraft={setDraft}
-            onSaveApprove={() => {
-              onReview('approved', draft);
-            }}
-            onStartEdit={() => {
-              setEditingState(true);
-            }}
-          />
-        )}
-        {approveBlockedReason && !blockedForAll && (
-          <p role="status" className="approvals-blocked">
-            {approveBlockedReason}
-          </p>
-        )}
-        <ProposalContext item={item} />
-      </div>
-    </li>
-  );
-}
-
-function HistoryCard({ item, renderedAt }: { item: ApprovalItem; renderedAt: string }) {
-  return (
-    <li className="approvals-card approvals-history-card">
-      <div className="approvals-card-body">
-        <div className="approvals-history-primary">
-          <h3 className="approvals-request">
-            <Link href={agentLinks.today(item.agentId)}>{item.agentName}</Link> wanted to{' '}
-            {requestFor(item)}
+    <li>
+      <details className="decided">
+        <summary>
+          <h3>
+            {item.agentName} wanted to {describeRequest(item)}
           </h3>
-          {statusBadge(item.reviewNote === 'expired' ? 'expired' : item.status)}
+          <span className="decided-outcome" data-outcome={outcome}>
+            {outcomes[outcome]}
+          </span>
+          <Moment at={new Date(item.reviewedAt ?? item.createdAt).toISOString()} as="distance" />
+          <ChevronDown className="disclosure-chevron" size={16} aria-hidden="true" />
+        </summary>
+        <div className="decided-body">
+          <DecisionContent item={item} />
+          <p className="decided-by">
+            {item.reviewedBy && <span>Decided by {item.reviewedBy}</span>}
+            <Link href={agentLinks.today(item.agentId)}>Open {item.agentName}</Link>
+            {origin && <Link href={origin}>See how it got here</Link>}
+          </p>
         </div>
-        <div className="approvals-history-secondary">
-          <AgeWithTooltip value={item.createdAt} renderedAt={renderedAt} />
-          {item.reviewedBy ? (
-            <span className="approvals-reviewed-by">
-              Decided by {item.reviewedBy}
-              {item.reviewedAt ? (
-                <>
-                  {' · '}
-                  <AgeWithTooltip value={item.reviewedAt} renderedAt={renderedAt} />
-                </>
-              ) : null}
-            </span>
-          ) : null}
-        </div>
-        <ProposalContext item={item} />
-        <FollowingProposal
-          account={item.followingAccount}
-          evidence={item.followingEvidence}
-          recipients={item.recipients}
-        />
-        <ApprovalSourcePost post={item.sourcePost} />
-        {item.draft ? <blockquote className="approvals-preview">{item.draft}</blockquote> : null}
-      </div>
+      </details>
     </li>
   );
 }
 
-function BulkActionBar({
-  selectedCount,
-  pendingUi,
-  blockedByEdits,
-  onApprove,
-  onReject,
-  onClear,
-}: {
-  selectedCount: number;
-  pendingUi: boolean;
-  blockedByEdits: boolean;
-  onApprove: () => void;
-  onReject: () => void;
-  onClear: () => void;
-}) {
-  const editHint = 'Finish or cancel draft edits before bulk review';
-  return (
-    <div className="approvals-bulk-bar" role="region" aria-label="Bulk approval actions">
-      <span className="approvals-bulk-count">{selectedCount} selected</span>
-      <div className="approvals-bulk-actions">
-        <Button
-          type="button"
-          size="sm"
-          disabled={pendingUi || blockedByEdits}
-          title={blockedByEdits ? editHint : undefined}
-          onClick={onApprove}
-        >
-          Bulk approve
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          className="text-destructive hover:bg-destructive/10"
-          disabled={pendingUi || blockedByEdits}
-          title={blockedByEdits ? editHint : undefined}
-          onClick={onReject}
-        >
-          Bulk reject
-        </Button>
-        <Button type="button" size="sm" variant="ghost" disabled={pendingUi} onClick={onClear}>
-          Clear
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-function applyReviewFeedback(
-  result: { error?: string; message?: string },
-  setMessage: (value: string) => void,
-  setMessageTone: (value: 'status' | 'error') => void,
-  toast: (message: string, options?: { variant?: 'success' | 'error' }) => number,
-  fallbackSuccess: string,
-) {
-  if (result.error) {
-    const msg = clarifyApprovalError(result.error);
-    setMessage(msg);
-    setMessageTone('error');
-    toast(msg, { variant: 'error' });
-    return;
-  }
-  const msg = result.message || fallbackSuccess;
-  setMessage(msg);
-  setMessageTone(msg.includes('failed') ? 'error' : 'status');
-  toast(msg, { variant: msg.includes('failed') ? 'error' : 'success' });
-}
-
-function PendingList({
-  pending,
-  selectAllId,
-  selectionLabel,
-  allSelected,
-  someSelected,
-  pendingUi,
-  renderedAt,
-  visibleSelected,
-  blockFor,
-  keyFor,
-  onSelectAll,
-  onToggle,
-  onEditingChange,
-  onReview,
-}: {
-  pending: ApprovalItem[];
-  selectAllId: string;
-  selectionLabel: string;
-  allSelected: boolean;
-  someSelected: boolean;
-  pendingUi: boolean;
-  renderedAt: string;
-  visibleSelected: Set<string>;
-  blockFor: (item: ApprovalItem) => string | null;
-  keyFor: (item: ApprovalItem) => string;
-  onSelectAll: (checked: boolean) => void;
-  onToggle: (key: string, checked: boolean) => void;
-  onEditingChange: (key: string, editing: boolean) => void;
-  onReview: (item: ApprovalItem, decision: 'approved' | 'rejected', draft?: string) => void;
-}) {
-  return (
-    <section className="surface" aria-labelledby="pending-approvals-title">
-      <div className="section-heading approvals-pending-heading">
-        <div className="section-label">
-          <Checkbox
-            id={selectAllId}
-            checked={allSelected ? true : someSelected ? 'indeterminate' : false}
-            onCheckedChange={(value) => {
-              onSelectAll(value === true);
-            }}
-            disabled={pendingUi}
-            aria-label={selectionLabel}
-          />
-          <h2 id="pending-approvals-title">Waiting for you</h2>
-          <span className="count">{pending.length}</span>
-        </div>
-      </div>
-      <ul className="approvals-card-list" aria-label="Pending approvals">
-        {pending.map((item) => {
-          if (item.actionType === 'x_dm.reply')
-            return (
-              <li key={item.id} className="approvals-card">
-                <Link
-                  href={agentLinks.dms(item.agentId, { thread: item.dmThreadId, intent: item.id })}
-                >
-                  {item.agentName} wants to answer a private message on X
-                </Link>
-              </li>
-            );
-          const key = keyFor(item);
-          return (
-            <PendingCard
-              key={item.id}
-              item={item}
-              selected={visibleSelected.has(key)}
-              disableSelection={pendingUi || (allSelected && !visibleSelected.has(key))}
-              renderedAt={renderedAt}
-              pendingUi={pendingUi}
-              approveBlockedReason={blockFor(item)}
-              blockedForAll={blockFor(item) === sendingOff}
-              onToggle={(checked) => {
-                onToggle(key, checked);
-              }}
-              onEditingChange={(editing) => {
-                onEditingChange(key, editing);
-              }}
-              onReview={(decision, draft) => {
-                onReview(item, decision, draft);
-              }}
-            />
-          );
-        })}
-      </ul>
-      {someSelected ? <div className="approvals-bulk-spacer" aria-hidden="true" /> : null}
-    </section>
-  );
-}
-
-function ResolvedList({ resolved, renderedAt }: { resolved: ApprovalItem[]; renderedAt: string }) {
-  const searchRef = useRef<HTMLInputElement>(null);
+function Decided({ items }: { items: ApprovalItem[] }) {
+  const search = useRef<HTMLInputElement>(null);
   const [outcome, setOutcome] = useState('all');
   const [query, setQuery] = useState('');
   const words = query.trim().toLowerCase().split(/\s+/);
-  const matches = resolved.filter((item) => {
-    const status = item.reviewNote === 'expired' ? 'expired' : item.status;
-    if (outcome !== 'all' && status !== outcome) return false;
+  const matches = items.filter((item) => {
+    if (outcome !== 'all' && outcomeOf(item) !== outcome) return false;
     const text = [
       item.agentName,
-      requestFor(item),
+      describeRequest(item),
       item.actionType,
       item.subject,
       item.reviewedBy,
@@ -548,252 +88,368 @@ function ResolvedList({ resolved, renderedAt }: { resolved: ApprovalItem[]; rend
       .toLowerCase();
     return words.every((word) => text.includes(word));
   });
-  return (
-    <section className="surface" aria-labelledby="approval-history-title">
-      <div className="section-heading">
-        <div className="section-label">
-          <h2 id="approval-history-title">Earlier decisions</h2>
-          <span className="count" aria-live="polite">
-            {matches.length} of {resolved.length}
-          </span>
-        </div>
+  if (!items.length)
+    return (
+      <div className="group-surface">
+        <EmptyState>What you approve or reject is kept here.</EmptyState>
       </div>
-      <div className="decision-filters" role="group" aria-label="Filter decision history">
+    );
+  return (
+    <>
+      <div className="decided-filters" role="group" aria-label="Filter decisions">
         <Input
           type="search"
-          ref={searchRef}
+          ref={search}
           aria-label="Search decisions"
           placeholder="Search by agent, person or action"
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(event) => setQuery(event.target.value)}
         />
         <ChoiceSelect
-          aria-label="Decision outcome"
+          aria-label="Outcome"
           className="w-auto"
           value={outcome}
           onValueChange={setOutcome}
           options={[
-            { value: 'all', label: 'All outcomes' },
-            { value: 'approved', label: 'Approved' },
-            { value: 'rejected', label: 'Rejected' },
-            { value: 'expired', label: 'Expired' },
+            { value: 'all', label: 'Any outcome' },
+            ...Object.entries(outcomes).map(([value, label]) => ({ value, label })),
           ]}
         />
         {(query || outcome !== 'all') && (
           <Button
             variant="ghost"
-            size="sm"
             onClick={() => {
               setQuery('');
               setOutcome('all');
-              searchRef.current?.focus();
+              search.current?.focus();
             }}
           >
             Clear filters
           </Button>
         )}
       </div>
-      {!matches.length && (
-        <p className="field-hint" role="status">
-          No decisions match these filters.
+      <p className="sr-only" role="status">
+        {matches.length} of {items.length} decisions
+      </p>
+      <div className="group-surface">
+        {matches.length ? (
+          <ul className="decided-list" role="list" aria-label="Decisions">
+            {matches.map((item) => (
+              <DecidedRow key={item.id} item={item} />
+            ))}
+          </ul>
+        ) : (
+          <EmptyState>No decision matches.</EmptyState>
+        )}
+      </div>
+    </>
+  );
+}
+
+/** Several requests decided together, as far as one review allows. */
+function useBulkReview(items: ApprovalItem[]) {
+  const router = useRouter();
+  const { toast } = useToast();
+  const [selecting, setSelecting] = useState(false);
+  const [chosen, setChosen] = useState(() => new Set<string>());
+  const [error, setError] = useState('');
+  const [pending, startTransition] = useTransition();
+  // A private message is only decided in its conversation.
+  const keys = useMemo(
+    () => items.filter((item) => item.actionType !== 'x_dm.reply').map(keyFor),
+    [items],
+  );
+  // Requests that left the page meanwhile no longer count.
+  const selected = new Set(keys.filter((key) => chosen.has(key)));
+  const limit = Math.min(approvalReviewLimit, keys.length);
+
+  function stop() {
+    setSelecting(false);
+    setChosen(new Set());
+    setError('');
+  }
+  function review(decision: 'approved' | 'rejected') {
+    const form = new FormData();
+    form.set('decision', decision);
+    for (const key of selected) form.append('selection', key);
+    startTransition(async () => {
+      setError('');
+      try {
+        const result = await reviewProposalsBulk(form);
+        const message = result.error
+          ? clarifyApprovalError(result.error)
+          : (result.message ?? 'Decisions saved');
+        if (result.error || message.includes('failed')) setError(message);
+        else toast(message);
+        if (!result.error) setChosen(new Set());
+        startTransition(() => {
+          router.refresh();
+        });
+      } catch {
+        setError('Your decisions could not be saved. Check your connection and try again.');
+      }
+    });
+  }
+  return {
+    selecting,
+    selected,
+    limit,
+    total: keys.length,
+    full: selected.size >= limit,
+    error,
+    pending,
+    start: () => setSelecting(true),
+    stop,
+    review,
+    choose(key: string, on: boolean) {
+      const next = new Set(selected);
+      if (!on) next.delete(key);
+      else if (next.size < limit) next.add(key);
+      setChosen(next);
+    },
+    chooseAll(on: boolean) {
+      setChosen(new Set(on ? keys.slice(0, limit) : []));
+    },
+  };
+}
+type BulkReview = ReturnType<typeof useBulkReview>;
+
+function BulkBar({
+  bulk,
+  blockedByEdits,
+  globalPaused,
+}: {
+  bulk: BulkReview;
+  blockedByEdits: boolean;
+  globalPaused: boolean;
+}) {
+  const allId = useId();
+  const { selected, limit, total, pending, error } = bulk;
+  const off = pending || blockedByEdits || !selected.size;
+  return (
+    <section className="bulk-bar" aria-label="Decide several at once">
+      {(error || blockedByEdits) && (
+        <p role="alert" className="form-error">
+          {error || 'Finish or cancel your edits first.'}
         </p>
       )}
-      <ul className="approvals-card-list" aria-label="Resolved approvals">
-        {matches.map((item) => (
-          <HistoryCard key={item.id} item={item} renderedAt={renderedAt} />
-        ))}
-      </ul>
+      <Checkbox
+        id={allId}
+        checked={bulk.full ? true : selected.size ? 'indeterminate' : false}
+        disabled={pending}
+        onCheckedChange={(value) => {
+          bulk.chooseAll(value === true);
+        }}
+      />
+      <label htmlFor={allId}>
+        {selected.size
+          ? `${selected.size} selected`
+          : total > limit
+            ? `Select up to ${limit}`
+            : 'Select all'}
+      </label>
+      <div>
+        <Button
+          type="button"
+          size="sm"
+          disabled={off || globalPaused}
+          onClick={() => {
+            bulk.review('approved');
+          }}
+        >
+          {pending ? 'Working…' : 'Approve'}
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="decision-reject"
+          disabled={off}
+          onClick={() => {
+            bulk.review('rejected');
+          }}
+        >
+          Reject
+        </Button>
+        <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={bulk.stop}>
+          Done
+        </Button>
+      </div>
     </section>
   );
 }
 
-export function ApprovalsInbox({
-  pending,
-  resolved,
-  renderedAt,
+function Waiting({
+  items,
   globalPaused,
-  agentStates,
+  bulk,
 }: {
-  pending: ApprovalItem[];
-  resolved: ApprovalItem[];
-  renderedAt: string;
+  items: ApprovalItem[];
   globalPaused: boolean;
-  agentStates: Record<string, string>;
+  bulk: BulkReview;
+}) {
+  const [editing, setEditing] = useState(() => new Set<string>());
+  if (!items.length)
+    return (
+      <div className="group-surface">
+        <EmptyState icon={<Inbox size={24} />} title="Nothing is waiting for you">
+          When an agent needs your yes before it acts, the request appears here.
+        </EmptyState>
+      </div>
+    );
+  return (
+    <>
+      <ul
+        className="group-surface decision-list"
+        role="list"
+        aria-label="Requests waiting for you"
+        data-decisions
+        tabIndex={-1}
+      >
+        {items.map((item) => {
+          const key = keyFor(item);
+          const chosen = bulk.selected.has(key);
+          return (
+            <li key={item.id}>
+              <DecisionCard
+                item={item}
+                globalPaused={globalPaused}
+                select={
+                  bulk.selecting &&
+                  item.actionType !== 'x_dm.reply' && (
+                    <Checkbox
+                      checked={chosen}
+                      disabled={bulk.pending || (bulk.full && !chosen)}
+                      aria-label={`Select: ${item.agentName} wants to ${describeRequest(item)}`}
+                      onCheckedChange={(value) => {
+                        bulk.choose(key, value === true);
+                      }}
+                    />
+                  )
+                }
+                onEditing={(on) => {
+                  setEditing((current) => {
+                    const next = new Set(current);
+                    if (on) next.add(key);
+                    else next.delete(key);
+                    return next;
+                  });
+                }}
+              />
+            </li>
+          );
+        })}
+      </ul>
+      {bulk.selecting && (
+        <BulkBar
+          bulk={bulk}
+          globalPaused={globalPaused}
+          blockedByEdits={[...bulk.selected].some((key) => editing.has(key))}
+        />
+      )}
+    </>
+  );
+}
+
+function AgentFilter({
+  agents,
+  agentId,
+  runId,
+}: {
+  agents: { id: string; name: string }[];
+  agentId?: string;
+  runId?: string;
 }) {
   const router = useRouter();
-  const { toast } = useToast();
-  const [selected, setSelected] = useState(() => new Set<string>());
-  const [editingKeys, setEditingKeys] = useState(() => new Set<string>());
-  const [message, setMessage] = useState<string | null>(null);
-  const [messageTone, setMessageTone] = useState<'status' | 'error'>('status');
-  const [pendingUi, startTransition] = useTransition();
-  const blockFor = (item: ApprovalItem) =>
-    item.blockedReason ??
-    approvalBlockReason({
-      lifecycle: item.agentLifecycle ?? agentStates[item.agentId] ?? 'shadow',
-      globalPaused,
-      actionType: item.actionType,
-    });
-  const selectAllId = useId();
-
-  const keyFor = (item: ApprovalItem) => `${item.agentId}:${item.id}`;
-  const pendingKeys = useMemo(
-    () => pending.filter((item) => item.actionType !== 'x_dm.reply').map(keyFor),
-    [pending],
-  );
-  const pendingKeySet = useMemo(() => new Set(pendingKeys), [pendingKeys]);
-  // Derive against the current filter so stale keys from a previous agent filter are ignored.
-  const visibleSelected = useMemo(
-    () => new Set([...selected].filter((key) => pendingKeySet.has(key))),
-    [selected, pendingKeySet],
-  );
-  const visibleEditing = useMemo(
-    () => new Set([...editingKeys].filter((key) => pendingKeySet.has(key))),
-    [editingKeys, pendingKeySet],
-  );
-
-  const selectionLimit = Math.min(approvalReviewLimit, pendingKeys.length);
-  const allSelected = selectionLimit > 0 && visibleSelected.size === selectionLimit;
-  const selectionLabel =
-    pendingKeys.length > approvalReviewLimit
-      ? `Select up to ${approvalReviewLimit} requests`
-      : 'Select all requests';
-  const someSelected = pendingKeys.some((key) => visibleSelected.has(key));
-  const selectedHasUnsavedEdits = [...visibleSelected].some((key) => visibleEditing.has(key));
-
-  const runBulk = (decision: 'approved' | 'rejected') => {
-    if (visibleSelected.size === 0) {
-      setMessage('Select at least one request.');
-      return;
-    }
-    if ([...visibleSelected].some((key) => visibleEditing.has(key))) {
-      setMessage('Finish or cancel draft edits before bulk approve.');
-      return;
-    }
-    const form = new FormData();
-    form.set('decision', decision);
-    for (const value of visibleSelected) form.append('selection', value);
-    startTransition(async () => {
-      try {
-        const result = await reviewProposalsBulk(form);
-        applyReviewFeedback(result, setMessage, setMessageTone, toast, 'Review saved.');
-        setSelected(new Set());
-        router.refresh();
-      } catch {
-        const msg = 'Review could not be saved. Try again.';
-        setMessage(msg);
-        setMessageTone('error');
-        toast(msg, { variant: 'error' });
-      }
-    });
-  };
-
-  const runOne = (item: ApprovalItem, decision: 'approved' | 'rejected', draft?: string) => {
-    if (decision === 'approved') {
-      const blocked = blockFor(item);
-      if (blocked) {
-        setMessage(blocked);
-        setMessageTone('error');
-        toast(blocked, { variant: 'error' });
-        return;
-      }
-    }
-    const form = new FormData();
-    form.set('agentId', item.agentId);
-    form.set('intentId', item.id);
-    form.set('decision', decision);
-    if (decision === 'approved' && draft !== undefined) form.set('draft', draft);
-    startTransition(async () => {
-      try {
-        const result = await reviewProposal(form);
-        applyReviewFeedback(
-          result,
-          setMessage,
-          setMessageTone,
-          toast,
-          decision === 'approved' ? 'Approved' : 'Rejected',
-        );
-        router.refresh();
-      } catch {
-        const msg = 'Review could not be saved. Try again.';
-        setMessage(msg);
-        setMessageTone('error');
-        toast(msg, { variant: 'error' });
-      }
-    });
-  };
-
   return (
-    <TooltipProvider>
-      <div className={cn('approvals-inbox', someSelected && 'approvals-inbox-has-bulk')}>
-        {message ? (
-          <p
-            className={messageTone === 'error' ? 'form-error' : 'field-hint'}
-            role={messageTone === 'error' ? 'alert' : 'status'}
-          >
-            {message}
-          </p>
-        ) : null}
+    <ChoiceSelect
+      aria-label="Agent"
+      className="w-auto"
+      value={agentId ?? 'all'}
+      onValueChange={(next) => {
+        const params = new URLSearchParams();
+        if (next !== 'all') params.set('agent', next);
+        if (runId) params.set('run', runId);
+        router.push(params.size ? `/approvals?${params.toString()}` : '/approvals');
+      }}
+      options={[
+        { value: 'all', label: 'All agents' },
+        ...agents.map(({ id, name }) => ({ value: id, label: name })),
+      ]}
+    />
+  );
+}
 
-        {globalPaused && pending.length > 0 && <SendingOffNotice />}
-        {pending.length > 0 ? (
-          <PendingList
-            pending={pending}
-            selectAllId={selectAllId}
-            selectionLabel={selectionLabel}
-            allSelected={allSelected}
-            someSelected={someSelected}
-            pendingUi={pendingUi}
-            renderedAt={renderedAt}
-            visibleSelected={visibleSelected}
-            blockFor={blockFor}
-            keyFor={keyFor}
-            onSelectAll={(checked) => {
-              setSelected(checked ? new Set(pendingKeys.slice(0, selectionLimit)) : new Set());
-            }}
-            onToggle={(key, checked) => {
-              setSelected((current) => {
-                const next = new Set([...current].filter((value) => pendingKeySet.has(value)));
-                if (!checked) next.delete(key);
-                else if (next.size < selectionLimit) next.add(key);
-                return next;
-              });
-            }}
-            onEditingChange={(key, editing) => {
-              setEditingKeys((current) => {
-                const next = new Set(current);
-                if (editing) next.add(key);
-                else next.delete(key);
-                return next;
-              });
-            }}
-            onReview={runOne}
-          />
-        ) : (
-          <EmptyState icon={<Inbox size={24} />} title="Nothing is waiting for you">
-            When an agent needs your yes before it acts, the request appears here.
-          </EmptyState>
+/** One queue of requests to read and decide, with what was decided behind it. */
+export function ApprovalsInbox({
+  items,
+  pendingCount,
+  globalPaused,
+  agents,
+  agentId,
+  runId,
+}: {
+  items: ApprovalItem[];
+  pendingCount: number;
+  globalPaused: boolean;
+  agents: { id: string; name: string }[];
+  /** Shows the requests of one agent, or from one piece of its work. */
+  agentId?: string;
+  runId?: string;
+}) {
+  const waiting = useMemo(() => items.filter(({ status }) => status === 'pending'), [items]);
+  const decided = useMemo(() => items.filter(({ status }) => status !== 'pending'), [items]);
+  const [view, setView] = useState<'waiting' | 'decided'>(
+    !waiting.length && decided.length && runId ? 'decided' : 'waiting',
+  );
+  const bulk = useBulkReview(waiting);
+  return (
+    <>
+      <div className="approvals-bar">
+        <Segment
+          label="Which requests to show"
+          value={view}
+          options={[
+            { value: 'waiting', label: pendingCount ? `Waiting ${pendingCount}` : 'Waiting' },
+            { value: 'decided', label: 'Decided' },
+          ]}
+          onChange={(next) => {
+            bulk.stop();
+            setView(next);
+          }}
+        />
+        {agents.length > 1 && <AgentFilter agents={agents} agentId={agentId} runId={runId} />}
+        {view === 'waiting' && bulk.total > 1 && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button type="button" variant="ghost" size="icon" aria-label="More for this list">
+                <Ellipsis size={18} aria-hidden="true" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="library-menu">
+              <DropdownMenuItem onSelect={bulk.start}>Decide several at once</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         )}
-
-        {resolved.length > 0 ? <ResolvedList resolved={resolved} renderedAt={renderedAt} /> : null}
-
-        {someSelected ? (
-          <BulkActionBar
-            selectedCount={visibleSelected.size}
-            pendingUi={pendingUi}
-            blockedByEdits={selectedHasUnsavedEdits}
-            onApprove={() => {
-              runBulk('approved');
-            }}
-            onReject={() => {
-              runBulk('rejected');
-            }}
-            onClear={() => {
-              setSelected(new Set());
-            }}
-          />
-        ) : null}
       </div>
-    </TooltipProvider>
+      {runId && (
+        <p className="approvals-scope">
+          Only requests from one piece of work.{' '}
+          <Link href={agentId ? `/approvals?agent=${agentId}` : '/approvals'}>Show all</Link>
+        </p>
+      )}
+      {view === 'waiting' ? (
+        <>
+          <Waiting items={waiting} globalPaused={globalPaused} bulk={bulk} />
+          {pendingCount > waiting.length && (
+            <p className="approvals-scope">
+              The newest {waiting.length} are shown. The others follow as you decide.
+            </p>
+          )}
+        </>
+      ) : (
+        <Decided items={decided} />
+      )}
+    </>
   );
 }

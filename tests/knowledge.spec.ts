@@ -20,7 +20,7 @@ test('an admin can index, inspect and enable an agent’s knowledge library', as
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await openNewAgent(page);
   await page.getByLabel(/^Name/).fill('Knowledge browser test');
-  await page.getByLabel(/^Mission/).fill('Answer questions using the library.');
+  await page.getByLabel('What should it do?').fill('Answer questions using the library.');
   await page.getByRole('button', { name: 'Create agent', exact: true }).click();
   await expect(page).toHaveURL(/\/agents\//);
 

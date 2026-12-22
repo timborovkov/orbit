@@ -3,7 +3,7 @@ import { asc, desc, eq, sql } from 'drizzle-orm';
 
 import { requireAdmin } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { actionIntents, agents, audit, controls, runs, templates } from '@/lib/schema';
+import { actionIntents, agents, controls, runs, templates } from '@/lib/schema';
 import { getPendingApprovalCount } from '@/lib/server/approval-queries';
 import { recentFailure } from '@/lib/server/run-queries';
 import { startingToolLibrary } from '@/lib/server/starting-tools';
@@ -41,12 +41,9 @@ export async function listAgentOptions() {
   return db().select({ id: agents.id, name: agents.name }).from(agents).orderBy(asc(agents.name));
 }
 
-export async function getOverview() {
+/** Every agent with what it is doing, what waits on the administrator, and the templates. */
+export async function getAgentDirectory() {
   await requireAdmin();
-  return { data: loadOverviewData() };
-}
-
-async function loadAgentDirectory() {
   const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
   const [team, presets, approvals, activity] = await Promise.all([
     db()
@@ -68,17 +65,17 @@ async function loadAgentDirectory() {
     // One indexed lookup per agent on (agent_id, created_at), never a scan of all runs.
     db().execute<{
       agent_id: string;
-      last_worked_at: string | null;
       recent_failures: number;
       problem: string | null;
+      status: string | null;
+      wake_at: string | null;
+      wake_reason: string | null;
+      x_reconnect: string | null;
     }>(sql`
-      SELECT a.id AS agent_id, m.last_error AS problem,
-        greatest(
-          (SELECT r.created_at FROM simulation_runs r WHERE r.agent_id = a.id
-            ORDER BY r.created_at DESC LIMIT 1),
-          (SELECT e.created_at FROM session_entries e
-            WHERE e.session_id = m.id AND e.kind = 'assistant' ORDER BY e.seq DESC LIMIT 1)
-        ) AS last_worked_at,
+      SELECT a.id AS agent_id, m.last_error AS problem, m.status, m.wake_at,
+        left(m.wake_reason, 300) AS wake_reason,
+        (SELECT username FROM x_reply_credentials x
+          WHERE x.agent_id = a.id AND x.revoked_at IS NOT NULL) AS x_reconnect,
         (SELECT count(*)::int FROM ${runs} WHERE ${runs.agentId} = a.id
           AND ${recentFailure(dayAgo)}) AS recent_failures
       FROM agents a LEFT JOIN agent_sessions m ON m.agent_id = a.id AND m.kind = 'mission'`),
@@ -94,7 +91,16 @@ async function loadAgentDirectory() {
         recentFailures: Number(work?.recent_failures ?? 0),
         /** Why its last step failed, until a later one works. */
         problem: work?.problem ?? null,
-        lastWorkedAt: work?.last_worked_at ? new Date(work.last_worked_at) : null,
+        /** The X account that no longer lets Orbit in. */
+        xReconnect: work?.x_reconnect ?? null,
+        /** What it is doing, once it has started. */
+        work: work?.status
+          ? {
+              status: work.status,
+              wakeAt: work.wake_at ? new Date(work.wake_at) : null,
+              wakeReason: work.wake_reason,
+            }
+          : null,
       };
     }),
     presets: presets.map(({ id, title, config }) => ({
@@ -106,29 +112,6 @@ async function loadAgentDirectory() {
       instructions: config.instructions,
     })),
   };
-}
-
-export async function getAgentDirectory() {
-  await requireAdmin();
-  return loadAgentDirectory();
-}
-
-async function loadOverviewData() {
-  const [directory, events, state] = await Promise.all([
-    loadAgentDirectory(),
-    db()
-      .select({
-        id: audit.id,
-        actor: audit.actor,
-        action: audit.action,
-        createdAt: audit.createdAt,
-      })
-      .from(audit)
-      .orderBy(desc(audit.createdAt))
-      .limit(12),
-    db().select({ paused: controls.paused }).from(controls).where(eq(controls.id, 1)).limit(1),
-  ]);
-  return { ...directory, events, state };
 }
 
 export async function getTemplates() {

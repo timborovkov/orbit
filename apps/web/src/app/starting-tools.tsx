@@ -4,76 +4,104 @@ import { useState } from 'react';
 
 import { saveStartingTools } from '@/actions/tool-access';
 import { useHydrated } from '@/app/use-hydrated';
-import { WorkspaceForm } from '@/app/workspace-form';
+import { EditPanel } from '@/components/edit-panel';
+import { SettingRow } from '@/components/setting-row';
 import { ChoiceSelect } from '@/components/ui/choice-select';
 import type { ToolDefaults } from '@/lib/starting-tools';
 
+const known = (ids: string[], options: Record<string, string>) =>
+  ids.filter((id) => Object.hasOwn(options, id));
+
+function Choices({
+  options,
+  initial,
+  inherited,
+}: {
+  options: Record<string, string>;
+  initial: ToolDefaults;
+  /** What every new agent gets, for a template that may differ from it. */
+  inherited?: string[];
+}) {
+  const [draft, setDraft] = useState(() => ({
+    grant: known(initial.grant, options),
+    remove: known(initial.remove, options),
+  }));
+  const granted = new Set(draft.grant);
+  const removed = new Set(draft.remove);
+  const inherits = new Set(inherited);
+  return (
+    <>
+      <input type="hidden" name="defaults" value={JSON.stringify(draft)} />
+      <div className="starting-tools">
+        {Object.entries(options).map(([id, label]) => (
+          <div key={id}>
+            <span>{label}</span>
+            <ChoiceSelect
+              aria-label={label}
+              className="w-auto"
+              value={removed.has(id) ? 'remove' : granted.has(id) ? 'grant' : ''}
+              onValueChange={(value) => {
+                const without = (ids: string[]) => ids.filter((other) => other !== id);
+                setDraft({
+                  grant: [...without(draft.grant), ...(value === 'grant' ? [id] : [])],
+                  remove: [...without(draft.remove), ...(value === 'remove' ? [id] : [])],
+                });
+              }}
+              options={[
+                {
+                  value: '',
+                  label: inherited ? `As every agent (${inherits.has(id) ? 'on' : 'off'})` : 'Off',
+                },
+                { value: 'grant', label: 'On' },
+                ...(inherited ? [{ value: 'remove', label: 'Off' }] : []),
+              ]}
+            />
+          </div>
+        ))}
+      </div>
+    </>
+  );
+}
+
+/** Which tools a new agent has from the start, as one line that opens to change them. */
 export function StartingTools({
   options,
   initial,
-  workspaceGrant = [],
+  workspaceGrant,
   template,
   revision,
 }: {
   options: Record<string, string>;
   initial: ToolDefaults;
+  /** Given for a template, which starts from what every agent gets. */
   workspaceGrant?: string[];
   template?: string;
   revision: number;
 }) {
   const hydrated = useHydrated();
-  const [draft, setDraft] = useState(() => ({
-    grant: initial.grant.filter((id) => Object.hasOwn(options, id)),
-    remove: initial.remove.filter((id) => Object.hasOwn(options, id)),
-  }));
-  const removed = new Set(draft.remove),
-    granted = new Set(draft.grant),
-    inherited = new Set(workspaceGrant);
+  const removed = new Set(initial.remove);
+  const on = [
+    ...new Set([...known(workspaceGrant ?? [], options), ...known(initial.grant, options)]),
+  ]
+    .filter((id) => !removed.has(id))
+    .map((id) => options[id]);
   return (
-    <WorkspaceForm
+    <EditPanel
+      title="Starting tools"
+      description="For agents you create from now on."
       action={saveStartingTools}
-      label="Save starting tools"
-      saveState
-      saveHint="Applies when a new agent is created."
+      trigger={
+        <SettingRow
+          label="Starting tools"
+          value={on.length ? on.join(', ') : 'None'}
+          unset={!on.length}
+          disabled={!hydrated}
+        />
+      }
     >
       {template && <input type="hidden" name="template" value={template} />}
       <input type="hidden" name="revision" value={revision} />
-      <input type="hidden" name="defaults" value={JSON.stringify(draft)} />
-      <div className="grid gap-2 sm:grid-cols-2">
-        {Object.entries(options).map(([id, label]) => (
-          <label
-            key={id}
-            className="flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm"
-          >
-            {label}
-            <ChoiceSelect
-              className="w-auto"
-              disabled={!hydrated}
-              value={removed.has(id) ? 'remove' : granted.has(id) ? 'grant' : ''}
-              onValueChange={(value) =>
-                setDraft({
-                  grant: [
-                    ...draft.grant.filter((v) => v !== id),
-                    ...(value === 'grant' ? [id] : []),
-                  ],
-                  remove: [
-                    ...draft.remove.filter((v) => v !== id),
-                    ...(value === 'remove' ? [id] : []),
-                  ],
-                })
-              }
-              options={[
-                {
-                  value: '',
-                  label: template ? 'Inherit · ' + (inherited.has(id) ? 'on' : 'off') : 'Off',
-                },
-                { value: 'grant', label: 'Grant' },
-                ...(template ? [{ value: 'remove', label: 'Exclude' }] : []),
-              ]}
-            />
-          </label>
-        ))}
-      </div>
-    </WorkspaceForm>
+      <Choices options={options} initial={initial} inherited={workspaceGrant} />
+    </EditPanel>
   );
 }

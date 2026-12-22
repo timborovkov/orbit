@@ -2,6 +2,7 @@ import { INTRODUCTION_REVIEW } from '@/lib/runtime/introductions/types';
 import { EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
 import { X_POST_ACTION } from '@/lib/runtime/x/publication-input';
 import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
+import type { ApprovalItem } from '@/lib/server/approval-queries';
 
 /** What the agent asks to do, written to follow "wants to". */
 const actions: Record<string, { ask: string; to?: string }> = {
@@ -75,4 +76,15 @@ export function requestText({
   }
   if (actionType === 'escalate') return `hand ${people} over to a person`;
   return [action.ask, action.to, people].filter(Boolean).join(' ');
+}
+
+/** What one request asks for, written to follow "wants to". */
+export function describeRequest(item: ApprovalItem) {
+  return requestText({
+    actionType: item.tregWriteReview?.operation ?? item.actionType,
+    recipients: item.recipients,
+    author: item.sourcePost?.author,
+    authorId: item.sourcePost?.authorId,
+    introduces: item.introduces,
+  });
 }

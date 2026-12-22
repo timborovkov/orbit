@@ -5,7 +5,7 @@ import { sendAdminMessage } from '@/lib/server/admin-chat';
 
 const messageSchema = z.strictObject({
   id: z.uuid(),
-  text: z.string().trim().min(1).max(4100),
+  text: z.string().trim().min(1).max(16_100),
 });
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
