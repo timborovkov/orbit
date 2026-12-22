@@ -26,6 +26,7 @@ export function KnowledgeCheck({
 }) {
   const heading = useId();
   const [pending, startTransition] = useTransition();
+  const [query, setQuery] = useState('');
   const [error, setError] = useState<string>();
   const [found, setFound] = useState<{
     revision: string;
@@ -39,9 +40,7 @@ export function KnowledgeCheck({
     <section className="knowledge-check" aria-labelledby={heading}>
       <h2 id={heading}>See what {name} would find</h2>
       <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          const form = new FormData(event.currentTarget);
+        action={(form) => {
           startTransition(async () => {
             setError(undefined);
             setFound(undefined);
@@ -64,6 +63,10 @@ export function KnowledgeCheck({
           <InputGroupInput
             type="search"
             name="query"
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value);
+            }}
             aria-label="Question"
             maxLength={2000}
             required

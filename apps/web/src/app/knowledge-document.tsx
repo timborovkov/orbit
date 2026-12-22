@@ -24,6 +24,7 @@ export function KnowledgeDocument({
   ready: boolean;
 }) {
   const state = documentState(document);
+  const now = new Date().toISOString();
   const more = document.chunkCount - passages.length;
   return (
     <div className="reading-column">
@@ -49,7 +50,7 @@ export function KnowledgeDocument({
       <p className="muted knowledge-facts">
         {knowledgeKindLabels[document.contentKind]} · {document.filename} ·{' '}
         {formatKnowledgeBytes(document.byteSize)} · updated{' '}
-        <Clock now={new Date().toISOString()}>
+        <Clock now={now}>
           <Moment at={document.updatedAt.toISOString()} as="sentence" />
         </Clock>
       </p>

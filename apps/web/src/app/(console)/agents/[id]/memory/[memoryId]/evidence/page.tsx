@@ -25,13 +25,14 @@ export default async function MemoryEvidence({
   const evidence = await getAgentMemoryEvidence(...key.data);
   if (!evidence) notFound();
   const { source } = evidence;
+  const now = new Date().toISOString();
   const attribution = [source.title, source.author].filter(Boolean).join(' · ');
   return (
     <main id="main" tabIndex={-1} className="workspace-main">
       <PageHeading
         title={`${evidence.subject} · ${evidence.topic}`}
         description={
-          <Clock now={new Date().toISOString()}>
+          <Clock now={now}>
             <Moment at={evidence.sourceAt.toISOString()} />
           </Clock>
         }

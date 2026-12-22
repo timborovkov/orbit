@@ -1,29 +1,12 @@
 import Link from 'next/link';
 
 import { saveApprovalTools } from '@/actions/policy';
+import { approvalLimitFields, approvalValues } from '@/app/approval-values';
 import { EditRow } from '@/components/edit-row';
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { agentLinks } from '@/lib/agent-links';
-import type { FormValues } from '@/lib/form-values';
 import type { ApprovalSettings } from '@/lib/schema';
-
-const fields = ['approvalSpendDollars', 'approvalExpiresAfterHours'] as const;
-
-/**
- * All approval settings as their action reads them. It saves them together, so the actions that
- * ask first, which Abilities changes, go back as they are.
- */
-function approvalValues(agentId: string, version: number, settings: ApprovalSettings): FormValues {
-  const { approvalTools, approvalSpendCents, approvalExpiresAfterHours } = settings;
-  return [
-    ['agentId', agentId],
-    ['configurationVersion', String(version)],
-    ...approvalTools.map((tool): [string, string] => ['tool', tool]),
-    ['approvalSpendDollars', approvalSpendCents === null ? '' : String(approvalSpendCents / 100)],
-    ['approvalExpiresAfterHours', String(approvalExpiresAfterHours ?? '')],
-  ];
-}
 
 const hours = (count: number) =>
   count % 24 ? `${count} hours` : count === 24 ? '1 day' : `${count / 24} days`;
@@ -39,7 +22,7 @@ export function ApprovalLimits({
   settings: ApprovalSettings;
 }) {
   const { approvalSpendCents: cents, approvalExpiresAfterHours: expiry } = settings;
-  const [spend, wait] = fields;
+  const [spend, wait] = approvalLimitFields;
   return (
     <EditRow
       id="approvals"
@@ -52,7 +35,7 @@ export function ApprovalLimits({
       ].join(', ')}
       action={saveApprovalTools}
       values={approvalValues(agentId, version, settings)}
-      owns={fields}
+      owns={approvalLimitFields}
     >
       <Field>
         <FieldLabel htmlFor={spend}>

@@ -49,10 +49,11 @@ export default async function VersionsPage({
   ]);
   if (!agent || !versions.length) notFound();
   const opened = findVersion(versions, search.right);
+  const now = new Date().toISOString();
   return (
     <main className="workspace-main" id="main" tabIndex={-1}>
       <div className="reading-column">
-        <Clock now={new Date().toISOString()}>
+        <Clock now={now}>
           {opened ? (
             <OneVersion
               agentId={id}

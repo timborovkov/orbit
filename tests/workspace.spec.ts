@@ -7,10 +7,12 @@ import { capturePage } from './screenshot';
 import {
   chooseOption,
   chooseTheme,
+  editText,
   openAgentPlace,
   openNewAgent,
   openRoutine,
   openSetting,
+  saveSetting,
 } from './workspace-nav';
 
 const sql = postgres('postgres://orbit:orbit_dev@localhost:5432/orbit_test');
@@ -48,12 +50,18 @@ test('template copies, independent versions, encrypted keys and durable manual r
   const staleTab = await page.context().newPage();
 
   await staleTab.goto(page.url());
-  const formatting = page.getByRole('button', { name: 'Formatting options' }).first();
+  // It is read first: nothing can be typed into until one text is opened.
+  await expect(page.getByRole('textbox', { name: 'Mission', exact: true })).toHaveCount(0);
+  const mission = await editText(page, 'Mission');
+  const formatting = page.getByRole('button', { name: 'Formatting options' });
   await expect(formatting).toHaveAttribute('aria-expanded', 'false');
   await formatting.click();
   await page.getByRole('tab', { name: 'Preview', exact: true }).click();
   await formatting.click();
-  await expect(page.getByLabel('Mission', { exact: true })).toBeEditable();
+  await expect(mission).toBeEditable();
+  // Nothing was changed, so nothing is asked.
+  await page.keyboard.press('Escape');
+  await expect(mission).toHaveCount(0);
   // Browser setup sits with the other channels; Activity only watches the browser.
   await openAgentPlace(page, 'browser');
   await expect(page).toHaveURL(/\/abilities#browser$/);
@@ -83,38 +91,45 @@ test('template copies, independent versions, encrypted keys and durable manual r
   await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click();
   await expect(discovery.getByRole('radio', { name: 'By itself' })).not.toBeChecked();
   await openAgentPlace(page, 'brief');
-  const personality = page.getByLabel('Personality', { exact: true });
-  const savedPersonality = await personality.inputValue();
+  const voice = page.getByRole('region', { name: 'Voice', exact: true });
+  const savedVoice = await voice.locator('.written-text').innerText();
+  let personality = await editText(page, 'Voice');
   await personality.fill('Not kept.');
-  const discard = page.getByRole('button', { name: 'Discard changes', exact: true });
-  await discard.click();
-  await page.getByRole('button', { name: 'Keep editing' }).click();
-  await expect(discard).toBeFocused();
+  const question = page.getByRole('alertdialog');
+  const cancel = voice.getByRole('button', { name: 'Cancel', exact: true });
+  await cancel.click();
+  await question.getByRole('button', { name: 'Keep editing' }).click();
   await expect(personality).toHaveValue('Not kept.');
-  await discard.click();
-  await page.getByRole('alertdialog').getByRole('button', { name: 'Discard changes' }).click();
-  await expect(personality).toHaveValue(savedPersonality);
-  await expect(page.getByRole('button', { name: 'Save brief', exact: true })).toBeFocused();
+  await personality.press('Escape');
+  await question.getByRole('button', { name: 'Keep editing' }).click();
+  // Leaving by a link asks too, instead of losing the text.
+  const settingsLink = page
+    .getByRole('navigation', { name: 'Agent', exact: true })
+    .getByRole('link', { name: 'Settings', exact: true });
+  await settingsLink.click();
+  await question.getByRole('button', { name: 'Keep editing' }).click();
+  await expect(page).toHaveURL(/\/brief$/);
+  await expect(personality).toHaveValue('Not kept.');
+  await settingsLink.click();
+  await question.getByRole('button', { name: 'Discard changes' }).click();
+  await expect(page).toHaveURL(/\/settings$/);
   await openAgentPlace(page, 'brief');
-  await expect(page.getByLabel('Role', { exact: true })).toHaveValue('Sales representative');
-  await page
-    .getByLabel('Personality', { exact: true })
-    .fill('Direct, energetic, and always concise.');
-  await openAgentPlace(page, 'try it out');
-  await openAgentPlace(page, 'brief');
-  await expect(page.getByLabel('Personality', { exact: true })).toHaveValue(
-    'Direct, energetic, and always concise.',
+  await expect(voice).toContainText(savedVoice);
+  await expect(page.getByRole('button', { name: /^Who it is/ })).toContainText(
+    'Sales representative',
   );
-  await page.getByRole('button', { name: 'Save brief', exact: true }).click();
-  await expect(page.getByText('Version 2', { exact: true })).toBeVisible();
-  await staleTab.getByLabel('Personality', { exact: true }).fill('Unsaved stale edit');
-  await staleTab.getByRole('button', { name: 'Save brief', exact: true }).click();
-  await expect(staleTab.locator('.agent-brief').getByRole('alert')).toContainText(
+  const stale = await editText(staleTab, 'Voice');
+  personality = await editText(page, 'Voice');
+  await personality.fill('Direct, energetic, and always concise.');
+  await voice.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(personality).toHaveCount(0);
+  await expect(voice).toContainText('Direct, energetic, and always concise.');
+  await stale.fill('Unsaved stale edit');
+  await staleTab.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(staleTab.locator('.written-sections').getByRole('alert')).toContainText(
     'changed in another tab',
   );
-  await expect(staleTab.getByLabel('Personality', { exact: true })).toHaveValue(
-    'Unsaved stale edit',
-  );
+  await expect(stale).toHaveValue('Unsaved stale edit');
   await staleTab.close();
   await page.setViewportSize({ width: 1440, height: 900 });
   await openAgentPlace(page, 'try it out');
@@ -133,20 +148,20 @@ test('template copies, independent versions, encrypted keys and durable manual r
   await openAgentPlace(page, 'lookups');
   await expect(page.getByRole('switch', { name: 'Search for people' })).toBeChecked();
   await page.setViewportSize({ width: 1440, height: 900 });
-  await openAgentPlace(page, 'model');
-  await expect(page.getByRole('heading', { name: 'Not connected', exact: true })).toBeVisible();
+  await openAgentPlace(page, 'settings');
+  const modelRow = page.getByRole('button', { name: /^AI model and key/ });
+  await expect(modelRow).toContainText('No key yet, so it cannot work');
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 1000 });
     await capturePage(page, `test-results/access-none-Light-${width}.png`);
   }
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.getByLabel('OpenRouter API key', { exact: true }).fill('test-only-secret-never-use');
-  await page.getByRole('button', { name: 'Save key', exact: true }).click();
+  const settings = page.getByRole('main');
+  const connect = await openSetting(settings, 'AI model and key');
+  await connect.getByLabel('OpenRouter key', { exact: true }).fill('test-only-secret-never-use');
+  await saveSetting(connect);
   await expect(page.getByText('Key saved.', { exact: true })).toBeVisible();
-  await expect(page.getByLabel('OpenRouter API key', { exact: true })).toHaveValue('');
-  await expect(
-    page.getByRole('heading', { name: 'Connected with its own key', exact: true }),
-  ).toBeVisible();
+  await expect(modelRow).toContainText('with its own key');
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 1000 });
     await capturePage(page, `test-results/access-agent-Light-${width}.png`);
@@ -155,9 +170,15 @@ test('template copies, independent versions, encrypted keys and durable manual r
   const [john] =
     await sql`SELECT a.id,c.encrypted_key FROM agents a JOIN agent_credentials c ON c.agent_id=a.id WHERE a.name='John'`;
   expect(john.encrypted_key).not.toContain('test-only-secret');
+  const connected = await openSetting(settings, 'AI model and key');
+  await expect(connected.getByLabel('OpenRouter key', { exact: true })).toHaveValue('');
+  await connected.getByRole('button', { name: 'Remove its key', exact: true }).click();
   await page.getByRole('button', { name: 'Remove key', exact: true }).click();
-  await expect(page.getByText('Key removed.', { exact: true })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Not connected', exact: true })).toBeVisible();
+  await expect(page.getByText('Key removed', { exact: true })).toBeVisible();
+  await connected.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(modelRow).toContainText('No key yet, so it cannot work');
+  // Saving a key alone does not make a version.
+  expect(await sql`SELECT 1 FROM agent_configurations WHERE agent_id=${john.id}`).toHaveLength(2);
   await openAgentPlace(page, 'try it out');
   const input = 'Can you help me with product setup and choosing a plan?';
   const version2 = (
@@ -169,7 +190,6 @@ test('template copies, independent versions, encrypted keys and durable manual r
   expect(version2).toBeTruthy();
   await versionPicker.click();
   await page.getByRole('option', { name: 'Version 1 · John', exact: true }).click();
-  await openAgentPlace(page, 'try it out');
   await page.getByLabel(/^Message or post/).fill(input);
   await page.getByRole('button', { name: 'Submit', exact: true }).click();
   await expect(
@@ -197,48 +217,67 @@ test('template copies, independent versions, encrypted keys and durable manual r
   await expect(
     transcript.getByText('No OpenRouter credential available.', { exact: false }),
   ).toBeVisible();
-  await openAgentPlace(page, 'model');
-  const models = page.getByRole('region', { name: 'Which model it uses', exact: true });
-  const reading = models
-    .locator('details.model-profile-row')
-    .filter({ has: page.getByText('Delegated reading', { exact: true }) });
-  const main = models
-    .locator('details.model-profile-row')
-    .filter({ has: page.getByText('Main', { exact: true }) });
-  await expect(models.locator('details.model-profile-row')).toHaveCount(3);
-  await reading.locator(':scope > summary').press('Enter');
-  await main.locator(':scope > summary').press('Enter');
-  await expect(reading.getByLabel('Model ID', { exact: true })).toHaveValue(
-    'deepseek/deepseek-v4.1-flash-1017',
-  );
-  await expect(main.getByLabel('Model ID', { exact: true })).toHaveValue(
-    'deepseek/deepseek-v4.1-flash-1017',
-  );
+  await openAgentPlace(page, 'settings');
+  let models = await openSetting(settings, 'AI model and key');
+  const usage = (use: string) => models.locator(`[data-model-row="${use}"]`);
+  const chosen = 'deepseek/deepseek-v4.1-flash-1017';
+  await expect(models.getByLabel('Model', { exact: true }).first()).toHaveValue(chosen);
+  await expect(usage('reading')).toBeHidden();
+  await models.locator('summary', { hasText: 'More options' }).press('Enter');
+  await expect(usage('reading').getByLabel('Model', { exact: true })).toHaveValue(chosen);
 
   await page.setViewportSize({ width: 390, height: 900 });
-  const browser = models
-    .locator('details.model-profile-row')
-    .filter({ has: page.getByText('Browser', { exact: true }) });
-  await expect(browser.locator(':scope > summary')).toContainText('Uses the Main model');
-  await browser.locator(':scope > summary').press('Enter');
-  await browser.getByRole('button', { name: 'Choose a browser model' }).press('Enter');
-  await browser.getByLabel('Total output cap (tokens)').fill('8000');
+  await expect(usage('browser').getByLabel('Model', { exact: true })).toHaveCount(0);
+  await usage('browser').getByRole('button', { name: 'Choose another model' }).press('Enter');
+  await usage('browser').getByLabel('Longest answer, in tokens').fill('8000');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect((await new AxeBuilder({ page }).include('.model-editor').analyze()).violations).toEqual(
     [],
   );
-  await openAgentPlace(page, 'spending');
-  await openAgentPlace(page, 'model');
-  await expect(browser.getByLabel('Total output cap (tokens)')).toHaveValue('8000');
-  await page.getByRole('button', { name: 'Save models', exact: true }).click();
-  await expect(page.getByText('Version 3', { exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Keep editing' }).click();
+  await expect(usage('browser').getByLabel('Longest answer, in tokens')).toHaveValue('8000');
+  await saveSetting(models);
   await page.reload();
-  await expect(browser.locator(':scope > summary')).toContainText('8,000 tokens');
-  await browser.locator(':scope > summary').click();
-  await browser.getByRole('button', { name: 'Use the Main model' }).click();
-  await expect(browser.locator(':scope > summary')).toContainText('Uses the Main model');
-  await page.getByRole('button', { name: 'Save models', exact: true }).click();
-  await expect(page.getByText('Version 4', { exact: true })).toBeVisible();
+  models = await openSetting(settings, 'AI model and key');
+  await models.locator('summary', { hasText: 'More options' }).click();
+  await expect(usage('browser').getByLabel('Longest answer, in tokens')).toHaveValue('8000');
+  await usage('browser')
+    .getByRole('button', { name: 'Use the same model as its own work' })
+    .click();
+  await saveSetting(models);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  // A new spending limit leaves every limit that is folded away as it was.
+  const limits = async () =>
+    (await sql`SELECT budgets FROM agents WHERE id=${john.id}`)[0].budgets as object;
+  const before = await limits();
+  const spending = await openSetting(settings, 'Spending limits');
+  await spending.getByLabel('A day, in dollars').fill('7.5');
+  await saveSetting(spending);
+  await expect(page.getByRole('button', { name: /^Spending limits/ })).toContainText('of $7.50');
+  expect(await limits()).toEqual({ ...before, dailySpendCents: 750 });
+  // An earlier version can be used again, and the newest after that.
+  await page.getByRole('link', { name: /^Versions/ }).click();
+  await expect(page.getByRole('link', { name: /Changed AI model/ })).toHaveCount(2);
+  await page.getByRole('link', { name: /Changed voice/ }).click();
+  await expect(page.getByRole('region', { name: 'Voice', exact: true })).toContainText(
+    'Direct, energetic, and always concise.',
+  );
+  await page.getByRole('button', { name: 'Go back to this version' }).click();
+  await page.getByRole('button', { name: 'Go back', exact: true }).click();
+  await expect(page.getByText('in use')).toBeVisible();
+  const held = async () =>
+    (
+      await sql`SELECT c.version FROM agents a LEFT JOIN agent_configurations c ON c.id=a.pinned_configuration_id WHERE a.id=${john.id}`
+    )[0].version;
+  await expect.poll(held).toBe(2);
+  await page.getByRole('link', { name: 'Versions', exact: true }).click();
+  await page.getByRole('link', { name: /newest, not in use/ }).click();
+  await page.getByRole('button', { name: 'Use the newest version' }).click();
+  await page.getByRole('button', { name: 'Use it', exact: true }).click();
+  await expect.poll(held).toBeNull();
+  await expect(page.getByRole('button', { name: 'Use the newest version' })).toHaveCount(0);
+  await page.getByRole('link', { name: 'John', exact: true }).first().click();
   await openAgentPlace(page, 'brief');
   for (const mode of ['Light', 'Dark']) {
     await chooseTheme(page, mode);
@@ -277,8 +316,10 @@ test('template copies, independent versions, encrypted keys and durable manual r
   await page.goto('/agents');
   await page.getByRole('link', { name: 'Sarah', exact: true }).click();
   await openAgentPlace(page, 'brief');
-  await expect(page.getByLabel('Role', { exact: true })).toHaveValue('Customer support specialist');
-  await expect(page.getByLabel('Personality', { exact: true })).toHaveValue(
+  await expect(page.getByRole('button', { name: /^Who it is/ })).toContainText(
+    'Customer support specialist',
+  );
+  await expect(page.getByRole('region', { name: 'Voice', exact: true })).toContainText(
     'Patient, empathetic and precise.',
   );
   await openAgentPlace(page, 'try it out');
@@ -309,16 +350,12 @@ test('template copies, independent versions, encrypted keys and durable manual r
       );
     })
     .toBe(true);
-  await page.goto('/agents');
-  await page.getByRole('button', { name: 'Workspace navigation' }).click();
-  await page.getByRole('menuitem', { name: 'Templates', exact: true }).click();
-  const support = page
-    .locator('details')
-    .filter({ has: page.locator('summary', { hasText: 'Customer Support' }) });
-  const templateSummary = support.locator(':scope > summary');
-  await templateSummary.click();
-  const [originalTemplate] = await sql`SELECT revision FROM templates WHERE id='support'`;
-  const original = await support.getByLabel('Personality', { exact: true }).inputValue();
+  await page.goto('/settings');
+  await page.getByRole('link', { name: /^Agent templates/ }).click();
+  await page.getByRole('link', { name: /^Customer Support/ }).click();
+  const templateVoice = page.getByRole('region', { name: 'Voice', exact: true });
+  const [originalTemplate] = await sql`SELECT revision,config FROM templates WHERE id='support'`;
+  const original = await templateVoice.locator('.written-text').innerText();
   for (const mode of ['Light', 'Dark']) {
     await chooseTheme(page, mode);
     for (const width of [1440, 390]) {
@@ -338,9 +375,15 @@ test('template copies, independent versions, encrypted keys and durable manual r
   }
 
   try {
-    await support.getByLabel('Personality', { exact: true }).fill('New template voice');
-    await support.getByRole('button', { name: 'Save template defaults' }).click();
-    await expect(templateSummary).toContainText(`Revision ${originalTemplate.revision + 1}`);
+    await (await editText(page, 'Voice')).fill('New template voice');
+    await templateVoice.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(templateVoice.locator('.written-text')).toHaveText('New template voice');
+    // Only this one part changed.
+    const [template] = await sql`SELECT revision,config FROM templates WHERE id='support'`;
+    expect(template).toEqual({
+      revision: originalTemplate.revision + 1,
+      config: { ...originalTemplate.config, personality: 'New template voice' },
+    });
     const [sarah] =
       await sql`SELECT c.config FROM agent_configurations c JOIN agents a ON a.id=c.agent_id WHERE a.name='Sarah'`;
     expect(sarah.config.personality).toBe(original);

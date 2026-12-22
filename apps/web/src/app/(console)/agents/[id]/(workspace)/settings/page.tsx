@@ -27,6 +27,7 @@ export default async function AgentSettingsPage({ params }: { params: Promise<{ 
   ]);
   if (!view) notFound();
   const { agent, current } = view;
+  const now = new Date().toISOString();
   return (
     <div className="reading-column">
       <Group title="Settings">
@@ -67,7 +68,7 @@ export default async function AgentSettingsPage({ params }: { params: Promise<{ 
             agent.pinnedConfigurationId && agent.pinnedConfigurationId !== current.id ? (
               'Works with an earlier version'
             ) : (
-              <Clock now={new Date().toISOString()}>
+              <Clock now={now}>
                 Last changed <Moment at={current.createdAt.toISOString()} as="sentence" />
               </Clock>
             )

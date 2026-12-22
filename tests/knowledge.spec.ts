@@ -25,33 +25,60 @@ test('an admin can index, inspect and enable an agent’s knowledge library', as
   await expect(page).toHaveURL(/\/agents\//);
 
   await openAgentPlace(page, 'knowledge');
-  const toggle = page.getByRole('switch', { name: 'Look things up before answering' });
+  const toggle = page.getByRole('switch', { name: 'Look things up in documents before answering' });
   await expect(toggle).toHaveAttribute('aria-checked', 'false');
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-checked', 'true');
 
-  const library = page.getByRole('region', { name: 'Documents' });
-  const file = {
-    name: 'billing.md',
-    mimeType: 'text/markdown',
-    buffer: Buffer.from('# Billing\nThe invoice due date is December 7.'),
-  };
-  await library.locator('input[type=file]').first().setInputFiles(file);
-  const item = library.getByRole('listitem').filter({ hasText: 'billing' });
-  await expect(item.getByText('Ready', { exact: true })).toBeVisible({ timeout: 20000 });
+  const known = page.getByRole('region', { name: 'What it knows', exact: true });
+  const add = page.getByRole('button', { name: 'Add to what Knowledge browser test knows' });
+  const panel = page.getByRole('dialog');
+  await add.click();
+  await panel
+    .getByLabel('File', { exact: true })
+    .last()
+    .setInputFiles({
+      name: 'billing.md',
+      mimeType: 'text/markdown',
+      buffer: Buffer.from('# Billing\nThe invoice due date is December 7.'),
+    });
+  await panel.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(panel).toBeHidden();
+  const item = known.getByRole('link', { name: /^billing/ });
+  await expect(item).toContainText('Ready', { timeout: 20000 });
 
-  await page.getByRole('textbox', { name: 'Question' }).fill('invoice due date');
+  // Text is kept as a document under the title it was given.
+  await add.click();
+  await panel.getByRole('radio', { name: 'Text', exact: true }).check();
+  await panel.getByLabel('Title', { exact: true }).fill('Opening hours');
+  await panel
+    .getByRole('textbox', { name: 'Text', exact: true })
+    .fill('We open at nine on weekdays.');
+  await panel.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(panel).toBeHidden();
+  await expect(known.getByRole('link', { name: /^Opening hours/ })).toContainText('Ready', {
+    timeout: 20000,
+  });
+
+  await page.getByRole('searchbox', { name: 'Question' }).fill('invoice due date');
   await page.getByRole('button', { name: 'Search', exact: true }).click();
-  const inspector = page.getByRole('region', { name: 'Check what it finds' });
-  await expect(inspector.getByText(/December 7/).first()).toBeVisible();
+  const check = page.getByRole('region', { name: 'See what Knowledge browser test would find' });
+  await expect(check.getByText(/December 7/).first()).toBeVisible();
 
   await page.setViewportSize({ width: 390, height: 844 });
   await openAgentPlace(page, 'try it out');
   await openAgentPlace(page, 'knowledge');
   await expect(toggle).toHaveAttribute('aria-checked', 'true');
-  await item.getByRole('button', { name: 'Actions for billing' }).click();
+  await item.click();
+  await expect(page.getByText('The invoice due date is December 7.')).toBeVisible();
+  await page.getByRole('button', { name: 'Actions for billing' }).click();
   await page.getByRole('menuitem', { name: 'Delete…' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(page).toHaveURL(/\/brief/);
+  await expect(known).toBeVisible();
   await expect(item).toHaveCount(0);
-  await expect(inspector.getByText(/December 7/)).toHaveCount(0);
+  await page.getByRole('searchbox', { name: 'Question' }).fill('invoice due date');
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
+  await expect(check.getByRole('status')).toBeVisible();
+  await expect(check.getByText(/December 7/)).toHaveCount(0);
 });

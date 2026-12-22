@@ -9,9 +9,19 @@ const handbook = 'The handbook travel policy requires advance approval.';
 async function inspectHandbook(page: Page, agentId: string) {
   await page.goto(`/agents/${agentId}`);
   await openAgentPlace(page, 'knowledge');
-  await page.getByRole('textbox', { name: 'Question' }).fill('handbook travel policy');
+  await page.getByRole('searchbox', { name: 'Question' }).fill('handbook travel policy');
   await page.getByRole('button', { name: 'Search', exact: true }).click();
-  return page.getByRole('region', { name: 'Check what it finds' });
+  return page.getByRole('region', { name: /^See what .* would find$/ });
+}
+
+/** Without any document there is nothing to look things up in. */
+async function expectNothingShared(page: Page, agentId: string) {
+  await page.goto(`/agents/${agentId}`);
+  await openAgentPlace(page, 'knowledge');
+  const known = page.getByRole('region', { name: 'What it knows', exact: true });
+  await expect(known.getByRole('link', { name: /^Shared libraries/ })).toContainText('None');
+  await expect(page.getByRole('main')).not.toContainText('Travel handbook');
+  await expect(page.getByRole('searchbox', { name: 'Question' })).toHaveCount(0);
 }
 
 test('admins share one indexed handbook and source access follows current grants', async ({
@@ -46,7 +56,7 @@ test('admins share one indexed handbook and source access follows current grants
       .getByRole('navigation', { name: 'Workspace', exact: true })
       .getByRole('link', { name: 'Library' })
       .click();
-    await expect(page.getByRole('heading', { name: 'No shared libraries yet' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'No libraries yet' })).toBeVisible();
 
     const trigger = page.getByRole('button', { name: 'New library' });
     await trigger.click();
@@ -58,30 +68,45 @@ test('admins share one indexed handbook and source access follows current grants
     await name.fill('Travel handbook');
     await page.getByRole('button', { name: 'Create library' }).click();
     await expect(page.getByRole('dialog')).toBeHidden();
-    await page.getByRole('link', { name: 'Travel handbook', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Travel handbook', exact: true })).toBeVisible();
+    await page.getByRole('link', { name: /^Open Travel handbook/ }).click();
+    await expect(
+      page.getByRole('heading', { name: 'Travel handbook', exact: true, level: 1 }),
+    ).toBeVisible();
     const libraryUrl = page.url();
 
     const documents = page.getByRole('region', { name: 'Documents', exact: true });
-    await documents
-      .locator('input[type=file]')
-      .first()
+    await page.getByRole('button', { name: 'Add to Travel handbook' }).click();
+    const panel = page.getByRole('dialog');
+    await panel
+      .getByLabel('File', { exact: true })
+      .last()
       .setInputFiles({
         name: 'handbook.txt',
         mimeType: 'text/plain',
         buffer: Buffer.from(handbook),
       });
-    const documentRow = documents.getByRole('listitem').filter({ hasText: 'handbook' });
-    await expect(documentRow.getByText('Ready', { exact: true })).toBeVisible({ timeout: 20000 });
+    await panel.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(panel).toBeHidden();
+    const documentRow = documents.getByRole('link', { name: /^handbook/ });
+    await expect(documentRow).toContainText('Ready', { timeout: 20000 });
 
+    const access = (name: string) => page.getByRole('switch', { name, exact: true });
     for (const name of ['Sarah', 'John']) {
-      await page.getByRole('button', { name: `Grant access for ${name}` }).click();
-      await expect(page.getByRole('button', { name: `Revoke access for ${name}` })).toBeEnabled();
+      await access(name).click();
+      await expect(access(name)).toBeChecked();
+      await expect(access(name)).toBeEnabled();
     }
+    await expect(access('Maya')).not.toBeChecked();
 
     await page.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('link').click();
-    const libraryRow = page.getByRole('row', { name: 'Travel handbook 1 2', exact: true });
-    await expect(libraryRow).toBeVisible();
+    const shared = page.getByRole('region', { name: 'Travel handbook', exact: true });
+    await expect(shared).toContainText('Used by John, Sarah');
+    await page.getByRole('searchbox', { name: 'Find a document' }).fill('nothing like it');
+    await page.keyboard.press('Enter');
+    await expect(shared).toBeHidden();
+    await page.getByRole('searchbox', { name: 'Find a document' }).fill('handb');
+    await page.keyboard.press('Enter');
+    await expect(shared.getByRole('link', { name: /^handbook/ })).toContainText('Ready');
 
     const sharedRows = await sql`
       SELECT document.id, document.object_key,
@@ -99,14 +124,16 @@ test('admins share one indexed handbook and source access follows current grants
 
     await page.goto(`/agents/${agentIds.Sarah}`);
     await openAgentPlace(page, 'knowledge');
-    const sharedLibraries = page.getByRole('region', { name: 'Shared libraries' });
-    await expect(sharedLibraries.getByRole('link', { name: 'Travel handbook' })).toBeVisible();
-    await expect(sharedLibraries.getByText('1 of 1 ready')).toBeVisible();
+    await expect(
+      page
+        .getByRole('region', { name: 'What it knows', exact: true })
+        .getByRole('link', { name: /^Travel handbook/ }),
+    ).toContainText('Shared library, 1 document');
 
     for (const name of ['Sarah', 'John']) {
       const inspector = await inspectHandbook(page, agentIds[name]);
       await expect(inspector.getByText(handbook, { exact: true })).toBeVisible();
-      await inspector.getByRole('button', { name: 'Details' }).click();
+      await inspector.locator('summary', { hasText: 'Details' }).click();
       const citation = inspector.getByRole('link', { name: 'handbook.txt' });
       await expect(citation).toHaveAttribute('href', sourcePath(agentIds[name]));
       const source = await page.request.get(sourcePath(agentIds[name]));
@@ -117,32 +144,33 @@ test('admins share one indexed handbook and source access follows current grants
     }
     expect((await request.get(sourcePath(agentIds.Sarah))).status()).toBe(404);
 
-    const maya = await inspectHandbook(page, agentIds.Maya);
-    await expect(maya.getByText('No matching passages', { exact: true })).toBeVisible();
+    await expectNothingShared(page, agentIds.Maya);
     expect((await page.request.get(sourcePath(agentIds.Maya))).status()).toBe(404);
 
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(libraryUrl);
-    await page.getByRole('button', { name: 'Revoke access for John' }).click();
-    await expect(page.getByRole('button', { name: 'Grant access for John' })).toBeEnabled();
-    await expect(page.getByRole('button', { name: 'Revoke access for Sarah' })).toBeEnabled();
+    await access('John').click();
+    await expect(access('John')).not.toBeChecked();
+    await expect(access('John')).toBeEnabled();
+    await expect(access('Sarah')).toBeChecked();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       390,
     );
     await page.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('link').click();
-    await expect(page.getByText('1 document · 1 agent with access')).toBeVisible();
+    await expect(shared).toContainText('Used by Sarah');
+    await expect(shared).not.toContainText('John');
 
-    const john = await inspectHandbook(page, agentIds.John);
-    await expect(john.getByText('No matching passages', { exact: true })).toBeVisible();
+    await expectNothingShared(page, agentIds.John);
     expect((await page.request.get(sourcePath(agentIds.John))).status()).toBe(404);
     const sarah = await inspectHandbook(page, agentIds.Sarah);
     await expect(sarah.getByText(handbook, { exact: true })).toBeVisible();
     expect((await page.request.get(sourcePath(agentIds.Sarah))).status()).toBe(200);
 
     await page.goto(libraryUrl);
+    await documentRow.click();
     const actions = page.getByRole('button', { name: 'Actions for handbook' });
     await actions.click();
-    await page.getByRole('menuitem', { name: 'Reprocess' }).click();
+    await page.getByRole('menuitem', { name: 'Read it again' }).click();
     const completedSharedJobs = async () => {
       const [row] = await sql`
         SELECT count(*)::int AS total FROM jobs
@@ -155,7 +183,7 @@ test('admins share one indexed handbook and source access follows current grants
 
     await actions.click();
     const fileChooser = page.waitForEvent('filechooser');
-    await page.getByRole('menuitem', { name: 'Replace…' }).click();
+    await page.getByRole('menuitem', { name: 'Replace with another file…' }).click();
     const revisedHandbook = 'The updated handbook travel policy requires manager approval.';
     await (
       await fileChooser
@@ -174,7 +202,8 @@ test('admins share one indexed handbook and source access follows current grants
       .getByRole('alertdialog')
       .getByRole('button', { name: 'Delete', exact: true })
       .click();
-    await expect(documents.getByRole('heading', { name: 'No documents yet' })).toBeVisible();
+    await expect(page).toHaveURL(libraryUrl);
+    await expect(documents.getByText(/^No documents yet/)).toBeVisible();
     expect((await page.request.get(sourcePath(agentIds.Sarah))).status()).toBe(404);
   } finally {
     await sql.end();

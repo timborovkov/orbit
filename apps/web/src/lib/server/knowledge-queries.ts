@@ -124,7 +124,7 @@ export async function getKnowledgeLibrary(libraryId: string) {
       .select({
         id: agents.id,
         name: agents.name,
-        searches: sql<boolean>`${KNOWLEDGE_SEARCH_TOOL} = ANY(${agents.enabledTools})`,
+        tools: agents.enabledTools,
         granted: sql<boolean>`EXISTS (
           SELECT 1 FROM knowledge_library_grants AS membership
           WHERE membership.library_id = ${libraryId} AND membership.agent_id = ${agents}.id
@@ -133,7 +133,14 @@ export async function getKnowledgeLibrary(libraryId: string) {
       .from(agents)
       .orderBy(asc(agents.name), asc(agents.id)),
   ]);
-  return { library, documents, agentAccess };
+  return {
+    library,
+    documents,
+    agentAccess: agentAccess.map(({ tools, ...agent }) => ({
+      ...agent,
+      searches: tools.includes(KNOWLEDGE_SEARCH_TOOL),
+    })),
+  };
 }
 
 export async function listGrantedKnowledgeLibraries(agentId: string) {
