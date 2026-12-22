@@ -63,6 +63,8 @@ test('Access tab shows environment default and agent override without revealing 
   const feed = page.getByRole('switch', { name: 'Read the home timeline' });
   await feed.click();
   await expect(feed).toBeChecked();
+  // It shows the choice at once and is locked until that is saved.
+  await expect(feed).toBeEnabled();
   await expect(page.getByText('Needs an X account', { exact: true }).last()).toBeVisible();
   await page.reload();
   await expect(feed).toBeChecked();
