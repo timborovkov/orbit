@@ -1,23 +1,16 @@
 'use client';
 
-import { useState, useTransition } from 'react';
+import { useState } from 'react';
 
-import { ChevronDown, Plus, Search, SlidersHorizontal } from 'lucide-react';
+import { Plus, Search } from 'lucide-react';
 
-import { previewXDiscoveryQuery } from '@/actions/discovery';
-import { DiscoveryFilterFields } from '@/app/discovery-filter-fields';
-import { DiscoveryPreviewList } from '@/app/discovery-preview-list';
 import { DiscoveryQueryEditor } from '@/app/discovery-query-editor';
 import { SerializedConfigField } from '@/app/serialized-config-field';
 import { ExternalLink } from '@/components/external-link';
 import { Button } from '@/components/ui/button';
-import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
-import { Input } from '@/components/ui/input';
+import { FieldLabel } from '@/components/ui/field';
 import { Switch } from '@/components/ui/switch';
-import { discoveryCostHint } from '@/lib/runtime/x/discovery-cost';
-import type { DiscoveryFilters } from '@/lib/runtime/x/discovery-filters';
 import type { XSearchQuery } from '@/lib/runtime/x/search-query';
-import type { DiscoveryPreviewResult } from '@/lib/server/discovery-preview';
 
 type QueryRow = XSearchQuery & { id: string };
 
@@ -25,24 +18,16 @@ function newRow(query?: XSearchQuery, id: string = crypto.randomUUID()): QueryRo
   return { id, query: '', postType: 'both', ...query };
 }
 
+/** The searches an administrator suggests to the agent, which searches X by itself. */
 export function XSearchFields({
-  agentId,
   initialQueries,
   initialPaused,
-  initialMaxPosts,
-  initialFilters,
   prefix,
-  searchesOnly = false,
 }: {
-  agentId?: string;
   initialQueries: XSearchQuery[];
-  /** Templates hold the switch here. An agent has it on the search activity. */
+  /** Templates hold the switch here. An agent has it on its Routines page. */
   initialPaused?: boolean;
-  initialMaxPosts: number;
-  initialFilters: DiscoveryFilters;
   prefix: string;
-  /** An agent keeps its filters and pace as settings of their own. */
-  searchesOnly?: boolean;
 }) {
   const [queries, setQueries] = useState<QueryRow[]>(() =>
     initialQueries.length
@@ -50,10 +35,6 @@ export function XSearchFields({
       : [newRow(undefined, '0')],
   );
   const [paused, setPaused] = useState(initialPaused ?? false);
-  const [maxPosts, setMaxPosts] = useState(initialMaxPosts);
-  const [testedRow, setTestedRow] = useState('');
-  const [preview, setPreview] = useState<DiscoveryPreviewResult | null>(null);
-  const [pending, startTransition] = useTransition();
 
   const filledQueries = queries
     .filter((row) => row.query.trim())
@@ -61,33 +42,6 @@ export function XSearchFields({
   function updateRow(id: string, changes: Partial<XSearchQuery>) {
     setQueries((current) => current.map((row) => (row.id === id ? { ...row, ...changes } : row)));
   }
-  const costHint = discoveryCostHint({
-    queryCount: filledQueries.length,
-    maxPostsPerPoll: maxPosts,
-    paused,
-  });
-
-  function runPreview(row: QueryRow, editor: HTMLFormElement | null) {
-    const trimmed = row.query.trim();
-    if (!agentId || !trimmed) return;
-    setTestedRow(row.id);
-    setPreview(null);
-    startTransition(async () => {
-      const form = new FormData();
-      const editorData = editor && new FormData(editor);
-      for (const name of ['xDiscoveryFilters', 'mission', 'engagementCriteria']) {
-        const value = editorData?.get(name);
-        if (typeof value === 'string') form.set(name, value);
-      }
-      form.set('postType', row.postType);
-      if (row.maxAgeHours !== undefined) form.set('maxAgeHours', String(row.maxAgeHours));
-      form.set('agentId', agentId);
-      form.set('query', trimmed);
-      form.set('maxPosts', String(maxPosts));
-      setPreview(await previewXDiscoveryQuery(form));
-    });
-  }
-
   return (
     <section className="discovery-fields" aria-label="X search">
       {initialPaused !== undefined && (
@@ -99,13 +53,13 @@ export function XSearchFields({
             </div>
             <div className="discovery-poll-switch">
               <FieldLabel htmlFor={`${prefix}-x-discovery-paused`}>
-                {paused ? 'Searching is off' : 'Searching is on'}
+                {paused ? 'Suggestions are off' : 'Suggestions are on'}
               </FieldLabel>
               <Switch
                 id={`${prefix}-x-discovery-paused`}
                 checked={!paused}
                 onCheckedChange={(enabled) => setPaused(!enabled)}
-                aria-label="Search X automatically"
+                aria-label="Suggest X searches"
               />
             </div>
           </div>
@@ -134,28 +88,13 @@ export function XSearchFields({
             id={`${prefix}-x-query-${row.id}`}
             index={index}
             row={row}
-            update={(changes) => {
-              updateRow(row.id, changes);
-              if (testedRow === row.id) setTestedRow('');
-            }}
+            update={(changes) => updateRow(row.id, changes)}
             remove={
               queries.length > 1
                 ? () => setQueries((current) => current.filter((entry) => entry.id !== row.id))
                 : undefined
             }
-            test={agentId ? (form) => runPreview(row, form) : undefined}
-            pending={pending}
-            testing={pending && testedRow === row.id}
-          >
-            {testedRow === row.id && preview?.error && (
-              <p className="discovery-test-error form-error" role="alert">
-                {preview.error}
-              </p>
-            )}
-            {testedRow === row.id && preview?.posts && (
-              <DiscoveryPreviewList preview={preview.posts} message={preview.message} />
-            )}
-          </DiscoveryQueryEditor>
+          />
         ))}
         <details className="min-w-0 text-sm">
           <summary className="cursor-pointer font-medium">Search tips</summary>
@@ -191,8 +130,8 @@ export function XSearchFields({
               <div>
                 <dt className="font-medium">Profile location text</dt>
                 <dd>
-                  Add this rule under “Skip some posts” to match a location the author typed into
-                  their profile. Orbit checks it after fetching posts.
+                  X cannot search it. Tell the agent in its instructions which places matter; it
+                  sees the location on a profile it reads.
                 </dd>
               </div>
               <div>
@@ -213,41 +152,6 @@ export function XSearchFields({
           </div>
         </details>
       </section>
-
-      {!searchesOnly && (
-        <div className="discovery-settings-list">
-          <DiscoveryFilterFields prefix={prefix} initial={initialFilters} />
-          <details className="discovery-setting">
-            <summary>
-              <SlidersHorizontal size={16} aria-hidden="true" />
-              <span>
-                <strong>How many posts to read</strong>
-                <small>Up to {maxPosts} posts each time, across all searches</small>
-              </span>
-              <ChevronDown size={16} className="disclosure-chevron" aria-hidden="true" />
-            </summary>
-            <div className="discovery-setting-body">
-              <Field>
-                <FieldLabel htmlFor={`${prefix}-x-discovery-max-posts`}>
-                  Posts to read each time
-                </FieldLabel>
-                <Input
-                  id={`${prefix}-x-discovery-max-posts`}
-                  name="xDiscoveryMaxPostsPerPoll"
-                  type="number"
-                  min={1}
-                  max={50}
-                  value={maxPosts}
-                  onChange={(event) => setMaxPosts(Number(event.target.value))}
-                  className="max-w-[140px]"
-                  aria-describedby={`${prefix}-cost`}
-                />
-                <FieldDescription id={`${prefix}-cost`}>{costHint}</FieldDescription>
-              </Field>
-            </div>
-          </details>
-        </div>
-      )}
     </section>
   );
 }

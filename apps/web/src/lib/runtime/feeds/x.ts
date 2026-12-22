@@ -2,8 +2,9 @@ import { z } from 'zod';
 
 import { db } from '@/lib/db';
 import type { FeedProvider } from '@/lib/runtime/feeds/types';
-import { mapXDiscoveryPage, setXDiscoveryFields } from '@/lib/runtime/x/live';
+import { mapXPage, setXPostFields } from '@/lib/runtime/x/live';
 import { getXUserToken } from '@/lib/runtime/x/oauth';
+import { xReader } from '@/lib/runtime/x/reads';
 
 const pageSchema = z.object({
   data: z
@@ -49,7 +50,13 @@ export const readXFeed: FeedProvider = async (agentId, cursor, signal) => {
   const credential = await db().transaction((tx) => getXUserToken(tx, agentId));
   if (!credential.token) throw new Error('Connect or reconnect the agent’s X account.');
   return {
-    ...(await fetchXFeedPage(credential.connection.userId, credential.token, cursor, signal)),
+    ...(await fetchXFeedPage(
+      credential.connection.userId,
+      credential.token,
+      cursor,
+      signal,
+      xReader(agentId),
+    )),
     accountId: credential.connection.userId,
     connectionId: credential.connection.connectionId,
   };
@@ -64,8 +71,8 @@ export async function fetchXFeedPage(
 ) {
   const id = z.string().regex(/^\d+$/).parse(userId);
   const url = new URL(`https://api.x.com/2/users/${id}/timelines/reverse_chronological`);
-  url.searchParams.set('max_results', '20');
-  setXDiscoveryFields(url);
+  url.searchParams.set('max_results', '10');
+  setXPostFields(url);
   url.searchParams.set(
     'expansions',
     'author_id,referenced_tweets.id,referenced_tweets.id.author_id',
@@ -84,33 +91,31 @@ export async function fetchXFeedPage(
   const references = new Map(page.data?.map((p) => [p.id, p.referenced_tweets ?? []]));
   const posts = new Map(page.includes?.tweets?.map((t) => [t.id, t.author_id]));
   return {
-    posts: mapXDiscoveryPage(page).map(
-      ({ id, text, authorId, conversationId, createdAt, raw }) => ({
-        id,
-        text,
-        authorId,
-        createdAt,
-        conversationId,
-        evidence: raw,
-        ...(authorId && users.get(authorId) && { authorUsername: users.get(authorId) }),
-        ...(references.get(id)?.length && {
-          references: references.get(id)?.flatMap((ref) => {
-            const sourceAuthor = posts.get(ref.id);
-            return sourceAuthor
-              ? [
-                  {
-                    type: ref.type,
-                    postId: ref.id,
-                    authorId: sourceAuthor,
-                    username: users.get(sourceAuthor),
-                  },
-                ]
-              : [];
-          }),
+    posts: mapXPage(page).map(({ id, text, authorId, conversationId, createdAt, raw }) => ({
+      id,
+      text,
+      authorId,
+      createdAt,
+      conversationId,
+      evidence: raw,
+      ...(authorId && users.get(authorId) && { authorUsername: users.get(authorId) }),
+      ...(references.get(id)?.length && {
+        references: references.get(id)?.flatMap((ref) => {
+          const sourceAuthor = posts.get(ref.id);
+          return sourceAuthor
+            ? [
+                {
+                  type: ref.type,
+                  postId: ref.id,
+                  authorId: sourceAuthor,
+                  username: users.get(sourceAuthor),
+                },
+              ]
+            : [];
         }),
-        url: `https://x.com/i/status/${id}`,
       }),
-    ),
+      url: `https://x.com/i/status/${id}`,
+    })),
     nextCursor: page.meta.next_token ?? null,
   };
 }

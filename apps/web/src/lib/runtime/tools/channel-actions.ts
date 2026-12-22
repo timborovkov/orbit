@@ -13,9 +13,9 @@ import { startIntroductionWork } from '@/lib/runtime/introductions/flow';
 import { enqueueOutbound } from '@/lib/runtime/outbound/dispatch';
 import type { ToolCallRecord } from '@/lib/runtime/skills';
 import type { ToolStepGate } from '@/lib/runtime/tool-steps';
-import { discoveryRunBlockReason } from '@/lib/runtime/x/discovery-filters/staleness';
-import { DM_ACTION, replyText } from '@/lib/runtime/x/dm/input';
-import { manualXReplyMessage, routeManualXReply } from '@/lib/runtime/x/manual-reply-review';
+import { DM_ACTION, DM_WAITING, replyText } from '@/lib/runtime/x/dm/input';
+import { manualXReplyMessage } from '@/lib/runtime/x/manual-reply-input';
+import { routeManualXReply } from '@/lib/runtime/x/manual-reply-review';
 import { parsePublication, X_POST_ACTION } from '@/lib/runtime/x/publication-input';
 import { loadXReplyTarget, resolveXReplyKey } from '@/lib/runtime/x/reply';
 import { X_REPLY_ACTION, xReplyDraft } from '@/lib/runtime/x/reply-input';
@@ -98,12 +98,10 @@ async function bind(
   }
   if (type === X_REPLY_ACTION) {
     const source = target ?? runId;
-    const x = await loadXReplyTarget(tx, agentId, source);
+    const x = await loadXReplyTarget(tx, agentId, { runId: source });
     if (!x || !xReplyDraft.safeParse(draft).success)
       return { error: 'Choose an eligible source post and a valid X reply draft.' };
     if (x.restriction) return { error: x.restriction };
-    const block = await discoveryRunBlockReason(tx, agentId, source);
-    if (block) return { error: block };
     if (await browserReplyExists(tx, agentId, x.postId))
       return { error: 'This agent already replied to this post from its browser.' };
     return {
@@ -159,7 +157,7 @@ async function bind(
     }>(sql`
       select m.*,t.peer_id,t.conversation_id,(c.dm_reply_mode='automatic' and c.dm_automatic_since<=m.occurred_at and not m.review_required) is true as automatic
       from x_dm_messages m join x_dm_threads t on t.id=m.thread_id join x_reply_credentials c on c.agent_id=m.agent_id and c.connection_id=m.connection_id and c.user_id=m.account_id
-      where m.agent_id=${agentId} and m.id=${target ?? runId} and m.status in ('Queued for evaluation','Evaluating') and m.intent_id is null
+      where m.agent_id=${agentId} and m.id=${target ?? runId} and m.status=${DM_WAITING} and m.intent_id is null
       and m.sender_id=t.peer_id and t.opted_out_event_id is null and c.revoked_at is null and c.dm_enabled_at is not null and c.dm_replies_since<=m.occurred_at
       and c.dm_reply_mode<>'disabled' and c.ai_reply_approved_at is not null and c.oauth_scopes @> array['dm.read','dm.write']::text[] for update of m`);
     if (!message)

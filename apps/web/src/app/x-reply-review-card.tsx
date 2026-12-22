@@ -63,14 +63,18 @@ export function XReplyReviewCard({
             <PendingReplyReview agentId={agentId} draft={draft} />
           )}
           {draft.outcome ? (
-            <a className="x-review-original" href={'/agents/' + agentId + '?run=' + draft.runId}>
-              View originating run
-            </a>
+            draft.runId && (
+              <a className="x-review-original" href={'/agents/' + agentId + '?run=' + draft.runId}>
+                View originating run
+              </a>
+            )
           ) : (
             <details className="x-review-original">
-              <summary>Original draft &amp; run</summary>
+              <summary>Original draft</summary>
               <p className="preserve-text">{draft.original}</p>
-              <a href={'/agents/' + agentId + '?run=' + draft.runId}>View originating run</a>
+              {draft.runId && (
+                <a href={'/agents/' + agentId + '?run=' + draft.runId}>View originating run</a>
+              )}
             </details>
           )}
         </div>

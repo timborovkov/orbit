@@ -3,13 +3,11 @@ import type { ReactNode } from 'react';
 import { saveRoutine } from '@/actions/routines';
 import { updateXPublicMaterial } from '@/actions/x-reply';
 import { XSearchFields } from '@/app/discovery-fields';
-import { DiscoveryFilterFields } from '@/app/discovery-filter-fields';
 import {
   CheckField,
   PostingHoursFields,
   PostingRhythmFields,
   PresetField,
-  SearchPaceFields,
 } from '@/app/routine-fields';
 import { RoutineSetting } from '@/app/routine-setting';
 import type { RoutineState } from '@/app/routine-summary';
@@ -17,9 +15,9 @@ import { type FormValues, postingInterval } from '@/app/routine-values';
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import { everyMinutes, postingRhythm, rhythmText, waitText } from '@/lib/routine-plan';
+import { postingRhythm, rhythmText, waitText } from '@/lib/routine-plan';
 import type { channelRoutines } from '@/lib/runtime/channels/registry';
-import { discoverySettings, type StoredAgentConfig } from '@/lib/runtime/config';
+import type { StoredAgentConfig } from '@/lib/runtime/config';
 import {
   defaultResponseDelaySeconds,
   X_DISCOVERY_ROUTINE,
@@ -321,16 +319,8 @@ function PublishingRows({
   );
 }
 
-function SearchRows({ agentId, routine, state, config, values }: RoutineSettingsInput) {
+function SearchRows({ config, values }: RoutineSettingsInput) {
   const queries = configuredXQueries(config);
-  const { maxPosts, filters } = discoverySettings(config);
-  const minutes = state.settings.intervalMinutes ?? routine.intervalMinutesDefault ?? 5;
-  const skips = [
-    `Older than ${filters.maxPostAgeHours} hours`,
-    filters.skipRecentlyEngagedAuthors && 'people it just talked to',
-    filters.rules.length > 0 &&
-      `${filters.rules.length} ${filters.rules.length === 1 ? 'rule' : 'rules'}`,
-  ].filter(Boolean);
   return (
     <>
       <RoutineSetting
@@ -340,44 +330,13 @@ function SearchRows({ agentId, routine, state, config, values }: RoutineSettings
           'Nothing yet',
         )}
         unset={!queries.length}
-        hint="Each search looks through new posts on X. Try one to see what it finds."
+        hint="It starts from these, and may search for other things too."
         values={values}
         owns={['xSearchQuerySettings']}
         action={saveRoutine}
         wide
       >
-        <XSearchFields
-          agentId={agentId}
-          prefix="agent"
-          initialQueries={queries}
-          initialMaxPosts={maxPosts}
-          initialFilters={filters}
-          searchesOnly
-        />
-      </RoutineSetting>
-      <RoutineSetting
-        label="Posts it skips"
-        value={skips.join(', ')}
-        hint="These are left out before the agent reads them, which also saves money."
-        values={values}
-        owns={['xDiscoveryFilters']}
-        action={saveRoutine}
-        wide
-      >
-        <DiscoveryFilterFields prefix="agent" initial={filters} open />
-      </RoutineSetting>
-      <RoutineSetting
-        label="How often"
-        value={`${everyMinutes(minutes)}, up to ${maxPosts} posts`}
-        values={values}
-        owns={['intervalMinutes', 'xDiscoveryMaxPostsPerPoll']}
-        action={saveRoutine}
-      >
-        <SearchPaceFields
-          minutes={minutes}
-          initialMaxPosts={maxPosts}
-          queryCount={queries.length}
-        />
+        <XSearchFields prefix="agent" initialQueries={queries} />
       </RoutineSetting>
     </>
   );

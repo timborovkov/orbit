@@ -221,7 +221,7 @@ export async function saveEvaluationCase(input: {
       // Older X discovery runs left recipients empty; bind the recorded author so
       // evaluation replay can judge consent without loading a live source target.
       if (!recipients.length && sourceChannel === X_PROVIDER) {
-        const target = await loadXReplyTarget(tx, input.agentId, source.id);
+        const target = await loadXReplyTarget(tx, input.agentId, { runId: source.id });
         if (target) recipients = [target.recipient];
       }
     } else if (input.sourceEmailMessageId) {

@@ -8,6 +8,7 @@ import { recordOutboundUsage } from '@/lib/runtime/outbound/usage';
 import { schedulePublicationMetrics } from '@/lib/runtime/routines/metrics';
 import { getXUserToken } from '@/lib/runtime/x/oauth';
 import { parsePublication } from '@/lib/runtime/x/publication-input';
+import { xReader, XReadLimitError } from '@/lib/runtime/x/reads';
 import { xPostId } from '@/lib/runtime/x/reply-input';
 import { actionIntents, outboundActions } from '@/lib/schema';
 
@@ -50,13 +51,14 @@ export async function reconcileThreadSegment(tx: Tx, row: OutboundRow, signal: A
   );
   const since = row.dispatchedAt.getTime() - 1000;
   url.searchParams.set('start_time', new Date(since).toISOString());
-  url.searchParams.set('max_results', '100');
+  url.searchParams.set('max_results', '20');
   url.searchParams.set('tweet.fields', 'author_id,created_at,referenced_tweets,entities');
-  const response = await fetch(url, {
+  const response = await xReader(row.agentId, tx)(url, {
     headers: { Authorization: 'Bearer ' + credential.token },
     redirect: 'error',
     signal: AbortSignal.any([signal, AbortSignal.timeout(7000)]),
-  }).catch(() => null);
+  }).catch((error: unknown) => (error instanceof XReadLimitError ? error : null));
+  if (response instanceof XReadLimitError) return { deferUntil: response.renewsAt };
   const page = response?.ok
     ? timeline.safeParse(await response.json().catch(() => null)).data
     : undefined;

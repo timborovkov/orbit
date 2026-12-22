@@ -4,10 +4,9 @@ import { type ReactNode, useId, useState } from 'react';
 
 import { useTimeZone } from '@/app/viewer-clock';
 import { type Choice, ChoiceSelect } from '@/components/ui/choice-select';
-import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
+import { Field, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import type { PostingRhythm } from '@/lib/routine-plan';
-import { discoveryCostHint } from '@/lib/runtime/x/discovery-cost';
 
 const custom = 'custom';
 
@@ -60,59 +59,6 @@ export function PresetField({
       ) : (
         <input type="hidden" name={name} value={choice} />
       )}
-    </>
-  );
-}
-
-/** How often to search, next to what that costs. */
-export function SearchPaceFields({
-  minutes,
-  initialMaxPosts,
-  queryCount,
-}: {
-  minutes: number;
-  initialMaxPosts: number;
-  queryCount: number;
-}) {
-  const id = useId();
-  const [posts, setPosts] = useState(initialMaxPosts);
-  return (
-    <>
-      <PresetField
-        name="intervalMinutes"
-        label="Search"
-        unit="Minutes between searches"
-        value={minutes}
-        min={1}
-        max={1440}
-        presets={[
-          { value: '5', label: 'Every 5 minutes' },
-          { value: '15', label: 'Every 15 minutes' },
-          { value: '30', label: 'Every 30 minutes' },
-          { value: '60', label: 'Every hour' },
-          { value: '240', label: 'Every 4 hours' },
-          { value: '1440', label: 'Once a day' },
-        ]}
-      />
-      <Field>
-        <FieldLabel htmlFor={id}>Posts to read each time, at most</FieldLabel>
-        <Input
-          id={id}
-          name="xDiscoveryMaxPostsPerPoll"
-          type="number"
-          min={1}
-          max={50}
-          required
-          value={posts}
-          onChange={(event) => {
-            setPosts(Number(event.target.value));
-          }}
-          aria-describedby={`${id}-cost`}
-        />
-        <FieldDescription id={`${id}-cost`}>
-          {discoveryCostHint({ queryCount, maxPostsPerPoll: posts, paused: false })}
-        </FieldDescription>
-      </Field>
     </>
   );
 }

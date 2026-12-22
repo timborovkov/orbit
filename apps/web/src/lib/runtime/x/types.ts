@@ -1,5 +1,3 @@
-import type { XThreadContext } from '@/lib/runtime/x/thread-context';
-
 /** Author fields as X returns them from user lookup and expansions. */
 export interface XAuthorPayload {
   id?: string;
@@ -71,8 +69,6 @@ export interface XSearchResult {
    */
   newestId: string | null;
   hasMore?: boolean;
-  /** Posts, authors and media the provider returned across all pages. */
-  reads?: number;
 }
 
 /**
@@ -83,23 +79,24 @@ export interface XSearchResult {
 export interface XSearchAdapter {
   readonly name: 'fixture' | 'x-api';
   availability(): XSearchAvailability;
-  threadContext?(
-    post: XSearchPost,
-    signal?: AbortSignal,
-    onReads?: (count: number) => void,
-  ): Promise<XThreadContext>;
-  /** Look up authors by id, for posts searched without the author expansion. */
-  lookupUsers?(ids: string[], signal?: AbortSignal): Promise<Map<string, XAuthorPayload>>;
   searchRecent(request: XSearchRequest): Promise<XSearchResult>;
 }
 
 export const X_PROVIDER = 'x' as const;
-export const X_DISCOVERY_POLL_JOB = 'x.discovery.poll';
+/** Posts in which someone addressed the connected account. */
+export const X_ARRIVAL_KINDS = ['mention', 'own-post-reply', 'own-post-quote'] as const;
+/** Reading X. It needs no grant of its own, only one that has a use for it. */
+export const X_READ = 'x.read';
+export const X_READ_USES = [
+  'social.feed',
+  'x.reply',
+  'x.engage',
+  'x.post',
+  'x.follow',
+  'x.unfollow',
+] as const;
+export const X_FOLLOWING_JOB = 'x.following.sync';
 export const X_DISCOVERY_ACTOR = 'system:x-discovery';
-/** Default shadow poll cadence. Tests inject a shorter interval. */
-export const X_DISCOVERY_POLL_INTERVAL_MS = 5 * 60 * 1000;
-
-export const X_ENGAGEMENT_JOB = 'x.engagement.read';
 export const X_OWN_REPLIES_JOB = 'x.own-replies.poll';
 export const X_MENTIONS_JOB = 'x.mentions.poll';
 export const X_PUBLICATION_JOB = 'x.publication.opportunity';

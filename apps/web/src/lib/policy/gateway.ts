@@ -35,6 +35,10 @@ import { crawlAllowed, publicPageUrl } from '@/lib/runtime/research/urls';
 import { routineActionPolicy } from '@/lib/runtime/routines/responses';
 import { countCompetingActiveRuns } from '@/lib/runtime/run-lanes';
 import { modelToolStage } from '@/lib/runtime/tool-context';
+import { xActionGrant } from '@/lib/runtime/x/grants';
+import { manualXReplyMessage } from '@/lib/runtime/x/manual-reply-input';
+import { X_ENGAGE_GRANT } from '@/lib/runtime/x/reply-input';
+import { X_READ, X_READ_USES } from '@/lib/runtime/x/types';
 import {
   actionIntents,
   agentIntroductionRecipients,
@@ -71,6 +75,8 @@ export interface CandidateAction {
   /** A trusted channel run may require review for an individual opportunity. */
   requiresReview?: boolean;
   type: string;
+  /** The permission that covers this action when it is not `type`. Orbit decides it from its records. */
+  grant?: string;
   payload?: Record<string, unknown>;
   idempotencyKey: string;
   /** The session tool call making the proposal. */
@@ -264,6 +270,7 @@ function isMeteredLookup(type: string) {
     type === 'social.feed' ||
     type === 'browser.task' ||
     type.startsWith('x.following.') ||
+    type === X_READ ||
     isWebTool(type) ||
     (isTregCapability(type) && !type.startsWith('treg.write.'))
   );
@@ -293,8 +300,10 @@ export function evaluateCandidate(
     action.type === 'people.introduction.review'
   )
     toolContext.introductionWork = true;
+  const grant = action.grant ?? action.type;
   const excluded =
     matchingException(ctx.toolExceptions ?? [], action.type, toolContext) ??
+    matchingException(ctx.toolExceptions ?? [], grant, toolContext) ??
     (action.type === 'load_skill' &&
       matchingException(
         ctx.toolExceptions ?? [],
@@ -343,6 +352,7 @@ export function evaluateCandidate(
     };
   }
   let followingGrant: string | undefined;
+  let readGranted = false;
   if (['x.following.inspect', 'x.following.review', 'x.following.search'].includes(action.type)) {
     const grant = action.type === 'x.following.review' ? 'x.unfollow' : 'x.follow';
     const allowed =
@@ -355,8 +365,18 @@ export function evaluateCandidate(
     if (!allowed) return { decision: 'deny', reasons: ['Following lookup unavailable.'] };
     followingGrant = grant;
   }
+  if (action.type === X_READ) {
+    const use = X_READ_USES.find(
+      (type) =>
+        ctx.enabledTools.includes(type) &&
+        !matchingException(ctx.toolExceptions ?? [], type, toolContext),
+    );
+    if (!use && !ctx.manualXReplyReview)
+      return { decision: 'deny', reasons: ['Nothing this agent may do needs X.'] };
+    readGranted = true;
+  }
   if (ctx.manualXReplyReview && action.type === 'x.reply' && !action.readOnly) {
-    return { decision: 'suppressed', reasons: ['This agent uses manual X reply review.'] };
+    return { decision: 'suppressed', reasons: [manualXReplyMessage] };
   }
   if (action.type === 'social.review_feed_post') {
     const permitted =
@@ -492,12 +512,8 @@ export function evaluateCandidate(
   ) {
     return { decision: 'deny', reasons: ['Action is unavailable for this run’s channel.'] };
   }
-  if (
-    registered &&
-    !registered.action.usesProviderGrant &&
-    !ctx.enabledTools.includes(action.type)
-  ) {
-    return { decision: 'deny', reasons: [`Tool ${action.type} is not enabled for this agent.`] };
+  if (registered && !registered.action.usesProviderGrant && !ctx.enabledTools.includes(grant)) {
+    return { decision: 'deny', reasons: [`Tool ${grant} is not enabled for this agent.`] };
   }
   // knowledge.search is opt-in and must not flip empty-list semantics for other native tools.
   const nativeEnablementTools = ctx.enabledTools.filter((tool) => {
@@ -505,6 +521,7 @@ export function evaluateCandidate(
     return (
       !isMeteredLookup(tool) &&
       tool !== KNOWLEDGE_SEARCH_TOOL &&
+      tool !== X_ENGAGE_GRANT &&
       !isCommitmentTool(tool) &&
       !peopleGrant.safeParse(tool).success &&
       (!channelGrant || channelGrant.usesProviderGrant)
@@ -513,7 +530,7 @@ export function evaluateCandidate(
   if (
     action.toolTargetRunId &&
     !registered?.action.usesProviderGrant &&
-    !ctx.enabledTools.includes(action.type)
+    !ctx.enabledTools.includes(grant)
   )
     return { decision: 'deny', reasons: ['The action is no longer granted to this agent.'] };
   const toolDenied = isMcp
@@ -521,7 +538,7 @@ export function evaluateCandidate(
     : action.type === 'load_skill'
       ? false
       : meteredLookup || action.type === KNOWLEDGE_SEARCH_TOOL
-        ? !ctx.enabledTools.includes(followingGrant ?? action.type)
+        ? !readGranted && !ctx.enabledTools.includes(followingGrant ?? action.type)
         : (!registered || registered.action.usesProviderGrant) &&
           nativeEnablementTools.length > 0 &&
           !nativeEnablementTools.includes(action.type);
@@ -579,7 +596,7 @@ export function evaluateCandidate(
     if (
       !options.skipApproval &&
       actionNeedsApproval({
-        actionType: action.type,
+        actionType: grant,
         preliminary: action.preliminary,
         requiredByAdapter:
           action.requiresReview ||
@@ -719,6 +736,7 @@ export async function authorizeAction(
         current.hasMemoryEvidence = sources.length === 1;
       }
     }
+    action = { ...action, grant: await xActionGrant(tx, ctx.agentId, action) };
     if (ctx.session && !(await ownsSession(tx, ctx.agentId, ctx.session.id, action.executionToken)))
       throw new BudgetError('cancelled');
     const recipients = action.recipients ?? [];

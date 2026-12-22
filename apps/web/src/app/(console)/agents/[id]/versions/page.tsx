@@ -201,11 +201,9 @@ async function compareSnapshots(id: string, leftId: string, rightId: string) {
       },
       Models: config.models,
       Routines: config.routines ?? {},
-      Discovery: {
-        Queries: configuredXQueries(config),
+      'Suggested X searches': {
+        Searches: configuredXQueries(config),
         Paused: config.xDiscoveryPaused,
-        'Maximum posts per poll': config.xDiscoveryMaxPostsPerPoll,
-        Filters: config.xDiscoveryFilters,
       },
       Approvals: snap.approvalSettings,
     };

@@ -1,16 +1,5 @@
 import { configSchema, type ConfigSection, configSectionSchemas } from '@/lib/runtime/config';
 import { compactModelProfiles } from '@/lib/runtime/model-profiles';
-import { clampDiscoveryMaxPosts } from '@/lib/runtime/x/discovery-cost';
-import { normalizeDiscoveryFilters } from '@/lib/runtime/x/discovery-filters';
-
-function parseFiltersField(raw: FormDataEntryValue | null) {
-  if (typeof raw !== 'string' || !raw.trim()) return normalizeDiscoveryFilters(undefined);
-  try {
-    return normalizeDiscoveryFilters(JSON.parse(raw) as unknown);
-  } catch {
-    return normalizeDiscoveryFilters(undefined);
-  }
-}
 
 /** The multi-value discovery fields as submitted, before the schema normalizes them. */
 function discoveryInput(form: FormData) {
@@ -31,16 +20,11 @@ function discoveryInput(form: FormData) {
     }
   }
   const paused = form.get('xDiscoveryPaused');
-  const maxRaw = form.get('xDiscoveryMaxPostsPerPoll');
   return {
     xSearchQuerySettings,
     xSearchQueries: queries,
     xSearchQuery: queries[0] ?? '',
     xDiscoveryPaused: paused === 'true' ? true : paused === 'false' ? false : (paused ?? undefined),
-    xDiscoveryFilters: parseFiltersField(form.get('xDiscoveryFilters')),
-    ...(typeof maxRaw === 'string' && maxRaw.trim()
-      ? { xDiscoveryMaxPostsPerPoll: clampDiscoveryMaxPosts(Number(maxRaw)) }
-      : {}),
   };
 }
 

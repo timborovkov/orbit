@@ -3,7 +3,6 @@
 import { type FormEvent, useState, useTransition } from 'react';
 
 import { changePlannedPostTime, checkRoutine } from '@/actions/routine-schedule';
-import { previewXPost } from '@/actions/x-reply';
 import { useHydrated } from '@/app/use-hydrated';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
@@ -50,35 +49,6 @@ export function CheckNow({ agentId, routineId }: { agentId: string; routineId: s
       }}
     >
       {pending ? 'Checking…' : 'Check now'}
-    </Button>
-  );
-}
-
-/** Writes a post outside the plan. It waits in Approvals whatever the routine may do. */
-export function DraftPost({ agentId, connectionId }: { agentId: string; connectionId: string }) {
-  const [pending, run] = useAction();
-  const { toast } = useToast();
-  const hydrated = useHydrated();
-  return (
-    <Button
-      type="button"
-      variant="outline"
-      size="sm"
-      disabled={pending || !hydrated}
-      onClick={() => {
-        run(
-          async (form) => {
-            const result = await previewXPost(form);
-            return result.error ? result : {};
-          },
-          { agentId, connectionId },
-          () => {
-            toast('Writing a draft. It appears in Approvals and is not published.');
-          },
-        );
-      }}
-    >
-      {pending ? 'Starting…' : 'Draft one now'}
     </Button>
   );
 }

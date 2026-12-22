@@ -6,7 +6,6 @@ import { KNOWLEDGE_SEARCH_TOOL } from '@/lib/knowledge/types';
 import { BROWSER_TASK } from '@/lib/runtime/browser/work';
 import { channelProposalTypes } from '@/lib/runtime/channels/registry';
 import { retryableStore } from '@/lib/runtime/errors';
-import { publishingFeed } from '@/lib/runtime/feeds/tool';
 import {
   consumeKnowledgeToolStep,
   recordKnowledgeToolCall,
@@ -25,7 +24,6 @@ import { availableStageTools } from '@/lib/runtime/tool-availability';
 import { modelToolStage } from '@/lib/runtime/tool-context';
 import { agentLookupTools } from '@/lib/runtime/tools/agent-lookups';
 import { nativeTools } from '@/lib/runtime/tools/native';
-import { dmReplyPrompt } from '@/lib/runtime/x/dm/input';
 import { storedPostMedia } from '@/lib/runtime/x/post-media';
 import { publicationFormatInstructions } from '@/lib/runtime/x/publication-input';
 import { loadReplyFeedback } from '@/lib/runtime/x/reply-feedback';
@@ -102,7 +100,6 @@ export function simulationOptions(
   } = state;
   return {
     adminChatPrompt,
-    dmReplyPrompt: dmReplay ? dmReplyPrompt(config.config) : undefined,
     channelMode,
     followingReview: following?.daily,
     replyFeedback:
@@ -119,29 +116,6 @@ export function simulationOptions(
     publicationInstruction: editorial?.formats?.length
       ? publicationFormatInstructions(editorial.formats)
       : publication?.instruction,
-    readPublishingFeed:
-      publication &&
-      xChannel &&
-      origin === 'discovery' &&
-      sourceEvent?.accountId &&
-      typeof sourceEvent.payload.connectionId === 'string' &&
-      agent.enabledTools.includes('social.feed') &&
-      allowsEvidence('main', 'social.feed')
-        ? () =>
-            modelToolStage.run('main', () =>
-              publishingFeed(
-                {
-                  policy: basePolicy,
-                  executionToken,
-                  signal,
-                  gate: resources.toolSteps,
-                  calls: resources.toolCalls,
-                },
-                sourceEvent.accountId!,
-                String(sourceEvent.payload.connectionId),
-              ),
-            )
-        : undefined,
     publicationBriefing: briefing,
     publishingGuidance: publication
       ? [
@@ -218,7 +192,6 @@ export function simulationOptions(
     skillsForStage: resources.skillsForStage,
     retrievalTools:
       deepMemory ||
-      agent.enabledTools.some((t) => ['social.feed', 'x.follow', 'x.unfollow'].includes(t)) ||
       deepHistory ||
       deepKnowledge ||
       webTools.length ||
@@ -227,7 +200,6 @@ export function simulationOptions(
       agent.enabledTools.includes(BROWSER_TASK)
         ? (result, requestSignal) => ({
             ...agentLookupTools({
-              following,
               run: recallScope,
               policy: basePolicy,
               result,

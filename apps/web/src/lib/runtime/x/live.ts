@@ -1,9 +1,8 @@
-import { resolvePostType } from '@/lib/runtime/x/discovery-filters/snapshot';
-import { compareSnowflake, snowflakeTime } from '@/lib/runtime/x/fixture';
 import { postMedia } from '@/lib/runtime/x/post-media';
 import { xRetryAt } from '@/lib/runtime/x/reply-provider';
 import { resolveXBearerToken } from '@/lib/runtime/x/settings';
-import { fetchXThreadContext, quotedOriginalContext } from '@/lib/runtime/x/thread-context';
+import { compareSnowflake, snowflakeTime } from '@/lib/runtime/x/snowflake';
+import { quotedOriginalContext } from '@/lib/runtime/x/thread-context';
 import type {
   XAuthorPayload,
   XSearchAdapter,
@@ -28,15 +27,14 @@ export class XSearchRequestError extends Error {
 /** Safety cap so a runaway next_token cannot loop forever. */
 export const X_RECENT_SEARCH_MAX_PAGES = 5;
 
-/** Fields needed for discovery filters without unused expansions. */
-const X_DISCOVERY_TWEET_FIELDS =
+const X_POST_FIELDS =
   'created_at,author_id,conversation_id,public_metrics,lang,in_reply_to_user_id,referenced_tweets,entities,attachments';
-const X_DISCOVERY_USER_FIELDS =
+export const X_USER_FIELDS =
   'username,name,created_at,public_metrics,verified,description,location';
 
 /** X bills each expanded author and media item on top of the post. */
-export function setXDiscoveryFields(url: URL, include = { authors: true, media: true }) {
-  url.searchParams.set('tweet.fields', X_DISCOVERY_TWEET_FIELDS);
+export function setXPostFields(url: URL, include = { authors: true, media: true }) {
+  url.searchParams.set('tweet.fields', X_POST_FIELDS);
   url.searchParams.set(
     'expansions',
     [
@@ -48,24 +46,7 @@ export function setXDiscoveryFields(url: URL, include = { authors: true, media: 
       .join(','),
   );
   if (include.media) url.searchParams.set('media.fields', 'type,url,alt_text');
-  if (include.authors) url.searchParams.set('user.fields', X_DISCOVERY_USER_FIELDS);
-}
-
-const USERS_LOOKUP_URL = 'https://api.x.com/2/users';
-
-/** Copy a looked-up author onto a post found without the author expansion. */
-export function attachXAuthor(post: XSearchPost, author: UserPayload) {
-  post.authorUsername = author.username;
-  post.authorName = author.name;
-  post.author = {
-    description: author.description ?? null,
-    location: author.location ?? null,
-    verified: author.verified ?? null,
-    followersCount: author.public_metrics?.followers_count ?? null,
-    followingCount: author.public_metrics?.following_count ?? null,
-    createdAt: author.created_at ?? null,
-  };
-  post.raw = { ...post.raw, __author: author };
+  if (include.authors) url.searchParams.set('user.fields', X_USER_FIELDS);
 }
 
 interface TweetMetrics {
@@ -113,7 +94,14 @@ function newestAmong(posts: XSearchPost[], fallback: string | null): string | nu
   );
 }
 
-export function mapXDiscoveryPage(body: SearchResponse): XSearchPost[] {
+function resolvePostType(tweet: TweetPayload): XSearchPost['postType'] {
+  const types = tweet.referenced_tweets?.map(({ type }) => type) ?? [];
+  if (types.includes('retweeted')) return 'retweet';
+  if (types.includes('quoted')) return 'quote';
+  return tweet.in_reply_to_user_id || types.includes('replied_to') ? 'reply' : 'original';
+}
+
+export function mapXPage(body: SearchResponse): XSearchPost[] {
   const users = new Map(
     (body.includes?.users ?? [])
       .filter((user): user is UserPayload & { id: string } => Boolean(user.id))
@@ -136,10 +124,7 @@ export function mapXDiscoveryPage(body: SearchResponse): XSearchPost[] {
         authorName: author?.name,
         createdAt: tweet.created_at,
         lang: tweet.lang,
-        postType: resolvePostType({
-          referenced_tweets: tweet.referenced_tweets,
-          in_reply_to_user_id: tweet.in_reply_to_user_id,
-        }),
+        postType: resolvePostType(tweet),
         hasLinks: Boolean(tweet.entities?.urls?.length) || /https?:\/\/\S+/i.test(tweet.text),
         hasMedia: Boolean(tweet.attachments?.media_keys?.length),
         metrics: metrics
@@ -161,7 +146,6 @@ export function mapXDiscoveryPage(body: SearchResponse): XSearchPost[] {
               createdAt: author.created_at ?? null,
             }
           : undefined,
-        // Embed author so persisted payloads can rebuild filter snapshots.
         raw: {
           ...tweet,
           mediaContext: postMedia(tweet, body.includes?.media),
@@ -188,40 +172,14 @@ export function createLiveXSearchAdapter(
       if (!bearer) {
         return {
           available: false,
-          reason: 'X_BEARER_TOKEN is not set. X discovery polling is unavailable.',
+          reason: 'X_BEARER_TOKEN is not set. X search is unavailable.',
         };
       }
       return { available: true };
     },
-    async lookupUsers(ids, signal) {
-      if (!bearer) throw new Error('X discovery bearer token is unavailable.');
-      // X accepts up to 100 ids per lookup; discovery selects at most 50 posts.
-      const batches = Array.from({ length: Math.ceil(ids.length / 100) }, (_, index) =>
-        ids.slice(index * 100, index * 100 + 100),
-      );
-      const pages = await Promise.all(
-        batches.map(async (batch) => {
-          const url = new URL(USERS_LOOKUP_URL);
-          url.searchParams.set('ids', batch.join(','));
-          url.searchParams.set('user.fields', X_DISCOVERY_USER_FIELDS);
-          const response = await fetchImpl(url, {
-            method: 'GET',
-            headers: { Authorization: `Bearer ${bearer}`, Accept: 'application/json' },
-            signal,
-          });
-          if (!response.ok) throw new Error(`X user lookup failed (${response.status}).`);
-          return ((await response.json()) as { data?: UserPayload[] }).data ?? [];
-        }),
-      );
-      return new Map(pages.flat().flatMap((user) => (user.id ? [[user.id, user] as const] : [])));
-    },
-    async threadContext(post, signal, onReads) {
-      if (!bearer) throw new Error('X discovery bearer token is unavailable.');
-      return fetchXThreadContext(post, bearer, fetchImpl, signal, onReads);
-    },
     async searchRecent(request: XSearchRequest): Promise<XSearchResult> {
       if (!bearer) {
-        throw new Error('X_BEARER_TOKEN is not set. X discovery polling is unavailable.');
+        throw new Error('X_BEARER_TOKEN is not set. X search is unavailable.');
       }
       const expression = request.query.trim();
       // The descending window may have passed a shorter query's age horizon.
@@ -255,7 +213,6 @@ export function createLiveXSearchAdapter(
       );
       const maxPosts = request.maxPosts && request.maxPosts > 0 ? request.maxPosts : undefined;
 
-      let reads = 0;
       const fetchPages = async (
         paginationToken: string | undefined,
         pages: number,
@@ -267,7 +224,7 @@ export function createLiveXSearchAdapter(
         url.searchParams.set('query', query);
         url.searchParams.set('sort_order', 'recency');
         url.searchParams.set('max_results', String(maxResults));
-        setXDiscoveryFields(url, {
+        setXPostFields(url, {
           authors: request.includeAuthors !== false,
           media: request.includeMedia !== false,
         });
@@ -294,12 +251,7 @@ export function createLiveXSearchAdapter(
           throw new XSearchRequestError(response, detail);
         }
         const body = (await response.json()) as SearchResponse;
-        const pagePosts = mapXDiscoveryPage(body);
-        reads +=
-          (body.data?.length ?? 0) +
-          (body.includes?.users?.length ?? 0) +
-          (body.includes?.tweets?.length ?? 0) +
-          (body.includes?.media?.length ?? 0);
+        const pagePosts = mapXPage(body);
         if (
           (body.errors?.length && !body.data?.length) ||
           pagePosts.length !== (body.data?.length ?? 0)
@@ -333,7 +285,6 @@ export function createLiveXSearchAdapter(
       return {
         posts: deduped,
         hasMore,
-        reads,
         newestId: newestAmong(deduped, newestId),
       };
     },

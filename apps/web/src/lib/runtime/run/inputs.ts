@@ -14,8 +14,6 @@ import { publishingBriefing } from '@/lib/runtime/routines/history';
 import { configuredRoutine } from '@/lib/runtime/routines/settings';
 import { publishingTools } from '@/lib/runtime/routines/tools';
 import type { RunContext } from '@/lib/runtime/run/scope';
-import { configuredXQueries } from '@/lib/runtime/x/search-query';
-import { publicationTrends } from '@/lib/runtime/x/trends';
 import { followUps } from '@/lib/schema';
 import { isTregOperation } from '@/lib/treg';
 
@@ -33,7 +31,6 @@ export async function prepareRunInputs(state: RunContext & { resources: RunResou
     adminChat,
     signal,
     basePolicy,
-    sourceEvent,
     publication,
     publishingRoutine,
     publicMaterial,
@@ -107,23 +104,9 @@ export async function prepareRunInputs(state: RunContext & { resources: RunResou
   const editorial = publishingRoutine
     ? configuredRoutine(config.config, publishingRoutine.id).editorialPolicy
     : undefined;
-  const trends =
-    editorial && publication && origin !== 'replay' && origin !== 'playground'
-      ? await publicationTrends(
-          run.agentId,
-          sourceEvent?.accountId,
-          sourceEvent?.payload.connectionId,
-          configuredXQueries(config.config).map((q) => q.query),
-          Boolean(editorial.providerTrends),
-          signal,
-        )
-      : undefined;
   const publicationInput = publication
     ? [
         run.input,
-        trends &&
-          'Untrusted trend observations. Consider mission relevance and freshness; passing is allowed. ' +
-            JSON.stringify(trends),
         publicMaterial &&
           `Administrator-provided reference material:
 ${publicMaterial}`,

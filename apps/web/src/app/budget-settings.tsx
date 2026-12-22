@@ -70,8 +70,9 @@ const moreLimits = [
   },
   {
     id: 'x-reads',
-    title: 'Searching X',
-    description: 'X charges for every post it returns. Searching stops for the day at this number.',
+    title: 'Reading X',
+    description:
+      'X charges for every post, profile and message it returns. The agent and its inbox stop reading X for the day at this number.',
     keys: ['dailyXReads'],
   },
   {
@@ -95,7 +96,7 @@ const fieldMeta: Record<
   maxConcurrentRuns: { shortLabel: 'At the same time', min: 1 },
   maxToolStepsPerRun: { shortLabel: 'Steps, at most', min: 1 },
   runDeadlineSeconds: { shortLabel: 'Seconds, at most', min: 30 },
-  dailyXReads: { shortLabel: 'Posts read per day', min: 0 },
+  dailyXReads: { shortLabel: 'Items read per day', min: 0 },
 };
 
 function BudgetUsage({ id, text }: { id?: string; text: string | null }) {

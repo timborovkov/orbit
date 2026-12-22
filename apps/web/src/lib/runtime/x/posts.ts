@@ -1,0 +1,219 @@
+import { and, desc, eq, gte, inArray, sql } from 'drizzle-orm';
+
+import { db } from '@/lib/db';
+import { lockApprovalAgent } from '@/lib/runtime/approval-work';
+import { persistChannelEvent } from '@/lib/runtime/channels/ingest';
+import {
+  createLiveXSearchAdapter,
+  mapXPage,
+  setXPostFields,
+  X_USER_FIELDS,
+} from '@/lib/runtime/x/live';
+import { getXUserToken } from '@/lib/runtime/x/oauth';
+import { xReplyRestriction } from '@/lib/runtime/x/own-replies';
+import { xReader } from '@/lib/runtime/x/reads';
+import { legacyXReplyKey, X_REPLY_ACTION, xReplyKey } from '@/lib/runtime/x/reply-input';
+import { resolveXBearerToken } from '@/lib/runtime/x/settings';
+import { compareSnowflake } from '@/lib/runtime/x/snowflake';
+import { fetchXThreadContext, readXThreadContext } from '@/lib/runtime/x/thread-context';
+import { X_PROVIDER, type XAuthorPayload, type XSearchPost } from '@/lib/runtime/x/types';
+import type { xReplyCredentials } from '@/lib/schema';
+import { actionIntents, sourceEvents, xReplyReviewOutcomes, xReplyReviews } from '@/lib/schema';
+
+/** X could not or would not answer. The message is safe to show the agent. */
+export class XReadError extends Error {}
+
+type Connection = Pick<typeof xReplyCredentials.$inferSelect, 'userId' | 'connectionId'>;
+
+export interface XPostReader {
+  agentId: string;
+  /** A test reads X but leaves no trace. */
+  simulated: boolean;
+  manualReview: boolean;
+  connection?: Connection;
+  signal: AbortSignal;
+}
+
+/** Public posts are read with the deployment's own access, or else with the agent's account. */
+async function readToken(agentId: string) {
+  const bearer = resolveXBearerToken();
+  if (bearer) return bearer;
+  const credential = await db().transaction((tx) => getXUserToken(tx, agentId));
+  if (!credential.token) throw new XReadError('An administrator must connect or reconnect X.');
+  return credential.token;
+}
+
+async function read(reader: XPostReader, token: string, url: URL) {
+  const response = await xReader(reader.agentId)(url, {
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+    redirect: 'error',
+    signal: AbortSignal.any([reader.signal, AbortSignal.timeout(8000)]),
+  });
+  if (!response.ok)
+    throw new XReadError(
+      response.status === 404
+        ? 'X did not find it.'
+        : response.status === 429
+          ? 'X allows no more requests right now. Try again later.'
+          : `X refused the request (HTTP ${response.status}).`,
+    );
+  return (await response.json()) as unknown;
+}
+
+/** Keep what the agent saw, so that a reply is bound to the real post and its author. */
+export async function rememberXPosts(reader: XPostReader, posts: XSearchPost[], query?: string) {
+  if (reader.simulated || !posts.length) return;
+  await db().transaction(async (tx) => {
+    if (!(await lockApprovalAgent(tx, reader.agentId))) return;
+    for (const post of posts) {
+      if (!post.authorId) continue;
+      await persistChannelEvent(tx, {
+        agentId: reader.agentId,
+        provider: X_PROVIDER,
+        providerEventId: post.id,
+        threadId: post.conversationId,
+        authorId: post.authorId,
+        authorUsername: post.authorUsername,
+        authorName: post.authorName,
+        providerCreatedAt: post.createdAt ? new Date(post.createdAt) : undefined,
+        text: post.text.slice(0, 16000),
+        payload: {
+          kind: 'feed-post',
+          accountId: reader.connection?.userId ?? null,
+          connectionId: reader.connection?.connectionId ?? null,
+          mediaContext: post.raw.mediaContext,
+          discoveryThread: post.raw.discoveryThread,
+          replyRestriction: xReplyRestriction(post, reader.connection?.userId),
+          ...(query ? { discoveryQueries: [query] } : {}),
+        },
+      });
+    }
+  });
+}
+
+/** Posts the agent answered before, or whose answer still waits. */
+async function answeredPosts({ agentId, connection }: XPostReader, posts: { id: string }[]) {
+  if (!posts.length) return new Set<string>();
+  const ids = posts.map(({ id }) => id);
+  const keys = new Map(
+    ids.flatMap((id) => [
+      [xReplyKey(agentId, connection?.userId ?? null, id), id] as const,
+      [legacyXReplyKey(agentId, id), id] as const,
+    ]),
+  );
+  const [intents, reviews] = await Promise.all([
+    db()
+      .select({ key: actionIntents.idempotencyKey })
+      .from(actionIntents)
+      .where(
+        and(
+          eq(actionIntents.agentId, agentId),
+          eq(actionIntents.actionType, X_REPLY_ACTION),
+          inArray(actionIntents.idempotencyKey, [...keys.keys()]),
+          inArray(actionIntents.decision, ['allow', 'needs-approval']),
+        ),
+      ),
+    db()
+      .select({ postId: xReplyReviews.postId })
+      .from(xReplyReviews)
+      .leftJoin(xReplyReviewOutcomes, eq(xReplyReviewOutcomes.reviewId, xReplyReviews.id))
+      .where(
+        and(
+          eq(xReplyReviews.agentId, agentId),
+          inArray(xReplyReviews.postId, ids),
+          sql`coalesce(${xReplyReviewOutcomes.status}, 'posted') = 'posted'`,
+        ),
+      ),
+  ]);
+  return new Set([
+    ...intents.map(({ key }) => keys.get(key)),
+    ...reviews.map(({ postId }) => postId),
+  ]);
+}
+
+export async function describeXPosts(reader: XPostReader, posts: XSearchPost[]) {
+  const answered = await answeredPosts(reader, posts);
+  return posts.map((post) => ({
+    postId: post.id,
+    conversationId: post.conversationId,
+    author: { id: post.authorId, username: post.authorUsername, name: post.authorName },
+    about: post.author?.description?.slice(0, 200) ?? undefined,
+    followers: post.author?.followersCount ?? undefined,
+    postedAt: post.createdAt,
+    type: post.postType,
+    text: post.text.slice(0, 2000),
+    metrics: post.metrics,
+    quotes: readXThreadContext(post.raw.discoveryThread)?.posts,
+    answered: answered.has(post.id) || undefined,
+    // The administrator who posts by hand is not bound by the rule for automated replies.
+    cannotReply:
+      (!reader.manualReview && xReplyRestriction(post, reader.connection?.userId)) || undefined,
+  }));
+}
+
+/** The newest post an earlier search with the same words found, so that X bills only new ones. */
+async function lastFound(agentId: string, query: string, since: Date) {
+  const [latest] = await db()
+    .select({ id: sourceEvents.providerEventId })
+    .from(sourceEvents)
+    .where(
+      and(
+        eq(sourceEvents.agentId, agentId),
+        eq(sourceEvents.provider, X_PROVIDER),
+        gte(sourceEvents.providerCreatedAt, since),
+        sql`${sourceEvents.payload}->'discoveryQueries' ? ${query}`,
+      ),
+    )
+    .orderBy(desc(sourceEvents.providerCreatedAt))
+    .limit(1);
+  return latest?.id;
+}
+
+export async function searchXPosts(
+  reader: XPostReader,
+  input: { query: string; maxAgeHours: number; limit: number; includeSeen: boolean },
+) {
+  const since = new Date(Date.now() - input.maxAgeHours * 3600_000);
+  const search = createLiveXSearchAdapter(resolveXBearerToken(), xReader(reader.agentId));
+  const availability = search.availability();
+  if (!availability.available) throw new XReadError('X search is not set up on this deployment.');
+  const { posts, hasMore } = await search.searchRecent({
+    query: input.query,
+    sinceId: input.includeSeen ? null : await lastFound(reader.agentId, input.query, since),
+    startTime: since.toISOString(),
+    includeMedia: false,
+    maxPages: 1,
+    maxResults: input.limit,
+    signal: AbortSignal.any([reader.signal, AbortSignal.timeout(10_000)]),
+  });
+  await rememberXPosts(reader, posts, input.query);
+  return { posts: posts.sort((a, b) => compareSnowflake(b.id, a.id)), hasMore: hasMore === true };
+}
+
+export async function readXPost(reader: XPostReader, postId: string) {
+  const token = await readToken(reader.agentId);
+  const url = new URL('https://api.x.com/2/tweets');
+  url.searchParams.set('ids', postId);
+  setXPostFields(url);
+  const [post] = mapXPage((await read(reader, token, url)) as Parameters<typeof mapXPage>[0]);
+  if (!post) throw new XReadError('X did not return this post. It may be deleted or protected.');
+  const thread = await fetchXThreadContext(post, token, xReader(reader.agentId), reader.signal);
+  await rememberXPosts(reader, [post]);
+  return { post, thread };
+}
+
+export async function readXProfile(reader: XPostReader, username: string, limit: number) {
+  const token = await readToken(reader.agentId);
+  const lookup = new URL(`https://api.x.com/2/users/by/username/${username}`);
+  lookup.searchParams.set('user.fields', X_USER_FIELDS);
+  const { data: user } = (await read(reader, token, lookup)) as { data?: XAuthorPayload };
+  if (!user?.id) throw new XReadError('X does not know this account.');
+  const timeline = new URL(`https://api.x.com/2/users/${user.id}/tweets`);
+  timeline.searchParams.set('max_results', String(limit));
+  setXPostFields(timeline, { authors: false, media: false });
+  const posts = mapXPage(
+    (await read(reader, token, timeline)) as Parameters<typeof mapXPage>[0],
+  ).map((post) => ({ ...post, authorUsername: user.username, authorName: user.name }));
+  await rememberXPosts(reader, posts);
+  return { user, posts };
+}

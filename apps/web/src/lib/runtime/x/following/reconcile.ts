@@ -2,14 +2,18 @@ import { sql } from 'drizzle-orm';
 
 import type { Tx } from '@/lib/db';
 import { recordOutboundUsage } from '@/lib/runtime/outbound/usage';
-import { relationshipStatus, XFollowingError } from '@/lib/runtime/x/following/provider';
+import {
+  relationshipStatus,
+  type XAccess,
+  XFollowingError,
+} from '@/lib/runtime/x/following/provider';
 
 /** A dispatch marker survives a worker crash between the X write and our commit. */
 export async function reconcileFollowing(
   tx: Tx,
   agent: string,
   account: string,
-  token: string,
+  access: XAccess,
   signal: AbortSignal,
 ) {
   const holds = await tx.execute<{
@@ -20,14 +24,16 @@ export async function reconcileFollowing(
   }>(sql`select h.*,i.payload->>'reason' as reason from x_following_dispatch h join outbound_actions o using(intent_id) join action_intents i on i.id=h.intent_id
     where h.agent_id=${agent} and h.account_id=${account} and o.status in ('failed','blocked') order by o.completed_at limit 5`);
   for (const hold of holds) {
-    const status = await relationshipStatus(token, account, hold.target_id, signal).catch(
+    const status = await relationshipStatus(access, account, hold.target_id, signal).catch(
       (error) => {
         if (error instanceof XFollowingError && error.status === 404)
-          return { state: 'removed', username: '' } as const;
+          return { state: 'removed', username: '', certain: true } as const;
         throw error;
       },
     );
-    if (status.state === 'removed') {
+    if (status.state === 'removed' && hold.action_type === 'x.unfollow' && !status.certain) {
+      // It may still be followed, so the row stays and the change counts as not made.
+    } else if (status.state === 'removed') {
       await tx.execute(
         sql`delete from x_following where agent_id=${agent} and account_id=${account} and target_id=${hold.target_id}`,
       );
@@ -40,7 +46,9 @@ export async function reconcileFollowing(
         followed_at=case when excluded.managed then coalesce(x_following.followed_at,excluded.followed_at) else x_following.followed_at end`);
     }
     const achieved =
-      hold.action_type === 'x.follow' ? status.state !== 'removed' : status.state === 'removed';
+      hold.action_type === 'x.follow'
+        ? status.state !== 'removed'
+        : status.state === 'removed' && status.certain;
     if (achieved) await recordOutboundUsage(tx, agent, 1);
     await tx.execute(
       sql`update outbound_actions set status=case when ${achieved} then 'sent' else 'failed' end, provider_message_id=case when ${achieved} then ${hold.target_id} else null end,provider_result=jsonb_build_object('reconciled',true,'state',${status.state}::text),reason=${achieved ? 'Reconciled with X.' : 'X does not show the approved change.'} where intent_id=${hold.intent_id}`,
@@ -53,13 +61,14 @@ export async function reconcileFollowing(
   }>(sql`select f.target_id from x_following f join x_following_sync s using(agent_id,account_id)
     where f.agent_id=${agent} and f.account_id=${account} and f.state='pending' and f.generation is distinct from s.generation order by f.target_id limit 5`);
   for (const row of pending) {
-    const status = await relationshipStatus(token, account, row.target_id, signal).catch(
+    const status = await relationshipStatus(access, account, row.target_id, signal).catch(
       (error) => {
         if (error instanceof XFollowingError && error.status === 404)
-          return { state: 'removed', username: '' } as const;
+          return { state: 'removed', username: '', certain: true } as const;
         throw error;
       },
     );
+    if (status.state === 'removed' && !status.certain) continue;
     if (status.state === 'removed')
       await tx.execute(
         sql`delete from x_following where agent_id=${agent} and account_id=${account} and target_id=${row.target_id}`,

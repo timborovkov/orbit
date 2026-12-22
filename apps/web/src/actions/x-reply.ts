@@ -11,7 +11,6 @@ import { xUserAccessToken } from '@/lib/runtime/x/reply-input';
 import {
   connectXReplyAccount,
   disconnectXReplyAccount,
-  queueXPublicationPreview,
   recordXReplyApproval,
   saveXPublicMaterial,
   startXOAuth,
@@ -80,17 +79,5 @@ export async function updateXPublicMaterial(form: FormData) {
   const { agentId, connectionId, postPublicMaterial } = input.data;
   const result = await saveXPublicMaterial(actor, agentId, connectionId, postPublicMaterial);
   revalidatePath(`/agents/${agentId}`);
-  return result;
-}
-
-export async function previewXPost(form: FormData) {
-  await checkOrigin();
-  await requireAdmin();
-  const agentId = z.uuid().safeParse(form.get('agentId'));
-  if (!agentId.success) return { error: 'Choose a valid agent.' };
-  const connectionId = z.uuid().safeParse(form.get('connectionId'));
-  if (!connectionId.success) return { error: 'Choose a valid X connection.' };
-  const result = await queueXPublicationPreview(agentId.data, connectionId.data);
-  revalidatePath(`/agents/${agentId.data}`);
   return result;
 }

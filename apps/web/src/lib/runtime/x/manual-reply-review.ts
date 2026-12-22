@@ -5,8 +5,6 @@ import { lockApprovalAgent } from '@/lib/runtime/approval-work';
 import { xPostId } from '@/lib/runtime/x/reply-input';
 import { type actionIntents, agents, runs, sourceEvents, xReplyReviews } from '@/lib/schema';
 
-export const manualXReplyMessage = 'Saved for manual X reply review.';
-
 /** All delivery callers hold the agent lock before checking the current setting. */
 export async function manualXReplyActive(tx: Tx, agentId: string) {
   const [agent] = await tx

@@ -17,6 +17,7 @@ export const startingTools: Record<string, string> = {
   'x.follow': 'Propose following an X account',
   'x.unfollow': 'Propose unfollowing an X account',
   'x.post': 'Publish an X post',
-  'x.reply': 'Reply on X',
+  'x.reply': 'Reply on X to people who address it',
+  'x.engage': 'Reply on X to people who did not address it',
   'x_dm.reply': 'Reply in a private X DM',
 };

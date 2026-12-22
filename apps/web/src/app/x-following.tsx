@@ -24,11 +24,7 @@ export async function FollowingList({
       <div className="editor-section-heading">
         <h2 id="following-heading">Following{username && ' · @' + username}</h2>
         <p className="muted">
-          {summary.synced_at
-            ? summary.count + ' accounts'
-            : settings.enabled
-              ? 'The first check has not run yet.'
-              : 'Off'}
+          {summary.synced_at ? summary.count + ' accounts' : 'Orbit has not read this list yet.'}
         </p>
       </div>
       <p>
@@ -64,12 +60,10 @@ export async function FollowingList({
                 Followed{' '}
                 {item.followed_at
                   ? new Date(item.followed_at).toLocaleDateString('en-GB', { timeZone: 'UTC' })
-                  : 'date unknown'}{' '}
-                ·{' '}
-                {item.reviewed_at
-                  ? 'Reviewed ' +
-                    new Date(item.reviewed_at).toLocaleDateString('en-GB', { timeZone: 'UTC' })
-                  : 'No review recorded'}
+                  : 'date unknown'}
+                {item.reviewed_at &&
+                  ' · Reviewed ' +
+                    new Date(item.reviewed_at).toLocaleDateString('en-GB', { timeZone: 'UTC' })}
               </p>
             </li>
           ))}

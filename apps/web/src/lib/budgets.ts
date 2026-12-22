@@ -83,8 +83,8 @@ export const budgetFields = [
   },
   {
     key: 'dailyXReads',
-    label: 'Daily X discovery reads',
-    hint: 'Posts, authors and media X returns to discovery per UTC day. X bills each one.',
+    label: 'Daily X reads',
+    hint: 'Posts, profiles, media and messages X returns per UTC day, for the agent and for Orbit’s own checks. X bills each one.',
   },
 ] as const satisfies readonly {
   key: keyof AgentBudgets;

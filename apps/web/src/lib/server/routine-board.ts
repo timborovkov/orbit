@@ -12,7 +12,7 @@ import type { SimulationResult } from '@/lib/runtime/simulation';
 import { DM_POLL } from '@/lib/runtime/x/dm/input';
 import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 import {
-  X_DISCOVERY_POLL_JOB,
+  X_FOLLOWING_JOB,
   X_MENTIONS_JOB,
   X_OWN_REPLIES_JOB,
   X_PUBLICATION_JOB,
@@ -21,10 +21,10 @@ import {
 /** The recurring jobs behind each routine. */
 export const routineJobs = {
   'x.publication': [X_PUBLICATION_JOB],
-  'x.discovery': [X_DISCOVERY_POLL_JOB],
+  'x.discovery': [],
   'x.public-replies': [X_MENTIONS_JOB, X_OWN_REPLIES_JOB],
   'x_dm.inbox': [DM_POLL],
-  'x.following': ['x.following.review', 'x.followers.discover'],
+  'x.following': [X_FOLLOWING_JOB],
 } as const;
 
 const jobRoutines = new Map<string, string>(

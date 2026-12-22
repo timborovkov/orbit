@@ -23,6 +23,7 @@ import { EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
 import { routineActionPolicy } from '@/lib/runtime/routines/responses';
 import { recordApprovalDecision } from '@/lib/runtime/telemetry';
 import { DM_ACTION, replyText } from '@/lib/runtime/x/dm/input';
+import { xActionGrant } from '@/lib/runtime/x/grants';
 import { X_POST_ACTION } from '@/lib/runtime/x/publication-input';
 import { actionIntents, agents, audit, policyDecisions, recipientConsents } from '@/lib/schema';
 
@@ -224,10 +225,6 @@ export async function reviewProposedAction(
         payload: intent.payload,
       });
       if (response.error) return { error: response.error };
-      const { discoveryApprovalBlockReason } =
-        await import('@/lib/runtime/x/discovery-filters/server');
-      const stale = await discoveryApprovalBlockReason(tx, intent, now);
-      if (stale) return { error: stale };
     }
     if (approved && options.editedPayload && ['x.follow', 'x.unfollow'].includes(intent.actionType))
       return { error: 'A relationship change must be approved as proposed.' };
@@ -284,6 +281,7 @@ export async function reviewProposedAction(
         ctx,
         {
           type: intent.actionType,
+          grant: await xActionGrant(tx, agentId, { ...intent, type: intent.actionType }),
           toolStage: intent.toolStage ?? undefined,
           toolTargetRunId: intent.toolTargetRunId ?? undefined,
           idempotencyKey: intent.idempotencyKey,

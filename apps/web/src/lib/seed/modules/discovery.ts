@@ -1,5 +1,4 @@
 import { FIXTURE_X_POSTS, FIXTURE_X_REPLY_POST } from '@/lib/runtime/x/fixture';
-import { formatDiscoveryInput } from '@/lib/runtime/x/poll';
 import { legacyXReplyKey, X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 import { X_DISCOVERY_ACTOR, X_PROVIDER } from '@/lib/runtime/x/types';
 import {
@@ -62,7 +61,7 @@ export const discoveryModule: SeedModule = {
           actor: X_DISCOVERY_ACTOR,
           origin: 'discovery',
           channel: X_PROVIDER,
-          input: formatDiscoveryInput(post),
+          input: `X post ${post.id} by @${post.authorUsername}:\n${post.text}`,
           status: invited ? 'awaiting_approval' : 'completed',
           expiresAt: now,
           finishedAt: invited ? null : now,

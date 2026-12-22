@@ -6,16 +6,15 @@ import { configuredRoutine } from '@/lib/runtime/routines/settings';
 import { followingRoutine, followingSettings } from '@/lib/runtime/x/following/settings';
 import { configurations } from '@/lib/schema';
 
+/** What the administrator wrote about whom to follow, with the limits on it. */
 export async function currentFollowing(tx: Tx, agentId: string) {
   const [row] = await tx
-    .select({ config: configurations.config, id: configurations.id })
+    .select({ config: configurations.config })
     .from(configurations)
     .where(activeConfiguration(agentId))
     .orderBy(desc(configurations.version))
     .limit(1);
-  const routine = configuredRoutine(row?.config, followingRoutine);
-  if (!row || !routine.enabled) return null;
-  return { id: row.id, settings: routine.following ?? followingSettings.parse({}) };
+  return configuredRoutine(row?.config, followingRoutine).following ?? followingSettings.parse({});
 }
 export async function relationshipCount(tx: Tx, agent: string, account: string) {
   const [row] = await tx.execute<{ count: number }>(

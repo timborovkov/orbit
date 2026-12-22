@@ -27,7 +27,7 @@ const configDiff = z.array(
 );
 
 const changes = chatConfigChanges.describe(
-  'Fields to change, each with its complete replacement value: name, mission, role, personality, instructions, engagementCriteria, mainModel, evaluatorModel, xDiscoveryPaused, xDiscoveryMaxPostsPerPoll, xSearchQuerySettings, xDiscoveryFilters. Changing xDiscoveryPaused, xDiscoveryMaxPostsPerPoll, xSearchQuerySettings or xDiscoveryFilters needs the admin scope.',
+  'Fields to change, each with its complete replacement value: name, mission, role, personality, instructions, engagementCriteria, mainModel, evaluatorModel, xDiscoveryPaused, xSearchQuerySettings. Changing xDiscoveryPaused or xSearchQuerySettings needs the admin scope.',
 );
 
 async function requireSpendScope(fields: { field: string }[]) {

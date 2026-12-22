@@ -1,6 +1,6 @@
 import type { ChannelAdapter } from '@/lib/runtime/channels/types';
 import { X_DM_ROUTINE } from '@/lib/runtime/routines/settings';
-import { DM_ACTION, DM_EVALUATE, DM_POLL } from '@/lib/runtime/x/dm/input';
+import { DM_ACTION, DM_POLL } from '@/lib/runtime/x/dm/input';
 
 export const xDmChannel: ChannelAdapter = {
   id: 'x_dm',
@@ -46,8 +46,6 @@ export const xDmChannel: ChannelAdapter = {
     return {
       [DM_POLL]: async (job, signal) =>
         (await import('@/lib/runtime/x/dm/poll')).processDmPoll(job, signal),
-      [DM_EVALUATE]: async (job, signal) =>
-        (await import('@/lib/runtime/x/dm/evaluate')).processDmEvaluation(job, signal),
     };
   },
 };

@@ -20,6 +20,7 @@ import { recordOutboundUsage } from '@/lib/runtime/outbound/usage';
 import { schedulePublicationMetrics } from '@/lib/runtime/routines/metrics';
 import { recordRoutineResponseSent } from '@/lib/runtime/routines/responses';
 import { unconfirmedDmHoldsBudget } from '@/lib/runtime/x/dm/reconcile';
+import { xActionGrant } from '@/lib/runtime/x/grants';
 import {
   manualXReplyActive,
   manualXReplyBlocksDelivery,
@@ -261,6 +262,7 @@ export async function processOutboundJob(
       ctx,
       {
         type: row.actionType,
+        grant: await xActionGrant(tx, row.agentId, { ...intent, type: row.actionType }),
         toolStage: intent.toolStage ?? undefined,
         toolTargetRunId: intent.toolTargetRunId ?? undefined,
         idempotencyKey: row.idempotencyKey,

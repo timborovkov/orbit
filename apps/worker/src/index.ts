@@ -11,7 +11,6 @@ import type { JobRecord } from '@/lib/queue/types';
 import { startJobWorker } from '@/lib/queue/worker';
 import {
   expireStaleApprovals,
-  expireStaleDiscoveryApprovals,
   reconcileSuspendedApprovals,
 } from '@/lib/runtime/approval-work';
 import { handleBrowserLiveRequest, stopAllTakeovers } from '@/lib/runtime/browser/live';
@@ -229,7 +228,6 @@ const worker = startJobWorker({
       scheduleMemoryMaintenance(),
       expireStaleApprovals(),
       pruneBrowserScreenshots(),
-      expireStaleDiscoveryApprovals(),
       reconcileSuspendedApprovals(),
     ]);
   },

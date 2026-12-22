@@ -25,7 +25,7 @@ import {
   xTokenValues,
 } from '@/lib/runtime/x/oauth';
 import { identifyXReplyAccount } from '@/lib/runtime/x/reply-provider';
-import { cancelXWork, previewXPublication } from '@/lib/runtime/x/work';
+import { cancelXWork } from '@/lib/runtime/x/work';
 import { agents, audit, configurations, xOAuthAttempts, xReplyCredentials } from '@/lib/schema';
 import { lockConfiguration, saveNextConfiguration } from '@/lib/server/workspace-mutations';
 
@@ -459,8 +459,4 @@ export async function saveXPublicMaterial(
       .values({ actor, action: `Updated the public material for @${connection.username}` });
     return { message: 'Public facts saved.' };
   });
-}
-
-export async function queueXPublicationPreview(agentId: string, connectionId: string) {
-  return db().transaction((tx) => previewXPublication(tx, agentId, connectionId));
 }
