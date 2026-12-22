@@ -109,11 +109,14 @@ export async function performBrowserWork(options: {
   approvedText?: string;
   /** Submit mode: the approved action; the session publishes only for its target. */
   submission?: BrowserSubmitPlan;
+  /** The run that proposed an action before sessions, which is still delivered under it. */
   runId?: string | null;
+  /** The agent's session the work is for; the token when that session is waiting for it. */
+  agentSession?: { id: string; token?: string };
   intentId?: string | null;
   holder: string;
   /**
-   * Whether a full-control site may be changed: the run is a real one for a live agent. The
+   * Whether a full-control site may be changed: the work is real, not a test. The browser
    * session also checks the global outbound pause and the agent's lifecycle before each change.
    */
   mayWrite?: boolean;
@@ -166,6 +169,10 @@ export async function performBrowserWork(options: {
         providerCalls,
         signal,
         requiredTool: options.requiredTool,
+        ...(options.agentSession?.token && {
+          sessionId: options.agentSession.id,
+          token: options.agentSession.token,
+        }),
       }),
   });
   // Reserve the first calls before opening the browser, so a spent budget fails fast.
@@ -181,6 +188,7 @@ export async function performBrowserWork(options: {
       holder: options.holder,
       signal,
       runId: options.runId,
+      agentSessionId: options.agentSession?.id,
       intentId: options.intentId,
       submission: options.submission,
       mayWrite: options.mayWrite,

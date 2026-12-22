@@ -66,17 +66,23 @@ test('shadow and live suppress writes when adapters are absent', () => {
   ).toBe('suppressed');
 });
 
-test('email.send always needs approval and allows after approval in Live', () => {
+test('email.send waits in Shadow and where approvals say so, and allows after approval in Live', () => {
   const email = { ...base, runChannel: 'email' };
   expect(
     evaluateActionForTest(email, { type: 'email.send', idempotencyKey: 'email-shadow' }).decision,
   ).toBe('needs-approval');
   expect(
     evaluateActionForTest(
-      { ...email, lifecycle: 'live' },
+      { ...email, lifecycle: 'live', approvalTools: ['email.send'] },
       { type: 'email.send', idempotencyKey: 'email-live' },
     ).decision,
   ).toBe('needs-approval');
+  expect(
+    evaluateActionForTest(
+      { ...email, lifecycle: 'live' },
+      { type: 'email.send', idempotencyKey: 'email-live-automatic' },
+    ).decision,
+  ).toBe('allow');
   expect(
     evaluateActionForTest(
       email,

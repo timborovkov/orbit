@@ -280,7 +280,8 @@ async function perform(
   signal.throwIfAborted();
   const tool = tools.find(({ name }) => name === call.tool);
   if (!tool) return { result: { error: `There is no tool named ${call.tool}.` } };
-  if (call.status === 'started' && tool.effect === 'write') return unknownOutcome;
+  const once = tool.effect === 'write' || (tool.effect === 'read' && tool.once);
+  if (call.status === 'started' && once) return unknownOutcome;
   const parsed = tool.input.safeParse(call.input);
   if (!parsed.success)
     return { result: { error: 'Invalid input.', details: parsed.error.issues.slice(0, 5) } };
@@ -325,7 +326,7 @@ async function perform(
       throw error;
     if (isBudgetError(error)) return { result: { error: error.message } };
     reportFailure('worker.runtime', { agentId: session.agentId }, error);
-    return tool.effect === 'write' ? unknownOutcome : { result: { error: 'The tool failed.' } };
+    return once ? unknownOutcome : { result: { error: 'The tool failed.' } };
   }
 }
 

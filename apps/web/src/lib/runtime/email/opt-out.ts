@@ -72,3 +72,12 @@ export function senderAuthentication(header: string | undefined): 'pass' | 'fail
   if (!others.length || others.includes('pass')) return null;
   return others.some((value) => value === 'fail' || value === 'softfail') ? 'fail' : null;
 }
+
+/** An out-of-office answer or a delivery report. Answering one starts a loop between machines. */
+export function automaticEmail(headers: ReadonlyMap<string, string>) {
+  return (
+    /^\s*auto-replied\b/i.test(headers.get('auto-submitted') ?? '') ||
+    /^\s*multipart\/report\b/i.test(headers.get('content-type') ?? '') ||
+    headers.get('return-path')?.trim() === '<>'
+  );
+}

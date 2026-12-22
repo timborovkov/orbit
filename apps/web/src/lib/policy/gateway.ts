@@ -1,4 +1,5 @@
 import { and, eq, inArray, sql } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 
 import { notifyApprovalPending } from '@/lib/approvals/notify';
 import { actionNeedsApproval, mergeApprovalTools } from '@/lib/approvals/rules';
@@ -167,6 +168,8 @@ export async function loadPolicyContext(
           .where(and(eq(runs.id, runId), eq(runs.agentId, agentId)))
       ).at(0)
     : undefined;
+  // A task delegated by an evaluation is part of it.
+  const parent = alias(agentSessions, 'parent');
   const session = options.sessionId
     ? (
         await store
@@ -174,15 +177,19 @@ export async function loadPolicyContext(
             id: agentSessions.id,
             kind: agentSessions.kind,
             simulated: agentSessions.simulated,
+            parentKind: parent.kind,
           })
           .from(agentSessions)
+          .leftJoin(parent, eq(parent.id, agentSessions.parentId))
           .where(and(eq(agentSessions.id, options.sessionId), eq(agentSessions.agentId, agentId)))
       ).at(0)
     : undefined;
   if (options.sessionId && !session) return null;
   const approval = options.currentApproval ? agent : (runRow?.settings ?? agent);
   const executionContext =
-    session?.kind === 'evaluation' ? 'replay' : executionContextForOrigin(runRow?.origin);
+    session?.kind === 'evaluation' || session?.parentKind === 'evaluation'
+      ? 'replay'
+      : executionContextForOrigin(runRow?.origin);
   const global = (await store.select().from(controls).where(eq(controls.id, 1))).at(0);
   const today = new Date().toISOString().slice(0, 10);
   const monthStart = `${today.slice(0, 7)}-01`;
@@ -268,6 +275,22 @@ function isMeteredLookup(type: string) {
     isWebTool(type) ||
     (isTregCapability(type) && !type.startsWith('treg.write.'))
   );
+}
+
+/** An agent whose list names no native tool may use them all. */
+export function nativeToolGranted(enabledTools: readonly string[], type: string) {
+  // knowledge.search is opt-in and must not flip empty-list semantics for other native tools.
+  const native = enabledTools.filter((tool) => {
+    const channelGrant = channelAction(tool)?.action;
+    return (
+      !isMeteredLookup(tool) &&
+      tool !== KNOWLEDGE_SEARCH_TOOL &&
+      !isCommitmentTool(tool) &&
+      !peopleGrant.safeParse(tool).success &&
+      (!channelGrant || channelGrant.usesProviderGrant)
+    );
+  });
+  return !native.length || native.includes(type);
 }
 
 export function evaluateCandidate(
@@ -500,17 +523,6 @@ export function evaluateCandidate(
   ) {
     return { decision: 'deny', reasons: [`Tool ${action.type} is not enabled for this agent.`] };
   }
-  // knowledge.search is opt-in and must not flip empty-list semantics for other native tools.
-  const nativeEnablementTools = ctx.enabledTools.filter((tool) => {
-    const channelGrant = channelAction(tool)?.action;
-    return (
-      !isMeteredLookup(tool) &&
-      tool !== KNOWLEDGE_SEARCH_TOOL &&
-      !isCommitmentTool(tool) &&
-      !peopleGrant.safeParse(tool).success &&
-      (!channelGrant || channelGrant.usesProviderGrant)
-    );
-  });
   if (
     action.toolTargetRunId &&
     !registered?.action.usesProviderGrant &&
@@ -524,8 +536,7 @@ export function evaluateCandidate(
       : meteredLookup || action.type === KNOWLEDGE_SEARCH_TOOL
         ? !ctx.enabledTools.includes(followingGrant ?? action.type)
         : (!registered || registered.action.usesProviderGrant) &&
-          nativeEnablementTools.length > 0 &&
-          !nativeEnablementTools.includes(action.type);
+          !nativeToolGranted(ctx.enabledTools, action.type);
   if (toolDenied) {
     reasons.push(`Tool ${action.type} is not enabled for this agent.`);
     return { decision: 'deny', reasons };
