@@ -11,6 +11,7 @@ import { looksLoggedIn, runBrowserAgent } from '@/lib/runtime/browser/agent';
 import { browserBudget } from '@/lib/runtime/browser/budget';
 import {
   BrowserBusyError,
+  BrowserPageError,
   BrowserSession,
   BrowserSessionError,
   type ObservedSitePost,
@@ -266,6 +267,9 @@ export async function performBrowserWork(options: {
     }).catch(() => undefined);
     if (error instanceof BrowserBusyError)
       return { ...empty, status: 'busy', summary: error.message };
+    // Settings then names the refusal; the next successful visit clears it.
+    if (account && error instanceof BrowserPageError && error.refused)
+      await setBrowserAccountStatus(account.id, 'failed', error.message);
     if (error instanceof BrowserSessionError || error instanceof BudgetError)
       return { ...empty, status: 'failed', summary: error.message };
     if (!signal.aborted && isPageError(error))

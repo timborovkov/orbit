@@ -94,8 +94,15 @@ export const getBrowserWorkspace = cache(async (agentId: string) => {
       .map((account) => siteLabel(account.site)),
     /** Sites the agent could not sign in to, usually because of a wrong or missing log-in. */
     signInFailed: accounts
-      .filter((account) => account.status === 'needs_login' || account.status === 'failed')
+      .filter((account) => account.status === 'needs_login')
       .map((account) => siteLabel(account.site)),
+    /** Why sites refused the agent's browser, in the words saved with the account. */
+    refusals: accounts
+      .filter((account) => account.status === 'failed')
+      .map(
+        (account) =>
+          account.statusDetail ?? `${siteLabel(account.site)} refused the agent’s browser.`,
+      ),
     openWeb: Boolean(agent?.openWeb),
     steps: steps.map((step) => ({ ...step, hasScreenshot: Boolean(step.hasScreenshot) })),
     liveConfigured: Boolean(env().WORKER_INTERNAL_URL && env().ORBIT_ENCRYPTION_KEY),

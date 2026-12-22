@@ -553,7 +553,8 @@ change there. Browser under Activity holds Live view and Recent steps, and says
 when browsing is off with a link to turn it on. Both use a 54rem column and
 show a notice naming any site waiting for a human check, which is passed in
 Live view. Activity also names sites the agent could not sign in to and links to
-their log-ins.
+their log-ins. When a site refuses the browser itself, the notice gives the
+reason and no log-in link, because the log-in is not the problem.
 
 The settings follow the Routines pattern. An Access panel holds two rows, Browsing and Read the open web, each with
 an On/Off state label and one outline Turn on/Turn off button.
@@ -562,7 +563,7 @@ Sites lists one collapsible card per site: X and Reddit first, then added
 domains, then Add a site, which opens when there are no added sites. A
 collapsed card shows a mark, the name, a line with the handle or the write mode
 and hourly limit, and state labels: sign-in state, No log-in, and Not labelled
-as automated. Attention states (Needs you, Sign-in failed, Failed, not
+as automated. Attention states (Needs you, Sign-in failed, Browser refused, not
 labelled) use the violet selection tint; Signed in adds a dot; a card whose
 site needs a human check opens by default. An added site's card holds its
 settings form, then a Log-in section with the optional account form. Each form

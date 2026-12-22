@@ -17,7 +17,7 @@ const statusLabels: Record<AccountStatus, string> = {
   active: 'Signed in',
   needs_login: 'Sign-in failed',
   challenge: 'Needs you',
-  failed: 'Failed',
+  failed: 'Browser refused',
 };
 
 const statusTones: Record<AccountStatus, 'ok' | 'attention' | 'quiet'> = {

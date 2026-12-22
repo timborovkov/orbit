@@ -1,5 +1,5 @@
 import { and, eq, gt, inArray, ne, sql } from 'drizzle-orm';
-import type { Browser, BrowserContext, Page, Request, Route } from 'playwright-core';
+import type { Browser, BrowserContext, Page, Request, Response, Route } from 'playwright-core';
 
 import {
   type BrowserSiteId,
@@ -20,6 +20,7 @@ import { browserViewport, type TakeoverInput } from '@/lib/browser/takeover';
 import { parseBudgets } from '@/lib/budgets';
 import { db } from '@/lib/db';
 import { egressProxy } from '@/lib/runtime/browser/egress';
+import { pageLoadFailure } from '@/lib/runtime/browser/page-error';
 import {
   acquireBrowserLease,
   loadAgentBrowserSites,
@@ -50,6 +51,16 @@ export class BrowserSessionError extends Error {}
 export class BrowserBusyError extends BrowserSessionError {
   constructor() {
     super('The agent’s browser is busy with other work. Try later.');
+  }
+}
+
+/** A page that did not load, with the reason in the message. */
+export class BrowserPageError extends BrowserSessionError {
+  constructor(
+    message: string,
+    readonly refused: boolean,
+  ) {
+    super(message);
   }
 }
 
@@ -935,8 +946,31 @@ export class BrowserSession {
       );
     if (!url || !this.mayOpen(url))
       throw new BrowserSessionError(`Only ${this.site.label} pages can be opened.`);
-    await this.page.goto(url.href, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+    // When a site answers with an error and no page, some Chromium builds fail the load and
+    // others show a blank page. Either way the status is only on the response.
+    let status: number | undefined;
+    const note = (response: Response) => {
+      const request = response.request();
+      if (request.isNavigationRequest() && request.frame() === this.page.mainFrame())
+        status = response.status();
+    };
+    this.page.on('response', note);
+    const name = onRulesDomain(this.site, url) ? this.site.label : url.hostname;
+    try {
+      await this.page.goto(url.href, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+    } catch (error) {
+      const failure = error instanceof Error && pageLoadFailure(name, status, error);
+      if (!failure) throw error;
+      // Chromium then opens its own error page, which would interrupt the next page opened.
+      await this.page.waitForURL(/^chrome-error:/, { timeout: 1000 }).catch(() => undefined);
+      throw new BrowserPageError(failure.message, failure.refused);
+    } finally {
+      this.page.off('response', note);
+    }
     await this.settle();
+    const failure = pageLoadFailure(name, status);
+    if (failure && (await this.page.evaluate(() => !document.body?.innerText.trim())))
+      throw new BrowserPageError(failure.message, failure.refused);
   }
 
   async settle() {
