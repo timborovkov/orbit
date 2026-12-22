@@ -67,7 +67,7 @@ export function ApprovalLimits({
         />
         <FieldDescription>
           What it asks about is under{' '}
-          <Link className="text-action" href={agentLinks.abilities(agentId, 'approvals')}>
+          <Link className="text-action" href={agentLinks.abilities(agentId)}>
             Abilities
           </Link>
         </FieldDescription>

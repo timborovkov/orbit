@@ -78,9 +78,14 @@ export function agentRoutines({
     });
 }
 
+/** The panel of the X account, where whatever a routine still needs from X can be given. */
+export const X_ACCOUNT_PANEL = 'x-account';
+
 /** Where the thing a routine still needs can be given. */
 export function problemHref(agentId: string, { routine }: AgentRoutine) {
-  return agentLinks.abilities(agentId, routine.id === EMAIL_REPLY_ROUTINE ? 'email' : 'x');
+  return routine.id === EMAIL_REPLY_ROUTINE
+    ? agentLinks.abilities(agentId, 'email')
+    : agentLinks.ability(agentId, X_ACCOUNT_PANEL);
 }
 
 /** What a routine does next: words, or a time that only the reader's clock can put in words. */

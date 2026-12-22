@@ -17,7 +17,6 @@ const places = {
   x: (id: string) => agentLinks.abilities(id, 'x'),
   email: (id: string) => agentLinks.abilities(id, 'email'),
   browser: (id: string) => agentLinks.abilities(id, 'browser'),
-  'approval rules': (id: string) => agentLinks.abilities(id, 'approvals'),
   research: (id: string) => agentLinks.abilities(id, 'research'),
   people: (id: string) => agentLinks.abilities(id, 'people'),
   'connected tools': (id: string) => agentLinks.abilities(id, 'tools'),
@@ -61,39 +60,70 @@ export async function chooseTheme(page: Page, label: string) {
   if (phone) await page.keyboard.press('Escape');
 }
 
-/** Open one of the agent's routines from the page of any of its views. */
+/**
+ * One ability of the agent: its row, and its panel once that is open. A place that was never set
+ * up shows its rows first.
+ */
 export async function openRoutine(page: Page, name: string) {
-  const routine = page.getByRole('article', { name, exact: true });
   if (!new URL(page.url()).pathname.endsWith('/abilities')) await openAgentPlace(page, 'abilities');
-  const list = page.getByRole('navigation', { name: 'Routines', exact: true });
-  const back = page.getByRole('button', { name: 'All routines' });
-  await expect(list.or(back).first()).toBeVisible({ timeout: 15000 });
+  await closePanel(page);
+  const ability = page.locator(`[data-ability="${name}"]`);
   // A click before hydration does nothing.
   await expect(async () => {
-    if (await back.isVisible()) await back.click({ timeout: 2000 });
-    await list.getByRole('button', { name: new RegExp(`^${name}`) }).click({ timeout: 2000 });
-    await expect(routine).toBeVisible({ timeout: 2000 });
-    await expect(page).toHaveURL(/routine=/, { timeout: 2000 });
+    await expect(page.locator('.abilities [data-ability], .ability-unused').first()).toBeVisible();
+    for (const setUp of await page.getByRole('button', { name: /^Set up / }).all()) {
+      if (await ability.count()) break;
+      await setUp.click({ timeout: 2000 });
+    }
+    await expect(ability.first()).toBeVisible({ timeout: 2000 });
   }).toPass({ timeout: 20000 });
-  return routine;
+  return ability;
 }
 
-/** Choose how much a routine may do: Off, Only read, Ask me first or By itself. Saves at once. */
-export async function chooseMode(routine: Locator, label: string) {
-  const mode = routine.getByRole('radio', { name: label, exact: true });
+/** Everything behind the row: how it works, what comes next and what it did. */
+export async function openPanel(ability: Locator) {
+  const page = ability.page();
+  const name = await ability.first().getAttribute('data-ability');
+  const panel = page.getByRole('dialog', { name: name!, exact: true });
+  await expect(async () => {
+    if (!(await panel.isVisible()))
+      await ability.locator('button.ability-open').click({ timeout: 2000 });
+    await expect(panel).toBeVisible({ timeout: 2000 });
+  }).toPass({ timeout: 20000 });
+  return panel;
+}
+
+export async function closePanel(page: Page) {
+  const panel = page.getByRole('dialog');
+  // A panel in the address opens once the page is hydrated.
+  if (new URL(page.url()).searchParams.has('routine')) await expect(panel).toBeVisible();
+  if (!(await panel.count())) return;
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+}
+
+/** Choose how much it may do: Off, Only read, Ask me first or By itself. Saves at once. */
+export async function chooseMode(ability: Locator, label: string) {
+  await closePanel(ability.page());
+  const mode = ability.getByRole('radio', { name: label, exact: true });
   await expect(mode).toBeEnabled();
   // The input reacts to the click, but shows the answer that was saved.
   await mode.click();
   if (label === 'By itself')
-    await routine.page().getByRole('button', { name: 'Let it work by itself' }).click();
+    await ability.page().getByRole('button', { name: 'Let it work by itself' }).click();
   await expect(mode).toBeChecked();
   await expect(mode).toBeEnabled();
 }
 
-/** Open the controls of one setting of a routine. */
-export async function openSetting(routine: Locator, label: string) {
-  await routine.getByRole('button', { name: new RegExp(`^${label}`) }).click();
-  const dialog = routine.page().getByRole('dialog', { name: label, exact: true });
+/** Open the controls of one setting, on a page or in the panel of an ability. */
+export async function openSetting(place: Locator, label: string) {
+  const ability = (await place.first().getAttribute('data-ability')) !== null;
+  const panel = ability ? await openPanel(place) : place;
+  const setting = panel.getByRole('button', { name: new RegExp(`^${label}`) });
+  if (ability && !(await setting.isVisible()))
+    await panel.getByText('More options', { exact: true }).click();
+  await setting.click();
+  const dialog = place.page().getByRole('dialog', { name: label, exact: true });
   await expect(dialog).toBeVisible();
   return dialog;
 }

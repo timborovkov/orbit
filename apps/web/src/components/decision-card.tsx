@@ -90,7 +90,7 @@ function CardMenu({ item }: { item: ApprovalItem }) {
           </DropdownMenuItem>
         )}
         <DropdownMenuItem asChild>
-          <Link href={agentLinks.abilities(item.agentId, 'approvals')}>
+          <Link href={agentLinks.abilities(item.agentId)}>
             Choose what {item.agentName} asks about
           </Link>
         </DropdownMenuItem>

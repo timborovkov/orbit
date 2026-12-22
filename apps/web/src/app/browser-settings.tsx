@@ -1,235 +1,291 @@
 import Link from 'next/link';
 
-import { ChevronDown, Globe, Plus } from 'lucide-react';
-
-import { setBrowserOpenWebAction } from '@/actions/browser';
-import { saveBrowserTaskGrant, saveChannelGrant } from '@/actions/policy';
-import { BrowserAccountForm } from '@/app/browser-account-form';
-import { BrowserSiteForm } from '@/app/browser-site-form';
-import { formatBrowserTime } from '@/app/browser-time';
-import { SettingSwitch } from '@/app/setting-switch';
+import {
+  removeBrowserSiteAction,
+  saveBrowserSiteAction,
+  setBrowserOpenWebAction,
+} from '@/actions/browser';
+import { saveActionMode, saveBrowserTaskGrant } from '@/actions/policy';
+import { AbilityPlace } from '@/app/ability-place';
+import { type AbilityChoice, AbilityRow } from '@/app/ability-row';
+import { BrowserLogin, LoginState } from '@/app/browser-login';
+import { loginProblem } from '@/app/browser-login-problem';
+import { MoreOptions } from '@/app/more-options';
+import { NumberField } from '@/app/routine-fields';
+import { SaveButton } from '@/app/save-button';
+import { EditRow } from '@/components/edit-row';
+import { ChoiceSelect } from '@/components/ui/choice-select';
+import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
+import { Input } from '@/components/ui/input';
 import { agentLinks } from '@/lib/agent-links';
-import { getBrowserWorkspace } from '@/lib/server/browser-queries';
-
-type AccountStatus = 'unknown' | 'active' | 'needs_login' | 'challenge' | 'failed';
-
-const statusLabels: Record<AccountStatus, string> = {
-  unknown: 'Not checked yet',
-  active: 'Signed in',
-  needs_login: 'Sign-in failed',
-  challenge: 'Needs you',
-  failed: 'Browser refused',
-};
-
-const statusTones: Record<AccountStatus, 'ok' | 'attention' | 'quiet'> = {
-  unknown: 'quiet',
-  active: 'ok',
-  needs_login: 'attention',
-  challenge: 'attention',
-  failed: 'attention',
-};
-
-const writeModeLabels = {
-  read: 'Read-only',
-  ask: 'Ask first',
-  full: 'Full control',
-} as const;
+import type { FormValues } from '@/lib/form-values';
+import type { getBrowserWorkspace } from '@/lib/server/browser-queries';
 
 const addedAutomationHelp =
   'Say in the account’s profile that it is an automated account run for its owner, and follow the site’s rules on bots.';
 
-/** The site's own words when it gave any, without a closing stop so “· checked …” can follow. */
-const accountStatus = (account: { status: AccountStatus; statusDetail: string | null }) =>
-  (account.statusDetail ?? statusLabels[account.status]).replace(/\.$/, '');
+const writeModes = [
+  { value: 'read', label: 'Only read' },
+  { value: 'ask', label: 'Ask me first' },
+  { value: 'full', label: 'By itself' },
+];
 
-function AccountState({
-  account,
+type Browser = Awaited<ReturnType<typeof getBrowserWorkspace>>;
+type Site = Browser['addedSites'][number];
+
+/** What the agent's own browser may do, and where. */
+export function BrowserPlace({
+  agentId,
+  browser,
+  asksFirst,
+  workspaceAsksFirst,
 }: {
-  account: { status: AccountStatus; disclosed: boolean } | undefined;
+  agentId: string;
+  browser: Browser;
+  asksFirst: string[];
+  workspaceAsksFirst: string[];
 }) {
-  if (!account) return <span className="state-label">No log-in</span>;
+  const { sites, addedSites, openWeb, waiting, browsingEnabled, actingEnabled } = browser;
+  const unused =
+    !browsingEnabled &&
+    !openWeb &&
+    !actingEnabled &&
+    !addedSites.length &&
+    !sites.some(({ account }) => account);
+  const mode = actingEnabled ? (asksFirst.includes('browser.submit') ? 'ask' : 'auto') : 'off';
+  const onOff = (enabled: boolean, action: AbilityChoice['action']): AbilityChoice => ({
+    value: String(enabled),
+    options: [
+      { value: 'false', label: 'Off' },
+      { value: 'true', label: 'On' },
+    ],
+    name: 'enabled',
+    values: [['agentId', agentId]],
+    action,
+  });
+  return (
+    <AbilityPlace
+      id="browser"
+      title="Browser"
+      unused={unused ? 'Work on websites with a browser of its own' : undefined}
+      panels={addedSites.map(({ domain }) => domain)}
+      status={
+        waiting.length > 0 && (
+          <span data-problem>
+            {waiting.join(' and ')} {waiting.length > 1 ? 'need' : 'needs'} a human check
+          </span>
+        )
+      }
+      action={
+        <Link className="person-source-link" href={agentLinks.browser(agentId)}>
+          {waiting.length ? 'Take over in Live view' : 'Watch it work in Activity'}
+        </Link>
+      }
+    >
+      <AbilityRow
+        id="browser.task"
+        title="Use a browser"
+        choice={onOff(browsingEnabled, saveBrowserTaskGrant)}
+      />
+      <AbilityRow
+        id="browser.open"
+        title="Read any public page"
+        choice={onOff(openWeb, setBrowserOpenWebAction)}
+      />
+      <AbilityRow
+        id="browser.submit"
+        title="Post on X and Reddit"
+        line={
+          mode === 'auto' && workspaceAsksFirst.includes('browser.submit')
+            ? 'Asks first, as this workspace requires'
+            : undefined
+        }
+        choice={{
+          value: mode,
+          options: [
+            { value: 'off', label: 'Off' },
+            { value: 'ask', label: 'Ask me first' },
+            {
+              value: 'auto',
+              label: 'By itself',
+              confirm: 'It publishes from its own browser without asking once the agent is live.',
+            },
+          ],
+          name: 'choice',
+          values: [
+            ['agentId', agentId],
+            ['type', 'browser.submit'],
+            ['was', mode],
+          ],
+          action: saveActionMode,
+        }}
+      />
+      {addedSites.map((site) => (
+        <SiteRow key={site.domain} agentId={agentId} site={site} />
+      ))}
+      {sites.map(({ site, label, automationLabelHelp, account }) => (
+        <BrowserLogin
+          key={site}
+          agentId={agentId}
+          site={site}
+          label={label}
+          title={`Log-in for ${label}`}
+          automationLabelHelp={automationLabelHelp}
+          account={account}
+        />
+      ))}
+      <EditRow
+        label="Add a site"
+        value="Any public site it should work on"
+        unset
+        action={saveBrowserSiteAction}
+        saveLabel="Add site"
+      >
+        <input type="hidden" name="agentId" value={agentId} />
+        <input type="hidden" name="add" value="on" />
+        <Field>
+          <FieldLabel htmlFor="site-domain">Site</FieldLabel>
+          <Input
+            id="site-domain"
+            name="domain"
+            autoComplete="off"
+            required
+            maxLength={2048}
+            placeholder="forum.example.com"
+            aria-describedby="site-domain-help"
+          />
+          <FieldDescription id="site-domain-help">Its subdomains are included.</FieldDescription>
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="site-mode">What the agent may change there</FieldLabel>
+          <ChoiceSelect
+            id="site-mode"
+            name="writeMode"
+            defaultValue="read"
+            options={[
+              { value: 'read', label: 'Nothing, it only reads' },
+              { value: 'ask', label: 'What you approve, one change at a time' },
+              { value: 'full', label: 'Anything, by itself' },
+            ]}
+          />
+        </Field>
+        <MoreOptions>
+          <WritesField />
+          <PageFields />
+        </MoreOptions>
+      </EditRow>
+    </AbilityPlace>
+  );
+}
+
+function WritesField({ value = 10 }: { value?: number }) {
+  return (
+    <NumberField
+      name="writesPerHour"
+      label="Changes an hour, at most"
+      value={String(value)}
+      min={1}
+      max={120}
+    />
+  );
+}
+
+function PageFields({ homeUrl, loginUrl }: { homeUrl?: string; loginUrl?: string | null }) {
   return (
     <>
-      <span className="state-label" data-tone={statusTones[account.status]}>
-        {statusLabels[account.status]}
-      </span>
-      {!account.disclosed && (
-        <span className="state-label" data-tone="attention">
-          Not labelled as automated
-        </span>
-      )}
+      {(
+        [
+          ['homeUrl', 'Start page', homeUrl],
+          ['loginUrl', 'Log-in page', loginUrl ?? undefined],
+        ] as const
+      ).map(([name, label, saved]) => (
+        <Field key={name}>
+          <FieldLabel htmlFor={`site-${name}`}>{label} (optional)</FieldLabel>
+          <Input
+            id={`site-${name}`}
+            name={name}
+            type="url"
+            autoComplete="off"
+            maxLength={2048}
+            defaultValue={saved}
+            placeholder="https://…"
+          />
+        </Field>
+      ))}
     </>
   );
 }
 
-/** Which sites the agent's browser may use and what it may change there. */
-export async function BrowserSettings({ agentId }: { agentId: string }) {
-  const { sites, addedSites, openWeb, waiting, browsingEnabled, actingEnabled } =
-    await getBrowserWorkspace(agentId);
-
+function SiteRow({ agentId, site }: { agentId: string; site: Site }) {
+  const { domain, account, writeMode, writesPerHour, homeUrl, loginUrl } = site;
+  const values: FormValues = [
+    ['agentId', agentId],
+    ['domain', domain],
+  ];
   return (
-    <div className="browser-workbench" aria-labelledby="browser-settings-heading">
-      <div className="editor-section-heading">
-        <h2 id="browser-settings-heading">Browser</h2>
-        <p className="muted">
-          The agent has its own browser. Choose where it goes and what it may do there.{' '}
-          <Link className="person-source-link" href={agentLinks.browser(agentId)}>
-            Watch it work in Activity
-          </Link>
-        </p>
+    <AbilityRow
+      id={domain}
+      title={domain}
+      line={
+        account ? (
+          <LoginState account={account} />
+        ) : writeMode === 'read' ? undefined : (
+          `Up to ${writesPerHour} changes an hour`
+        )
+      }
+      problem={loginProblem(account)}
+      choice={{
+        value: writeMode,
+        options: writeModes.map((mode) =>
+          mode.value === 'full'
+            ? {
+                ...mode,
+                confirm: `It fills in forms, posts and clicks on ${domain} on its own while it is live, within the hourly limit.`,
+              }
+            : mode,
+        ),
+        name: 'writeMode',
+        values,
+        action: saveBrowserSiteAction,
+      }}
+    >
+      <div className="group-surface">
+        <BrowserLogin
+          agentId={agentId}
+          site={domain}
+          label={domain}
+          title="Log-in"
+          automationLabelHelp={addedAutomationHelp}
+          account={account}
+        />
+        <EditRow
+          label="Changes an hour"
+          value={`At most ${writesPerHour}`}
+          description="Approved or not. It does not matter while the agent only reads."
+          values={values}
+          action={saveBrowserSiteAction}
+        >
+          <WritesField value={writesPerHour} />
+        </EditRow>
       </div>
-
-      {waiting.length > 0 && (
-        <p className="browser-notice" role="status">
-          {waiting.join(' and ')} {waiting.length > 1 ? 'are' : 'is'} waiting for a human check.{' '}
-          <Link href={agentLinks.browser(agentId)}>Take over in Live view</Link> to finish signing
-          in.
-        </p>
-      )}
-
-      <div className="setting-list">
-        <SettingSwitch
-          action={saveBrowserTaskGrant}
-          fields={{ agentId }}
-          enabled={browsingEnabled}
-          title="Use a browser"
-          description="Opens the sites below, logs in where you gave it an account, and works there."
-        />
-        <SettingSwitch
-          action={setBrowserOpenWebAction}
-          fields={{ agentId }}
-          enabled={openWeb}
-          title="Read any public page"
-          description="It never logs in or changes anything there, and keeps no cookies."
-        />
-        <SettingSwitch
-          action={saveChannelGrant}
-          fields={{ agentId, type: 'browser.submit' }}
-          enabled={actingEnabled}
-          title="Post on X and Reddit"
-          description="It may publish there from its own browser, after the usual checks."
-        />
-      </div>
-
-      <section className="browser-section" aria-labelledby="browser-sites-heading">
-        <div className="browser-section-heading">
-          <h3 id="browser-sites-heading">Sites</h3>
-          <p className="muted">
-            Add the sites it works on. For each one you decide what it may change.
-          </p>
+      <MoreOptions>
+        <div className="group-surface">
+          <EditRow
+            label="Start and log-in page"
+            value={loginUrl ? `${homeUrl} · ${loginUrl}` : homeUrl}
+            values={values}
+            action={saveBrowserSiteAction}
+          >
+            <PageFields homeUrl={homeUrl} loginUrl={loginUrl} />
+          </EditRow>
         </div>
-        <div className="routine-list browser-sites">
-          {sites.map(({ site, label, automationLabelHelp, account }) => (
-            <section
-              key={site}
-              className="routine-card"
-              aria-labelledby={`browser-${site}-heading`}
-            >
-              <details open={account?.status === 'challenge' || undefined}>
-                <summary className="routine-heading browser-site-summary">
-                  <span className="browser-site-mark" aria-hidden="true">
-                    {label.slice(0, 1)}
-                  </span>
-                  <span className="browser-site-name">
-                    <h4 id={`browser-${site}-heading`}>{label}</h4>
-                    <span className="muted">
-                      {account ? `@${account.handle}` : 'Built in · not set up'}
-                    </span>
-                  </span>
-                  <span className="browser-site-states">
-                    <AccountState account={account} />
-                  </span>
-                  <ChevronDown size={16} aria-hidden="true" />
-                </summary>
-                <div className="browser-site-body">
-                  {account && (
-                    <p className="muted browser-site-status">
-                      {accountStatus(account)}
-                      {account.checkedAt
-                        ? ` · checked ${formatBrowserTime(account.checkedAt)}`
-                        : ''}
-                    </p>
-                  )}
-                  <BrowserAccountForm
-                    agentId={agentId}
-                    site={site}
-                    label={label}
-                    automationLabelHelp={automationLabelHelp}
-                    account={account}
-                  />
-                </div>
-              </details>
-            </section>
-          ))}
-
-          {addedSites.map((site) => (
-            <section
-              key={site.domain}
-              className="routine-card"
-              aria-labelledby={`browser-${site.domain}-heading`}
-            >
-              <details open={site.account?.status === 'challenge' || undefined}>
-                <summary className="routine-heading browser-site-summary">
-                  <span className="browser-site-mark" aria-hidden="true">
-                    <Globe size={15} />
-                  </span>
-                  <span className="browser-site-name">
-                    <h4 id={`browser-${site.domain}-heading`}>{site.domain}</h4>
-                    <span className="muted">
-                      {writeModeLabels[site.writeMode]}
-                      {site.writeMode === 'read' ? '' : ` · up to ${site.writesPerHour} an hour`}
-                    </span>
-                  </span>
-                  <span className="browser-site-states">
-                    <AccountState account={site.account} />
-                  </span>
-                  <ChevronDown size={16} aria-hidden="true" />
-                </summary>
-                <div className="browser-site-body">
-                  <BrowserSiteForm agentId={agentId} site={site} />
-                  <div className="browser-site-login">
-                    <h5>Log-in</h5>
-                    <p className="muted">
-                      {site.account
-                        ? `${accountStatus(site.account)}${
-                            site.account.checkedAt
-                              ? ` · checked ${formatBrowserTime(site.account.checkedAt)}`
-                              : ''
-                          }`
-                        : 'Optional. Most sites can be read without one.'}
-                    </p>
-                    <BrowserAccountForm
-                      agentId={agentId}
-                      site={site.domain}
-                      label={site.domain}
-                      automationLabelHelp={addedAutomationHelp}
-                      account={site.account}
-                    />
-                  </div>
-                </div>
-              </details>
-            </section>
-          ))}
-
-          <section className="routine-card" aria-labelledby="browser-add-site-heading">
-            <details>
-              <summary className="routine-heading browser-site-summary">
-                <span className="browser-site-mark" aria-hidden="true">
-                  <Plus size={15} />
-                </span>
-                <span className="browser-site-name">
-                  <h4 id="browser-add-site-heading">Add a site</h4>
-                  <span className="muted">Any public site the agent should use</span>
-                </span>
-                <ChevronDown size={16} aria-hidden="true" />
-              </summary>
-              <div className="browser-site-body">
-                <BrowserSiteForm agentId={agentId} />
-              </div>
-            </details>
-          </section>
-        </div>
-      </section>
-    </div>
+        <SaveButton
+          action={removeBrowserSiteAction}
+          label="Remove site"
+          confirm={`This also removes its log-in and signs the agent’s browser out of ${domain}.`}
+          values={values}
+        />
+      </MoreOptions>
+    </AbilityRow>
   );
 }

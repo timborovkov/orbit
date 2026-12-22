@@ -52,11 +52,18 @@ test('Scout setup, private opt-in and People linking continue the same proposal'
   await expect(page.getByText(email, { exact: true })).toBeVisible();
 
   await page.goto(agentLinks.abilities(scout, 'people'));
-  const settings = page.getByRole('region', { name: 'Who it introduces people to' });
+  // Introductions were never used here, so the place is one line until it is wanted.
+  const setUp = page.getByRole('button', { name: 'Set up People' });
+  await setUp.click();
+  const recipientRow = page.getByRole('button', { name: /^Who it introduces people to/ });
+  await expect(recipientRow).toContainText('Nobody chosen');
+  await recipientRow.click();
+  const settings = page.getByRole('dialog', { name: 'Who it introduces people to' });
   await settings.getByRole('combobox', { name: 'Person and confirmed email' }).click();
   await page.getByRole('option', { name: `Tim Browser Fixture · ${email}` }).click();
-  await settings.getByRole('button', { name: 'Assign recipient', exact: true }).click();
-  await expect(settings.getByRole('link', { name: 'Tim Browser Fixture' })).toBeVisible();
+  await settings.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(settings).toBeHidden();
+  await expect(recipientRow).toContainText(`Tim Browser Fixture · ${email}`);
   await expect(page.getByRole('switch', { name: 'Suggest introductions' })).not.toBeChecked();
 
   const store = postgres(databaseUrl);
@@ -167,6 +174,7 @@ test('Scout setup, private opt-in and People linking continue the same proposal'
     await expect(page.getByText('Ready for review', { exact: true })).toBeVisible();
     const accessUrl = agentLinks.abilities(scout, 'people');
     await page.goto(accessUrl);
+    await recipientRow.click();
     const recipientLink = settings.getByRole('link', { name: 'Tim Browser Fixture' });
     const recipientPath = await recipientLink.getAttribute('href');
     expect(recipientPath).toMatch(/^\/people\/[a-f0-9-]{36}#person-identities$/);
@@ -174,6 +182,8 @@ test('Scout setup, private opt-in and People linking continue the same proposal'
     await page.getByRole('button', { name: 'Revoke email confirmation' }).click();
     await expect(page.getByText('Confirmed internal email', { exact: true })).toHaveCount(0);
     await page.goto(accessUrl);
+    await expect(recipientRow).toContainText('Their email confirmation changed');
+    await recipientRow.click();
     await expect(settings.getByText(/selected email confirmation changed/)).toBeVisible();
 
     await expect(recipientLink).toHaveAttribute('href', recipientPath!);
@@ -185,17 +195,23 @@ test('Scout setup, private opt-in and People linking continue the same proposal'
     await page.getByRole('button', { name: 'Confirm email', exact: true }).click();
     await expect(page.getByText('Confirmed internal email', { exact: true })).toBeVisible();
     await page.goto(accessUrl);
+    await recipientRow.click();
     await settings.getByRole('combobox', { name: 'Person and confirmed email' }).click();
     await page.getByRole('option', { name: `Tim Browser Fixture · ${replacement}` }).click();
-    await settings.getByRole('button', { name: 'Save recipient change' }).click();
-    await expect(settings.getByText(replacement, { exact: true })).toBeVisible();
+    await settings.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(recipientRow).toContainText(replacement);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
     );
+    await recipientRow.click();
     await settings.getByRole('button', { name: 'Remove recipient' }).click();
-    await expect(
-      settings.getByRole('button', { name: 'Assign recipient', exact: true }),
-    ).toBeVisible();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Remove recipient' }).click();
+    await expect
+      .poll(async () => {
+        await page.goto(accessUrl);
+        return (await setUp.or(recipientRow).first().textContent()) ?? '';
+      })
+      .toMatch(/Set up People|Nobody chosen/);
     await page.goto(proposalUrl);
     await expect(page.getByText(/introduction recipient was removed or changed/)).toBeVisible();
     await page.getByRole('link', { name: 'View in Approvals' }).click();

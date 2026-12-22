@@ -21,7 +21,15 @@ import { agentLinks } from '../apps/web/src/lib/agent-links';
 import { completeTry } from './completed-try';
 import { truncateWorkspaceFixtures } from './fixture-cleanup';
 import { act } from './session-harness';
-import { chooseMode, openAgentPlace, openRoutine, openSetting, saveSetting } from './workspace-nav';
+import {
+  chooseMode,
+  closePanel,
+  openAgentPlace,
+  openPanel,
+  openRoutine,
+  openSetting,
+  saveSetting,
+} from './workspace-nav';
 
 const databaseUrl = 'postgres://orbit:orbit_dev@127.0.0.1:5432/orbit_test';
 const sql = postgres(databaseUrl);
@@ -148,8 +156,8 @@ async function selectSeveral(page: Page) {
 }
 
 async function openAccessApprovals(page: Page) {
-  await openAgentPlace(page, 'approval rules');
-  await expect(page.getByTestId('approval-settings')).toBeVisible();
+  await openAgentPlace(page, 'abilities');
+  await expect(page.locator('.abilities section').first()).toBeVisible();
 }
 
 test('The searches suggested to an agent can be narrowed and saved', async ({ page }) => {
@@ -163,10 +171,13 @@ test('The searches suggested to an agent can be narrowed and saved', async ({ pa
   }
   // An old bookmark of the discovery settings.
   await page.goto(agentLinks.ability(DEMO_AGENTS.john, 'x.discovery'));
-  const discovery = page.getByRole('article', { name: 'Find conversations to join', exact: true });
+  const discovery = page.getByRole('dialog', { name: 'Find conversations to join', exact: true });
   await expect(discovery).toBeVisible();
   await discovery.screenshot({ path: artifactPath('x-discovery-settings.png') });
-  const source = await openSetting(discovery, 'What it searches for');
+  const source = await openSetting(
+    page.locator('[data-ability="Find conversations to join"]'),
+    'What it searches for',
+  );
 
   await source.getByRole('textbox', { name: 'Search 1' }).fill('work-history');
   await source.getByRole('button', { name: 'Add search' }).click();
@@ -178,7 +189,10 @@ test('The searches suggested to an agent can be narrowed and saved', async ({ pa
   await second.screenshot({ path: artifactPath('x-discovery-search.png') });
   await source.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(source).toBeHidden();
-  await openSetting(discovery, 'What it searches for');
+  await openSetting(
+    page.locator('[data-ability="Find conversations to join"]'),
+    'What it searches for',
+  );
   await expect(source.getByLabel('Newer than (hours)').nth(1)).toHaveValue('0.25');
 });
 
@@ -241,7 +255,10 @@ test('John reviews a discovered X reply and sees its fixture delivery in History
     const replies = await openRoutine(page, 'Reply to mentions and comments');
     await expect(replies.getByRole('radio', { name: 'Off', exact: true })).toBeVisible();
     await openAgentPlace(page, 'x');
-    await page.locator('#x-account summary').click();
+    // Signing in at X is the way back, right in the header. A token is the rare way.
+    await expect(page.getByRole('button', { name: 'Reconnect with X' })).toBeVisible();
+    await page.getByRole('button', { name: 'Account', exact: true }).click();
+    await page.getByRole('dialog').getByText('More options', { exact: true }).click();
     await expect(page.getByLabel('X user access token')).toHaveAccessibleDescription(
       'A user token with tweet.read, tweet.write and users.read access.',
     );
@@ -341,32 +358,6 @@ test('Approvals page and agent approval settings screenshots', async ({ page }) 
     await page.goto(`/agents/${agent.id}`, { waitUntil: 'load' });
     await preparePage(page, theme);
     await openAccessApprovals(page);
-    const approvalSettings = page.getByTestId('approval-settings');
-    await approvalSettings.scrollIntoViewIfNeeded();
-    const spend = page.locator('.approval-spend-field');
-    await spend.scrollIntoViewIfNeeded();
-    const spendBox = await spend.boundingBox();
-    if (spendBox) {
-      await screenshotToArtifacts(page, `spend-field-only-${theme}.png`, {
-        clip: {
-          x: Math.max(0, spendBox.x - 12),
-          y: Math.max(0, spendBox.y - 40),
-          width: Math.min(420, spendBox.width + 24),
-          height: spendBox.height + 64,
-        },
-      });
-      if (theme === 'light') {
-        await screenshotToArtifacts(page, 'spend-field-only.png', {
-          clip: {
-            x: Math.max(0, spendBox.x - 12),
-            y: Math.max(0, spendBox.y - 40),
-            width: Math.min(420, spendBox.width + 24),
-            height: spendBox.height + 64,
-          },
-        });
-      }
-    }
-    // Capture the Access workbench with Approvals section active (nav + panel).
     await screenshotToArtifacts(page, `agent-approval-settings-${theme}-desktop-1440x900.png`, {
       fullPage: false,
     });
@@ -486,18 +477,26 @@ test('two X accounts expose isolated settings and a practice preview', async ({ 
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(john);
     await preparePage(page, 'light');
-    const account = page.locator('#x-account');
-    await expect(account.getByRole('heading', { name: '@orbit_lantern' })).toBeVisible();
-    await expect(account.getByText('User token connected')).toBeVisible();
+    const header = page.locator('#x .group-header');
+    const account = page.getByRole('dialog', { name: /^@/ });
+    const openAccount = async () => {
+      await header.getByRole('button', { name: 'Account', exact: true }).click();
+      await expect(account).toBeVisible();
+    };
+    await expect(header).toContainText('@orbit_lantern · User token connected');
+    await openAccount();
+    await account.getByText('More options', { exact: true }).click();
     await expect(page.getByRole('checkbox', { name: /X has approved AI replies/ })).toHaveAttribute(
       'required',
       '',
     );
     const publishing = await openRoutine(page, 'Publish posts');
     // Asking for a post only makes sense once the agent may write posts.
+    await openPanel(publishing);
     const askForPost = publishing.getByRole('button', { name: 'Ask for a post now' });
     await expect(askForPost).toHaveCount(0);
     await chooseMode(publishing, 'Ask me first');
+    await openPanel(publishing);
     const rhythm = await openSetting(publishing, 'How often');
     await rhythm.getByLabel('Never more per day than').fill('1');
     await saveSetting(rhythm);
@@ -514,11 +513,12 @@ test('two X accounts expose isolated settings and a practice preview', async ({ 
     await sql`UPDATE x_reply_credentials SET mentions_polled_at=now(),
       mentions_poll_result='X denied mention access. Check app permissions and API access.' WHERE agent_id=${DEMO_AGENTS.john}`;
     await page.reload();
-    const pollStatus = mentions.getByText(/X denied mention access/);
+    await openPanel(mentions);
+    const pollStatus = mentions.getByText(/X denied mention access/).first();
     await expect(pollStatus).toBeVisible();
     await screenshotToArtifacts(page, 'x-lantern-desktop.png');
 
-    await openRoutine(page, 'Publish posts');
+    await openPanel(await openRoutine(page, 'Publish posts'));
     await askForPost.click();
     const worker = 'browser-x-publication-fixture';
     const askedFor = async () =>
@@ -588,13 +588,13 @@ test('two X accounts expose isolated settings and a practice preview', async ({ 
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(sarah);
     await preparePage(page, 'dark');
-    await expect(account.getByRole('heading', { name: '@orbit_compass' })).toBeVisible();
-    await expect(account.getByText('User token connected')).toBeVisible();
+    await expect(header).toContainText('@orbit_compass · User token connected');
     await expect(page.getByText('@orbit_lantern', { exact: false })).toHaveCount(0);
     // What John was set to do does not carry over.
     const replies = await openRoutine(page, 'Reply to mentions and comments');
     await expect(replies.getByRole('radio', { name: 'Off', exact: true })).toBeChecked();
     const posts = await openRoutine(page, 'Publish posts');
+    await openPanel(posts);
     await expect(posts.getByRole('button', { name: /^How often/ })).toContainText(
       'When it has something to say',
     );
@@ -606,9 +606,9 @@ test('two X accounts expose isolated settings and a practice preview', async ({ 
       [],
     );
     await page.keyboard.press('Escape');
-    expect(
-      (await new AxeBuilder({ page }).include('.routine-browser').analyze()).violations,
-    ).toEqual([]);
+    expect((await new AxeBuilder({ page }).include('[role=dialog]').analyze()).violations).toEqual(
+      [],
+    );
     for (const width of [320, 768, 1024]) {
       await page.setViewportSize({ width, height: 844 });
       expect(
@@ -617,14 +617,16 @@ test('two X accounts expose isolated settings and a practice preview', async ({ 
     }
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(sarah);
-    await account.scrollIntoViewIfNeeded();
+    await openAccount();
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
     ).toBe(true);
     await account.screenshot({ path: artifactPath('x-compass-mobile-dark.png') });
-    expect((await new AxeBuilder({ page }).include('.channel-page').analyze()).violations).toEqual(
+    expect((await new AxeBuilder({ page }).include('[role=dialog]').analyze()).violations).toEqual(
       [],
     );
+    await closePanel(page);
+    expect((await new AxeBuilder({ page }).include('.abilities').analyze()).violations).toEqual([]);
     for (const width of [320, 768, 1024]) {
       await page.setViewportSize({ width, height: 844 });
       expect(
@@ -657,10 +659,11 @@ test('two X accounts expose isolated settings and a practice preview', async ({ 
 <a href="${cancellation.href.replaceAll('&', '&amp;')}">Cancel authorization</a>`,
       });
     });
+    await openAccount();
     await page.getByRole('button', { name: 'Reconnect with X', exact: true }).click();
     await page.waitForURL('https://x.com/i/oauth2/authorize**');
     const callback = page.waitForRequest('**/api/x/oauth/callback?**');
-    const completed = page.waitForRequest(`**${sarah}&xConnection=connected`);
+    const completed = page.waitForRequest('**/abilities?xConnection=connected');
     await page.getByRole('link', { name: 'Authorize Orbit', exact: true }).click();
     const callbackRequest = await callback;
     expect(callbackRequest.isNavigationRequest()).toBe(true);
@@ -671,20 +674,19 @@ test('two X accounts expose isolated settings and a practice preview', async ({ 
     const completedRequest = await completed;
     expect(await completedRequest.headerValue('cookie')).toContain('orbit-session=');
     expect(await completedRequest.headerValue('referer')).toBeNull();
-    await expect(page).toHaveURL(`${sarah}&xConnection=connected`);
-    await expect(account.getByRole('heading', { name: '@orbit_spare' })).toBeVisible();
-    await expect(account.getByText('OAuth connected')).toBeVisible();
+    await expect(page).toHaveURL(agentLinks.xConnection(DEMO_AGENTS.sarah, 'connected'));
+    await expect(header).toContainText('@orbit_spare · OAuth connected');
     await expect(page.getByText(/@orbit_lantern|@orbit_compass/)).toHaveCount(0);
     expect((await page.request.get(callbackRequest.url())).status()).toBe(400);
 
+    await openAccount();
     await page.getByRole('button', { name: 'Reconnect with X', exact: true }).click();
     await page.getByRole('link', { name: 'Cancel authorization', exact: true }).click();
-    await expect(page).toHaveURL(`${sarah}&xConnection=cancelled`);
+    await expect(page).toHaveURL(agentLinks.xConnection(DEMO_AGENTS.sarah, 'cancelled'));
     await expect(
       page.getByRole('status').filter({ hasText: 'X authorization cancelled.' }),
     ).toBeVisible();
-    await expect(account.getByRole('heading', { name: '@orbit_spare' })).toBeVisible();
-    await expect(account.getByText('OAuth connected')).toBeVisible();
+    await expect(header).toContainText('@orbit_spare · OAuth connected');
   } finally {
     if (priorDb === undefined) delete process.env.DATABASE_URL;
     else process.env.DATABASE_URL = priorDb;
@@ -752,7 +754,9 @@ test('X publishing shows account formats and saves a flexible editorial policy',
     'Open source infrastructure',
   );
   await page.keyboard.press('Escape');
-  await form.screenshot({ path: artifactPath('x-editorial-after-configuration.png') });
+  await page
+    .getByRole('dialog', { name: 'Publish posts' })
+    .screenshot({ path: artifactPath('x-editorial-after-configuration.png') });
 });
 
 test('paused X reply review opens the right composer, then confirms wording edited on X', async ({
@@ -782,9 +786,10 @@ test('paused X reply review opens the right composer, then confirms wording edit
   }
 
   await page.goto(agentLinks.abilities(agentId, 'x'));
-  const account = page.locator('#x-account');
+  await page.getByRole('button', { name: 'Set up X' }).click();
+  await page.locator('#x .group-header').getByRole('button').last().click();
+  const account = page.getByRole('dialog', { name: 'Connect an X account' });
   const byHand = account.getByRole('switch', { name: 'I post the replies myself' });
-  if (!(await byHand.isVisible())) await account.locator('summary').click();
   await byHand.click();
   await expect(byHand).toBeChecked();
   await account.getByRole('link', { name: 'X Reply Review' }).click();

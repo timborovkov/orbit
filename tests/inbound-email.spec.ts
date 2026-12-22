@@ -9,7 +9,9 @@ import { capturePage } from './screenshot';
 import {
   chooseOption,
   chooseTheme,
+  closePanel,
   openAgentPlace,
+  openPanel,
   openRoutine,
   openSetting,
   saveSetting,
@@ -46,19 +48,22 @@ test('the admin can enable Sarah’s inbox and inspect a draft on mobile', async
     await expect(page.locator('#email')).toHaveCount(0);
     await openAgentPlace(page, 'email');
     await page.getByRole('button', { name: 'Create address' }).click();
-    const address = page.locator('.channel-page .email-address');
+    const address = page.locator('#email .email-address');
     await expect(address).toHaveText(/@inbound\.example\.test$/);
     const assigned = await address.innerText();
+    await page.getByRole('button', { name: 'Address', exact: true }).click();
     await page.getByRole('button', { name: 'Turn off email' }).click();
+    // The panel stays, and offers the way back.
+    await expect(page.getByRole('dialog').getByText('The address stays reserved')).toBeVisible();
+    await closePanel(page);
     await page.getByRole('button', { name: 'Turn on email' }).click();
     await expect(address).toHaveText(assigned);
-    await expect(page.getByRole('button', { name: 'Turn off email' })).toBeVisible();
+    await expect(page.getByText('Receiving mail')).toBeVisible();
 
     const emailRoutine = await openRoutine(page, 'Reply to email');
     // An address alone lets it read. Answering is a permission of its own.
     await expect(emailRoutine.getByRole('radio', { name: 'Only read' })).toBeChecked();
     await emailRoutine.getByRole('radio', { name: 'Ask me first' }).check();
-    await expect(page.getByText('Reply to email: ask me first')).toBeVisible();
     await expect
       .poll(async () => {
         const [saved] = await sql`SELECT a.enabled_tools @> '["email.send"]' AS granted,
@@ -66,31 +71,41 @@ test('the admin can enable Sarah’s inbox and inspect a draft on mobile', async
         return saved;
       })
       .toEqual({ granted: true, asks: true });
+    await openPanel(emailRoutine);
     const pace = emailRoutine.getByRole('button', { name: /^How fast it answers/ });
     await expect(pace).toContainText('After 1 minute');
     // Next adds a second history entry when a routine opens while a save still settles, so load
     // the page again before going back. The choice is still there.
     await page.reload();
+    await closePanel(page);
     await expect(emailRoutine.getByRole('radio', { name: 'Ask me first' })).toBeChecked();
-    // The list and its routines work from the keyboard.
-    const discovery = page.getByRole('article', { name: 'Find conversations to join' });
-    await page
-      .getByRole('navigation', { name: 'Routines' })
-      .getByRole('button', { name: /^Find conversations to join/ })
-      .press('Enter');
-    await expect(discovery).toBeVisible();
-    await expect(emailRoutine).toBeHidden();
-    await page.goBack();
+    // A row opens and closes from the keyboard, and the focus comes back to it.
+    const row = emailRoutine.getByRole('button', { name: /^Reply to email/ });
+    const panel = page.getByRole('dialog', { name: 'Reply to email' });
+    await row.press('Enter');
+    await expect(panel).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(panel).toBeHidden();
+    await expect(row).toBeFocused();
+    await row.press('Enter');
     const originalSize = page.viewportSize();
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 900 });
-      await expect(emailRoutine).toBeVisible();
+      await expect(panel).toBeVisible();
       const audit = await new AxeBuilder({ page })
-        .include('main')
+        .include('[role=dialog]')
         .withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'])
         .analyze();
       expect(audit.violations).toEqual([]);
+      await capturePage(page, testInfo.outputPath(`routine-panel-${width}.png`));
+      await closePanel(page);
+      const rows = await new AxeBuilder({ page })
+        .include('main')
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'])
+        .analyze();
+      expect(rows.violations).toEqual([]);
       await capturePage(page, testInfo.outputPath(`routines-${width}.png`));
+      await openPanel(emailRoutine);
     }
     if (originalSize) await page.setViewportSize(originalSize);
 
@@ -103,10 +118,7 @@ test('the admin can enable Sarah’s inbox and inspect a draft on mobile', async
     const video = recordedPage.video();
     try {
       await recordedPage.goto(page.url());
-      const recordedRoutine = recordedPage.getByRole('article', {
-        name: 'Reply to email',
-        exact: true,
-      });
+      const recordedRoutine = recordedPage.locator('[data-ability="Reply to email"]');
       const delay = await openSetting(recordedRoutine, 'How fast it answers');
       await chooseOption(delay.getByRole('combobox'), 'custom');
       await delay.getByLabel('Seconds to wait').fill('30');
@@ -121,6 +133,7 @@ test('the admin can enable Sarah’s inbox and inspect a draft on mobile', async
     await video?.saveAs(testInfo.outputPath('routine-delay.webm'));
     await page.reload();
     await expect(pace).toContainText('After 30 seconds');
+    await closePanel(page);
     await expect(emailRoutine.getByRole('radio', { name: 'Ask me first' })).toBeChecked();
     await openAgentPlace(page, 'email inbox');
 
