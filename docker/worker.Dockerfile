@@ -1,7 +1,7 @@
 FROM oven/bun:1.5.0-debian
-# Agents' own browsers run headless Chromium from Debian; playwright-core drives it.
+# Agents' own browsers run Debian's Chromium in a window on a virtual display (Xvfb).
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends chromium fonts-liberation fonts-noto-color-emoji \
+  && apt-get install -y --no-install-recommends chromium xvfb fonts-liberation fonts-noto-color-emoji \
   && rm -rf /var/lib/apt/lists/*
 ENV BROWSER_EXECUTABLE_PATH=/usr/bin/chromium
 WORKDIR /app

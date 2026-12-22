@@ -38,13 +38,19 @@ function unreachable() {
   return Response.json({ error: 'The worker’s live view is unreachable.' }, { status: 502 });
 }
 
-export async function GET(_request: Request, context: Context) {
+export async function GET(request: Request, context: Context) {
   const auth = await authorize(context, false);
   if ('response' in auth) return auth.response;
-  if (auth.action !== 'status' && auth.action !== 'frame')
-    return new Response(null, { status: 404 });
-  const response = await workerBrowserLive(auth.agentId, auth.action).catch(() => undefined);
-  return response === undefined ? unreachable() : relay(response);
+  if (auth.action !== 'stream') return new Response(null, { status: 404 });
+  const response = await workerBrowserLive(auth.agentId, 'stream', {
+    signal: request.signal,
+  }).catch(() => undefined);
+  if (response === undefined) return unreachable();
+  if (!response?.ok) return relay(response);
+  // `no-transform` keeps compression from holding frames back.
+  return new Response(response.body, {
+    headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-store, no-transform' },
+  });
 }
 
 export async function POST(request: Request, context: Context) {
