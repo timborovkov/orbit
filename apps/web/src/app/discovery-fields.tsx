@@ -35,7 +35,8 @@ export function XSearchFields({
 }: {
   agentId?: string;
   initialQueries: XSearchQuery[];
-  initialPaused: boolean;
+  /** Templates hold the switch here. An agent has it on the search activity. */
+  initialPaused?: boolean;
   initialMaxPosts: number;
   initialFilters: DiscoveryFilters;
   prefix: string;
@@ -45,7 +46,7 @@ export function XSearchFields({
       ? initialQueries.map((q, i) => newRow(q, String(i)))
       : [newRow(undefined, '0')],
   );
-  const [paused, setPaused] = useState(initialPaused);
+  const [paused, setPaused] = useState(initialPaused ?? false);
   const [maxPosts, setMaxPosts] = useState(initialMaxPosts);
   const [testedRow, setTestedRow] = useState('');
   const [preview, setPreview] = useState<DiscoveryPreviewResult | null>(null);
@@ -85,30 +86,34 @@ export function XSearchFields({
   }
 
   return (
-    <section className="discovery-fields" aria-labelledby={`${prefix}-x-search-title`}>
-      <div className="discovery-source-heading">
-        <div className="discovery-source-name">
-          <Search size={20} aria-hidden="true" />
-          <h3 id={`${prefix}-x-search-title`}>X search</h3>
-        </div>
-        <div className="discovery-poll-switch">
-          <FieldLabel htmlFor={`${prefix}-x-discovery-paused`}>
-            {paused ? 'Polling paused' : 'Polling on'}
-          </FieldLabel>
-          <Switch
-            id={`${prefix}-x-discovery-paused`}
-            checked={!paused}
-            onCheckedChange={(enabled) => setPaused(!enabled)}
-            aria-label="X discovery polling"
-          />
-        </div>
-      </div>
-      <SerializedConfigField name="xDiscoveryPaused" value={paused ? 'true' : 'false'} />
+    <section className="discovery-fields" aria-label="X search">
+      {initialPaused !== undefined && (
+        <>
+          <div className="discovery-source-heading">
+            <div className="discovery-source-name">
+              <Search size={20} aria-hidden="true" />
+              <h3>X search</h3>
+            </div>
+            <div className="discovery-poll-switch">
+              <FieldLabel htmlFor={`${prefix}-x-discovery-paused`}>
+                {paused ? 'Searching is off' : 'Searching is on'}
+              </FieldLabel>
+              <Switch
+                id={`${prefix}-x-discovery-paused`}
+                checked={!paused}
+                onCheckedChange={(enabled) => setPaused(!enabled)}
+                aria-label="Search X automatically"
+              />
+            </div>
+          </div>
+          <SerializedConfigField name="xDiscoveryPaused" value={paused ? 'true' : 'false'} />
+        </>
+      )}
       <SerializedConfigField name="xSearchQuerySettings" value={JSON.stringify(filledQueries)} />
 
       <section className="discovery-queries" aria-label="Search queries">
         <div className="discovery-section-heading">
-          <h4>Queries</h4>
+          <h4>What to search X for</h4>
           {queries.length < 10 && (
             <Button
               type="button"
@@ -116,12 +121,41 @@ export function XSearchFields({
               variant="ghost"
               onClick={() => setQueries((current) => [...current, newRow()])}
             >
-              <Plus size={15} aria-hidden="true" /> Add query
+              <Plus size={15} aria-hidden="true" /> Add search
             </Button>
           )}
         </div>
+        {queries.map((row, index) => (
+          <DiscoveryQueryEditor
+            key={row.id}
+            id={`${prefix}-x-query-${row.id}`}
+            index={index}
+            row={row}
+            update={(changes) => {
+              updateRow(row.id, changes);
+              if (testedRow === row.id) setTestedRow('');
+            }}
+            remove={
+              queries.length > 1
+                ? () => setQueries((current) => current.filter((entry) => entry.id !== row.id))
+                : undefined
+            }
+            test={agentId ? (form) => runPreview(row, form) : undefined}
+            pending={pending}
+            testing={pending && testedRow === row.id}
+          >
+            {testedRow === row.id && preview?.error && (
+              <p className="discovery-test-error form-error" role="alert">
+                {preview.error}
+              </p>
+            )}
+            {testedRow === row.id && preview?.posts && (
+              <DiscoveryPreviewList preview={preview.posts} message={preview.message} />
+            )}
+          </DiscoveryQueryEditor>
+        ))}
         <details className="min-w-0 text-sm">
-          <summary className="cursor-pointer font-medium">How to build an X search query</summary>
+          <summary className="cursor-pointer font-medium">Search tips</summary>
           <div className="mt-3 space-y-3 text-pretty [overflow-wrap:anywhere]">
             <ol className="list-decimal space-y-2 ps-5">
               <li>
@@ -154,8 +188,8 @@ export function XSearchFields({
               <div>
                 <dt className="font-medium">Profile location text</dt>
                 <dd>
-                  Add this rule under Shared filters to match a location the author typed into their
-                  profile. Orbit checks it after fetching posts.
+                  Add this rule under “Skip some posts” to match a location the author typed into
+                  their profile. Orbit checks it after fetching posts.
                 </dd>
               </div>
               <div>
@@ -175,35 +209,6 @@ export function XSearchFields({
             </ExternalLink>
           </div>
         </details>
-        {queries.map((row, index) => (
-          <DiscoveryQueryEditor
-            key={row.id}
-            id={`${prefix}-x-query-${row.id}`}
-            index={index}
-            row={row}
-            update={(changes) => {
-              updateRow(row.id, changes);
-              if (testedRow === row.id) setTestedRow('');
-            }}
-            remove={
-              queries.length > 1
-                ? () => setQueries((current) => current.filter((entry) => entry.id !== row.id))
-                : undefined
-            }
-            test={agentId ? (form) => runPreview(row, form) : undefined}
-            pending={pending}
-            testing={pending && testedRow === row.id}
-          >
-            {testedRow === row.id && preview?.error && (
-              <p className="discovery-test-error form-error" role="alert">
-                {preview.error}
-              </p>
-            )}
-            {testedRow === row.id && preview?.posts && (
-              <DiscoveryPreviewList preview={preview.posts} message={preview.message} />
-            )}
-          </DiscoveryQueryEditor>
-        ))}
       </section>
 
       <div className="discovery-settings-list">
@@ -212,14 +217,16 @@ export function XSearchFields({
           <summary>
             <SlidersHorizontal size={16} aria-hidden="true" />
             <span>
-              <strong>Polling limits</strong>
-              <small>Up to {maxPosts} posts per poll across all queries</small>
+              <strong>How many posts to read</strong>
+              <small>Up to {maxPosts} posts each time, across all searches</small>
             </span>
             <ChevronDown size={16} className="disclosure-chevron" aria-hidden="true" />
           </summary>
           <div className="discovery-setting-body">
             <Field>
-              <FieldLabel htmlFor={`${prefix}-x-discovery-max-posts`}>Posts per poll</FieldLabel>
+              <FieldLabel htmlFor={`${prefix}-x-discovery-max-posts`}>
+                Posts to read each time
+              </FieldLabel>
               <Input
                 id={`${prefix}-x-discovery-max-posts`}
                 name="xDiscoveryMaxPostsPerPoll"

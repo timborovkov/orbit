@@ -23,7 +23,7 @@ async function signIn(page: Page) {
   await page.getByLabel(/^Email/).fill('admin@example.com');
   await page.getByLabel(/^Password/).fill('test-only-password-123456');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
 }
 
 test('Scout setup, private opt-in and People linking continue the same proposal', async ({
@@ -51,12 +51,12 @@ test('Scout setup, private opt-in and People linking continue the same proposal'
   await expect(page.getByText(email, { exact: true })).toBeVisible();
 
   await page.goto(`/agents/${scout}?tab=access&access=consent`);
-  const settings = page.getByRole('region', { name: 'Introduction recipient' });
+  const settings = page.getByRole('region', { name: 'Who it introduces people to' });
   await settings.getByRole('combobox', { name: 'Person and confirmed email' }).click();
   await page.getByRole('option', { name: `Tim Browser Fixture · ${email}` }).click();
   await settings.getByRole('button', { name: 'Assign recipient', exact: true }).click();
   await expect(settings.getByRole('link', { name: 'Tim Browser Fixture' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Enable introduction proposals' })).toBeVisible();
+  await expect(page.getByRole('switch', { name: 'Suggest introductions' })).not.toBeChecked();
 
   const store = postgres(databaseUrl);
   const proposalId = randomUUID();
@@ -287,13 +287,16 @@ test('Maya’s introduction waits for both people and revocation blocks an appro
   const draft = page
     .locator('li.approvals-card')
     .filter({ hasText: 'Hello Alex Chen and Priya Patel' });
-  const originalPost = { name: /^View original post on X/ };
+  await expect(
+    draft.getByRole('heading', { name: 'Maya wants to introduce Alex Chen and Priya Patel' }),
+  ).toBeVisible();
+  const originalPost = { name: /^Their post on X/ };
   await expect(draft.getByRole('link', originalPost)).toHaveAttribute('href', originalPostHref);
   await expect(draft.getByRole('link', originalPost)).toHaveAttribute('target', '_blank');
   await expect(draft.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
   await draft.getByRole('button', { name: 'Approve', exact: true }).click();
-  await expect(draft.getByText('approved', { exact: true })).toBeVisible();
-  await draft.getByRole('link', { name: 'View disclosure and consent' }).click();
+  await expect(draft.getByText('Approved', { exact: true })).toBeVisible();
+  await draft.getByRole('link', { name: 'What each person agreed to' }).click();
   await expect(page.getByText('Approved draft', { exact: true })).toBeVisible();
 
   await alex.getByLabel('Evidence reference').fill('Alex withdrew permission after approval.');
@@ -306,19 +309,19 @@ test('Maya’s introduction waits for both people and revocation blocks an appro
   const rationale = page.getByRole('region', { name: 'Why this match' });
   await expect(rationale).toContainText('Proposed by Maya');
   await rationale.getByRole('link', { name: 'View run', exact: true }).click();
-  await openWorkspaceTab(page, 'Access');
-  await openAccessSection(page, 'Consent');
-  const revokeGrant = page.getByRole('button', { name: 'Disable introduction proposals' });
-  const grant = page.getByRole('button', { name: 'Enable introduction proposals' });
-  await revokeGrant.click();
-  await expect(grant).toBeVisible();
+  await openWorkspaceTab(page, 'Settings');
+  await openAccessSection(page, 'People and introductions');
+  const grant = page.getByRole('switch', { name: 'Suggest introductions' });
   await grant.click();
-  await expect(revokeGrant).toBeVisible();
+  await expect(grant).not.toBeChecked();
+  await expect(grant).toBeEnabled();
+  await grant.click();
+  await expect(grant).toBeChecked();
   await page.goto(`/agents/${DEMO_AGENTS.maya}?tab=approvals`);
   const proposalReview = page
-    .getByRole('region', { name: 'Proposal review' })
+    .getByRole('region', { name: 'Approvals' })
     .getByRole('listitem')
-    .filter({ has: page.getByRole('link', { name: 'View disclosure and consent' }) });
+    .filter({ has: page.getByRole('link', { name: 'What each person agreed to' }) });
   await expect(proposalReview.getByRole('link', originalPost)).toHaveAttribute(
     'href',
     originalPostHref,

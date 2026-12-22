@@ -25,7 +25,6 @@ import {
   xOAuthConfig,
   xTokenValues,
 } from '@/lib/runtime/x/oauth';
-import type { xPublishingSettings } from '@/lib/runtime/x/publication-input';
 import { identifyXReplyAccount } from '@/lib/runtime/x/reply-provider';
 import { cancelXWork, previewXPublication, scheduleXWork } from '@/lib/runtime/x/work';
 import { agents, audit, configurations, xOAuthAttempts, xReplyCredentials } from '@/lib/schema';
@@ -435,18 +434,19 @@ export async function disconnectXReplyAccount(
   });
 }
 
-export async function saveXPublishingSettings(
+/** The facts an agent may use in public posts. Its publishing routine holds the schedule. */
+export async function saveXPublicMaterial(
   actor: string,
   agentId: string,
   connectionId: string,
-  settings: typeof xPublishingSettings._output,
+  postPublicMaterial: string,
 ) {
   return db().transaction(async (tx) => {
     const agent = await lockApprovalAgent(tx, agentId);
     if (!agent) return { error: 'Agent not found.' };
     const [connection] = await tx
       .update(xReplyCredentials)
-      .set(settings)
+      .set({ postPublicMaterial })
       .where(
         and(
           eq(xReplyCredentials.agentId, agentId),
@@ -455,46 +455,11 @@ export async function saveXPublishingSettings(
       )
       .returning({ username: xReplyCredentials.username });
     if (!connection) return { error: xConnectionChanged };
-    const current = await lockConfiguration(tx, agentId);
-    const routines = current?.config.routines;
-    if (current && routines && (routines[X_PUBLISH_ROUTINE] || routines[X_REPLY_ROUTINE])) {
-      await saveNextConfiguration(tx, actor, current, {
-        ...current.config,
-        routines: {
-          ...routines,
-          ...(routines[X_PUBLISH_ROUTINE]
-            ? {
-                [X_PUBLISH_ROUTINE]: {
-                  ...routines[X_PUBLISH_ROUTINE],
-                  enabled:
-                    routines[X_PUBLISH_ROUTINE]?.intervalHours === settings.postIntervalHours
-                      ? routines[X_PUBLISH_ROUTINE]?.enabled
-                      : Boolean(settings.postIntervalHours),
-                  intervalHours: settings.postIntervalHours,
-                  mode: settings.postAutomatic
-                    ? 'automatic'
-                    : routines[X_PUBLISH_ROUTINE]?.mode === 'disabled'
-                      ? 'disabled'
-                      : 'approval',
-                },
-              }
-            : {}),
-          ...(routines[X_REPLY_ROUTINE]
-            ? {
-                [X_REPLY_ROUTINE]: {
-                  ...routines[X_REPLY_ROUTINE],
-                  enabled: settings.mentionsEnabled,
-                },
-              }
-            : {}),
-        },
-      });
-    }
     if (canAcceptBackgroundWork(agent.lifecycle)) await scheduleXWork(tx, agentId, true);
     await tx
       .insert(audit)
-      .values({ actor, action: `Updated X publishing and mentions for @${connection.username}` });
-    return { message: 'X settings saved.' };
+      .values({ actor, action: `Updated the public material for @${connection.username}` });
+    return { message: 'Public facts saved.' };
   });
 }
 

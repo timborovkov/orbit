@@ -103,6 +103,43 @@ export const configSchema = z.preprocess((raw) => {
   }
   return next;
 }, configValues);
+/** The settings an administrator edits and saves together. Each saves without touching the others. */
+export const configSections = {
+  brief: ['name', 'role', 'personality', 'mission', 'instructions', 'engagementCriteria'],
+  discovery: [
+    'xSearchQuerySettings',
+    'xSearchQueries',
+    'xSearchQuery',
+    'xDiscoveryPaused',
+    'xDiscoveryMaxPostsPerPoll',
+    'xDiscoveryFilters',
+  ],
+  models: ['models'],
+} as const satisfies Record<string, readonly (keyof z.infer<typeof configValues>)[]>;
+export type ConfigSection = keyof typeof configSections;
+
+export const configSectionSchemas = {
+  brief: configValues.pick({
+    name: true,
+    role: true,
+    personality: true,
+    mission: true,
+    instructions: true,
+    engagementCriteria: true,
+  }),
+  discovery: z.preprocess(
+    normalizeDiscoveryConfig,
+    configValues.pick({
+      xSearchQuerySettings: true,
+      xSearchQueries: true,
+      xSearchQuery: true,
+      xDiscoveryPaused: true,
+      xDiscoveryMaxPostsPerPoll: true,
+      xDiscoveryFilters: true,
+    }),
+  ),
+  models: configValues.pick({ models: true }),
+};
 export type AgentConfig = z.infer<typeof configSchema>;
 export type StoredAgentConfig = Omit<AgentConfig, 'models'> &
   (Pick<AgentConfig, 'models'> | { mainModel: string; evaluatorModel: string });
@@ -137,7 +174,7 @@ export const configFields = [
   ['role', 'Role'],
   ['personality', 'Personality'],
   ['mission', 'Mission'],
-  ['instructions', 'Operating instructions'],
-  ['engagementCriteria', 'Engagement criteria'],
+  ['instructions', 'Instructions'],
+  ['engagementCriteria', 'Who to respond to'],
   ['xSearchQuery', 'X search query'],
 ] as const;

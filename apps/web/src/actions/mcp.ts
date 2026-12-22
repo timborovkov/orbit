@@ -88,7 +88,7 @@ export async function saveAgentMcpConnections(form: FormData) {
   if ('error' in result) return result;
   revalidatePath(`/agents/${agentId}`);
   return {
-    message: `Attached ${result.count} MCP connection${result.count === 1 ? '' : 's'}.`,
+    message: 'Connected tools saved.',
   };
 }
 

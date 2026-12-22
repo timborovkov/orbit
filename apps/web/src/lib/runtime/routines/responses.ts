@@ -6,7 +6,12 @@ import { z } from 'zod';
 import type { Tx } from '@/lib/db';
 import { activeConfiguration } from '@/lib/runtime/active-configuration';
 import { channelRoutines } from '@/lib/runtime/channels/registry';
-import { activeRoutineSetting, defaultResponseDelaySeconds } from '@/lib/runtime/routines/settings';
+import {
+  activeRoutineSetting,
+  defaultResponseDelaySeconds,
+  X_DISCOVERY_ROUTINE,
+} from '@/lib/runtime/routines/settings';
+import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 import {
   actionIntents,
   configurations,
@@ -269,6 +274,14 @@ export async function routineResponseStatus(
   }
 }
 
+/** A reply to a post the agent searched for answers to that search's own approval choice. */
+async function searchedReplyWaits(tx: Tx, agentId: string, type: string, runId?: string | null) {
+  if (type !== X_REPLY_ACTION || !runId) return false;
+  const [run] = await tx.select({ origin: runs.origin }).from(runs).where(eq(runs.id, runId));
+  if (run?.origin !== 'discovery') return false;
+  return (await latestRoutineSetting(tx, agentId, X_DISCOVERY_ROUTINE)).mode === 'approval';
+}
+
 type RoutineAction = {
   agentId: string;
   type: string;
@@ -329,6 +342,7 @@ export async function routineActionPolicy(tx: Tx, input: RoutineAction) {
     error: response?.supersededAt ? supersededResponse : disabled ? disabledResponse : undefined,
     requiresApproval: Boolean(
       (response && settings.mode === 'approval') ||
+      (!response && (await searchedReplyWaits(tx, input.agentId, input.type, runId))) ||
       (routine.approvalOutsideRoutine && !(settings.mode === 'automatic' && trustedRun)),
     ),
   };

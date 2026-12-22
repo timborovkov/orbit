@@ -133,10 +133,10 @@ export function DiscoveryFilterFields({
       <summary>
         <ListFilter size={16} aria-hidden="true" />
         <span>
-          <strong>Shared filters</strong>
+          <strong>Skip some posts</strong>
           <small>
-            {maxPostAgeHours}h default age · {ruleSummary}
-            {skipRecentlyEngaged ? ' · Recently engaged authors excluded' : ''}
+            Older than {maxPostAgeHours} hours{rules.length > 0 && ` · ${ruleSummary}`}
+            {skipRecentlyEngaged ? ' · people it just talked to' : ''}
           </small>
         </span>
         <ChevronDown size={16} className="disclosure-chevron" aria-hidden="true" />
@@ -150,7 +150,7 @@ export function DiscoveryFilterFields({
 
         <div className="discovery-filter-basics">
           <Field>
-            <FieldLabel htmlFor={`${prefix}-max-post-age`}>Default max age (hours)</FieldLabel>
+            <FieldLabel htmlFor={`${prefix}-max-post-age`}>Older than (hours)</FieldLabel>
             <Input
               id={`${prefix}-max-post-age`}
               type="number"
@@ -164,17 +164,15 @@ export function DiscoveryFilterFields({
               }}
               className="max-w-[140px]"
             />
-            <FieldDescription>Applies to queries with a blank max age.</FieldDescription>
+            <FieldDescription>Unless a search has its own limit.</FieldDescription>
           </Field>
 
           <Field orientation="horizontal" className="items-center justify-between gap-4">
             <div className="space-y-1">
               <FieldLabel htmlFor={`${prefix}-skip-engaged`}>
-                Skip recently engaged authors
+                Skip people it just talked to
               </FieldLabel>
-              <FieldDescription>
-                Ignore authors this agent already contacted within the window.
-              </FieldDescription>
+              <FieldDescription>So nobody gets several replies in a row.</FieldDescription>
             </div>
             <Switch
               id={`${prefix}-skip-engaged`}
@@ -185,9 +183,7 @@ export function DiscoveryFilterFields({
 
           {skipRecentlyEngaged && (
             <Field>
-              <FieldLabel htmlFor={`${prefix}-engaged-window`}>
-                Engagement window (hours)
-              </FieldLabel>
+              <FieldLabel htmlFor={`${prefix}-engaged-window`}>For this long (hours)</FieldLabel>
               <Input
                 id={`${prefix}-engaged-window`}
                 type="number"
@@ -208,8 +204,8 @@ export function DiscoveryFilterFields({
 
         <div className="discovery-filter-rules">
           <div className="discovery-filter-rules-heading">
-            <h4>Filter rules</h4>
-            <p className="muted">Posts must match every rule.</p>
+            <h4>Rules</h4>
+            <p className="muted">It only reads posts that match every rule.</p>
           </div>
 
           <ul className="discovery-filter-rule-list" aria-label="Filter rules">

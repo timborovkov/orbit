@@ -203,7 +203,7 @@ test('reject continues the run by default and expiry auto-rejects stale items', 
   const [intent] =
     await sql`SELECT id FROM action_intents WHERE agent_id=${id} AND review_status='pending'`;
   expect(await reviewProposedAction(actor, id, intent.id, 'rejected')).toMatchObject({
-    message: expect.stringContaining('rejected'),
+    message: 'Rejected.',
   });
   await processSimulationJob({ runId: queued.runId! }, () => async () => {
     throw new Error('must not redispatch');
@@ -432,7 +432,7 @@ test('a rejection before suspension applies the selected version’s end policy'
   })} WHERE id=${fixture.versionId}`;
   await sql`UPDATE agents SET approval_on_reject='continue' WHERE id=${fixture.id}`;
   expect(await reviewProposedAction(actor, fixture.id, fixture.intentId, 'rejected')).toEqual({
-    message: 'Proposal rejected.',
+    message: 'Rejected.',
   });
   const [running] = await sql`SELECT status FROM simulation_runs WHERE id=${fixture.runId}`;
   expect(running.status).toBe('running');

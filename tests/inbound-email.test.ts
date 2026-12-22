@@ -43,7 +43,7 @@ import { saveAgentMemory } from '@/lib/server/memory-mutations';
 import { selectAgentMemoryEvidence } from '@/lib/server/memory-queries';
 import { persistCommitmentGrant } from '@/lib/server/policy-mutations';
 import { persistTregGrants } from '@/lib/server/research-mutations';
-import { persistConfiguration } from '@/lib/server/workspace-mutations';
+import { persistConfigurationSection } from '@/lib/server/workspace-mutations';
 
 import { completeRun } from './completed-run';
 
@@ -301,8 +301,8 @@ test('signed inbound mail isolates Sarah and a Live agent, threads replies, and 
     await sql`SELECT 1 FROM jobs WHERE idempotency_key LIKE ${`%:${first.data.email_id}`}`,
   ).toHaveLength(2);
   expect(
-    await persistConfiguration(admin, sarah.id, 1, { ...sarah.config, name: 'Sarah Renamed' }),
-  ).toBe(true);
+    await persistConfigurationSection(admin, sarah.id, 1, 'brief', { name: 'Sarah Renamed' }),
+  ).toEqual({ version: 2 });
   await setEmailEnabled(admin, sarah.id, false);
   const disabled = delivery([sarah.address]);
   expect((await POST(request(disabled))).status).toBe(200);
@@ -344,8 +344,8 @@ test('signed inbound mail isolates Sarah and a Live agent, threads replies, and 
     await sql`SELECT run_id, configuration_id FROM email_messages WHERE resend_email_id=${child.data.email_id}`;
   // The queued run keeps its receipt-time snapshot even if the admin saves another version.
   expect(
-    await persistConfiguration(admin, sarah.id, 2, { ...sarah.config, name: 'Sarah Current' }),
-  ).toBe(true);
+    await persistConfigurationSection(admin, sarah.id, 2, 'brief', { name: 'Sarah Current' }),
+  ).toEqual({ version: 3 });
   // Email drafts are owned by email.draft — simulation.run must refuse them.
   await expect(processSimulationJob({ runId: queued!.run_id }, () => model)).rejects.toThrow(
     'email runs must use email.draft',
@@ -841,8 +841,8 @@ test('newer evidence updates a learned revision, corrections take precedence, an
   ]).toEqual([{ revision: learned!.revision, fact: newest }]);
 
   expect(
-    await persistConfiguration(admin, sarah.id, 1, { ...sarah.config, name: 'Sarah memory v2' }),
-  ).toBe(true);
+    await persistConfigurationSection(admin, sarah.id, 1, 'brief', { name: 'Sarah memory v2' }),
+  ).toEqual({ version: 2 });
   const [second] =
     await sql`SELECT id FROM agent_configurations WHERE agent_id=${sarah.id} AND version=2`;
   const caseInput = 'What does Northstar require for its pilot?';

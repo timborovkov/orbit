@@ -11,7 +11,12 @@ import { TregWritePreview } from '@/app/treg-write-preview';
 import { Button } from '@/components/ui/button';
 import { useToast } from '@/components/ui/toast';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { approvalBlockReason, clarifyApprovalError } from '@/lib/approvals/block-reason';
+import {
+  approvalBlockReason,
+  clarifyApprovalError,
+  sendingOff,
+} from '@/lib/approvals/block-reason';
+import { hasMessage } from '@/lib/approvals/request-text';
 import type { LifecycleState } from '@/lib/lifecycle';
 import { INTRODUCTION_REVIEW } from '@/lib/runtime/introductions/types';
 import { EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
@@ -21,6 +26,22 @@ import type { TregWriteReview } from '@/lib/treg';
 
 function invalidOriginalDraft(actionType: string, draft: string) {
   return actionType === X_POST_ACTION && !parsePublication(draft, true);
+}
+
+function ReviewNotice({ error, blockReason }: { error?: string; blockReason: string | null }) {
+  if (error)
+    return (
+      <p role="alert" className="form-error">
+        {error}
+      </p>
+    );
+  // The page already says above the list that sending is off.
+  if (!blockReason || blockReason === sendingOff) return null;
+  return (
+    <p role="status" className="approvals-blocked">
+      {blockReason}
+    </p>
+  );
 }
 
 export function ProposalReviewCard({
@@ -120,24 +141,18 @@ export function ProposalReviewCard({
       ) : readOnly ? (
         proposal.draft && <blockquote className="approvals-preview">{proposal.draft}</blockquote>
       ) : (
-        <ApprovalDraftField
-          id={draftId}
-          actionType={proposal.actionType}
-          richDraft={proposal.richDraft}
-          draft={draft}
-          readOnly={pending}
-          onChange={setDraft}
-        />
+        hasMessage(proposal.actionType, proposal.draft) && (
+          <ApprovalDraftField
+            id={draftId}
+            actionType={proposal.actionType}
+            richDraft={proposal.richDraft}
+            draft={draft}
+            readOnly={pending}
+            onChange={setDraft}
+          />
+        )
       )}
-      {error ? (
-        <p role="alert" className="form-error">
-          {error}
-        </p>
-      ) : blockReason ? (
-        <p role="status" className="form-error">
-          {blockReason}
-        </p>
-      ) : null}
+      <ReviewNotice error={error} blockReason={blockReason} />
       <div className="form-actions">
         {blockReason ? (
           <Tooltip>

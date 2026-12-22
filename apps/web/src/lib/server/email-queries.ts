@@ -25,7 +25,7 @@ const MESSAGES_PER_PAGE = 50;
 const draftStatuses = {
   queued: 'Draft queued',
   running: 'Drafting',
-  awaiting_approval: 'Awaiting approval',
+  awaiting_approval: 'Waiting for you',
   completed: 'No draft',
   failed: 'Failed',
   interrupted: 'Interrupted',
@@ -311,7 +311,7 @@ export async function getEmailInbox(
         const status = sendOutcome
           ? sendOutcome.label
           : intent?.reviewStatus === 'pending'
-            ? 'Awaiting approval'
+            ? 'Waiting for you'
             : draft
               ? 'Draft ready'
               : runStatus

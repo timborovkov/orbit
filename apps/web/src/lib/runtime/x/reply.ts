@@ -135,7 +135,7 @@ export const prepareXReplyDelivery: ChannelAction['prepareDelivery'] = async (
   const draft = xReplyDraft.safeParse(outbound.body);
   if (!draft.success) return { error: 'The saved X reply draft is invalid.' };
   if (!connection.aiReplyApprovedAt || !connection.aiReplyApprovedBy) {
-    return { error: 'Record confirmation of prior written X approval for AI replies.' };
+    return { error: 'Confirm on the X page that X approved AI replies for this account.' };
   }
   const credential = await getXUserToken(tx, outbound.agentId, false);
   if (!credential.token) return { error: credential.error ?? 'The X credential is unavailable.' };

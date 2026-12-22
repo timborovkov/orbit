@@ -18,7 +18,7 @@ test('admin chat streams a private worker reply and exposes a proposal only on c
   await page.getByLabel(/^Email/).fill(env.ORBIT_ADMIN_EMAIL);
   await page.getByLabel(/^Password/).fill(env.ORBIT_ADMIN_PASSWORD);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
   const chat = `/agents/${DEMO_AGENTS.john}/chat`;
   await page.goto(chat);
   const question = 'What made this demo request worth prioritizing?';

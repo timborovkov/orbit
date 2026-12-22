@@ -64,13 +64,13 @@ export function AccessCredentialForms({
               className="m-0"
             />
             <FieldDescription>
-              Stored encrypted for this agent only. The value is never shown again after you save.
+              Stored encrypted, for this agent only. You will not see it again after saving.
             </FieldDescription>
           </Field>
         </fieldset>
         <div className="workspace-form-footer">
           <SubmitButton disabled={pending} pendingLabel="Working…">
-            {pending ? 'Working…' : hasAgentCredential ? 'Replace agent key' : 'Save agent key'}
+            {pending ? 'Working…' : hasAgentCredential ? 'Replace key' : 'Save key'}
           </SubmitButton>
         </div>
       </form>
@@ -80,12 +80,12 @@ export function AccessCredentialForms({
             <input type="hidden" name="agentId" value={agentId} />
             <input type="hidden" name="revoke" value="true" />
             <FieldDescription>
-              Removing the agent key falls back to the environment default when one is configured.
+              Without its own key the agent uses the shared one, if there is one.
             </FieldDescription>
           </fieldset>
           <div className="workspace-form-footer">
             <SubmitButton variant="destructive" disabled={pending} pendingLabel="Working…">
-              {pending ? 'Working…' : 'Remove agent key'}
+              {pending ? 'Working…' : 'Remove key'}
             </SubmitButton>
           </div>
         </form>

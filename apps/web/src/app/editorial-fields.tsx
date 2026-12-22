@@ -14,10 +14,10 @@ export function EditorialFields({
   const formats = new Set(policy?.formats);
   return (
     <fieldset className="editorial-policy">
-      <legend>Publishing policy</legend>
+      <legend className="sr-only">Posting plan</legend>
       <label>
-        <input type="checkbox" name="editorialEnabled" defaultChecked={Boolean(policy)} /> Apply
-        publishing policy
+        <input type="checkbox" name="editorialEnabled" defaultChecked={Boolean(policy)} /> Follow
+        this plan
       </label>
       {connection?.trendSnapshot && (
         <section aria-label="Recent trend signals">
@@ -78,19 +78,19 @@ export function EditorialFields({
         </fieldset>
       )}
       <label>
-        <input type="checkbox" name="providerTrends" defaultChecked={policy?.providerTrends} />{' '}
-        Check X personalized trend availability when planning a post
+        <input type="checkbox" name="providerTrends" defaultChecked={policy?.providerTrends} /> Look
+        at what is trending for this account when planning a post
       </label>
       <div className="editorial-preferences">
         {(
           [
             ['timezone', 'Timezone', 'UTC'],
             ['topics', 'Topics', ''],
-            ['formatMix', 'Preferred format mix', ''],
-            ['weeklyMinimum', 'Preferred weekly minimum', 3],
-            ['weeklyMaximum', 'Preferred weekly maximum', 5],
-            ['spacingHours', 'Minimum spacing (hours)', 6],
-            ['dailyLimit', 'Daily publication limit', 2],
+            ['formatMix', 'Mix of formats', ''],
+            ['weeklyMinimum', 'At least per week', 3],
+            ['weeklyMaximum', 'At most per week', 5],
+            ['spacingHours', 'Hours between posts, at least', 6],
+            ['dailyLimit', 'At most per day', 2],
           ] as const
         ).map(([key, label, fallback]) => (
           <Field key={key}>
@@ -106,7 +106,7 @@ export function EditorialFields({
       </div>
       {(['preferred', 'quiet'] as const).map((period) => (
         <fieldset key={period} className="editorial-window">
-          <legend>{period === 'quiet' ? 'Quiet hours' : 'Preferred posting window'}</legend>
+          <legend>{period === 'quiet' ? 'Quiet hours' : 'Best time to post'}</legend>
           {(['start', 'end'] as const).map((edge) => {
             const name = period + (edge === 'start' ? 'Start' : 'End');
             return (

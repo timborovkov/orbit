@@ -26,7 +26,7 @@ export async function persistToolExceptions(
       actor,
       action: `Updated tool exceptions for agent ${id} to revision ${revision + 1}: ${JSON.stringify(exceptions)}`,
     });
-    return { message: 'Tool exceptions saved.' };
+    return { message: 'Blocked tools saved.' };
   });
 }
 export async function persistToolDefaults(

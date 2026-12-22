@@ -3,6 +3,7 @@ import { ChevronDown } from 'lucide-react';
 import { PlaygroundChat } from '@/app/playground-chat';
 import { RunContent } from '@/app/run-content';
 import type { LifecycleState } from '@/lib/lifecycle';
+import { runStatusLabel } from '@/lib/run-status';
 import type { getAgentWorkspace } from '@/lib/server/workspace-queries';
 
 type WorkspaceHistory = NonNullable<Awaited<ReturnType<typeof getAgentWorkspace>>>['history'];
@@ -41,16 +42,18 @@ export function PlaygroundPanel({
         currentConfigurationId={currentConfigurationId}
         latestRun={
           latestRun && (
-            <section className="playground-latest-run" aria-label="Latest persisted run">
-              <h3>Latest persisted run</h3>
+            <section className="playground-latest-run" aria-label="Your last try">
+              <h3>Your last try</h3>
               <details key={latestRun.id} className="run-detail">
                 <summary>
                   <div>
                     <span className="run-title">{latestRun.input}</span>
-                    <span className="muted">Version {versionFor(latestRun.configurationId)}</span>
+                    <span className="muted">
+                      Brief version {versionFor(latestRun.configurationId)}
+                    </span>
                   </div>
                   <span className="state-label" role="status">
-                    {latestRun.displayStatus}
+                    {runStatusLabel(latestRun.displayStatus)}
                   </span>
                   <ChevronDown size={14} className="disclosure-chevron" aria-hidden="true" />
                 </summary>

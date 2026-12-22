@@ -4,7 +4,6 @@ import { notFound } from 'next/navigation';
 
 import { z } from 'zod';
 
-import { AgentOnboarding } from '@/app/agent-onboarding';
 import { AgentWorkspaceHeader } from '@/app/agent-workspace-header';
 import { AgentWorkspaceTabs } from '@/app/agent-workspace-tabs';
 import { BrowserSettings } from '@/app/browser-settings';
@@ -18,7 +17,6 @@ import { requireAdmin } from '@/lib/auth';
 import { canEnqueueSimulation } from '@/lib/lifecycle';
 import { ACTIVE_CRAWL_STATES, type CrawlStatus } from '@/lib/research';
 import { followUpWorkspaceRefresh } from '@/lib/runtime/follow-ups/refresh';
-import { openRouterConnectionLabel } from '@/lib/runtime/openrouter-key';
 import { getEmailInbox } from '@/lib/server/email-queries';
 import { listActivityEventsForAgent, listFollowUpsForAgent } from '@/lib/server/follow-up-queries';
 import { getIntroductionRecipientSettings } from '@/lib/server/introduction-recipient-queries';
@@ -31,16 +29,11 @@ import { listAgentMemories } from '@/lib/server/memory-queries';
 import { getModelEditorOptions } from '@/lib/server/model-catalog';
 import { getWebResearchAccess, getWebResearchActivity } from '@/lib/server/research-queries';
 import { listSkillSummaries } from '@/lib/server/skills-queries';
-import {
-  getAgentOnboarding,
-  getAgentWorkspace,
-  getInboxPresence,
-} from '@/lib/server/workspace-queries';
+import { getAgentWorkspace, getInboxPresence } from '@/lib/server/workspace-queries';
 import { getDmInbox } from '@/lib/server/x-dm';
 import { getXReplyConnection } from '@/lib/server/x-reply-connection';
 
 interface WorkspaceSearch {
-  onboarding?: string;
   run?: string;
   emailThread?: string;
   emailMessage?: string;
@@ -58,7 +51,7 @@ interface WorkspaceSearch {
   replyExample?: string;
 }
 
-function workspaceLocation(search: WorkspaceSearch) {
+function loadedRecords(search: WorkspaceSearch) {
   const focusRunId = z.uuid().safeParse(search.run).data;
   const selectedThread = z.uuid().safeParse(search.emailThread).data;
   const pageNumber = z.coerce.number().int().min(1).max(100_000);
@@ -84,14 +77,8 @@ export default async function AgentWorkspace({
   const { id } = await params;
   if (!z.uuid().safeParse(id).success) notFound();
   const search = await searchParams;
-  const step = z.enum(['model', 'inbox', 'finish']).safeParse(search.onboarding);
-  if (step.success) {
-    const details = await getAgentOnboarding(id);
-    if (!details) notFound();
-    return <AgentOnboarding agentId={id} step={step.data} {...details} />;
-  }
   const { focusRunId, selectedThread, focusMessageId, emailPage, messagePage, memoryPage } =
-    workspaceLocation(search);
+    loadedRecords(search);
   const page = z.coerce.number().int().min(1).max(100000);
   const dmPage = page.safeParse(search.dmPage).data ?? 1;
   const dmMessagePage = page.safeParse(search.dmMessagePage).data ?? 1;
@@ -200,7 +187,6 @@ export default async function AgentWorkspace({
           lifecycle={lifecycle}
           version={current.version}
           runningVersion={runningVersion}
-          keyLabel={openRouterConnectionLabel(keySource)}
         />
         <PendingRunRefresh
           active={hasActiveWork || followUpRefresh.pollFrequently}
@@ -248,6 +234,7 @@ export default async function AgentWorkspace({
             libraryMcp={libraryMcp}
             inboxPresence={inboxPresence}
             recentFailures={workspace.recentFailures}
+            liveBlocker={workspace.liveBlocker}
             dmInbox={
               <DmInbox
                 agentId={id}

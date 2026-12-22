@@ -57,7 +57,7 @@ export async function BrowserTab({ agentId }: { agentId: string }) {
       {!browsingEnabled && (
         <p className="browser-notice" role="status">
           Browsing is off, so the agent cannot use its browser.{' '}
-          <Link href={settingsHref}>Turn it on in Settings</Link>.
+          <Link href={settingsHref}>Turn it on in Channels</Link>.
         </p>
       )}
 
@@ -71,7 +71,7 @@ export async function BrowserTab({ agentId }: { agentId: string }) {
       {signInFailed.length > 0 && (
         <p className="browser-notice" role="status">
           The agent could not sign in to {signInFailed.join(' and ')}.{' '}
-          <Link href={settingsHref}>Check the log-in in Settings</Link>.
+          <Link href={settingsHref}>Check the log-in in Channels</Link>.
         </p>
       )}
       {refusals.map((refusal) => (

@@ -151,7 +151,7 @@ export function createActionHandler(state: PreparedRun): NonNullable<SimulateOpt
             ...action,
             type: actionType,
             policy: 'suppressed' as const,
-            effect: 'Shadow feed draft only. Nothing was queued for delivery.',
+            effect: 'Practice draft only. Nothing was queued for delivery.',
           };
         const decision = await telemetry.withSpan(
           'orbit.policy',

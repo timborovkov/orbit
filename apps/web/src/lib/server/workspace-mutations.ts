@@ -1,5 +1,7 @@
 import 'server-only';
 
+import { isDeepStrictEqual } from 'node:util';
+
 import { and, desc, eq, isNotNull } from 'drizzle-orm';
 
 import { requireAdmin } from '@/lib/auth';
@@ -9,7 +11,13 @@ import { canAcceptBackgroundWork, type LifecycleState } from '@/lib/lifecycle';
 import { requirePrincipalScope } from '@/lib/principal';
 import { channelModelOptions, scheduleChannelWork } from '@/lib/runtime/channels/registry';
 import { type ChatConfigChanges, reviewableChatConfig } from '@/lib/runtime/chat-config-proposal';
-import { type AgentConfig, configSchema, type StoredAgentConfig } from '@/lib/runtime/config';
+import {
+  type AgentConfig,
+  configSchema,
+  type ConfigSection,
+  configSections,
+  type StoredAgentConfig,
+} from '@/lib/runtime/config';
 import { modelProfileIssueLabel, modelProfileIssues } from '@/lib/runtime/model-capabilities';
 import { modelProfiles } from '@/lib/runtime/model-profiles';
 import { environmentOpenRouterKey } from '@/lib/runtime/openrouter-key';
@@ -47,28 +55,52 @@ export async function validateModels(config: StoredAgentConfig, previous: Stored
 }
 
 // Internal mutations: callers must authenticate, validate inputs and supply the audit actor.
-export async function persistConfiguration(
+const sectionValues = (config: StoredAgentConfig, section: ConfigSection) => {
+  const parsed = configSchema.parse(config);
+  return configSections[section].map((key) => parsed[key]);
+};
+
+/**
+ * Saves one part of the configuration on top of the latest version. The form may start from an
+ * older version, as long as nobody has changed that same part since.
+ */
+export async function persistConfigurationSection(
   actor: string,
   agentId: string,
   version: number,
-  candidate: StoredAgentConfig,
+  section: ConfigSection,
+  values: Partial<AgentConfig>,
 ) {
-  const config = configSchema.parse(candidate);
-  const [previous] = await db()
+  const [base] = await db()
     .select({ config: configurations.config })
     .from(configurations)
     .where(and(eq(configurations.agentId, agentId), eq(configurations.version, version)));
-  if (!previous) return false;
-  const error = await validateModels(config, previous.config);
-  if (error) return { error };
+  if (!base) return { changed: true as const };
+  if (section === 'models') {
+    const error = await validateModels(
+      { ...configSchema.parse(base.config), ...values },
+      base.config,
+    );
+    if (error) return { error };
+  }
   return db().transaction(async (tx) => {
     const current = await lockConfiguration(tx, agentId);
-    if (!current || current.version !== version) return false;
-    await saveNextConfiguration(tx, actor, current, {
-      ...config,
-      routines: previous.config.routines,
-    });
-    return true;
+    if (
+      !current ||
+      !isDeepStrictEqual(
+        sectionValues(base.config, section),
+        sectionValues(current.config, section),
+      )
+    )
+      return { changed: true as const };
+    await saveNextConfiguration(
+      tx,
+      actor,
+      current,
+      { ...configSchema.parse(current.config), ...values },
+      { resetDiscovery: section === 'discovery' },
+    );
+    return { version: current.version + 1 };
   });
 }
 
@@ -240,11 +272,11 @@ export async function persistCredential(
       action: `${revoke ? 'Revoked' : 'Replaced'} OpenRouter credential for ${agent?.name ?? 'agent'}`,
     });
   });
-  if (!revoke) return { message: 'Credential saved encrypted.' };
+  if (!revoke) return { message: 'Key saved.' };
   return {
     message: environmentOpenRouterKey()
-      ? 'Credential removed. Simulations will use the environment default.'
-      : 'Credential removed.',
+      ? 'Key removed. The agent now uses the shared one.'
+      : 'Key removed.',
   };
 }
 

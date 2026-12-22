@@ -3,7 +3,13 @@ import postgres from 'postgres';
 
 import { truncateWorkspaceFixtures } from './fixture-cleanup';
 import { capturePage } from './screenshot';
-import { openAccessSection, openWorkspaceTab } from './workspace-nav';
+import {
+  chooseActivity,
+  openAccessSection,
+  openActivity,
+  openChannel,
+  openWorkspaceTab,
+} from './workspace-nav';
 
 const sql = postgres('postgres://orbit:orbit_dev@localhost:5432/orbit_test');
 test.afterAll(async () => {
@@ -23,27 +29,22 @@ test('Access tab shows environment default and agent override without revealing 
   await page.getByLabel(/^Password/).fill('test-only-password-123456');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByRole('button', { name: 'Create agent', exact: true }).click();
-  await page.getByLabel('Template', { exact: true }).click();
-  await page.getByRole('option', { name: 'Blank', exact: true }).click();
+  await page.getByRole('radio', { name: 'Something else', exact: true }).check();
   await page.getByLabel(/^Name/).fill('Env Default Agent');
   await page.getByLabel(/^Mission/).fill('Use the server OpenRouter key by default.');
-  await page.getByRole('button', { name: 'Create shadow agent' }).click();
+  await page.getByRole('button', { name: 'Create agent', exact: true }).click();
   await expect(page.getByRole('dialog')).not.toBeVisible();
   await expect(page).toHaveURL(/\/agents\//);
-  await page.getByRole('link', { name: 'Skip onboarding' }).click();
-  await expect(page).not.toHaveURL(/onboarding=/);
-  await openWorkspaceTab(page, 'Access');
-  await openWorkspaceTab(page, 'Routines');
-  const following = page.getByRole('region', { name: 'X following', exact: true });
-  await following.locator('summary').click();
-  await following.getByLabel('Following strategy').fill('Follow authors of primary research.');
-  await following.getByLabel('Enable routine').check();
-  await following.getByRole('button', { name: 'Save X following routine' }).click();
-  await expect(page.getByText('Routine saved.', { exact: true })).toBeVisible();
+  await openChannel(page, 'X');
+  const following = await openActivity(page, 'Follow the right people');
+  await chooseActivity(following, 'Ask me first');
+  await following.getByLabel('Who to follow').fill('Follow authors of primary research.');
+  await following.getByRole('button', { name: 'Save changes' }).click();
+  await expect(page.getByText('Changes saved.', { exact: true })).toBeVisible();
   await page.reload();
-  await following.locator('summary').click();
-  await expect(following.getByLabel('Enable routine')).toBeChecked();
-  await expect(following.getByLabel('Following strategy')).toHaveValue(
+  await openActivity(page, 'Follow the right people');
+  await expect(following.getByRole('radio', { name: /^Ask me first/ })).toBeChecked();
+  await expect(following.getByLabel('Who to follow')).toHaveValue(
     'Follow authors of primary research.',
   );
   await following.scrollIntoViewIfNeeded();
@@ -52,44 +53,42 @@ test('Access tab shows environment default and agent override without revealing 
   await expect(page.getByRole('link', { name: 'Following settings' })).toBeVisible();
   await capturePage(page, 'test-results/x-following-list.png');
   await page.getByRole('link', { name: 'Following settings' }).click();
-  await expect(following.getByLabel('Following strategy')).toBeFocused();
-  await openWorkspaceTab(page, 'Access');
-  await openAccessSection(page, 'Social feeds');
-  await expect(page.getByText('No X account connected.', { exact: false })).toBeVisible();
-  await page.getByRole('button', { name: 'Enable feed access' }).click();
-  await expect(page.getByText('Feed access · Enabled')).toBeVisible();
+  await expect(following.getByLabel('Who to follow')).toBeFocused();
+  await expect(page.getByRole('heading', { name: 'Connect an X account' })).toBeVisible();
+  const feed = page.getByRole('switch', { name: 'Read its home timeline' });
+  await feed.click();
+  await expect(feed).toBeChecked();
+  await expect(page.getByText('Needs an X account.', { exact: true })).toBeVisible();
   await page.reload();
-  await expect(page.getByText('Feed access · Enabled')).toBeVisible();
+  await expect(feed).toBeChecked();
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });
     await capturePage(page, `test-results/access-social-feeds-${width}.png`);
   }
-  await page.getByRole('button', { name: 'Disable feed access' }).click();
+  await feed.click();
   await page.setViewportSize({ width: 1440, height: 900 });
-  await expect(page.getByText('Feed access · Disabled')).toBeVisible();
-  await page.getByRole('link', { name: 'Manage X account' }).click();
+  await expect(feed).not.toBeChecked();
+  // Links from before the settings moved still open the right place.
+  await page.goto(`${new URL(page.url()).pathname}?tab=access&access=feeds`);
   await expect(page.locator('#x-account')).toBeVisible();
-  await openAccessSection(page, 'OpenRouter');
+  await openWorkspaceTab(page, 'Settings');
+  await openAccessSection(page, 'AI model');
 
   await expect(
-    page.getByRole('heading', { name: 'Using environment default', exact: true }),
-  ).toBeVisible();
-  await expect(
-    page.locator('#credential').getByText('Environment default', { exact: true }),
+    page.getByRole('heading', { name: 'Connected with the shared key', exact: true }),
   ).toBeVisible();
   await expect(page.locator('#credential')).not.toContainText('test-only-env-default');
-  await expect(page.getByText('OpenRouter environment default', { exact: true })).toBeVisible();
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 1000 });
     await capturePage(page, `test-results/access-environment-Light-${width}.png`);
   }
 
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.getByLabel('Agent API key', { exact: true }).fill('test-only-agent-override');
-  await page.getByRole('button', { name: 'Save agent key', exact: true }).click();
-  await expect(page.getByText('Credential saved encrypted.', { exact: true })).toBeVisible();
+  await page.getByLabel('OpenRouter API key', { exact: true }).fill('test-only-agent-override');
+  await page.getByRole('button', { name: 'Save key', exact: true }).click();
+  await expect(page.getByText('Key saved.', { exact: true })).toBeVisible();
   await expect(
-    page.getByRole('heading', { name: "Using this agent's key", exact: true }),
+    page.getByRole('heading', { name: 'Connected with its own key', exact: true }),
   ).toBeVisible();
   await expect(page.locator('#credential')).not.toContainText('test-only-agent-override');
   for (const width of [1440, 390]) {
@@ -98,13 +97,13 @@ test('Access tab shows environment default and agent override without revealing 
   }
 
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.getByRole('button', { name: 'Remove agent key', exact: true }).click();
+  await page.getByRole('button', { name: 'Remove key', exact: true }).click();
   await expect(
-    page.getByText('Credential removed. Simulations will use the environment default.', {
+    page.getByText('Key removed. The agent now uses the shared one.', {
       exact: true,
     }),
   ).toBeVisible();
   await expect(
-    page.getByRole('heading', { name: 'Using environment default', exact: true }),
+    page.getByRole('heading', { name: 'Connected with the shared key', exact: true }),
   ).toBeVisible();
 });

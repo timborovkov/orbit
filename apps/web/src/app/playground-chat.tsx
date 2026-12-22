@@ -7,14 +7,7 @@ import { useRouter } from 'next/navigation';
 
 import { useChat } from '@ai-sdk/react';
 import { DefaultChatTransport, isToolUIPart } from 'ai';
-import {
-  ChevronDown,
-  Clock3,
-  Eraser,
-  FlaskConical,
-  ShieldCheck,
-  TriangleAlert,
-} from 'lucide-react';
+import { Clock3, Eraser, FlaskConical, ShieldCheck, TriangleAlert } from 'lucide-react';
 
 import { KnowledgeToolResult } from '@/app/knowledge-citations';
 import { MemoryToolResult } from '@/app/memory-citations';
@@ -40,7 +33,6 @@ import {
 } from '@/components/ai-elements/tool';
 import { Button } from '@/components/ui/button';
 import { ChoiceSelect } from '@/components/ui/choice-select';
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Field, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import type { VersionSummary } from '@/lib/configuration-ref';
@@ -56,8 +48,8 @@ import { cn } from '@/lib/utils';
 
 function lifecycleBlockMessage(lifecycle: string) {
   return lifecycle === 'paused'
-    ? 'This agent is paused. Resume it under Access before queueing simulations.'
-    : 'This agent is stopped. Change its lifecycle under Access before queueing simulations.';
+    ? 'This agent is paused. Resume it on its Overview to try it out.'
+    : 'This agent is stopped. Restart it on its Overview to try it out.';
 }
 
 function queuedRunId({ type, data }: { type: string; data: unknown }) {
@@ -75,11 +67,17 @@ function queuedRunId({ type, data }: { type: string; data: unknown }) {
 
 function isStatusText(text: string) {
   return (
-    text.startsWith('Simulation queued') ||
+    text.startsWith('Started.') ||
     text.startsWith('Timed out waiting') ||
     text.includes('No OpenRouter credential')
   );
 }
+
+const examples = [
+  'Hi! What do you do, and what does it cost?',
+  'This stopped working and I need help today.',
+  'Is this a good fit for a small team like ours?',
+];
 
 export function PlaygroundChat({
   agentId,
@@ -112,7 +110,6 @@ export function PlaygroundChat({
   const [recipient, setRecipient] = useState('');
   const [otherRecipient, setOtherRecipient] = useState('');
   const [toolFlow, setToolFlow] = useState('playground');
-  const [recipientsOpen, setRecipientsOpen] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [runId, setRunId] = useState<string | null>(null);
   const [stoppedWatching, setStoppedWatching] = useState(false);
@@ -205,8 +202,10 @@ export function PlaygroundChat({
     <div className="playground-chat">
       <div className="playground-chat-heading">
         <div>
-          <h2>Test a conversation</h2>
-          <p className="muted">See how {agentName} would respond to a post or question.</p>
+          <h2>Try it out</h2>
+          <p className="muted">
+            Write something {agentName} might receive and see what it would do. Nothing is sent.
+          </p>
         </div>
         {messages.length > 0 && (
           <Button
@@ -225,7 +224,7 @@ export function PlaygroundChat({
             disabled={busy}
           >
             <Eraser size={16} aria-hidden="true" />
-            Clear conversation
+            Start over
           </Button>
         )}
       </div>
@@ -237,89 +236,7 @@ export function PlaygroundChat({
         </div>
       )}
 
-      {latestRun}
-
-      <div className="playground-toolbar">
-        <Field className="playground-version-field gap-2">
-          <FieldLabel htmlFor="run-version">Configuration version</FieldLabel>
-          <VersionPicker
-            id="run-version"
-            label="Configuration version"
-            descriptive
-            versions={versions}
-            value={configurationId}
-            onChange={(value) =>
-              setVersionSelection({ baseId: currentConfigurationId, overrideId: value })
-            }
-          />
-        </Field>
-
-        <Collapsible
-          open={recipientsOpen}
-          onOpenChange={setRecipientsOpen}
-          className="playground-recipients"
-        >
-          <FieldLabel htmlFor="playground-consent-recipients">Consent checks</FieldLabel>
-          <CollapsibleTrigger asChild>
-            <Button
-              type="button"
-              variant="outline"
-              id="playground-consent-recipients"
-              className="playground-recipients-trigger"
-              aria-label="Recipients for consent checks"
-            >
-              Recipients
-              <ChevronDown
-                size={16}
-                aria-hidden="true"
-                className={cn('playground-recipients-chevron', recipientsOpen && 'is-open')}
-              />
-            </Button>
-          </CollapsibleTrigger>
-          <CollapsibleContent className="playground-recipients-content">
-            <label className="grid gap-1 text-sm">
-              Task flow
-              <ChoiceSelect
-                value={toolFlow}
-                onValueChange={setToolFlow}
-                options={[
-                  { value: 'playground', label: 'Playground' },
-                  { value: 'introductions', label: 'Introductions' },
-                ]}
-              />
-            </label>
-            <Field>
-              <FieldLabel htmlFor="run-recipient">Recipient ID</FieldLabel>
-              <Input
-                id="run-recipient"
-                name="recipient"
-                maxLength={120}
-                value={recipient}
-                disabled={busy}
-                onChange={(event) => {
-                  setRecipient(event.target.value);
-                }}
-              />
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="run-other-recipient">
-                Second recipient ID (introductions)
-              </FieldLabel>
-              <Input
-                id="run-other-recipient"
-                name="otherRecipient"
-                maxLength={120}
-                value={otherRecipient}
-                disabled={busy}
-                onChange={(event) => {
-                  setOtherRecipient(event.target.value);
-                }}
-              />
-            </Field>
-            <p className="field-hint">Use the same IDs as the consent records in Access.</p>
-          </CollapsibleContent>
-        </Collapsible>
-      </div>
+      {messages.length === 0 && latestRun}
 
       <div className="playground-chat-shell">
         <PlaygroundConversation
@@ -327,7 +244,8 @@ export function PlaygroundChat({
           messages={messages}
           busy={busy}
           queued={Boolean(runId)}
-          hasLatestRun={Boolean(latestRun)}
+          canTry={canSimulate}
+          onExample={setDraft}
           runStatuses={runStatuses}
         />
 
@@ -356,6 +274,69 @@ export function PlaygroundChat({
           }}
         />
       </div>
+
+      <details className="form-disclosure playground-options">
+        <summary>Options</summary>
+        <div className="form-disclosure-body form-grid">
+          <Field>
+            <FieldLabel htmlFor="run-version">Which brief to try</FieldLabel>
+            <VersionPicker
+              id="run-version"
+              label="Which brief to try"
+              descriptive
+              versions={versions}
+              value={configurationId}
+              onChange={(value) =>
+                setVersionSelection({ baseId: currentConfigurationId, overrideId: value })
+              }
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="run-flow">What to practise</FieldLabel>
+            <ChoiceSelect
+              id="run-flow"
+              value={toolFlow}
+              onValueChange={setToolFlow}
+              options={[
+                { value: 'playground', label: 'Answering a message' },
+                { value: 'introductions', label: 'Introducing two people' },
+              ]}
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="run-recipient">Who it is talking to</FieldLabel>
+            <Input
+              id="run-recipient"
+              name="recipient"
+              maxLength={120}
+              value={recipient}
+              disabled={busy}
+              aria-describedby="run-recipient-hint"
+              onChange={(event) => {
+                setRecipient(event.target.value);
+              }}
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="run-other-recipient">Who it introduces them to</FieldLabel>
+            <Input
+              id="run-other-recipient"
+              name="otherRecipient"
+              maxLength={120}
+              value={otherRecipient}
+              disabled={busy}
+              aria-describedby="run-recipient-hint"
+              onChange={(event) => {
+                setOtherRecipient(event.target.value);
+              }}
+            />
+          </Field>
+          <p id="run-recipient-hint" className="field-hint">
+            Optional. Use the ID from Settings, People and introductions, to check whether that
+            person agreed.
+          </p>
+        </div>
+      </details>
     </div>
   );
 }
@@ -365,14 +346,16 @@ function PlaygroundConversation({
   messages,
   busy,
   queued,
-  hasLatestRun,
+  canTry,
+  onExample,
   runStatuses,
 }: {
   agentId: string;
   messages: PlaygroundUIMessage[];
   busy: boolean;
   queued: boolean;
-  hasLatestRun: boolean;
+  canTry: boolean;
+  onExample: (text: string) => void;
   runStatuses: Record<string, string>;
 }) {
   const empty = messages.length === 0 && !busy;
@@ -384,11 +367,29 @@ function PlaygroundConversation({
         scrollClassName="overflow-y-auto"
       >
         {empty && (
-          <ConversationEmptyState
-            icon={<FlaskConical size={30} strokeWidth={1.25} aria-hidden="true" />}
-            title={hasLatestRun ? 'Start a new simulation' : 'No messages yet'}
-            description="Paste a post or question to see the evaluation, proposed actions and drafts."
-          />
+          <ConversationEmptyState>
+            <FlaskConical size={28} strokeWidth={1.25} aria-hidden="true" />
+            <div className="space-y-1">
+              <h3 className="font-medium">What might someone ask?</h3>
+              <p className="muted text-sm">
+                Paste a real message or post, or start from an example.
+              </p>
+            </div>
+            <div className="playground-examples">
+              {examples.map((example) => (
+                <Button
+                  key={example}
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={!canTry}
+                  onClick={() => onExample(example)}
+                >
+                  {example}
+                </Button>
+              ))}
+            </div>
+          </ConversationEmptyState>
         )}
         {messages.map((message) => (
           <PlaygroundMessage
@@ -403,9 +404,7 @@ function PlaygroundConversation({
             <MessageContent>
               <div className="playground-status" role="status">
                 <Loader />
-                <span>
-                  {queued ? 'Simulation queued. Watching for results…' : 'Queueing simulation…'}
-                </span>
+                <span>{queued ? 'Working on it. This can take a minute…' : 'Starting…'}</span>
               </div>
             </MessageContent>
           </Message>
@@ -500,16 +499,14 @@ function PlaygroundMessagePart({
       <div className="playground-status" role="status">
         <Clock3 size={16} aria-hidden="true" />
         <span>
-          {awaiting
-            ? 'Awaiting approval'
-            : continuing
-              ? 'Resuming after review'
-              : 'Review recorded'}
+          {awaiting ? 'Waiting for you' : continuing ? 'Resuming after review' : 'Review recorded'}
           {' · '}
           {awaiting ? (
-            <Link href={`/approvals?agent=${agentId}&run=${runId}`}>Review proposals</Link>
+            <Link href={`/approvals?agent=${agentId}&run=${runId}`}>
+              Review what it wants to do
+            </Link>
           ) : (
-            <Link href={`/agents/${agentId}?run=${runId}#run-${runId}`}>View run</Link>
+            <Link href={`/agents/${agentId}?run=${runId}#run-${runId}`}>See the details</Link>
           )}
         </span>
       </div>
@@ -533,9 +530,7 @@ function PlaygroundMessage({
   runStatuses: Record<string, string>;
 }) {
   const parts = message.parts.some((part) => part.type === 'data-approval')
-    ? message.parts.filter(
-        (part) => part.type !== 'text' || !part.text.startsWith('Simulation queued'),
-      )
+    ? message.parts.filter((part) => part.type !== 'text' || !part.text.startsWith('Started.'))
     : message.parts;
   return (
     <Message from={message.role === 'user' ? 'user' : 'assistant'}>

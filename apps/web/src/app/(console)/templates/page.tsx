@@ -1,8 +1,8 @@
 import { ChevronDown, Layers } from 'lucide-react';
 
 import { saveTemplate } from '@/actions/workspace';
-import { ConfigFields } from '@/app/config-fields';
 import { StartingTools } from '@/app/starting-tools';
+import { TemplateFields } from '@/app/template-fields';
 import { WorkspaceForm } from '@/app/workspace-form';
 import { getModelEditorOptions } from '@/lib/server/model-catalog';
 import { getTemplates } from '@/lib/server/workspace-queries';
@@ -48,7 +48,7 @@ export default async function Templates() {
               <Layers size={18} aria-hidden="true" />
               <div>
                 <h2>{template.title}</h2>
-                <p className="muted">{template.config.role || 'Blank configuration'}</p>
+                <p className="muted">{template.config.role || 'Starts empty'}</p>
               </div>
               <span className="state-label">Revision {template.revision}</span>
               <ChevronDown size={14} className="disclosure-chevron" aria-hidden="true" />
@@ -63,8 +63,7 @@ export default async function Templates() {
             >
               <input type="hidden" name="templateId" value={template.id} />
               <input type="hidden" name="revision" value={template.revision} />
-              <ConfigFields
-                template
+              <TemplateFields
                 config={template.config}
                 prefix={template.id}
                 modelOptions={modelOptions}

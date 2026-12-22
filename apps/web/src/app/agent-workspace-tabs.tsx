@@ -1,11 +1,11 @@
 import { Suspense } from 'react';
 
-import { saveConfiguration } from '@/actions/workspace';
 import { AccessWorkbench } from '@/app/access-workbench';
+import { AgentBrief } from '@/app/agent-brief';
 import { AgentOverview } from '@/app/agent-overview';
-import { AgentSettingsNav } from '@/app/agent-settings-nav';
+import { AgentSetupPanel, AgentSetupStrip } from '@/app/agent-setup-panel';
 import type { BudgetUsageView } from '@/app/budget-settings';
-import { ConfigFields } from '@/app/config-fields';
+import { EmailChannel } from '@/app/email-channel';
 import { EmailInbox } from '@/app/email-inbox';
 import { FollowUpsWorkbench } from '@/app/follow-ups-workbench';
 import { HistoryWorkbench } from '@/app/history-workbench';
@@ -14,19 +14,22 @@ import { LoadingStatus } from '@/app/loading-status';
 import { MemoryWorkbench } from '@/app/memory-workbench';
 import type { ModelEditorOptions } from '@/app/model-profiles-editor';
 import { PlaygroundPanel } from '@/app/playground-panel';
-import { ProfilePictureEditor } from '@/app/profile-picture-editor';
 import { ProposalReview } from '@/app/proposal-review';
 import { PublicationActivity } from '@/app/publication-activity';
-import { RoutinesWorkbench } from '@/app/routines-workbench';
-import { WorkspaceForm } from '@/app/workspace-form';
 import { WorkspaceTabs } from '@/app/workspace-tabs';
+import { XChannel } from '@/app/x-channel';
 import { FollowingList } from '@/app/x-following';
+import { type AgentSetup, agentSetup } from '@/lib/agent-setup';
 import { KNOWLEDGE_SEARCH_TOOL } from '@/lib/knowledge/types';
 import type { LifecycleState } from '@/lib/lifecycle';
 import { channelGrantOptions } from '@/lib/runtime/channels/registry';
+import { discoverySettings } from '@/lib/runtime/config';
 import { isCommitmentTool } from '@/lib/runtime/follow-ups/types';
+import { modelProfiles } from '@/lib/runtime/model-profiles';
 import type { OpenRouterKeySource } from '@/lib/runtime/openrouter-key';
 import { configuredRoutine } from '@/lib/runtime/routines/settings';
+import { followingRoutine } from '@/lib/runtime/x/following/settings';
+import { configuredXQueries } from '@/lib/runtime/x/search-query';
 import type { getEmailInbox } from '@/lib/server/email-queries';
 import type {
   listActivityEventsForAgent,
@@ -83,6 +86,7 @@ export function AgentWorkspaceTabs({
   dmInbox,
   inboxPresence,
   recentFailures,
+  liveBlocker,
   replyReview,
   browser,
   browserSettings,
@@ -130,6 +134,7 @@ export function AgentWorkspaceTabs({
   /** Whether each channel holds anything to review on any page. */
   inboxPresence: { email: boolean; dms: boolean; replyReviews: boolean };
   recentFailures: number;
+  liveBlocker: string | null;
   replyReview: React.ReactNode;
   browser: React.ReactNode;
   browserSettings: React.ReactNode;
@@ -147,12 +152,32 @@ export function AgentWorkspaceTabs({
   const enabledTools = new Set(agent.enabledTools);
   const pendingApprovals = reviews.filter((review) => review.status === 'pending').length;
 
+  const mailboxEnabled = Boolean(inbox.mailbox?.enabled);
+  const setup = agentSetup({
+    hasModelKey: keySource !== 'none',
+    mission: current.config.mission,
+    instructions: current.config.instructions,
+    hasChannel:
+      mailboxEnabled ||
+      Boolean(xAccount.connection && !xAccount.connection.revokedAt) ||
+      (!discoverySettings(current.config).paused &&
+        configuredXQueries(current.config).length > 0) ||
+      enabledTools.has('browser.task'),
+    liveBlocker,
+    lifecycle,
+  });
+  // Once live, whatever is missing shows under Needs you instead.
+  const settingUp = !setup.ready && lifecycle !== 'live';
+
   return (
     <WorkspaceTabs
       key={id}
+      notice={settingUp && <AgentSetupStrip agentId={id} setup={setup} />}
       items={[
         overviewTab({
           id,
+          setup: settingUp ? setup : undefined,
+          liveBlocker,
           recentFailures,
           agent,
           current,
@@ -194,55 +219,49 @@ export function AgentWorkspaceTabs({
           replyReview,
           dmInbox,
         }),
+        historyTab({ id, history, versions, activityEvents, webResearch, focusRunId, renderedAt }),
         {
           id: 'follow-ups',
-          area: 'Inbox',
+          area: 'Activity',
           label: 'Follow-ups',
           count: followUps.length,
           content: <FollowUpsWorkbench agentId={id} items={followUps} />,
         },
-        historyTab({ id, history, versions, activityEvents, webResearch, focusRunId, renderedAt }),
         followingTab(id, followingPage, xAccount, current),
         { id: 'browser', area: 'Activity', label: 'Browser', content: browser },
         {
-          id: 'knowledge',
-          area: 'Knowledge',
-          label: 'Knowledge',
-          count: knowledgeDocumentCount,
+          id: 'configure',
+          area: 'Brief',
+          label: 'Brief',
           content: (
-            <KnowledgeWorkbench
-              agentId={id}
-              documents={knowledgeDocuments}
-              sharedLibraries={sharedLibraries}
+            <AgentBrief
+              id={id}
+              name={agent.name}
+              pictureKey={agent.pictureKey}
+              configurationId={current.id}
+              version={current.version}
+              config={current.config}
               storageReady={storageConfigured()}
-              searchEnabled={agent.enabledTools.includes(KNOWLEDGE_SEARCH_TOOL)}
             />
           ),
         },
-        {
-          id: 'memory',
-          area: 'Memory',
-          label: 'Memory',
-          content: (
-            <MemoryWorkbench
-              agentId={id}
-              rows={memory.rows}
-              page={memoryPage}
-              hasMore={memory.hasMore}
-              today={today}
-              retention={{
-                factDays: agent.memoryFactRetentionDays,
-                noteDays: agent.memoryNoteRetentionDays,
-                outcomeDays: agent.memoryOutcomeRetentionDays,
-                intervalDays: agent.memoryMaintenanceIntervalDays,
-              }}
-            />
-          ),
-        },
+        ...channelPages({ id, agent, current, inbox, xAccount, browserSettings }),
+        ...knowledgePages({
+          id,
+          agent,
+          knowledgeDocuments,
+          knowledgeDocumentCount,
+          sharedLibraries,
+          memory,
+          memoryPage,
+          today,
+        }),
         {
           id: 'playground',
-          area: 'Playground',
-          label: 'Playground',
+          area: 'Try it out',
+          label: 'Try it out',
+          // The page header opens it, so it only joins the navigation while it is open.
+          unlisted: true,
           content: (
             <PlaygroundPanel
               agentId={id}
@@ -258,34 +277,12 @@ export function AgentWorkspaceTabs({
           ),
         },
         {
-          id: 'configure',
-          area: 'Settings',
-          ownNavigation: true,
-          label: 'Configuration',
-          content: (
-            <ConfigurationPanel
-              id={id}
-              current={current}
-              agent={agent}
-              modelOptions={modelOptions}
-            />
-          ),
-        },
-        routinesTab(
-          id,
-          current,
-          xAccount,
-          Boolean(inbox.mailbox?.enabled),
-          approvalSettings.approvalTools,
-        ),
-        browserSettingsTab(browserSettings),
-        {
           id: 'access',
           area: 'Settings',
           ownNavigation: true,
-          label: 'Access',
+          label: 'Settings',
           content: (
-            <Suspense fallback={<LoadingStatus>Loading access…</LoadingStatus>}>
+            <Suspense fallback={<LoadingStatus>Loading settings…</LoadingStatus>}>
               <AccessWorkbench
                 agentId={id}
                 agentName={agent.name}
@@ -297,12 +294,11 @@ export function AgentWorkspaceTabs({
                 approvalExpiresAfterHours={approvalSettings.approvalExpiresAfterHours}
                 approvalOnReject={approvalSettings.approvalOnReject}
                 approvalSpendCents={approvalSettings.approvalSpendCents}
-                xAccount={xAccount}
+                models={modelProfiles(current.config)}
+                modelOptions={modelOptions}
+                configurationId={current.id}
                 enabledCommitmentTools={agent.enabledTools.filter(isCommitmentTool)}
-                channelActions={channelGrantOptions().map((option) => ({
-                  ...option,
-                  enabled: enabledTools.has(option.type),
-                }))}
+                channelActions={channelGrantOptions()}
                 consentRequiredTools={agent.consentRequiredTools}
                 enabledTools={agent.enabledTools}
                 consents={consents}
@@ -311,7 +307,7 @@ export function AgentWorkspaceTabs({
                 keySource={keySource}
                 tregKeySource={tregKeySource}
                 tregGrants={tregGrants}
-                mailboxEnabled={Boolean(inbox.mailbox?.enabled)}
+                mailboxEnabled={mailboxEnabled}
                 tregActivity={tregActivity}
                 tregCaps={{ day: agent.tregDailyCents, month: agent.tregMonthlyCents }}
                 toolExceptions={agent.toolExceptions}
@@ -342,6 +338,8 @@ export function AgentWorkspaceTabs({
 
 function overviewTab({
   id,
+  setup,
+  liveBlocker,
   agent,
   current,
   versions,
@@ -359,6 +357,9 @@ function overviewTab({
   renderedAt,
 }: {
   id: string;
+  /** Present until the agent is set up. */
+  setup: AgentSetup | undefined;
+  liveBlocker: string | null;
   agent: Workspace['agent'];
   current: Workspace['current'];
   versions: Workspace['versions'];
@@ -384,6 +385,19 @@ function overviewTab({
       <AgentOverview
         id={id}
         name={agent.name}
+        setup={
+          setup && (
+            <AgentSetupPanel
+              agentId={id}
+              agentName={agent.name}
+              setup={setup}
+              emailConfigured={inbox.configured}
+              emailAddress={inbox.mailbox?.enabled ? inbox.mailbox.address : undefined}
+              liveBlocker={liveBlocker}
+            />
+          )
+        }
+        enabledTools={agent.enabledTools}
         lifecycle={lifecycle}
         globalPaused={globalPaused}
         config={current.config}
@@ -408,6 +422,124 @@ function overviewTab({
   };
 }
 
+function channelPages({
+  id,
+  agent,
+  current,
+  inbox,
+  xAccount,
+  browserSettings,
+}: {
+  id: string;
+  agent: Workspace['agent'];
+  current: Workspace['current'];
+  inbox: Awaited<ReturnType<typeof getEmailInbox>>;
+  xAccount: Awaited<ReturnType<typeof getXReplyConnection>>;
+  browserSettings: React.ReactNode;
+}) {
+  const { approvalTools } = current.approvalSettings ?? agent;
+  return [
+    {
+      id: 'email-channel',
+      area: 'Channels',
+      label: 'Email',
+      content: (
+        <EmailChannel
+          agentId={id}
+          agentName={agent.name}
+          version={current.version}
+          config={current.config}
+          mailbox={inbox.mailbox}
+          configured={inbox.configured}
+          xAccount={xAccount}
+          approvalTools={approvalTools}
+          enabledTools={agent.enabledTools}
+        />
+      ),
+    },
+    {
+      id: 'x-channel',
+      area: 'Channels',
+      label: 'X',
+      content: (
+        <XChannel
+          agentId={id}
+          agentName={agent.name}
+          version={current.version}
+          config={current.config}
+          xAccount={xAccount}
+          approvalTools={approvalTools}
+          enabledTools={agent.enabledTools}
+        />
+      ),
+    },
+    {
+      id: 'browser-settings',
+      area: 'Channels',
+      label: 'Browser',
+      content: <div className="channel-page">{browserSettings}</div>,
+    },
+  ];
+}
+
+function knowledgePages({
+  id,
+  agent,
+  knowledgeDocuments,
+  knowledgeDocumentCount,
+  sharedLibraries,
+  memory,
+  memoryPage,
+  today,
+}: {
+  id: string;
+  agent: Workspace['agent'];
+  knowledgeDocuments: Awaited<ReturnType<typeof listKnowledgeDocuments>>;
+  knowledgeDocumentCount: number;
+  sharedLibraries: Awaited<ReturnType<typeof listGrantedKnowledgeLibraries>>;
+  memory: Awaited<ReturnType<typeof listAgentMemories>>;
+  memoryPage: number;
+  today: string;
+}) {
+  return [
+    {
+      id: 'knowledge',
+      area: 'Knowledge',
+      label: 'Knowledge',
+      count: knowledgeDocumentCount,
+      content: (
+        <KnowledgeWorkbench
+          agentId={id}
+          documents={knowledgeDocuments}
+          sharedLibraries={sharedLibraries}
+          storageReady={storageConfigured()}
+          searchEnabled={agent.enabledTools.includes(KNOWLEDGE_SEARCH_TOOL)}
+        />
+      ),
+    },
+    {
+      id: 'memory',
+      area: 'Knowledge',
+      label: 'Memory',
+      content: (
+        <MemoryWorkbench
+          agentId={id}
+          rows={memory.rows}
+          page={memoryPage}
+          hasMore={memory.hasMore}
+          today={today}
+          retention={{
+            factDays: agent.memoryFactRetentionDays,
+            noteDays: agent.memoryNoteRetentionDays,
+            outcomeDays: agent.memoryOutcomeRetentionDays,
+            intervalDays: agent.memoryMaintenanceIntervalDays,
+          }}
+        />
+      ),
+    },
+  ];
+}
+
 function followingTab(
   id: string,
   followingPage: number,
@@ -424,54 +556,9 @@ function followingTab(
         page={followingPage}
         username={xAccount.connection?.username}
         settings={
-          xAccount.connection?.following ?? configuredRoutine(current.config, 'x.following')
+          xAccount.connection?.following ?? configuredRoutine(current.config, followingRoutine)
         }
       />
-    ),
-  };
-}
-
-function routinesTab(
-  agentId: string,
-  current: Workspace['current'],
-  xAccount: Awaited<ReturnType<typeof getXReplyConnection>>,
-  emailEnabled: boolean,
-  approvalTools: string[],
-) {
-  return {
-    id: 'routines',
-    area: 'Settings',
-    ownNavigation: true,
-    label: 'Routines',
-    content: (
-      <div className="access-editor">
-        <AgentSettingsNav />
-        <div className="access-fields-body">
-          <RoutinesWorkbench
-            agentId={agentId}
-            version={current.version}
-            config={current.config}
-            xAccount={xAccount}
-            emailEnabled={emailEnabled}
-            approvalTools={approvalTools}
-          />
-        </div>
-      </div>
-    ),
-  };
-}
-
-function browserSettingsTab(content: React.ReactNode) {
-  return {
-    id: 'browser-settings',
-    area: 'Settings',
-    ownNavigation: true,
-    label: 'Browser settings',
-    content: (
-      <div className="access-editor">
-        <AgentSettingsNav />
-        <div className="access-fields-body">{content}</div>
-      </div>
     ),
   };
 }
@@ -516,48 +603,6 @@ function historyTab({
       />
     ),
   };
-}
-
-function ConfigurationPanel({
-  id,
-  current,
-  agent,
-  modelOptions,
-}: {
-  id: string;
-  current: Workspace['current'];
-  modelOptions: ModelEditorOptions;
-  agent: Workspace['agent'];
-}) {
-  return (
-    <section id="configuration" className="configuration-workbench">
-      <WorkspaceForm
-        revision={current.id}
-        action={saveConfiguration}
-        label="Save configuration"
-        configurationDraft
-        saveHint={`Saving creates version ${current.version + 1} for ${agent.name}.`}
-        saveState
-      >
-        <input type="hidden" name="agentId" value={id} />
-        <input type="hidden" name="version" value={current.version} />
-        <ConfigFields
-          config={current.config}
-          modelOptions={modelOptions}
-          prefix="agent"
-          agentId={id}
-          identityContent={
-            <ProfilePictureEditor
-              id={id}
-              name={agent.name}
-              pictureKey={agent.pictureKey}
-              configured={storageConfigured()}
-            />
-          }
-        />
-      </WorkspaceForm>
-    </section>
-  );
 }
 
 /** Channel views leave the navigation while their channel is off and holds nothing to review. */

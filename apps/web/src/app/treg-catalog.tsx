@@ -44,13 +44,7 @@ export function TregCatalog({
     });
   }
   return (
-    <section className="space-y-3" aria-label="Operation catalog">
-      <div className="editor-section-heading">
-        <h2>Operation catalog</h2>
-        <p className="muted">
-          Find a provider operation and choose what this agent can do with it.
-        </p>
-      </div>
+    <section className="space-y-3" aria-label="More lookups">
       <form
         className="flex flex-wrap gap-2"
         action={() => {
@@ -67,14 +61,14 @@ export function TregCatalog({
             setResponse(undefined);
           }}
           options={[
-            { value: 'catalog', label: 'Public catalog' },
-            { value: 'team', label: 'Private team tools' },
+            { value: 'catalog', label: 'Everything Treg offers' },
+            { value: 'team', label: 'Your team’s own' },
           ]}
         />
         <Input
           className="min-w-40 flex-1"
           aria-label="Catalog search"
-          placeholder="Keyword, provider or exact ID"
+          placeholder="What do you want to look up?"
           readOnly={!hydrated}
           name="query"
           value={query}
@@ -93,7 +87,7 @@ export function TregCatalog({
             {response.error ??
               (response.items.length
                 ? `Showing ${page * 10 + 1}–${page * 10 + response.items.length} of ${response.total}`
-                : 'No matching operations.')}
+                : 'Nothing matches.')}
           </p>
           {response.items.map((c) => (
             <OperationRow key={c.endpoint} contract={c} source={source} hidden={hidden} />
@@ -122,7 +116,7 @@ export function TregCatalog({
       )}
       {grants.length > 0 && (
         <>
-          <h3>Granted operations</h3>
+          <h3>Added</h3>
           {grants.map((g) => (
             <details key={g.id} className="rounded-md border p-3">
               <summary>
@@ -131,7 +125,7 @@ export function TregCatalog({
               <p className="my-2 break-all text-sm">
                 {g.method} {g.path}
               </p>
-              <WorkspaceForm variant="destructive" label="Remove grant" action={revokeCatalogTool}>
+              <WorkspaceForm variant="destructive" label="Remove" action={revokeCatalogTool}>
                 {hidden}
                 <input type="hidden" name="id" value={g.id} />
               </WorkspaceForm>
@@ -169,12 +163,12 @@ function OperationRow({
         )}
         <p>{c.price}</p>
         <details>
-          <summary>Input contract</summary>
+          <summary>What it needs</summary>
           <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all">
             {JSON.stringify(c.parameters, null, 2)}
           </pre>
         </details>
-        <WorkspaceForm action={grantCatalogTool} label="Grant operation">
+        <WorkspaceForm action={grantCatalogTool} label="Let the agent use it">
           {hidden}
           <input name="source" type="hidden" value={source} />
           <input name="endpoint" type="hidden" value={c.endpoint} />
@@ -200,17 +194,17 @@ function OperationRow({
           {suggested ? (
             <>
               <input name="effect" type="hidden" value="lookup" />
-              <p>Suggested read-only lookup</p>
+              <p>Only looks something up</p>
             </>
           ) : (
             <label className="grid gap-1">
-              Operation effect
+              What it does
               <ChoiceSelect
                 name="effect"
                 defaultValue="write"
                 options={[
-                  { value: 'write', label: 'External action · apply outbound policy' },
-                  { value: 'lookup', label: 'Read-only lookup' },
+                  { value: 'write', label: 'Changes something, so your approval rules apply' },
+                  { value: 'lookup', label: 'Only looks something up' },
                 ]}
               />
             </label>

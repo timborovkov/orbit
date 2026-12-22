@@ -38,7 +38,7 @@ export const adminChatModule: SeedModule = {
                 actions: [],
                 reason: 'Explained the recorded decision.',
                 answer:
-                  'The team said they were evaluating agent control centres and asked for a demo that week. Those were concrete signs of buying intent. To focus on these requests, I suggest giving explicit demo requests priority in Engagement criteria.',
+                  'The team said they were evaluating agent control centres and asked for a demo that week. Those were concrete signs of buying intent. To focus on these requests, I suggest giving explicit demo requests priority under Who to respond to.',
                 citations: [],
                 configChanges: [
                   {

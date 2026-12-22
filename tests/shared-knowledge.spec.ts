@@ -9,17 +9,9 @@ const handbook = 'The handbook travel policy requires advance approval.';
 async function inspectHandbook(page: Page, agentId: string) {
   await page.goto(`/agents/${agentId}`);
   await openWorkspaceTab(page, 'Knowledge');
-  const sections = page.getByLabel('Knowledge section', { exact: true });
-  const button = page.getByRole('button', { name: 'Inspector', exact: true });
-  if (await page.evaluate(() => matchMedia('(max-width: 900px)').matches)) {
-    await sections.click();
-    await page.getByRole('option', { name: 'Inspector', exact: true }).click();
-  } else {
-    await button.click();
-  }
-  await page.getByRole('textbox', { name: 'Query' }).fill('handbook travel policy');
-  await page.getByRole('button', { name: 'Inspect', exact: true }).click();
-  return page.getByRole('region', { name: 'Inspector' });
+  await page.getByRole('textbox', { name: 'Question' }).fill('handbook travel policy');
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
+  return page.getByRole('region', { name: 'Check what it finds' });
 }
 
 test('admins share one indexed handbook and source access follows current grants', async ({
@@ -110,8 +102,6 @@ test('admins share one indexed handbook and source access follows current grants
     const sharedLibraries = page.getByRole('region', { name: 'Shared libraries' });
     await expect(sharedLibraries.getByRole('link', { name: 'Travel handbook' })).toBeVisible();
     await expect(sharedLibraries.getByText('1 of 1 ready')).toBeVisible();
-    await sharedLibraries.getByRole('button', { name: 'Set up Playground retrieval' }).click();
-    await expect(page.getByRole('switch', { name: 'Use knowledge in Playground' })).toBeFocused();
 
     for (const name of ['Sarah', 'John']) {
       const inspector = await inspectHandbook(page, agentIds[name]);

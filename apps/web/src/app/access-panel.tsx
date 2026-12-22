@@ -8,35 +8,26 @@ import { FieldDescription } from '@/components/ui/field';
 import type { OpenRouterKeySource } from '@/lib/runtime/openrouter-key';
 
 const serverKeyHint = (
-  <TermHint hint="Set as OPENROUTER_API_KEY on the server">server default key</TermHint>
+  <TermHint hint="Set as OPENROUTER_API_KEY on the server">shared key</TermHint>
 );
 
-const copy: Record<OpenRouterKeySource, { title: string; status: string; detail: ReactNode }> = {
+const copy: Record<OpenRouterKeySource, { status: string; detail: ReactNode }> = {
   agent: {
-    title: "Using this agent's key",
-    status: 'Agent key',
-    detail:
-      'An agent-specific key is saved encrypted. Enter a new key to replace it, or remove it to fall back to the environment default when one is configured.',
+    status: 'Connected with its own key',
+    detail: 'Enter a new key to replace it, or remove it to use the shared key if there is one.',
   },
   environment: {
-    title: 'Using environment default',
-    status: 'Environment default',
+    status: 'Connected with the shared key',
     detail: (
       <>
-        No agent-specific key. Simulations use the {serverKeyHint}. Add a key below to override it
-        for this agent only.
+        Every agent without its own key uses the {serverKeyHint}. Add one here to bill this agent
+        separately.
       </>
     ),
   },
   none: {
-    title: 'No key available',
     status: 'Not connected',
-    detail: (
-      <>
-        No agent-specific key and no {serverKeyHint}. Add a key to run simulations, or ask an
-        administrator to configure a server default.
-      </>
-    ),
+    detail: 'Nothing can run until you add a key from your OpenRouter account.',
   },
 };
 
@@ -55,23 +46,26 @@ export function AccessPanel({
   return (
     <section id="credential" className="access-workbench">
       <div className="editor-section-heading">
-        <h2>OpenRouter connection</h2>
+        <h2>AI model</h2>
         <p className="muted">
-          Prefer an agent-specific key for {agentName}, or rely on the optional server default. Keys
-          are never shown here, included in prompts or written to diagnostics.
+          {agentName} thinks with models from OpenRouter, paid for with a key. Keys are stored
+          encrypted and never shown again.
         </p>
       </div>
       <div className="connection-status">
         <KeyRound size={20} aria-hidden="true" />
         <div>
-          <h3>{state.title}</h3>
+          <h3>{state.status}</h3>
           <FieldDescription className="mt-1" role="status">
             {state.detail}
           </FieldDescription>
         </div>
-        <span className="state-label">{state.status}</span>
       </div>
-      <AccessCredentialForms agentId={agentId} hasAgentCredential={hasAgentCredential} />
+      <AccessCredentialForms
+        agentId={agentId}
+        hasAgentCredential={hasAgentCredential}
+        credentialLabel="OpenRouter API key"
+      />
     </section>
   );
 }

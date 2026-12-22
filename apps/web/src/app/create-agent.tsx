@@ -18,13 +18,6 @@ import {
 } from '@/components/ui/dialog';
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/components/ui/toast';
 
@@ -63,6 +56,18 @@ export function CreateAgent({ templates }: { templates: Template[] }) {
     setOpen(false);
   }
   const selectedTemplate = templates.find((item) => item.id === form.templateId);
+  // Starting from nothing is the exception, so it comes last.
+  const jobs = [
+    ...templates.filter(({ id }) => id !== 'blank'),
+    ...templates.filter(({ id }) => id === 'blank'),
+  ];
+  function choose(template: Template) {
+    setForm((previous) => ({
+      ...previous,
+      templateId: template.id,
+      mission: previous.customMission ? previous.mission : template.mission,
+    }));
+  }
   const preview = previewFields.filter(([, key]) => selectedTemplate?.[key].trim());
   const nameInvalid = Boolean(form.errors.name?.length);
   const missionInvalid = Boolean(form.errors.mission?.length);
@@ -82,7 +87,7 @@ export function CreateAgent({ templates }: { templates: Template[] }) {
         </Button>
       </DialogTrigger>
       <DialogContent
-        className="form-dialog"
+        className="form-dialog form-dialog-medium"
         showCloseButton={false}
         onPointerDownOutside={(event) => {
           event.preventDefault();
@@ -106,8 +111,8 @@ export function CreateAgent({ templates }: { templates: Template[] }) {
             <X size={18} aria-hidden="true" />
           </Button>
           <DialogDescription>
-            Start with a name and a mission. In Shadow mode the agent can prepare responses without
-            sending them.
+            It starts in practice and sends nothing until you say so. You can change everything
+            later.
           </DialogDescription>
         </DialogHeader>
         <form
@@ -133,7 +138,7 @@ export function CreateAgent({ templates }: { templates: Template[] }) {
                   close();
                   setForm(empty);
                   toast('Created');
-                  router.push(`/agents/${result.agentId}?onboarding=model`);
+                  router.push(`/agents/${result.agentId}`);
                 } else {
                   setForm((previous) => ({ ...previous, errors: result.errors }));
                   if (result.errors.name?.length) nameInput.current?.focus();
@@ -149,50 +154,28 @@ export function CreateAgent({ templates }: { templates: Template[] }) {
             });
           }}
         >
-          <fieldset aria-disabled={pending} className="form-dialog-body">
+          <div className="form-dialog-body">
             <FieldGroup className="form-fields">
-              <Field>
-                <FieldLabel htmlFor="agent-template">Template</FieldLabel>
-                <input type="hidden" name="templateId" value={form.templateId} />
-                <Select
-                  value={form.templateId}
-                  disabled={pending}
-                  onValueChange={(value) => {
-                    const template = templates.find((item) => item.id === value);
-                    setForm((previous) => ({
-                      ...previous,
-                      templateId: value,
-                      mission: previous.customMission
-                        ? previous.mission
-                        : (template?.mission ?? ''),
-                    }));
-                  }}
-                >
-                  <SelectTrigger
-                    id="agent-template"
-                    className="w-full"
-                    aria-label="Template"
-                    aria-describedby="agent-template-hint"
-                  >
-                    <SelectValue placeholder="Choose a template" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {templates.map((template) => (
-                      <SelectItem key={template.id} value={template.id}>
-                        {template.title}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <FieldDescription id="agent-template-hint">
-                  A template supplies a starting mission, voice and instructions. You can edit them
-                  later.
-                </FieldDescription>
-              </Field>
+              <fieldset className="job-choice">
+                <legend>What should it do?</legend>
+                <div>
+                  {jobs.map((template) => (
+                    <label key={template.id}>
+                      <input
+                        type="radio"
+                        name="templateId"
+                        value={template.id}
+                        checked={form.templateId === template.id}
+                        disabled={pending}
+                        onChange={() => choose(template)}
+                      />
+                      <span>{template.id === 'blank' ? 'Something else' : template.title}</span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
               <Field data-invalid={nameInvalid || undefined}>
-                <FieldLabel htmlFor="agent-name">
-                  Name <span className="field-required">Required</span>
-                </FieldLabel>
+                <FieldLabel htmlFor="agent-name">Name</FieldLabel>
                 <Input
                   ref={nameInput}
                   id="agent-name"
@@ -219,9 +202,7 @@ export function CreateAgent({ templates }: { templates: Template[] }) {
                 ) : null}
               </Field>
               <Field data-invalid={missionInvalid || undefined}>
-                <FieldLabel htmlFor="agent-mission">
-                  Mission <span className="field-required">Required</span>
-                </FieldLabel>
+                <FieldLabel htmlFor="agent-mission">Mission</FieldLabel>
                 <Textarea
                   ref={missionInput}
                   id="agent-mission"
@@ -239,10 +220,10 @@ export function CreateAgent({ templates }: { templates: Template[] }) {
                   maxLength={2000}
                   placeholder="Help customers resolve billing questions and flag cases that need a specialist."
                   aria-required="true"
-                  rows={3}
+                  rows={4}
                   aria-invalid={missionInvalid || undefined}
                   aria-describedby={missionInvalid ? 'mission-error' : 'mission-hint'}
-                  className="m-0 min-h-28"
+                  className="writing-area m-0"
                 />
                 {missionInvalid ? (
                   <FieldError id="mission-error">
@@ -250,7 +231,7 @@ export function CreateAgent({ templates }: { templates: Template[] }) {
                   </FieldError>
                 ) : (
                   <FieldDescription id="mission-hint">
-                    Describe the outcome this agent should work towards.
+                    The result you want, in your own words.
                   </FieldDescription>
                 )}
               </Field>
@@ -271,13 +252,13 @@ export function CreateAgent({ templates }: { templates: Template[] }) {
                       }))
                     }
                   >
-                    Use template mission
+                    Use the suggested mission
                   </Button>
                 )}
               {preview.length > 0 && (
                 <details className="form-disclosure">
-                  <summary>View template defaults</summary>
-                  <dl className="template-preview" aria-label="Template preview">
+                  <summary>See the instructions it starts with</summary>
+                  <dl className="template-preview" aria-label="What it starts with">
                     {preview.map(([label, key]) => (
                       <div key={key}>
                         <dt>{label}</dt>
@@ -288,7 +269,7 @@ export function CreateAgent({ templates }: { templates: Template[] }) {
                 </details>
               )}
             </FieldGroup>
-          </fieldset>
+          </div>
           <div className="form-dialog-footer">
             {form.error ? (
               <p role="alert" className="form-error">
@@ -299,7 +280,7 @@ export function CreateAgent({ templates }: { templates: Template[] }) {
               Cancel
             </Button>
             <Button type="submit" disabled={pending}>
-              {pending ? 'Creating…' : 'Create shadow agent'}
+              {pending ? 'Creating…' : 'Create agent'}
             </Button>
           </div>
         </form>

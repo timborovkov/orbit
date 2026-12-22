@@ -2,21 +2,12 @@ import { Suspense } from 'react';
 
 import Link from 'next/link';
 
-import {
-  Activity,
-  ArrowRight,
-  Bot,
-  CheckCheck,
-  CirclePause,
-  Inbox,
-  Play,
-  ShieldCheck,
-} from 'lucide-react';
+import { ArrowRight, ChevronDown, CircleCheck, CirclePause, Play } from 'lucide-react';
 
 import { setGlobalPause } from '@/actions/controls';
 import { AgentRoster } from '@/app/agent-roster';
 import { CreateAgent } from '@/app/create-agent';
-import { OverviewMetrics, OverviewSkeleton } from '@/app/overview-sections';
+import { OverviewSkeleton } from '@/app/overview-sections';
 import { SubmitButton } from '@/components/ui/submit-button';
 import { formatRelativeTime, formatUtcTimestamp } from '@/lib/format';
 import { getOverview } from '@/lib/server/workspace-queries';
@@ -29,7 +20,7 @@ export default async function Home() {
         fallback={
           <>
             <div className="page-heading">
-              <h1>Overview</h1>
+              <h1>Home</h1>
             </div>
             <OverviewSkeleton />
           </>
@@ -41,129 +32,143 @@ export default async function Home() {
   );
 }
 
-async function OverviewContent({
-  data,
-  pendingApprovalCount,
-}: Awaited<ReturnType<typeof getOverview>>) {
-  const [{ team, events, state, presets }, pending] = await Promise.all([
-    data,
-    pendingApprovalCount,
+type Overview = Awaited<Awaited<ReturnType<typeof getOverview>>['data']>;
+
+/** What the administrator has to decide or look into, one line for each agent and reason. */
+function waitingItems(team: Overview['team']) {
+  return team.flatMap(({ id, name, pendingApprovals, recentFailures }) => [
+    ...(pendingApprovals > 0
+      ? [
+          {
+            key: `${id}-approvals`,
+            text: `${name} has ${pendingApprovals} ${pendingApprovals === 1 ? 'request' : 'requests'} waiting for your approval`,
+            action: 'Review',
+            href: `/approvals?agent=${id}`,
+          },
+        ]
+      : []),
+    ...(recentFailures > 0
+      ? [
+          {
+            key: `${id}-failures`,
+            text: `${recentFailures} ${recentFailures === 1 ? 'piece' : 'pieces'} of ${name}’s work failed in the last 24 hours`,
+            action: 'See what happened',
+            href: `/agents/${id}?tab=history`,
+          },
+        ]
+      : []),
   ]);
+}
+
+function SendingControl({ paused }: { paused: boolean }) {
+  return (
+    <section
+      id="sending"
+      className="surface sending-control"
+      data-paused={paused}
+      aria-labelledby="sending-title"
+    >
+      <div>
+        <h2 id="sending-title">{paused ? 'Sending is off' : 'Sending is on'}</h2>
+        <p className="muted">
+          {paused
+            ? 'Agents keep working, but nothing they write leaves Orbit.'
+            : 'Live agents send where you allowed it. Switch it off to hold everything at once.'}
+        </p>
+      </div>
+      <form action={setGlobalPause}>
+        <input type="hidden" name="paused" value={paused ? 'false' : 'true'} />
+        <SubmitButton variant={paused ? 'default' : 'outline'} pendingLabel="Saving…">
+          {paused ? <Play size={14} /> : <CirclePause size={14} />}
+          {paused ? 'Resume sending' : 'Pause all sending'}
+        </SubmitButton>
+      </form>
+    </section>
+  );
+}
+
+async function OverviewContent({ data }: Awaited<ReturnType<typeof getOverview>>) {
+  const { team, events, state, presets } = await data;
   const paused = state.at(0)?.paused ?? true;
+  const waiting = waitingItems(team);
+  // While it is off it explains why nothing goes out, so it moves to the top.
+  const sending = <SendingControl paused={paused} />;
   return (
     <>
       <div className="page-heading">
-        <h1>Overview</h1>
+        <h1>Home</h1>
         <CreateAgent templates={presets} />
       </div>
-      <OverviewMetrics
-        counts={[
-          team.length,
-          team.filter((a) => a.lifecycle === 'shadow').length,
-          team.filter((a) => a.lifecycle === 'live').length,
-        ]}
-      />
-      <div className="overview-layout">
-        <div className="overview-column">
-          <section className="surface" id="agents" aria-labelledby="agents-title">
-            <div className="panel-heading">
-              <h2 id="agents-title">
-                <Bot />
-                Agents
-              </h2>
-              <Link href="/agents" className="text-action">
-                View all <ArrowRight size={14} />
-              </Link>
-            </div>
-            <AgentRoster
-              agents={team.slice(0, 5).map(({ lastRunAt, ...agent }) => ({
-                ...agent,
-                lastRun: lastRunAt && formatRelativeTime(lastRunAt),
-              }))}
-            />
-          </section>
-          <section className="surface" id="activity" aria-labelledby="activity-title">
-            <div className="panel-heading">
-              <h2 id="activity-title">
-                <Activity />
-                Recent activity
-              </h2>
-            </div>
-            {events.length ? (
-              <ol className="audit-feed">
-                {events.map((event) => (
-                  <li key={event.id}>
-                    <i aria-hidden="true" />
-                    <div>
-                      <p>{event.action}</p>
-                      <span>{event.actor}</span>
-                    </div>
-                    <time
-                      title={formatUtcTimestamp(event.createdAt)}
-                      dateTime={event.createdAt.toISOString()}
-                    >
-                      {formatRelativeTime(event.createdAt)}
-                    </time>
-                  </li>
-                ))}
-              </ol>
-            ) : (
-              <div className="panel-body">
-                <p className="muted">Agent changes and reviews will appear here.</p>
-              </div>
-            )}
-          </section>
-        </div>
-        <div className="overview-column">
+      <div className="home-layout">
+        {paused && team.length > 0 && sending}
+        {team.length > 0 && (
           <section className="surface" aria-labelledby="review-title">
             <div className="panel-heading">
-              <h2 id="review-title">
-                <Inbox />
-                Approval queue
-              </h2>
+              <h2 id="review-title">Needs you</h2>
             </div>
-            <div className="panel-body">
-              <p className="review-count">{pending}</p>
-              <p className="muted">
-                {pending === 1 ? 'proposal waiting for review' : 'proposals waiting for review'}
+            {waiting.length ? (
+              <ul className="attention-list" role="list">
+                {waiting.map(({ key, text, action, href }) => (
+                  <li key={key}>
+                    <span>{text}</span>
+                    <Link className="text-action" href={href}>
+                      {action}
+                      <ArrowRight aria-hidden="true" size={14} />
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="panel-body attention-clear">
+                <CircleCheck aria-hidden="true" size={16} />
+                Nothing is waiting on you.
               </p>
-              <Link className="panel-action" href="/approvals">
-                <CheckCheck size={16} />
-                Open approvals
-                <ArrowRight size={14} />
+            )}
+          </section>
+        )}
+        <section className="surface" id="agents" aria-labelledby="agents-title">
+          <div className="panel-heading">
+            <h2 id="agents-title">Agents</h2>
+            {team.length > 5 && (
+              <Link href="/agents" className="text-action">
+                View all {team.length} <ArrowRight size={14} />
               </Link>
-            </div>
-          </section>
-          <section id="controls" className="surface" aria-labelledby="controls-title">
-            <div className="panel-heading">
-              <h2 id="controls-title">
-                <ShieldCheck />
-                Outbound controls
-              </h2>
-            </div>
-            <div className="panel-body">
-              <div className="pause-heading">
-                <h3>Global pause</h3>
-                <span className="lifecycle-pill" data-state={paused ? 'paused' : 'live'}>
-                  <i />
-                  {paused ? 'Paused' : 'Released'}
-                </span>
-              </div>
-              <p className="muted">
-                {paused
-                  ? 'Outbound actions are paused for every agent.'
-                  : 'Live agents can send actions under their configured approval rules.'}
-              </p>
-              <form action={setGlobalPause}>
-                <input type="hidden" name="paused" value={paused ? 'false' : 'true'} />
-                <SubmitButton variant="outline" className="panel-action" pendingLabel="Saving…">
-                  {paused ? <Play size={14} /> : <CirclePause size={14} />}
-                  {paused ? 'Release global pause' : 'Pause all outbound actions'}
-                </SubmitButton>
-              </form>
-            </div>
-          </section>
-        </div>
+            )}
+          </div>
+          <AgentRoster
+            signals={false}
+            agents={team.slice(0, 5).map(({ lastRunAt, ...agent }) => ({
+              ...agent,
+              lastRun: lastRunAt && formatRelativeTime(lastRunAt),
+            }))}
+          />
+        </section>
+        {!paused && team.length > 0 && sending}
+        {events.length > 0 && (
+          <details className="surface home-changes" id="activity">
+            <summary>
+              <h2>Recent changes to the workspace</h2>
+              <ChevronDown size={16} className="disclosure-chevron" aria-hidden="true" />
+            </summary>
+            <ol className="audit-feed">
+              {events.map((event) => (
+                <li key={event.id}>
+                  <i aria-hidden="true" />
+                  <div>
+                    <p>{event.action}</p>
+                    <span>{event.actor}</span>
+                  </div>
+                  <time
+                    title={formatUtcTimestamp(event.createdAt)}
+                    dateTime={event.createdAt.toISOString()}
+                  >
+                    {formatRelativeTime(event.createdAt)}
+                  </time>
+                </li>
+              ))}
+            </ol>
+          </details>
+        )}
       </div>
     </>
   );

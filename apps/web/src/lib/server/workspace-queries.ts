@@ -5,6 +5,7 @@ import { requireAdmin } from '@/lib/auth';
 import { budgetViolationMessage, parseBudgets } from '@/lib/budgets';
 import { db } from '@/lib/db';
 import { ACTIVE_CRAWL_STATES } from '@/lib/research';
+import { runTitle } from '@/lib/run-status';
 import { channelForRun, channelItemHref, channelLabel } from '@/lib/runtime/channels/registry';
 import { emailIntroductionReviewFailure } from '@/lib/runtime/email/introduction';
 import { openRouterKeySource } from '@/lib/runtime/openrouter-key';
@@ -22,7 +23,6 @@ import {
   configurations,
   controls,
   credentials,
-  emailMailboxes,
   introductionProposals,
   jobs,
   personIdentities,
@@ -36,7 +36,7 @@ import {
   usageCounters,
   webCrawls,
 } from '@/lib/schema';
-import { inboundEmailConfigured } from '@/lib/server/email-mutations';
+import { liveBlocker } from '@/lib/server/lifecycle-mutations';
 import { startingToolLibrary } from '@/lib/server/starting-tools';
 import { assignedCatalog, recentTregActivity } from '@/lib/server/treg-catalog';
 import { versionSummaries } from '@/lib/server/version-refs';
@@ -100,6 +100,11 @@ async function countPendingApprovals(agentId?: string) {
     );
   return pending.count;
 }
+
+/** Both people's names, because the stored recipients of an introduction can be record ids. */
+const introducedNames = sql<
+  string[] | null
+>`case when ${introductionProposals.id} is not null then json_build_array(${introductionProposals.firstDisclosure}->>'name', ${introductionProposals.secondDisclosure}->>'name') end`;
 
 export async function getPendingApprovalCount(agentId?: string) {
   await requireAdmin();
@@ -291,6 +296,7 @@ export async function getApprovalsInbox(filterAgentId?: string, filterRunId?: st
         >`case when ${actionIntents.actionType} in ('x.follow','x.unfollow') then ${actionIntents.payload}->>'evidence' end`,
         reason: sql<string | null>`${actionIntents.payload}->>'reason'`,
         recipients: actionIntents.recipients,
+        introduces: introducedNames,
         sourcePost: approvalPostSelection,
         status: actionIntents.reviewStatus,
         createdAt: actionIntents.createdAt,
@@ -359,27 +365,6 @@ export async function getAgentPictureKey(id: string) {
       ?.key ?? null
   );
 }
-export async function getAgentOnboarding(id: string) {
-  await requireAdmin();
-  const [row] = await db()
-    .select({
-      name: agents.name,
-      credentialId: credentials.agentId,
-      mailbox: { enabled: emailMailboxes.enabled, address: emailMailboxes.address },
-    })
-    .from(agents)
-    .leftJoin(credentials, eq(credentials.agentId, agents.id))
-    .leftJoin(emailMailboxes, eq(emailMailboxes.agentId, agents.id))
-    .where(eq(agents.id, id));
-  if (!row) return null;
-  return {
-    name: row.name,
-    keySource: openRouterKeySource(Boolean(row.credentialId)),
-    mailbox: row.mailbox,
-    emailConfigured: inboundEmailConfigured(),
-  };
-}
-
 export async function getAgentWorkspace(id: string, focusRunId?: string) {
   await requireAdmin();
   const agent = (await db().select().from(agents).where(eq(agents.id, id))).at(0);
@@ -482,6 +467,7 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
         >`case when ${actionIntents.actionType} in ('x.follow','x.unfollow') then ${actionIntents.payload}->>'evidence' end`,
         reason: sql<string | null>`${actionIntents.payload}->>'reason'`,
         recipients: actionIntents.recipients,
+        introduces: introducedNames,
         sourcePost: approvalPostSelection,
         status: actionIntents.reviewStatus,
         createdAt: actionIntents.createdAt,
@@ -558,7 +544,9 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
       ...run,
       personId,
       replyRestriction,
-      sourceTitle: sourceTitle || (run.channel === 'x_dm' ? 'Private reply evaluation' : run.input),
+      sourceTitle: runTitle(
+        sourceTitle || (run.channel === 'x_dm' ? 'Private message' : run.input),
+      ),
       authorHandle,
       sourceHref: dmThreadId
         ? `/agents/${id}?tab=x-dms&dmThread=${dmThreadId}`
@@ -567,7 +555,7 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
           : sourceHref,
       sourceLinkLabel: dmThreadId ? 'View X DM thread' : sourceLinkLabel,
       externalSourceHref: channelItemHref(sourceProvider, sourceProviderId),
-      channelName: channelForRun(run)?.label ?? run.channel ?? 'Playground',
+      channelName: channelForRun(run)?.label ?? run.channel ?? 'Try-out',
       preferDraftAnswer: channelForRun(run)?.run.mode === 'draft',
       deferReason: run.deferReason ?? (expired ? budgetViolationMessage('run-deadline') : null),
       interrupted: expired || run.status === 'interrupted',
@@ -607,6 +595,7 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
       ? 'environment'
       : 'missing';
   const hasAgentCredential = keys.length > 0;
+  const blocker = agent.lifecycle === 'live' ? null : await liveBlocker(db(), id);
   return {
     agent: { ...agent, budgets: parseBudgets(agent.budgets) },
     versions,
@@ -657,5 +646,6 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
       activeRuns: activeRuns[0]?.count ?? 0,
     },
     recentFailures: activeRuns[0]?.recentFailures ?? 0,
+    liveBlocker: blocker,
   };
 }

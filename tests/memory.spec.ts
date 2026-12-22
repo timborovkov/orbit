@@ -68,7 +68,7 @@ test('admins can trace, correct, expire and remove an agent memory', async ({ pa
     await page.getByLabel(/^Email/).fill('admin@example.com');
     await page.getByLabel(/^Password/).fill('test-only-password-123456');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`/agents/${sarah}`);

@@ -42,11 +42,6 @@ export function ProfilePictureEditor({
     <div className="picture-editor">
       <AgentAvatar id={id} name={name} pictureKey={pictureKey} className="picture-preview" />
       <div className="picture-controls">
-        <h3>Profile picture</h3>
-        <p className="field-hint">
-          Picture changes save immediately. Choose a JPEG, PNG or WebP up to 5 MB. Orbit crops it to
-          a square.
-        </p>
         <div className="picture-buttons">
           <Button
             type="button"
@@ -71,6 +66,11 @@ export function ProfilePictureEditor({
             </Button>
           )}
         </div>
+        <p className="field-hint">
+          {configured
+            ? 'JPEG, PNG or WebP, up to 5 MB. Saved as soon as you pick it.'
+            : 'Pictures need file storage, which is not set up on this server.'}
+        </p>
         <input
           ref={input}
           type="file"
@@ -86,11 +86,6 @@ export function ProfilePictureEditor({
             if (file) save(file);
           }}
         />
-        {!configured && (
-          <p className="field-hint">
-            Picture uploads need a RustFS connection. Ask your administrator to configure storage.
-          </p>
-        )}
         {result.error && (
           <p className="form-error" role="alert">
             {result.error}

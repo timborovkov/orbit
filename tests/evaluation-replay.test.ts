@@ -29,7 +29,7 @@ import { X_PROVIDER } from '@/lib/runtime/x/types';
 import { DEMO_SARAH_EMAIL_CASE_INPUT } from '@/lib/seed/modules/evaluations';
 import { recordConsent } from '@/lib/server/policy-mutations';
 import { changeRef } from '@/lib/server/version-refs';
-import { persistConfiguration } from '@/lib/server/workspace-mutations';
+import { persistConfigurationSection } from '@/lib/server/workspace-mutations';
 
 const databaseUrl =
   process.env.TEST_DATABASE_URL ??
@@ -1132,10 +1132,9 @@ test('tag moves preserve reviewed eval IDs and pinned runtime configuration acro
     await sql`select left_tag, left_configuration_id from evaluation_comparisons where id = ${comparison.comparisonId}`;
   expect(record.left_tag).toBe('baseline');
   expect(record.left_configuration_id).toBe(v1.id);
-  const [latest] = await sql`select config from agent_configurations where id=${v2.id}`;
   expect(
-    await persistConfiguration(admin, id, 2, { ...latest.config, mission: 'Revised mission' }),
-  ).toBe(true);
+    await persistConfigurationSection(admin, id, 2, 'brief', { mission: 'Revised mission' }),
+  ).toEqual({ version: 3 });
   const active = () => activeConfigurationId(db(), id);
   expect(await active()).toBe(v1.id);
   expect(await change('follow', v2.id, v1.id)).toContain('Selection changed');
