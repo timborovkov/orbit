@@ -29,13 +29,13 @@ test('local bypass skips login and sessions while preserving admin actions and a
   await page.getByRole('button', { name: 'Create agent', exact: true }).click();
   await page.getByLabel(/^Name/).fill('Local agent');
   await page.getByLabel(/^Mission/).fill('Exercise local development against PostgreSQL.');
-  await page.getByRole('button', { name: 'Create shadow agent' }).click();
+  await page.getByRole('button', { name: 'Create agent', exact: true }).click();
   await expect(page.getByRole('dialog')).not.toBeVisible();
   await page.waitForURL(/\/agents\//);
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Local agent', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Release global pause' }).click();
-  await expect(page.getByRole('button', { name: 'Pause all outbound actions' })).toBeVisible();
+  await page.getByRole('button', { name: 'Resume sending' }).click();
+  await expect(page.getByRole('button', { name: 'Pause all sending' })).toBeVisible();
   const events = await sql`SELECT actor FROM audit`;
   expect(events.length).toBe(2);
   expect(events.every((e) => e.actor === 'local-admin@example.test')).toBe(true);

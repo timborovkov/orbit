@@ -682,7 +682,7 @@ test('dispatch blocks revoked or changed disclosure and current policy or sender
         [
           'shadow',
           ({ agent }) => sql`update agents set lifecycle = 'shadow' where id = ${agent.id}`,
-          /Shadow/,
+          /Practice mode/,
         ],
         [
           'paused agent',

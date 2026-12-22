@@ -21,13 +21,13 @@ async function signIn(page: Page) {
   await page.getByLabel(/^Email/).fill(email);
   await page.getByLabel(/^Password/).fill(password);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
 }
 async function create(page: Page, name: string, mission: string) {
   await page.getByRole('button', { name: 'Create agent', exact: true }).click();
   await page.getByLabel(/^Name/).fill(name);
   await page.getByLabel(/^Mission/).fill(mission);
-  await page.getByRole('button', { name: 'Create shadow agent' }).click();
+  await page.getByRole('button', { name: 'Create agent', exact: true }).click();
   await expect(page.getByRole('dialog')).not.toBeVisible();
   await page.waitForURL(/\/agents\//);
   await page.goto('/');
@@ -94,37 +94,22 @@ test('private login, persisted workspace, keyboard dialog, themes and screenshot
   await expect(draftName).toHaveValue('Draft agent');
   await draftName.focus();
   await page.keyboard.press('Shift+Tab');
-  await expect(page.getByLabel('Template', { exact: true })).toBeFocused();
+  await expect(page.getByRole('radio', { name: 'Something else', exact: true })).toBeFocused();
   await page.keyboard.press('Shift+Tab');
   await expect(page.getByRole('button', { name: 'Close dialog' })).toBeFocused();
   await page.keyboard.press('Tab');
-  await expect(page.getByLabel('Template', { exact: true })).toBeFocused();
+  await expect(page.getByRole('radio', { name: 'Something else', exact: true })).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(page.getByLabel(/^Name/)).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(page.getByLabel(/^Mission/)).toBeFocused();
-  const template = page.getByRole('combobox', { name: 'Template' });
-  await template.focus();
-  const fieldBounds = await template.boundingBox();
-  await page.keyboard.press('Space');
-  const templateOptions = page.getByRole('listbox');
-  await expect(templateOptions).toBeVisible();
-  const menuBounds = await templateOptions.boundingBox();
-  if (!fieldBounds || !menuBounds) throw new Error('Expected a visible template field and menu');
-  expect(Math.abs(menuBounds.width - fieldBounds.width)).toBeLessThan(2);
-  expect(Math.abs(menuBounds.x - fieldBounds.x)).toBeLessThan(2);
-  await page.keyboard.press('Escape');
-  await expect(templateOptions).toBeHidden();
-  await expect(page.getByRole('dialog')).toBeVisible();
-  await expect(template).toBeFocused();
-  await template.click();
-  await page.getByRole('option', { name: 'Customer Support' }).click();
-  await expect(template).toHaveText('Customer Support');
+  const job = (name: string) => page.getByRole('radio', { name, exact: true });
+  await job('Customer Support').check();
+  await expect(page.getByLabel(/^Mission/)).not.toHaveValue('');
   await page.getByLabel(/^Mission/).fill('A custom mission');
-  await template.click();
-  await page.getByRole('option', { name: 'Sales and GTM' }).click();
+  await job('Sales and GTM').check();
   await expect(page.getByLabel(/^Mission/)).toHaveValue('A custom mission');
-  await page.getByRole('button', { name: 'Use template mission' }).click();
+  await page.getByRole('button', { name: 'Use the suggested mission' }).click();
   await expect(page.getByLabel(/^Mission/)).not.toHaveValue('A custom mission');
   await expect(page.getByLabel(/^Mission/)).not.toHaveValue('');
   await page.keyboard.press('Escape');
@@ -150,8 +135,8 @@ test('private login, persisted workspace, keyboard dialog, themes and screenshot
   const releaseRequest = page.waitForRequest(
     (request) => request.method() === 'POST' && Boolean(request.headers()['next-action']),
   );
-  await page.getByRole('button', { name: 'Release global pause' }).click();
-  await expect(page.getByRole('button', { name: 'Pause all outbound actions' })).toBeVisible();
+  await page.getByRole('button', { name: 'Resume sending' }).click();
+  await expect(page.getByRole('button', { name: 'Pause all sending' })).toBeVisible();
   expect((await sql`SELECT paused FROM controls`)[0].paused).toBe(false);
   const captured = await releaseRequest;
   const body = captured.postDataBuffer();
@@ -168,8 +153,8 @@ test('private login, persisted workspace, keyboard dialog, themes and screenshot
   expect((await sql`SELECT paused FROM controls`)[0].paused).toBe(false);
 
   // The screenshot represents the safer paused default after exercising both real mutations.
-  await page.getByRole('button', { name: 'Pause all outbound actions' }).click();
-  await expect(page.getByRole('button', { name: 'Release global pause' })).toBeVisible();
+  await page.getByRole('button', { name: 'Pause all sending' }).click();
+  await expect(page.getByRole('button', { name: 'Resume sending' })).toBeVisible();
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Sarah', exact: true })).toBeVisible();
   await expect(page.getByRole('radio', { name: 'Light', exact: true })).toBeChecked();
@@ -207,7 +192,7 @@ test('private login, persisted workspace, keyboard dialog, themes and screenshot
   expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
   expect((await page.getByRole('banner').boundingBox())?.y).toBe(0);
   await page.getByRole('button', { name: 'Workspace navigation' }).click();
-  await expect(page.getByRole('menuitem', { name: 'Overview' })).toHaveAttribute(
+  await expect(page.getByRole('menuitem', { name: 'Home' })).toHaveAttribute(
     'aria-current',
     'page',
   );
@@ -230,7 +215,7 @@ test('validation, failed requests and pending feedback preserve entries', async 
   await page.getByRole('button', { name: 'Create agent', exact: true }).click();
   await page.getByLabel(/^Name/).fill('   ');
   await page.getByLabel(/^Mission/).fill('Help customers.');
-  await page.getByRole('button', { name: 'Create shadow agent' }).click();
+  await page.getByRole('button', { name: 'Create agent', exact: true }).click();
   await expect(page.locator('#name-error')).toBeVisible();
   await expect(page.getByLabel(/^Name/)).toHaveAttribute('aria-invalid', 'true');
   await expect(page.getByLabel(/^Name/)).toBeFocused();
@@ -246,7 +231,7 @@ test('validation, failed requests and pending feedback preserve entries', async 
       await route.fulfill({ status: 503, body: 'Service unavailable' });
     } else await route.continue();
   });
-  await page.getByRole('button', { name: 'Create shadow agent' }).click();
+  await page.getByRole('button', { name: 'Create agent', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Creating…' })).toBeDisabled();
   await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeDisabled();
   await page.keyboard.press('Escape');
@@ -258,7 +243,7 @@ test('validation, failed requests and pending feedback preserve entries', async 
   await expect(page.getByLabel(/^Name/)).toHaveValue('Sarah');
   await expect(page.getByLabel(/^Mission/)).toHaveValue('Help customers.');
   await page.unrouteAll();
-  await page.getByRole('button', { name: 'Create shadow agent' }).click();
+  await page.getByRole('button', { name: 'Create agent', exact: true }).click();
   await expect(page.getByRole('dialog')).not.toBeVisible();
   await expect(page.getByRole('status').filter({ hasText: 'Created' })).toBeVisible();
   await expect(page).toHaveURL(/\/agents\//);
@@ -300,7 +285,7 @@ test('worst-case content, full missions, text zoom, RTL and touch controls', asy
   await page.getByRole('button', { name: 'Create agent', exact: true }).click();
   await expect(page.getByLabel(/^Name/)).toHaveCSS('font-size', '16px');
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await expect(page.getByRole('button', { name: 'Create shadow agent' })).toHaveCSS(
+  await expect(page.getByRole('button', { name: 'Create agent', exact: true })).toHaveCSS(
     'transition-duration',
     '0s',
   );
@@ -398,49 +383,52 @@ test('agent directory filters and agent tasks can be reopened by URL', async ({ 
   await expect(page.getByRole('heading', { name: 'No matching agents' })).toBeVisible();
   await page.getByRole('button', { name: 'Clear filters' }).click();
   await page.getByRole('link', { name: 'Atlas', exact: true }).click();
-  await page.getByRole('tab', { name: /^Knowledge/ }).click();
+  const knowledge = page
+    .getByRole('tablist', { name: 'Agent workspace' })
+    .getByRole('tab', { name: 'Knowledge', exact: true });
+  await knowledge.click();
   await expect(page).toHaveURL(/tab=knowledge/);
   await page.reload();
-  await expect(page.getByRole('tab', { name: /^Knowledge/ })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  );
+  await expect(knowledge).toHaveAttribute('aria-selected', 'true');
   await openWorkspaceTab(page, 'Follow-ups');
   await page.goBack();
-  await expect(page.getByRole('tab', { name: /^Approvals/ })).toHaveAttribute(
+  await expect(page.getByRole('tab', { name: /^History/ })).toHaveAttribute(
     'aria-selected',
     'true',
   );
   await page.goBack();
-  await expect(page.getByRole('tab', { name: /^Knowledge/ })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  );
+  await expect(knowledge).toHaveAttribute('aria-selected', 'true');
 });
 
-test('a new agent can connect a model and enable an automatic inbox during onboarding', async ({
-  page,
-}) => {
+test('a new agent is guided from its model key to a first try', async ({ page }) => {
   await signIn(page);
   await page.getByRole('button', { name: 'Create agent', exact: true }).click();
   await page.getByLabel(/^Name/).fill('Billing assistant');
   await page.getByLabel(/^Mission/).fill('Help customers with invoices.');
-  await page.getByRole('button', { name: 'Create shadow agent' }).click();
-  const guide = page.getByRole('main');
-  await expect(page.getByRole('heading', { name: 'Connect a model' })).toBeVisible();
-  await expect(guide).toBeVisible();
-  await guide.getByLabel('OpenRouter API key').fill('local-test-key');
-  await guide.getByRole('button', { name: 'Save agent key' }).click();
-  await expect(guide.getByText('Agent key saved')).toBeVisible();
-  await guide.getByRole('link', { name: 'Continue', exact: true }).click();
-  await guide.getByRole('button', { name: 'Create agent inbox' }).click();
-  const address = guide.getByText(/@inbound\.example\.test$/);
+  await page.getByRole('button', { name: 'Create agent', exact: true }).click();
+  await expect(page).toHaveURL(/\/agents\/[^?]+$/);
+  const setup = page.getByRole('region', { name: 'Get Billing assistant working' });
+  const step = setup.locator('[aria-current="step"]');
+  await expect(step.getByRole('heading', { name: 'Connect an AI model' })).toBeVisible();
+  await setup.getByLabel('OpenRouter API key').fill('local-test-key');
+  await setup.getByRole('button', { name: 'Save key' }).click();
+  // A blank agent has a mission but nobody has told it how to work yet.
+  await expect(step.getByRole('heading', { name: 'Write its brief' })).toBeVisible();
+  await step.getByRole('link', { name: 'Write the brief' }).click();
+  await page.getByLabel('Instructions', { exact: true }).fill('Answer from the invoice history.');
+  await page.getByRole('button', { name: 'Save brief', exact: true }).click();
+  await expect(page.getByText('Brief saved.')).toBeVisible();
+  await page.getByRole('link', { name: 'Next: choose where it works' }).click();
+  await step.getByRole('button', { name: 'Create email address' }).click();
+  await expect(step.getByRole('heading', { name: 'Try it out' })).toBeVisible();
+  const address = page.getByText(/@inbound\.example\.test$/).first();
   await expect(address).toBeVisible();
   const registered = await address.textContent();
   await page.reload();
   await expect(address).toHaveText(registered!);
-  await guide.getByRole('link', { name: 'Continue', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Try a first run' })).toBeVisible();
-  await guide.getByRole('link', { name: 'Open Playground' }).click();
+  await accessible(page);
+  // Nothing has finished yet, so going live is not on offer.
+  await expect(page.getByRole('button', { name: 'Go live' })).toHaveCount(0);
+  await step.getByRole('link', { name: 'Try it out' }).click();
   await expect(page).toHaveURL(/tab=playground$/);
 });

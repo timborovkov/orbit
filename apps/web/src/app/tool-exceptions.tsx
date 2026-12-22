@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 
-import { ListFilter, Plus, X } from 'lucide-react';
+import { Plus, X } from 'lucide-react';
 
 import { saveToolExceptions } from '@/actions/tool-access';
 import { useHydrated } from '@/app/use-hydrated';
@@ -54,25 +54,25 @@ export function ExceptionEditor({
           </label>
           <div className="grid gap-3 sm:grid-cols-3">
             <label className="grid gap-1 text-sm">
-              Flow
+              While doing
               <ChoiceSelect
-                aria-label="Flow"
+                aria-label="While doing"
                 value={flow ?? ''}
                 onValueChange={(value) => setFlow((value as typeof flow) || undefined)}
                 options={[
-                  { value: '', label: 'All flows' },
+                  { value: '', label: 'Anything' },
                   ...Object.entries(flowLabels).map(([id, name]) => ({ value: id, label: name })),
                 ]}
               />
             </label>
             <label className="grid gap-1 text-sm">
-              Channel
+              Where
               <ChoiceSelect
-                aria-label="Channel"
+                aria-label="Where"
                 value={channel ?? ''}
                 onValueChange={(value) => setChannel((value as typeof channel) || undefined)}
                 options={[
-                  { value: '', label: 'All channels' },
+                  { value: '', label: 'Everywhere' },
                   ...Object.entries(channelLabels).map(([id, name]) => ({
                     value: id,
                     label: name,
@@ -81,13 +81,13 @@ export function ExceptionEditor({
               />
             </label>
             <label className="grid gap-1 text-sm">
-              Stage
+              When
               <ChoiceSelect
-                aria-label="Stage"
+                aria-label="When"
                 value={stage ?? ''}
                 onValueChange={(value) => setStage((value as typeof stage) || undefined)}
                 options={[
-                  { value: '', label: 'All stages' },
+                  { value: '', label: 'Always' },
                   ...Object.entries(stageLabels).map(([id, name]) => ({ value: id, label: name })),
                 ]}
               />
@@ -96,10 +96,10 @@ export function ExceptionEditor({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <span aria-live="polite" className="text-sm">
               {match
-                ? 'Excluded · ' + describeException(match)
+                ? 'Already blocked: ' + describeException(match)
                 : rules.some((r) => r.tool === tool)
-                  ? 'Available outside the exceptions below'
-                  : 'Available in every context'}
+                  ? 'Available except where blocked below'
+                  : 'Available everywhere'}
             </span>
             <Button
               type="button"
@@ -109,7 +109,7 @@ export function ExceptionEditor({
               onClick={() => onChange([...rules, candidate])}
             >
               <Plus />
-              Add exception
+              Block it there
             </Button>
           </div>
         </div>
@@ -127,7 +127,9 @@ export function ExceptionEditor({
                 type="button"
                 variant="ghost"
                 size="sm"
-                aria-label={'Remove ' + rule.tool + ' exception in ' + describeException(rule)}
+                aria-label={
+                  'Unblock ' + (labels[rule.tool] ?? rule.tool) + ' in ' + describeException(rule)
+                }
                 onClick={() =>
                   onChange(rules.filter((r) => exceptionKey(r) !== exceptionKey(rule)))
                 }
@@ -158,15 +160,13 @@ export function ToolExceptions({
   return (
     <section className="access-workbench space-y-4">
       <div className="editor-section-heading">
-        <h2>
-          <ListFilter className="inline size-4" /> Tool availability
-        </h2>
+        <h2>Blocked tools</h2>
         <p className="muted">
-          Granted tools are available in every flow. Add an exception to restrict a tool wherever
-          the selected conditions match.
+          The agent can use its tools in all its work. Block one here if it should stay out of some
+          of it.
         </p>
       </div>
-      <WorkspaceForm action={saveToolExceptions} label="Save exceptions" saveState>
+      <WorkspaceForm action={saveToolExceptions} label="Save blocked tools" saveState>
         <input type="hidden" name="agentId" value={agentId} />
         <input type="hidden" name="revision" value={revision} />
         <input type="hidden" name="exceptions" value={JSON.stringify(rules)} />

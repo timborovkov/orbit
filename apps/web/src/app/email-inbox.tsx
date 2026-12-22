@@ -1,49 +1,34 @@
 import Link from 'next/link';
 
-import { updateEmailMailbox } from '@/actions/email';
 import { EmailDraftReview } from '@/app/email-draft-review';
 import { KnowledgeCitations } from '@/app/knowledge-citations';
 import { MemoryCitations } from '@/app/memory-citations';
 import { SaveEmailCaseForm } from '@/app/save-evaluation-case-form';
-import { WorkspaceForm } from '@/app/workspace-form';
 import { Button } from '@/components/ui/button';
 import { formatUtcTimestamp } from '@/lib/format';
-import { EMAIL_REPLY_ROUTINE } from '@/lib/runtime/routines/settings';
 import type { getEmailInbox } from '@/lib/server/email-queries';
 
 type Inbox = Awaited<ReturnType<typeof getEmailInbox>>;
 type InboxUrl = (thread: string | undefined, threadPage?: number, messagePage?: number) => string;
 
-function MailboxSettings({
-  agentId,
-  mailbox,
-  configured,
-}: Pick<Inbox, 'mailbox' | 'configured'> & { agentId: string }) {
-  const enabled = mailbox?.enabled ?? false;
+function MailboxSummary({ agentId, mailbox }: Pick<Inbox, 'mailbox'> & { agentId: string }) {
   return (
-    <section className="email-mailbox" aria-labelledby="mailbox-heading">
+    <section className="email-mailbox" aria-labelledby="mailbox-summary-heading">
       <div>
-        <h2 id="mailbox-heading">Inbound email</h2>
+        <h2 id="mailbox-summary-heading">Email</h2>
         <p className="muted">
-          Shadow saves drafts. In Live, the reply routine controls when an email can be sent.
+          {mailbox?.enabled ? (
+            <>
+              Mail to <span className="email-address">{mailbox.address}</span> arrives here.
+            </>
+          ) : (
+            'Email is switched off, so nothing new arrives.'
+          )}
         </p>
-        {mailbox && <p className="email-address">{mailbox.address}</p>}
-        <Link
-          className="person-source-link"
-          href={`/agents/${agentId}?tab=routines#routine-${EMAIL_REPLY_ROUTINE}-heading`}
-        >
-          Email reply settings
-        </Link>
-        {!configured && <p className="muted">Configure Resend receiving to enable email.</p>}
       </div>
-      <WorkspaceForm
-        action={updateEmailMailbox}
-        label={enabled ? 'Disable email' : 'Enable email'}
-        disabled={!enabled && !configured}
-      >
-        <input type="hidden" name="agentId" value={agentId} />
-        <input type="hidden" name="enabled" value={String(!enabled)} />
-      </WorkspaceForm>
+      <Button variant="outline" asChild>
+        <Link href={`/agents/${agentId}?tab=email-channel`}>Email settings</Link>
+      </Button>
     </section>
   );
 }
@@ -231,7 +216,7 @@ export function EmailInbox({
 
   return (
     <div className="email-inbox">
-      <MailboxSettings agentId={agentId} mailbox={inbox.mailbox} configured={inbox.configured} />
+      <MailboxSummary agentId={agentId} mailbox={inbox.mailbox} />
       <ThreadList inbox={inbox} page={page} inboxUrl={inboxUrl} />
       <SelectedThread
         agentId={agentId}

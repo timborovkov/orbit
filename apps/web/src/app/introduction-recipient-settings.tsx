@@ -16,9 +16,9 @@ export function IntroductionRecipientSettings({
   return (
     <section className="space-y-4" aria-labelledby="introduction-recipient-heading">
       <div className="space-y-1">
-        <h3 id="introduction-recipient-heading">Introduction recipient</h3>
+        <h3 id="introduction-recipient-heading">Who it introduces people to</h3>
         <p className="muted">
-          Assign an internal contact to let this agent propose introductions to them.
+          Pick someone on your side. The agent then suggests introductions to them.
         </p>
         {selected && (
           <div className="wrap-break-word">

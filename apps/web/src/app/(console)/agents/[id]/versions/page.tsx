@@ -197,7 +197,7 @@ async function compareSnapshots(id: string, leftId: string, rightId: string) {
       Mission: {
         Mission: config.mission,
         Instructions: config.instructions,
-        'Engagement criteria': config.engagementCriteria,
+        'Who to respond to': config.engagementCriteria,
       },
       Models: config.models,
       Routines: config.routines ?? {},

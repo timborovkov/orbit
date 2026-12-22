@@ -82,7 +82,7 @@ export function BrowserSiteForm({ agentId, site }: { agentId: string; site?: Sit
               </FieldDescription>
             </Field>
           )}
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div>
             <Field>
               <FieldLabel htmlFor={`${id}-mode`}>What the agent may do</FieldLabel>
               <ChoiceSelect
@@ -95,47 +95,52 @@ export function BrowserSiteForm({ agentId, site }: { agentId: string; site?: Sit
               />
               <FieldDescription id={`${id}-mode-help`}>{writeModeHelp[mode]}</FieldDescription>
             </Field>
-            <Field>
-              <FieldLabel htmlFor={`${id}-limit`}>Changes per hour</FieldLabel>
-              <Input
-                id={`${id}-limit`}
-                name="writesPerHour"
-                type="number"
-                min={1}
-                max={120}
-                required
-                defaultValue={site?.writesPerHour ?? 10}
-                aria-describedby={`${id}-limit-help`}
-              />
-              <FieldDescription id={`${id}-limit-help`}>
-                Approved or not. Read-only sites ignore it.
-              </FieldDescription>
-            </Field>
-            <Field>
-              <FieldLabel htmlFor={`${id}-home`}>Start page (optional)</FieldLabel>
-              <Input
-                id={`${id}-home`}
-                name="homeUrl"
-                type="url"
-                autoComplete="off"
-                maxLength={2048}
-                defaultValue={site?.homeUrl}
-                placeholder="https://…"
-              />
-            </Field>
-            <Field>
-              <FieldLabel htmlFor={`${id}-login`}>Log-in page (optional)</FieldLabel>
-              <Input
-                id={`${id}-login`}
-                name="loginUrl"
-                type="url"
-                autoComplete="off"
-                maxLength={2048}
-                defaultValue={site?.loginUrl ?? undefined}
-                placeholder="https://…"
-              />
-            </Field>
           </div>
+          <details className="form-disclosure">
+            <summary>More options</summary>
+            <div className="form-disclosure-body grid gap-4 sm:grid-cols-2">
+              <Field>
+                <FieldLabel htmlFor={`${id}-limit`}>Changes per hour</FieldLabel>
+                <Input
+                  id={`${id}-limit`}
+                  name="writesPerHour"
+                  type="number"
+                  min={1}
+                  max={120}
+                  required
+                  defaultValue={site?.writesPerHour ?? 10}
+                  aria-describedby={`${id}-limit-help`}
+                />
+                <FieldDescription id={`${id}-limit-help`}>
+                  Approved or not. Read-only sites ignore it.
+                </FieldDescription>
+              </Field>
+              <Field>
+                <FieldLabel htmlFor={`${id}-home`}>Start page (optional)</FieldLabel>
+                <Input
+                  id={`${id}-home`}
+                  name="homeUrl"
+                  type="url"
+                  autoComplete="off"
+                  maxLength={2048}
+                  defaultValue={site?.homeUrl}
+                  placeholder="https://…"
+                />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor={`${id}-login`}>Log-in page (optional)</FieldLabel>
+                <Input
+                  id={`${id}-login`}
+                  name="loginUrl"
+                  type="url"
+                  autoComplete="off"
+                  maxLength={2048}
+                  defaultValue={site?.loginUrl ?? undefined}
+                  placeholder="https://…"
+                />
+              </Field>
+            </div>
+          </details>
         </fieldset>
         <div className="workspace-form-footer browser-form-footer">
           {site && (

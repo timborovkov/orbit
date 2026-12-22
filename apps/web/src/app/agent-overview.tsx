@@ -1,28 +1,24 @@
+import type { ReactNode } from 'react';
+
 import Link from 'next/link';
 
-import {
-  Activity,
-  ArrowRight,
-  CircleAlert,
-  CircleCheck,
-  Gauge,
-  Power,
-  Radio,
-  ScrollText,
-} from 'lucide-react';
+import { ArrowRight, CircleCheck } from 'lucide-react';
 
 import { setAgentLifecycle } from '@/actions/lifecycle';
+import { type AgentRoutine, problemHref, routineHref } from '@/app/agent-routines';
 import type { BudgetUsageView } from '@/app/budget-settings';
-import { routineState } from '@/app/routine-summary';
+import { Moment } from '@/app/moment';
+import { RoutineLinks } from '@/app/routine-links';
 import { WorkspaceForm } from '@/app/workspace-form';
 import { formatCapDollars, formatSpendDollars } from '@/lib/budget-money';
 import type { AgentBudgets } from '@/lib/budgets';
 import { formatAge, formatUtcTimestamp } from '@/lib/format';
-import { lifecycleLabels, type LifecycleState } from '@/lib/lifecycle';
-import { channelRoutines } from '@/lib/runtime/channels/registry';
-import type { StoredAgentConfig } from '@/lib/runtime/config';
+import { canAcceptBackgroundWork, type LifecycleState } from '@/lib/lifecycle';
+import { runStatusLabel } from '@/lib/run-status';
 import { sortHistoryRunsNewestFirst } from '@/lib/runtime/history-filters';
 import type { OpenRouterKeySource } from '@/lib/runtime/openrouter-key';
+import { X_PUBLISH_ROUTINE } from '@/lib/runtime/routines/settings';
+import type { RoutineBoard } from '@/lib/server/routine-board';
 import type { getAgentWorkspace } from '@/lib/server/workspace-queries';
 import type { getXReplyConnection } from '@/lib/server/x-reply-connection';
 import { plainTextSnippet } from '@/lib/text/plain-snippet';
@@ -30,26 +26,36 @@ import { plainTextSnippet } from '@/lib/text/plain-snippet';
 type Workspace = NonNullable<Awaited<ReturnType<typeof getAgentWorkspace>>>;
 
 const lifecycleSummary: Record<LifecycleState, string> = {
-  shadow: 'Working in rehearsal. Drafts and decisions are recorded, nothing is sent.',
-  live: 'Working and sending through the channels its permissions and approval rules allow.',
-  paused: 'Not taking new work. Runs already in progress finish or expire.',
-  stopped: 'Stopped. Pending work was cancelled and nothing is sent.',
+  shadow: 'It reads, decides and drafts as it would for real. Nothing is sent.',
+  live: 'It is working and can send wherever you allowed it to.',
+  paused: 'It takes no new work. Anything already in progress finishes.',
+  stopped: 'Waiting work was cancelled and nothing is sent.',
 };
 
-const lifecycleMoves: Record<LifecycleState, { to: LifecycleState; label: string }[]> = {
+const lifecycleTitle: Record<LifecycleState, string> = {
+  shadow: 'is practising',
+  live: 'is live',
+  paused: 'is paused',
+  stopped: 'is stopped',
+};
+
+const lifecycleMoves: Record<
+  LifecycleState,
+  { to: LifecycleState; label: string; primary?: boolean }[]
+> = {
   shadow: [
-    { to: 'live', label: 'Go live' },
+    { to: 'live', label: 'Go live', primary: true },
     { to: 'paused', label: 'Pause' },
   ],
   live: [
     { to: 'paused', label: 'Pause' },
-    { to: 'shadow', label: 'Return to Shadow' },
+    { to: 'shadow', label: 'Back to practice' },
   ],
   paused: [
-    { to: 'shadow', label: 'Resume in Shadow' },
-    { to: 'live', label: 'Resume Live' },
+    { to: 'live', label: 'Resume live' },
+    { to: 'shadow', label: 'Resume in practice' },
   ],
-  stopped: [{ to: 'shadow', label: 'Restart in Shadow' }],
+  stopped: [{ to: 'shadow', label: 'Restart in practice' }],
 };
 
 function plural(count: number, one: string, many: string) {
@@ -57,7 +63,6 @@ function plural(count: number, one: string, many: string) {
 }
 
 type XAccount = Awaited<ReturnType<typeof getXReplyConnection>>;
-type Mailbox = { enabled: boolean; address: string } | null | undefined;
 interface AttentionItem {
   id: string;
   text: string;
@@ -66,49 +71,71 @@ interface AttentionItem {
 }
 
 function attentionItems({
+  id: agentId,
   base,
   pendingApprovals,
   keySource,
   xAccount,
   recentFailures,
   failedKnowledge,
+  settingUp,
+  routines,
 }: {
+  id: string;
   base: string;
   pendingApprovals: number;
   keySource: OpenRouterKeySource;
   xAccount: XAccount;
   recentFailures: number;
   failedKnowledge: number;
+  /** The setup steps already ask for what is missing. */
+  settingUp: boolean;
+  routines: AgentRoutine[];
 }) {
   const items: (AttentionItem | false)[] = [
     pendingApprovals > 0 && {
       id: 'approvals',
-      text: `${plural(pendingApprovals, 'proposal is', 'proposals are')} waiting for your decision`,
+      text: `${plural(pendingApprovals, 'request is', 'requests are')} waiting for your yes or no`,
       action: 'Review',
       href: `${base}?tab=approvals`,
     },
-    keySource === 'none' && {
-      id: 'model',
-      text: 'No model key is connected, so this agent cannot run',
-      action: 'Connect OpenRouter',
-      href: `${base}?tab=access&access=openrouter`,
-    },
+    keySource === 'none' &&
+      !settingUp && {
+        id: 'model',
+        text: 'No AI model is connected, so nothing can run',
+        action: 'Connect a model',
+        href: `${base}?tab=access&access=models`,
+      },
     xAccount.connectionHealth === 'Reconnect required' && {
       id: 'x',
       text: `The X account @${xAccount.connection?.username} needs to be reconnected`,
-      action: 'Open X account',
-      href: `${base}?tab=access&access=approvals`,
+      action: 'Reconnect',
+      href: `${base}?tab=x-channel`,
     },
+    // One missing thing often blocks several activities, and one page fixes them all.
+    ...(xAccount.connection?.revokedAt
+      ? []
+      : [
+          ...Map.groupBy(
+            routines.filter((entry) => entry.state.problem),
+            (entry) => entry.state.problem,
+          ).values(),
+        ].map((blocked) => ({
+          id: `routine-${blocked[0].routine.id}`,
+          text: `${blocked.map(({ state }) => `“${state.title}”`).join(' and ')} cannot run fully. ${blocked[0].state.problem}`,
+          action: 'Fix',
+          href: problemHref(agentId, blocked[0]),
+        }))),
     recentFailures > 0 && {
       id: 'failures',
-      text: `${plural(recentFailures, 'run', 'runs')} failed or stopped early in the last 24 hours`,
-      action: 'Open History',
+      text: `${plural(recentFailures, 'piece of work', 'pieces of work')} failed in the last 24 hours`,
+      action: 'See what happened',
       href: `${base}?tab=history`,
     },
     failedKnowledge > 0 && {
       id: 'knowledge',
       text: `${plural(failedKnowledge, 'knowledge document', 'knowledge documents')} could not be processed`,
-      action: 'Open Knowledge',
+      action: 'Open knowledge',
       href: `${base}?tab=knowledge`,
     },
   ];
@@ -120,42 +147,42 @@ function StatusPanel({
   name,
   lifecycle,
   globalPaused,
+  ready,
 }: {
   id: string;
   name: string;
   lifecycle: LifecycleState;
   globalPaused: boolean;
+  /** Setup is complete, so going live is on offer. */
+  ready: boolean;
 }) {
   return (
     <section className="agent-status surface" aria-labelledby="agent-status-heading">
       <div className="agent-status-copy">
         <h2 id="agent-status-heading">
-          <Power aria-hidden="true" />
-          {name} is {lifecycle === 'shadow' ? 'in Shadow' : lifecycleLabels[lifecycle]}
+          {name} {lifecycleTitle[lifecycle]}
         </h2>
         <p className="muted">{lifecycleSummary[lifecycle]}</p>
         {globalPaused && (
           <p className="agent-status-note" role="status">
-            The workspace outbound pause is on, so nothing is sent for any agent.{' '}
-            <Link href="/">Open workspace controls</Link>
+            Sending is switched off for every agent. <Link href="/#sending">Turn it back on</Link>
           </p>
         )}
       </div>
-      <div className="agent-status-actions" role="group" aria-label="Change lifecycle">
-        {lifecycleMoves[lifecycle].map((move) => (
-          <WorkspaceForm
-            key={move.to}
-            action={setAgentLifecycle}
-            label={move.label}
-            variant="outline"
-          >
-            <input type="hidden" name="agentId" value={id} />
-            <input type="hidden" name="lifecycle" value={move.to} />
-          </WorkspaceForm>
-        ))}
-        <Link className="text-action" href={`/agents/${id}?tab=access&access=lifecycle`}>
-          All modes
-        </Link>
+      <div className="agent-status-actions" role="group" aria-label="Change mode">
+        {lifecycleMoves[lifecycle]
+          .filter((move) => ready || move.to !== 'live')
+          .map((move) => (
+            <WorkspaceForm
+              key={move.to}
+              action={setAgentLifecycle}
+              label={move.label}
+              variant={move.primary ? 'default' : 'outline'}
+            >
+              <input type="hidden" name="agentId" value={id} />
+              <input type="hidden" name="lifecycle" value={move.to} />
+            </WorkspaceForm>
+          ))}
       </div>
     </section>
   );
@@ -165,10 +192,7 @@ function AttentionPanel({ items }: { items: AttentionItem[] }) {
   return (
     <section className="surface" aria-labelledby="agent-attention-heading">
       <div className="panel-heading">
-        <h2 id="agent-attention-heading">
-          <CircleAlert aria-hidden="true" />
-          Needs you
-        </h2>
+        <h2 id="agent-attention-heading">Needs you</h2>
       </div>
       {items.length ? (
         <ul className="attention-list" role="list">
@@ -204,13 +228,10 @@ function RecentRunsPanel({
   return (
     <section className="surface" aria-labelledby="agent-recent-heading">
       <div className="panel-heading">
-        <h2 id="agent-recent-heading">
-          <Activity aria-hidden="true" />
-          Recent runs
-        </h2>
+        <h2 id="agent-recent-heading">Recent work</h2>
         {runs.length > 0 && (
           <Link className="text-action" href={`${base}?tab=history`}>
-            All runs
+            See all
             <ArrowRight aria-hidden="true" size={14} />
           </Link>
         )}
@@ -222,12 +243,10 @@ function RecentRunsPanel({
               <Link href={`${base}?run=${run.id}`}>
                 <span className="overview-run-source">{run.channelName}</span>
                 <span className="overview-run-title">
-                  {plainTextSnippet(run.sourceTitle, 100) || 'Untitled run'}
+                  {plainTextSnippet(run.sourceTitle, 100) || 'Untitled'}
                 </span>
                 <span className="overview-run-state" data-state={run.displayStatus}>
-                  {run.displayStatus === 'awaiting_approval'
-                    ? 'Awaiting approval'
-                    : run.displayStatus}
+                  {runStatusLabel(run.displayStatus)}
                 </span>
                 <time
                   dateTime={run.createdAt.toISOString()}
@@ -241,93 +260,134 @@ function RecentRunsPanel({
         </ul>
       ) : (
         <p className="panel-body muted">
-          Nothing has run yet. <Link href={`${base}?tab=playground`}>Try a first run</Link> in
-          Playground.
+          No work yet. <Link href={`${base}?tab=playground`}>Give it something to try</Link>.
         </p>
       )}
     </section>
   );
 }
 
-function ChannelsPanel({
-  base,
-  config,
-  version,
-  runningVersion,
-  xAccount,
-  mailbox,
-  approvalTools,
-}: {
-  base: string;
-  config: StoredAgentConfig;
-  version: number;
-  runningVersion?: number;
-  xAccount: XAccount;
-  mailbox: Mailbox;
-  approvalTools: string[];
-}) {
-  const approvals = new Set(approvalTools);
-  const routines = channelRoutines().map((routine) => ({
-    id: routine.id,
-    label: routine.label,
-    ...routineState(routine, config, xAccount.connection, Boolean(mailbox?.enabled), approvals),
-  }));
+interface UpNextItem {
+  id: string;
+  at: Date;
+  text: string;
+  detail: string;
+  href: string;
+}
+
+/** What it will do at a known time. Checks happen all day, so the routines list shows those. */
+function upNext(
+  id: string,
+  base: string,
+  routines: AgentRoutine[],
+  board: RoutineBoard,
+  followUps: { id: string; subject: string; dueAt: Date }[],
+): UpNextItem[] {
+  const publishing = routines.find(({ routine }) => routine.id === X_PUBLISH_ROUTINE);
+  const posts = publishing?.tone === 'on' ? publishing.planned : [];
+  return [
+    ...posts
+      .filter((run) => !run.running)
+      .map((run) => ({
+        id: run.jobId,
+        at: run.at,
+        text: 'Writes a post',
+        detail: publishing?.state.summary ?? '',
+        href: routineHref(id, X_PUBLISH_ROUTINE),
+      })),
+    ...board.delayed.map((reply) => ({
+      id: reply.id,
+      at: reply.at,
+      text: `Answers ${reply.author ?? 'a message'}`,
+      detail: 'Waits in case they write more',
+      href: routineHref(id, reply.routine),
+    })),
+    ...followUps.map((item) => ({
+      id: item.id,
+      at: item.dueAt,
+      text: item.subject,
+      detail: 'Follow-up',
+      href: `${base}?tab=follow-ups`,
+    })),
+  ]
+    .toSorted((a, b) => a.at.getTime() - b.at.getTime())
+    .slice(0, 5);
+}
+
+function UpNextPanel({ items, working }: { items: UpNextItem[]; working: boolean }) {
   return (
-    <section className="surface" aria-labelledby="agent-channels-heading">
+    <section className="surface" aria-labelledby="agent-next-heading">
       <div className="panel-heading">
-        <h2 id="agent-channels-heading">
-          <Radio aria-hidden="true" />
-          Channels and routines
-        </h2>
-        <Link className="text-action" href={`${base}?tab=routines`}>
-          Manage
-        </Link>
+        <h2 id="agent-next-heading">Up next</h2>
       </div>
-      <dl className="overview-facts">
-        <div>
-          <dt>Email</dt>
-          <dd>
-            {mailbox?.enabled ? (
-              mailbox.address
-            ) : (
-              <Link href={`${base}?tab=email`}>
-                {mailbox ? `${mailbox.address} · disabled` : 'Set up email'}
+      {working && items.length ? (
+        <ol className="up-next">
+          {items.map((item) => (
+            <li key={item.id}>
+              <Link href={item.href}>
+                <Moment at={item.at.toISOString()} />
+                <span>
+                  <strong>{item.text}</strong>
+                  <small>{item.detail}</small>
+                </span>
               </Link>
-            )}
-          </dd>
-        </div>
-        <div>
-          <dt>X</dt>
-          <dd>
-            {xAccount.connection ? (
-              `@${xAccount.connection.username}`
-            ) : (
-              <Link href={`${base}?tab=access&access=approvals`}>Not connected</Link>
-            )}
-          </dd>
-        </div>
-      </dl>
-      {runningVersion && runningVersion !== version && (
-        // Routine states come from the saved settings, which the agent picks up on activation.
-        <p className="muted">
-          Routines as saved in version {version}. The agent runs version {runningVersion}.
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <p className="panel-body muted">
+          {working
+            ? 'No posts or follow-ups are planned. It still answers what comes in.'
+            : 'Nothing happens until you resume it.'}
         </p>
       )}
-      <ul className="overview-routines" role="list">
-        {routines.map((routine) => (
-          <li key={routine.id} data-enabled={routine.enabled}>
-            <span>{routine.label}</span>
-            <span className="overview-routine-state">{routine.summary}</span>
-          </li>
-        ))}
-      </ul>
+    </section>
+  );
+}
+
+function RoutinesPanel({
+  id,
+  base,
+  version,
+  runningVersion,
+  routines,
+}: {
+  id: string;
+  base: string;
+  version: number;
+  runningVersion?: number;
+  routines: AgentRoutine[];
+}) {
+  const active = routines.filter(({ tone }) => tone !== 'off');
+  const off = routines.length - active.length;
+  return (
+    <section className="surface" aria-labelledby="agent-routines-heading">
+      <div className="panel-heading">
+        <h2 id="agent-routines-heading">Routines</h2>
+        <Link className="text-action" href={`${base}?tab=routines`}>
+          Change
+          <span className="sr-only"> routines</span>
+        </Link>
+      </div>
+      {runningVersion && runningVersion !== version && (
+        // Routine states come from the saved settings, which the agent picks up on activation.
+        <p className="panel-body muted">
+          As saved in version {version}. The agent still runs version {runningVersion}.
+        </p>
+      )}
+      <RoutineLinks agentId={id} routines={active} />
+      {off > 0 && (
+        <p className="routines-off muted">
+          {active.length ? `${off} more ${off === 1 ? 'is' : 'are'} off.` : 'All of them are off.'}
+        </p>
+      )}
     </section>
   );
 }
 
 function spendLine(micros: bigint, capCents: number | null) {
   const spent = formatSpendDollars(micros);
-  return capCents === null ? `${spent} · no cap` : `${spent} of ${formatCapDollars(capCents)}`;
+  return capCents === null ? `${spent} · no limit` : `${spent} of ${formatCapDollars(capCents)}`;
 }
 
 function UsagePanel({
@@ -342,27 +402,18 @@ function UsagePanel({
   scheduledFollowUps: number;
 }) {
   const facts = [
-    ['Spend today', spendLine(usage.day.spendMicros, budgets.dailySpendCents)],
-    ['Spend this month', spendLine(usage.month.spendMicros, budgets.monthlySpendCents)],
-    ['Model calls today', `${usage.day.requests} of ${budgets.dailyRequests}`],
-    ['Sent today', `${usage.day.outboundActions} of ${budgets.dailyOutboundActions}`],
-    [
-      'In progress',
-      plural(usage.activeRuns, 'run', 'runs') +
-        (scheduledFollowUps > 0
-          ? ` · ${plural(scheduledFollowUps, 'follow-up', 'follow-ups')} scheduled`
-          : ''),
-    ],
+    ['Spent today', spendLine(usage.day.spendMicros, budgets.dailySpendCents)],
+    ['Spent this month', spendLine(usage.month.spendMicros, budgets.monthlySpendCents)],
+    ['Messages and posts sent today', String(usage.day.outboundActions)],
+    ['Working on now', String(usage.activeRuns)],
+    ['Follow-ups planned', String(scheduledFollowUps)],
   ];
   return (
     <section className="surface" aria-labelledby="agent-usage-heading">
       <div className="panel-heading">
-        <h2 id="agent-usage-heading">
-          <Gauge aria-hidden="true" />
-          Usage
-        </h2>
+        <h2 id="agent-usage-heading">Today</h2>
         <Link className="text-action" href={`${base}?tab=access&access=budgets`}>
-          Budgets
+          Spending limits
         </Link>
       </div>
       <dl className="overview-facts">
@@ -377,46 +428,12 @@ function UsagePanel({
   );
 }
 
-function BriefPanel({
-  base,
-  mission,
-  version,
-  runningVersion,
-}: {
-  base: string;
-  mission: string;
-  version: number;
-  runningVersion?: number;
-}) {
-  return (
-    <section className="surface" aria-labelledby="agent-brief-heading">
-      <div className="panel-heading">
-        <h2 id="agent-brief-heading">
-          <ScrollText aria-hidden="true" />
-          Brief
-        </h2>
-        <Link className="text-action" href={`${base}?tab=configure`}>
-          Edit
-        </Link>
-      </div>
-      <div className="panel-body">
-        <p className="overview-mission">{plainTextSnippet(mission, 320) || 'No mission yet.'}</p>
-        <p className="muted">
-          {runningVersion && runningVersion !== version
-            ? `Running version ${runningVersion} · editing version ${version}`
-            : `Configuration version ${version}`}
-        </p>
-      </div>
-    </section>
-  );
-}
-
 export function AgentOverview({
   id,
   name,
+  setup,
   lifecycle,
   globalPaused,
-  config,
   version,
   runningVersion,
   history,
@@ -426,17 +443,18 @@ export function AgentOverview({
   budgets,
   keySource,
   xAccount,
-  mailbox,
-  approvalTools,
+  routines,
+  board,
   failedKnowledge,
-  scheduledFollowUps,
+  followUps,
   renderedAt,
 }: {
   id: string;
   name: string;
+  /** The remaining setup steps, while there are any. */
+  setup?: ReactNode;
   lifecycle: LifecycleState;
   globalPaused: boolean;
-  config: StoredAgentConfig;
   version: number;
   runningVersion?: number;
   history: Workspace['history'];
@@ -447,53 +465,67 @@ export function AgentOverview({
   budgets: AgentBudgets;
   keySource: OpenRouterKeySource;
   xAccount: XAccount;
-  mailbox: Mailbox;
-  approvalTools: string[];
+  routines: AgentRoutine[];
+  board: RoutineBoard;
   failedKnowledge: number;
-  scheduledFollowUps: number;
+  /** Those still to come. */
+  followUps: { id: string; subject: string; dueAt: Date }[];
   renderedAt: string;
 }) {
   const base = `/agents/${id}`;
   const now = new Date(renderedAt);
   const runs = sortHistoryRunsNewestFirst(history);
+  const items = attentionItems({
+    id,
+    base,
+    pendingApprovals,
+    keySource,
+    xAccount,
+    recentFailures,
+    failedKnowledge,
+    settingUp: Boolean(setup),
+    routines,
+  });
+  // A new agent has nothing to report, so its setup steps are the whole page.
+  if (setup && !runs.length)
+    return (
+      <div className="agent-overview agent-overview-new">
+        {setup}
+        {items.length > 0 && <AttentionPanel items={items} />}
+      </div>
+    );
   return (
     <div className="agent-overview">
-      <StatusPanel id={id} name={name} lifecycle={lifecycle} globalPaused={globalPaused} />
+      <StatusPanel
+        id={id}
+        name={name}
+        lifecycle={lifecycle}
+        globalPaused={globalPaused}
+        ready={!setup}
+      />
+      {setup}
       <div className="agent-overview-grid">
         <div className="agent-overview-column">
-          <AttentionPanel
-            items={attentionItems({
-              base,
-              pendingApprovals,
-              keySource,
-              xAccount,
-              recentFailures,
-              failedKnowledge,
-            })}
+          <AttentionPanel items={items} />
+          <UpNextPanel
+            items={upNext(id, base, routines, board, followUps)}
+            working={canAcceptBackgroundWork(lifecycle)}
           />
           <RecentRunsPanel base={base} runs={runs} now={now} />
         </div>
         <div className="agent-overview-column">
-          <ChannelsPanel
+          <RoutinesPanel
+            id={id}
             base={base}
-            config={config}
             version={version}
             runningVersion={runningVersion}
-            xAccount={xAccount}
-            mailbox={mailbox}
-            approvalTools={approvalTools}
+            routines={routines}
           />
           <UsagePanel
             base={base}
             usage={usage}
             budgets={budgets}
-            scheduledFollowUps={scheduledFollowUps}
-          />
-          <BriefPanel
-            base={base}
-            mission={config.mission}
-            version={version}
-            runningVersion={runningVersion}
+            scheduledFollowUps={followUps.length}
           />
         </div>
       </div>

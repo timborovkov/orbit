@@ -4,24 +4,25 @@ import {
   Cpu,
   Fingerprint,
   Globe,
-  KeyRound,
-  PauseCircle,
+  HandCoins,
+  Handshake,
   Plug,
+  Power,
   Radar,
-  Scale,
-  ShieldCheck,
+  ShieldBan,
+  ShieldQuestion,
   SlidersHorizontal,
-  WalletCards,
 } from 'lucide-react';
 
-export const configurationSections = [
+/** The parts of a template, which edits every default in one form. */
+export const templateSections = [
   {
     id: 'identity',
     title: 'Identity',
     icon: Fingerprint,
-    summary: 'Profile and purpose',
-    description: 'Give the agent a name and a goal it can work towards.',
-    fields: ['name', 'role', 'mission', 'personality'],
+    summary: 'Role and purpose',
+    description: 'Set the role, mission and voice for new agents using this template.',
+    fields: ['role', 'mission', 'personality'],
   },
   {
     id: 'behaviour',
@@ -50,17 +51,88 @@ export const configurationSections = [
   },
 ];
 
-export const accessSections = [
-  { id: 'lifecycle', category: 'Operation', title: 'Lifecycle', icon: PauseCircle },
-  { id: 'budgets', category: 'Operation', title: 'Budgets', icon: WalletCards },
-  { id: 'approvals', category: 'Permissions', title: 'Approval rules', icon: Scale },
-  { id: 'commitments', category: 'Permissions', title: 'Commitments', icon: CalendarClock },
-  { id: 'consent', category: 'Permissions', title: 'Consent', icon: ShieldCheck },
-  { id: 'availability', category: 'Permissions', title: 'Tool availability', icon: ShieldCheck },
-  { id: 'skills', category: 'Tools and connections', title: 'Skills', icon: BookOpen },
-  { id: 'mcp', category: 'Tools and connections', title: 'MCP', icon: Plug },
-  { id: 'feeds', category: 'Tools and connections', title: 'Social feeds', icon: Globe },
-  { id: 'research', category: 'Tools and connections', title: 'Web research', icon: Globe },
-  { id: 'treg', category: 'Tools and connections', title: 'Treg', icon: Plug },
-  { id: 'openrouter', category: 'Tools and connections', title: 'OpenRouter', icon: KeyRound },
+const control = 'Control';
+const abilities = 'What it can use';
+const engine = 'Under the hood';
+
+/** `terms` are the other words an administrator may search for. */
+export const settingsSections = [
+  {
+    id: 'lifecycle',
+    category: control,
+    title: 'On, off and practice',
+    icon: Power,
+    terms: 'lifecycle activate pause shadow practice live stop operating mode',
+  },
+  {
+    id: 'approvals',
+    category: control,
+    title: 'Ask me first',
+    icon: ShieldQuestion,
+    terms: 'approval rules review threshold expiration permission reject',
+  },
+  {
+    id: 'budgets',
+    category: control,
+    title: 'Spending limits',
+    icon: HandCoins,
+    terms: 'budgets spend cost cap daily monthly usage requests',
+  },
+  {
+    id: 'skills',
+    category: abilities,
+    title: 'Skills',
+    icon: BookOpen,
+    terms: 'playbooks how-to instructions library',
+  },
+  {
+    id: 'research',
+    category: abilities,
+    title: 'Web research',
+    icon: Globe,
+    terms: 'Firecrawl web search crawl seeds sources',
+  },
+  {
+    id: 'commitments',
+    category: abilities,
+    title: 'Follow-ups',
+    icon: CalendarClock,
+    terms: 'commitments reminder schedule wait for reply',
+  },
+  {
+    id: 'consent',
+    category: abilities,
+    title: 'People and introductions',
+    icon: Handshake,
+    terms: 'recipient consent opt in evidence introduce',
+  },
+  {
+    id: 'mcp',
+    category: abilities,
+    title: 'Connected tools',
+    icon: Plug,
+    terms: 'MCP servers connections integrations',
+  },
+  {
+    id: 'treg',
+    category: abilities,
+    title: 'Company and people data',
+    icon: Plug,
+    terms: 'Treg provider API key credentials catalog',
+  },
+  {
+    id: 'models',
+    category: engine,
+    title: 'AI model',
+    icon: Cpu,
+    terms:
+      'OpenRouter provider API key credentials connection evaluator main reasoning temperature',
+  },
+  {
+    id: 'availability',
+    category: engine,
+    title: 'Blocked tools',
+    icon: ShieldBan,
+    terms: 'tool availability enabled exceptions',
+  },
 ] as const;

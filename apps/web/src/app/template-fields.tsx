@@ -1,12 +1,8 @@
 'use client';
 
-import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 
-import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
-
-import { AgentSettingsNav } from '@/app/agent-settings-nav';
-import { configurationSections as groups } from '@/app/agent-settings-sections';
+import { templateSections as groups } from '@/app/agent-settings-sections';
 import { XSearchFields } from '@/app/discovery-fields';
 import { type ModelEditorOptions, ModelProfilesEditor } from '@/app/model-profiles-editor';
 import { WorkspaceField } from '@/app/workspace-field';
@@ -14,8 +10,6 @@ import { configFields, discoverySettings, type StoredAgentConfig } from '@/lib/r
 import { modelProfiles } from '@/lib/runtime/model-profiles';
 import { configuredXQueries } from '@/lib/runtime/x/search-query';
 
-const shortFields = new Set(['name', 'role']);
-const requiredFields = new Set(['name']);
 const definitions = new Map<string, (typeof configFields)[number]>(
   configFields.map((field) => [field[0], field]),
 );
@@ -29,30 +23,17 @@ const fieldGuidance: Partial<Record<(typeof configFields)[number][0], string>> =
   engagementCriteria: 'Describe which messages are worth acting on and which to skip.',
 };
 
-export function ConfigFields({
+/** Every default a template passes on, in one form. */
+export function TemplateFields({
   config,
   prefix,
-  template = false,
-  agentId,
-  identityContent,
   modelOptions,
 }: {
   config: StoredAgentConfig;
   modelOptions: ModelEditorOptions;
   prefix: string;
-  template?: boolean;
-  agentId?: string;
-  identityContent?: ReactNode;
 }) {
-  const requested = useSearchParams().get('config');
-  const linkedSection = groups.find((group) => group.id === requested)?.id ?? 'identity';
-  const [active, setActive] = useState(template ? 'identity' : linkedSection);
-  const [lastLinkedSection, setLastLinkedSection] = useState(linkedSection);
-  if (!template && linkedSection !== lastLinkedSection) {
-    setLastLinkedSection(linkedSection);
-    setActive(linkedSection);
-  }
-
+  const [active, setActive] = useState('identity');
   const invalidField = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
 
   useLayoutEffect(() => {
@@ -64,20 +45,10 @@ export function ConfigFields({
     field?.reportValidity();
   }, [active]);
 
-  function selectSection(id: string) {
-    if (id === active) return;
-    setActive(id);
-    if (template) return;
-    const url = new URL(window.location.href);
-    url.searchParams.set('tab', 'configure');
-    url.searchParams.set('config', id);
-    window.history.pushState(null, '', url);
-  }
-
   const discovery = discoverySettings(config);
   return (
     <div
-      className={template ? 'config-editor' : 'config-editor config-editor-settings'}
+      className="config-editor"
       onInvalidCapture={(event) => {
         const field = event.target;
         if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement)) return;
@@ -93,7 +64,7 @@ export function ConfigFields({
         }
         if (panel.hidden) {
           invalidField.current = field;
-          selectSection(panel.dataset.configSection);
+          setActive(panel.dataset.configSection);
           return;
         }
         requestAnimationFrame(() => {
@@ -102,28 +73,24 @@ export function ConfigFields({
         });
       }}
     >
-      {template ? (
-        <nav className="config-sections" aria-label="Configuration sections">
-          {groups.map((group) => (
-            <button
-              key={group.id}
-              type="button"
-              aria-pressed={active === group.id}
-              aria-controls={`${prefix}-${group.id}-panel`}
-              onClick={() => {
-                selectSection(group.id);
-              }}
-            >
-              <group.icon size={16} aria-hidden="true" />
-              <span>
-                {group.title} <small>{group.summary}</small>
-              </span>
-            </button>
-          ))}
-        </nav>
-      ) : (
-        <AgentSettingsNav />
-      )}
+      <nav className="config-sections" aria-label="Configuration sections">
+        {groups.map((group) => (
+          <button
+            key={group.id}
+            type="button"
+            aria-pressed={active === group.id}
+            aria-controls={`${prefix}-${group.id}-panel`}
+            onClick={() => {
+              setActive(group.id);
+            }}
+          >
+            <group.icon size={16} aria-hidden="true" />
+            <span>
+              {group.title} <small>{group.summary}</small>
+            </span>
+          </button>
+        ))}
+      </nav>
       <div className="config-fields-body">
         {groups.map((group) => (
           <section
@@ -139,16 +106,11 @@ export function ConfigFields({
               <h2 tabIndex={-1} id={`${prefix}-${group.id}-title`}>
                 {group.title}
               </h2>
-              <p className="muted">
-                {template && group.id === 'identity'
-                  ? 'Set the role, mission and voice for new agents using this template.'
-                  : group.description}
-              </p>
+              <p className="muted">{group.description}</p>
             </div>
             {group.id === 'discovery' ? (
               <XSearchFields
                 key={JSON.stringify([discovery, config.xSearchQuerySettings])}
-                agentId={agentId}
                 prefix={prefix}
                 initialQueries={configuredXQueries(config)}
                 initialPaused={discovery.paused}
@@ -161,9 +123,8 @@ export function ConfigFields({
               <div className={`editor-fields editor-fields-${group.id}`}>
                 {group.fields.map((key) => {
                   const definition = definitions.get(key);
-                  if (!definition || (template && key === 'name')) return null;
+                  if (!definition) return null;
                   const [name, label] = definition;
-                  const short = shortFields.has(name);
                   return (
                     <WorkspaceField
                       key={name}
@@ -171,35 +132,14 @@ export function ConfigFields({
                       name={name}
                       label={label}
                       initialValue={config[name]}
-                      required={requiredFields.has(name)}
-                      pattern={name === 'name' ? String.raw`.*\S.*` : undefined}
-                      patternHint={
-                        name === 'name'
-                          ? 'Enter a name with at least one visible character.'
-                          : undefined
-                      }
-                      markdown={!short}
+                      markdown={name !== 'role'}
                       compactMarkdown={name === 'personality'}
                       description={fieldGuidance[name]}
-                      maxLength={name === 'name' ? 80 : name === 'mission' ? 2000 : 12000}
+                      maxLength={name === 'mission' ? 2000 : 12000}
                     />
                   );
                 })}
               </div>
-            )}
-            {group.id === 'identity' && identityContent}
-            {group.id === 'models' && agentId && (
-              <p className="field-hint">
-                Manage the API key in{' '}
-                <Link
-                  className="knowledge-source-link"
-                  href={`/agents/${agentId}?tab=access&access=openrouter`}
-                  scroll={false}
-                >
-                  Access → OpenRouter
-                </Link>
-                .
-              </p>
             )}
           </section>
         ))}

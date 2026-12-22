@@ -86,7 +86,7 @@ export async function listEvaluationWorkspace(agentId?: string) {
       const id = row.sourceChannel ?? channelAdapter(row.sourceKind)?.id;
       return {
         ...row,
-        sourceLabel: id ? channelLabel(id) : 'Playground',
+        sourceLabel: id ? channelLabel(id) : 'Try-out',
         externalSourceHref: channelItemHref(sourceProvider, sourceProviderId),
       };
     }),
@@ -167,7 +167,7 @@ export async function getEvaluationComparison(comparisonId: string) {
 
   return {
     comparison,
-    sourceLabel: channelId ? channelLabel(channelId) : 'Playground',
+    sourceLabel: channelId ? channelLabel(channelId) : 'Try-out',
     externalSourceHref: channelItemHref(comparison.sourceProvider, comparison.sourceProviderId),
     preferDraftAnswer: channelAdapter(channelId)?.run.mode === 'draft',
     left: {

@@ -2,7 +2,6 @@ import { describe, expect, test } from 'bun:test';
 
 import {
   accessSectionPanelHidden,
-  knowledgeSectionPanelHidden,
   latestPersistedRun,
   PLAYGROUND_ATTACHMENTS_UNSUPPORTED,
   playgroundAttachmentRejection,
@@ -31,8 +30,6 @@ describe('access section panel visibility', () => {
   test('keeps inactive panels mounted via hidden rather than unmounting', () => {
     expect(accessSectionPanelHidden('budgets', 'budgets')).toBe(false);
     expect(accessSectionPanelHidden('budgets', 'consent')).toBe(true);
-    expect(knowledgeSectionPanelHidden('documents', 'documents')).toBe(false);
-    expect(knowledgeSectionPanelHidden('documents', 'inspector')).toBe(true);
   });
 });
 

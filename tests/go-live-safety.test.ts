@@ -13,9 +13,14 @@ import { runAsPrincipal } from '@/lib/principal';
 import { pruneBrowserScreenshots } from '@/lib/runtime/browser/store';
 import { bindBrowserSubmit, browserFollowExists } from '@/lib/runtime/browser/submit';
 import { pinMcpTools } from '@/lib/runtime/mcp';
+import { routineActionPolicy } from '@/lib/runtime/routines/responses';
+import { X_DISCOVERY_ROUTINE } from '@/lib/runtime/routines/settings';
+import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 import { addDoNotContact, removeDoNotContact } from '@/lib/server/do-not-contact';
 import { persistLifecycle } from '@/lib/server/lifecycle-mutations';
 import { persistMcpConnection } from '@/lib/server/mcp-mutations';
+import { persistRoutineSetting } from '@/lib/server/routine-mutations';
+import { persistConfigurationSection } from '@/lib/server/workspace-mutations';
 
 const databaseUrl =
   process.env.TEST_DATABASE_URL ?? 'postgres://orbit:orbit_dev@127.0.0.1:5432/orbit_test';
@@ -226,4 +231,67 @@ test('MCP pins survive a save that omits them, and trusting a tool is audited', 
       `Accepted changed MCP tools on ${name}: lookup`,
     ]),
   );
+});
+
+test('saving one part of the configuration keeps what someone else saved in another', async () => {
+  const id = randomUUID();
+  await sql`INSERT INTO agents(id,name,mission,budgets) VALUES(${id},'Sections','Old mission','{}')`;
+  agents.push(id);
+  await sql`INSERT INTO agent_configurations(agent_id,version,config,actor)
+    SELECT ${id},1,config || '{"name":"Sections","mission":"Old mission"}'::jsonb,'fixture' FROM templates WHERE id='support'`;
+  const save = (section: 'brief' | 'discovery', values: Record<string, string | boolean>) =>
+    persistConfigurationSection(actor, id, 1, section, values);
+  expect(await save('discovery', { xDiscoveryPaused: true })).toEqual({ version: 2 });
+  // This form was opened before version 2, which did not touch the brief.
+  expect(await save('brief', { mission: 'New mission' })).toEqual({ version: 3 });
+  const [latest] =
+    await sql`SELECT config FROM agent_configurations WHERE agent_id=${id} ORDER BY version DESC LIMIT 1`;
+  expect(latest!.config).toMatchObject({ mission: 'New mission', xDiscoveryPaused: true });
+  // Now the brief itself moved on, so an older copy of it must not win.
+  expect(await save('brief', { mission: 'Stale mission' })).toEqual({ changed: true });
+});
+
+test('searching asks first or not by its own choice, saved with its searches and permission', async () => {
+  const id = randomUUID();
+  await sql`INSERT INTO agents(id,name,mission,budgets) VALUES(${id},'Searches','Find people','{}')`;
+  agents.push(id);
+  const [configuration] = await sql`INSERT INTO agent_configurations(agent_id,version,config,actor)
+    SELECT ${id},1,config || '{"name":"Searches"}'::jsonb,'fixture' FROM templates WHERE id='support' RETURNING id`;
+  const [searched, inbound] = [randomUUID(), randomUUID()];
+  await sql`INSERT INTO simulation_runs(id,agent_id,configuration_id,input,actor,origin,channel,result,expires_at) VALUES
+    (${searched},${id},${configuration!.id},'A found post','fixture','discovery','x','{}',now()),
+    (${inbound},${id},${configuration!.id},'A mention','fixture','channel','x','{}',now())`;
+  const choose = (version: number, mode: 'approval' | 'automatic', query: string) =>
+    persistRoutineSetting(
+      actor,
+      id,
+      version,
+      X_DISCOVERY_ROUTINE,
+      { enabled: true, mode },
+      {
+        permissions: { [X_REPLY_ACTION]: true },
+        discovery: { xSearchQueries: [query], xSearchQuery: query },
+      },
+    );
+  const waits = async (runId: string) =>
+    (
+      await db().transaction((tx) =>
+        routineActionPolicy(tx, { agentId: id, type: X_REPLY_ACTION, runId }),
+      )
+    ).requiresApproval;
+
+  expect(await choose(1, 'approval', 'audit trail')).toHaveProperty('message');
+  const [agent] = await sql`SELECT enabled_tools FROM agents WHERE id=${id}`;
+  expect(agent!.enabled_tools).toContain(X_REPLY_ACTION);
+  const [saved] =
+    await sql`SELECT config FROM agent_configurations WHERE agent_id=${id} AND version=2`;
+  expect(saved!.config).toMatchObject({ xSearchQueries: ['audit trail'], xDiscoveryPaused: false });
+  expect(await waits(searched)).toBe(true);
+  // Mentions have a choice of their own.
+  expect(await waits(inbound)).toBe(false);
+
+  // A form opened before that save must not replace the newer searches.
+  expect(await choose(1, 'automatic', 'stale query')).toHaveProperty('error');
+  expect(await choose(2, 'automatic', 'audit trail')).toHaveProperty('message');
+  expect(await waits(searched)).toBe(false);
 });

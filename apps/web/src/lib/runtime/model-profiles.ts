@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 export const modelStages = ['evaluator', 'main'] as const;
 export type ModelStage = (typeof modelStages)[number];
-export const modelStageLabels = { evaluator: 'Incoming evaluator', main: 'Main' };
+export const modelStageLabels = { evaluator: 'Screening', main: 'Main' };
 export const defaultOutputTokens = 3000;
 // Admin chat sends this as a structured-output schema. Some providers (Relace) reject a string that
 // has both a pattern and separate length bounds, so the pattern carries the length.

@@ -22,6 +22,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { formatAge, formatUtcTimestamp } from '@/lib/format';
+import { runStatusLabel } from '@/lib/run-status';
 import {
   defaultHistoryFilters,
   filterHistoryRuns,
@@ -42,36 +43,33 @@ type WorkspaceVersions = NonNullable<Awaited<ReturnType<typeof getAgentWorkspace
 const PAGE_SIZE = 20;
 
 const statusOptions: { value: HistoryFilterStatus; label: string }[] = [
-  { value: 'all', label: 'All statuses' },
-  { value: 'completed', label: 'Completed' },
-  { value: 'failed', label: 'Failed' },
-  { value: 'queued', label: 'Queued' },
-  { value: 'running', label: 'Running' },
-  { value: 'awaiting_approval', label: 'Awaiting approval' },
-  { value: 'deferred', label: 'Deferred' },
-  { value: 'interrupted', label: 'Interrupted' },
+  { value: 'all', label: 'Any result' },
+  ...(
+    [
+      'completed',
+      'failed',
+      'interrupted',
+      'awaiting_approval',
+      'running',
+      'queued',
+      'deferred',
+    ] as const
+  ).map((value) => ({ value, label: runStatusLabel(value) })),
 ];
 
-function statusLabel(status: string) {
-  if (status === 'awaiting_approval') return 'Awaiting approval';
-  return status;
-}
-
 function StatusBadge({ status }: { status: string }) {
+  const label = runStatusLabel(status);
   if (status === 'completed') {
     return (
       <Badge className="border-transparent bg-emerald-600/15 text-emerald-800 dark:bg-emerald-400/15 dark:text-emerald-300">
-        completed
+        {label}
       </Badge>
     );
   }
   if (status === 'failed' || status === 'interrupted') {
-    return <Badge variant="destructive">{status}</Badge>;
+    return <Badge variant="destructive">{label}</Badge>;
   }
-  if (status === 'awaiting_approval') {
-    return <Badge variant="outline">Awaiting approval</Badge>;
-  }
-  return <Badge variant="secondary">{statusLabel(status)}</Badge>;
+  return <Badge variant={status === 'awaiting_approval' ? 'outline' : 'secondary'}>{label}</Badge>;
 }
 
 export function HistoryWorkbench({
@@ -122,12 +120,10 @@ export function HistoryWorkbench({
       <div className="history-primary">
         <section id="history">
           <div className="editor-section-heading">
-            <h2>Runs</h2>
+            <h2>History</h2>
             <nav className="history-shortcuts" aria-label="Related history">
-              {activityEvents.length > 0 && (
-                <a href="#activity-timeline-heading">Follow-ups &amp; outbound activity</a>
-              )}
-              <Link href={`/agents/${agentId}/versions`}>Browse and compare versions</Link>
+              {activityEvents.length > 0 && <a href="#activity-timeline-heading">What it sent</a>}
+              <Link href={`/agents/${agentId}/versions`}>Earlier briefs</Link>
             </nav>
           </div>
 
@@ -146,18 +142,17 @@ export function HistoryWorkbench({
             <div className="history-empty">
               <History size={24} aria-hidden="true" />
               <p>
-                No runs yet.{' '}
+                Nothing yet. Everything the agent works on is listed here.{' '}
                 <Link className="person-source-link" href={`/agents/${agentId}?tab=playground`}>
-                  Open Playground
-                </Link>{' '}
-                to start a run.
+                  Try it out
+                </Link>
               </p>
             </div>
           )}
           {history.length > 0 && !filtered.length && (
             <div className="history-empty">
               <History size={24} aria-hidden="true" />
-              <p>No runs match these filters.</p>
+              <p>Nothing matches these filters.</p>
             </div>
           )}
 
@@ -166,7 +161,7 @@ export function HistoryWorkbench({
               <div key={group.dayKey} className="history-day-group">
                 <h3 className="history-day-heading">{group.label}</h3>
                 {group.runs.map((run) => {
-                  const title = plainTextSnippet(run.sourceTitle, 100) || 'Untitled run';
+                  const title = plainTextSnippet(run.sourceTitle, 100) || 'Untitled';
                   const author = run.authorHandle ? plainTextSnippet(run.authorHandle, 40) : null;
                   return (
                     <details
@@ -230,14 +225,14 @@ export function HistoryWorkbench({
                         className="person-source-link"
                         href={`/agents/${agentId}/chat?run=${run.id}`}
                       >
-                        Ask about this run
+                        Ask the agent about this
                       </Link>
                       {run.displayStatus === 'awaiting_approval' && (
                         <Link
                           className="person-source-link"
                           href={`/approvals?agent=${agentId}&run=${run.id}`}
                         >
-                          Review pending approvals
+                          Review what it wants to do
                         </Link>
                       )}
                       <RunContent
@@ -325,7 +320,7 @@ function RunFilters({
         type="search"
         ref={searchRef}
         aria-label="Search runs"
-        placeholder="Search title, author or run ID"
+        placeholder="Search by text or person"
         value={filters.query ?? ''}
         onChange={(event) => updateFilters({ ...filters, query: event.target.value })}
       />
@@ -357,7 +352,7 @@ function RunFilters({
           <SelectValue placeholder="Source" />
         </SelectTrigger>
         <SelectContent>
-          <SelectItem value="all">All sources</SelectItem>
+          <SelectItem value="all">Everywhere</SelectItem>
           {sources.map((source) => (
             <SelectItem key={source} value={source}>
               {source}
@@ -379,16 +374,16 @@ function RunFilters({
           <SelectValue placeholder="Version" />
         </SelectTrigger>
         <SelectContent>
-          <SelectItem value="all">All versions</SelectItem>
+          <SelectItem value="all">Any brief</SelectItem>
           {versions.map((version) => (
             <SelectItem key={version.id} value={version.id}>
-              Version {version.version}
+              Brief version {version.version}
             </SelectItem>
           ))}
         </SelectContent>
       </Select>
       <span className="field-hint" role="status">
-        {shown} of {total} runs
+        {shown} of {total}
       </span>
       {(filters.query ||
         filters.status !== 'all' ||

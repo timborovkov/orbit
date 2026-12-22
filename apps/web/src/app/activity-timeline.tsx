@@ -19,8 +19,8 @@ export function ActivityTimeline({ events }: { events: ActivityEventRow[] }) {
   return (
     <section className="activity-timeline" aria-labelledby="activity-timeline-heading">
       <div className="editor-section-heading">
-        <h2 id="activity-timeline-heading">Follow-ups & outbound activity</h2>
-        <p className="muted">Follow-up outcomes and channel deliveries.</p>
+        <h2 id="activity-timeline-heading">What it sent</h2>
+        <p className="muted">Messages, posts and follow-ups, and what came of them.</p>
       </div>
       <ol className="activity-timeline-list">
         {events.map((event) => (

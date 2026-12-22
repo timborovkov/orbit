@@ -115,7 +115,7 @@ export async function enqueueSimulation({
       : { error: result.error };
   }
   return {
-    message: 'Simulation queued. The worker will run it shortly.',
+    message: 'Started. This can take a minute.',
     runId: result.runId,
     jobId: result.jobId,
   };

@@ -35,9 +35,7 @@ export function DmInbox({
       {!inbox.threads.length && (
         <p>
           No conversations on this page.{' '}
-          <Link href={'/agents/' + agentId + '?tab=access&access=approvals'}>
-            X account settings
-          </Link>
+          <Link href={'/agents/' + agentId + '?tab=x-channel'}>X account settings</Link>
         </p>
       )}
       <nav aria-label="DM conversations" className="dm-conversations">

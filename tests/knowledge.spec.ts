@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import postgres from 'postgres';
 
 import { truncateWorkspaceFixtures } from './fixture-cleanup';
-import { openKnowledgeSection, openWorkspaceTab } from './workspace-nav';
+import { openWorkspaceTab } from './workspace-nav';
 
 test('an admin can index, inspect and enable an agent’s knowledge library', async ({ page }) => {
   const sql = postgres('postgres://orbit:orbit_dev@localhost:5432/orbit_test');
@@ -21,19 +21,15 @@ test('an admin can index, inspect and enable an agent’s knowledge library', as
   await page.getByRole('button', { name: 'Create agent', exact: true }).click();
   await page.getByLabel(/^Name/).fill('Knowledge browser test');
   await page.getByLabel(/^Mission/).fill('Answer questions using the library.');
-  await page.getByRole('button', { name: 'Create shadow agent' }).click();
+  await page.getByRole('button', { name: 'Create agent', exact: true }).click();
   await expect(page).toHaveURL(/\/agents\//);
-  await page.getByRole('link', { name: 'Skip onboarding' }).click();
-  await expect(page).not.toHaveURL(/onboarding=/);
 
   await openWorkspaceTab(page, 'Knowledge');
-  await openKnowledgeSection(page, 'Playground');
-  const toggle = page.getByRole('switch', { name: 'Use knowledge in Playground' });
+  const toggle = page.getByRole('switch', { name: 'Look things up before answering' });
   await expect(toggle).toHaveAttribute('aria-checked', 'false');
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-checked', 'true');
 
-  await openKnowledgeSection(page, 'Documents');
   const library = page.getByRole('region', { name: 'Documents' });
   const file = {
     name: 'billing.md',
@@ -44,22 +40,18 @@ test('an admin can index, inspect and enable an agent’s knowledge library', as
   const item = library.getByRole('listitem').filter({ hasText: 'billing' });
   await expect(item.getByText('Ready', { exact: true })).toBeVisible({ timeout: 20000 });
 
-  await openKnowledgeSection(page, 'Inspector');
-  await page.getByRole('textbox', { name: 'Query' }).fill('invoice due date');
-  await page.getByRole('button', { name: 'Inspect', exact: true }).click();
-  const inspector = page.getByRole('region', { name: 'Inspector' });
+  await page.getByRole('textbox', { name: 'Question' }).fill('invoice due date');
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
+  const inspector = page.getByRole('region', { name: 'Check what it finds' });
   await expect(inspector.getByText(/December 7/).first()).toBeVisible();
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await openWorkspaceTab(page, 'Playground');
+  await openWorkspaceTab(page, 'Try it out');
   await openWorkspaceTab(page, 'Knowledge');
-  await openKnowledgeSection(page, 'Playground');
   await expect(toggle).toHaveAttribute('aria-checked', 'true');
-  await openKnowledgeSection(page, 'Documents');
   await item.getByRole('button', { name: 'Actions for billing' }).click();
   await page.getByRole('menuitem', { name: 'Delete…' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(item).toHaveCount(0);
-  await openKnowledgeSection(page, 'Inspector');
   await expect(inspector.getByText(/December 7/)).toHaveCount(0);
 });

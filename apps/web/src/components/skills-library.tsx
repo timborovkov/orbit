@@ -104,7 +104,7 @@ export function SkillsLibrary({
         <LibraryEmpty
           icon={<BookOpen />}
           title="No skills yet"
-          description="Create a skill, then assign it from the agent’s Access settings."
+          description="Create a skill, then assign it in the agent’s Settings."
         />
       ) : !visible.length ? (
         <LibraryEmpty title="No matches" description="Try another search or clear the filters." />

@@ -583,7 +583,7 @@ export function evaluateCandidate(
       reasons.push(
         ctx.lifecycle === 'live'
           ? 'Live mode is active, but no external action adapter is configured for this action. Proposal suppressed.'
-          : 'Shadow mode suppresses external writes. Proposal logged only.',
+          : 'Practice mode sends nothing. The proposal was recorded only.',
       );
       return { decision: 'suppressed', reasons };
     }

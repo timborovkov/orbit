@@ -3,11 +3,11 @@ import Link from 'next/link';
 import { ChevronDown, Globe, Plus } from 'lucide-react';
 
 import { setBrowserOpenWebAction } from '@/actions/browser';
-import { saveBrowserTaskGrant } from '@/actions/policy';
+import { saveBrowserTaskGrant, saveChannelGrant } from '@/actions/policy';
 import { BrowserAccountForm } from '@/app/browser-account-form';
 import { BrowserSiteForm } from '@/app/browser-site-form';
 import { formatBrowserTime } from '@/app/browser-time';
-import { WorkspaceForm } from '@/app/workspace-form';
+import { SettingSwitch } from '@/app/setting-switch';
 import { getBrowserWorkspace } from '@/lib/server/browser-queries';
 
 type AccountStatus = 'unknown' | 'active' | 'needs_login' | 'challenge' | 'failed';
@@ -63,7 +63,7 @@ function AccountState({
 
 /** Which sites the agent's browser may use and what it may change there. */
 export async function BrowserSettings({ agentId }: { agentId: string }) {
-  const { sites, addedSites, openWeb, waiting, browsingEnabled } =
+  const { sites, addedSites, openWeb, waiting, browsingEnabled, actingEnabled } =
     await getBrowserWorkspace(agentId);
 
   return (
@@ -71,7 +71,7 @@ export async function BrowserSettings({ agentId }: { agentId: string }) {
       <div className="editor-section-heading">
         <h2 id="browser-settings-heading">Browser</h2>
         <p className="muted">
-          Choose which sites the agent may use in its own browser and what it may change there.{' '}
+          The agent has its own browser. Choose where it goes and what it may do there.{' '}
           <Link className="person-source-link" href={`/agents/${agentId}?tab=browser`}>
             Watch it work in Activity
           </Link>
@@ -86,55 +86,35 @@ export async function BrowserSettings({ agentId }: { agentId: string }) {
         </p>
       )}
 
-      <section className="browser-panel" aria-labelledby="browser-access-heading">
-        <h3 id="browser-access-heading" className="browser-panel-title">
-          Access
-        </h3>
-        <div className="browser-setting">
-          <WorkspaceForm
-            action={saveBrowserTaskGrant}
-            label={browsingEnabled ? 'Turn off' : 'Turn on'}
-          >
-            <input type="hidden" name="agentId" value={agentId} />
-            <input type="hidden" name="enabled" value={String(!browsingEnabled)} />
-            <div className="browser-setting-text">
-              <p>
-                <strong>Browsing</strong>
-                <span className="state-label" data-tone={browsingEnabled ? 'ok' : 'quiet'}>
-                  {browsingEnabled ? 'On' : 'Off'}
-                </span>
-              </p>
-              <p className="muted">The agent may open the sites below in its own browser.</p>
-            </div>
-          </WorkspaceForm>
-        </div>
-        <div className="browser-setting">
-          <WorkspaceForm action={setBrowserOpenWebAction} label={openWeb ? 'Turn off' : 'Turn on'}>
-            <input type="hidden" name="agentId" value={agentId} />
-            <input type="hidden" name="enabled" value={String(!openWeb)} />
-            <div className="browser-setting-text">
-              <p>
-                <strong>Read the open web</strong>
-                <span className="state-label" data-tone={openWeb ? 'ok' : 'quiet'}>
-                  {openWeb ? 'On' : 'Off'}
-                </span>
-              </p>
-              <p className="muted">
-                Any other public page. It never logs in or changes anything there, and keeps no
-                cookies.
-              </p>
-            </div>
-          </WorkspaceForm>
-        </div>
-      </section>
+      <div className="setting-list">
+        <SettingSwitch
+          action={saveBrowserTaskGrant}
+          fields={{ agentId }}
+          enabled={browsingEnabled}
+          title="Use a browser"
+          description="Opens the sites below, logs in where you gave it an account, and works there."
+        />
+        <SettingSwitch
+          action={setBrowserOpenWebAction}
+          fields={{ agentId }}
+          enabled={openWeb}
+          title="Read any public page"
+          description="It never logs in or changes anything there, and keeps no cookies."
+        />
+        <SettingSwitch
+          action={saveChannelGrant}
+          fields={{ agentId, type: 'browser.submit' }}
+          enabled={actingEnabled}
+          title="Post on X and Reddit"
+          description="It may publish there from its own browser, after the usual checks."
+        />
+      </div>
 
       <section className="browser-section" aria-labelledby="browser-sites-heading">
         <div className="browser-section-heading">
           <h3 id="browser-sites-heading">Sites</h3>
           <p className="muted">
-            Posting on X and Reddit is granted under channel permissions in{' '}
-            <Link href={`/agents/${agentId}?tab=access`}>Access</Link>. Other sites follow their own
-            mode.
+            Add the sites it works on. For each one you decide what it may change.
           </p>
         </div>
         <div className="routine-list browser-sites">
@@ -231,7 +211,7 @@ export async function BrowserSettings({ agentId }: { agentId: string }) {
           ))}
 
           <section className="routine-card" aria-labelledby="browser-add-site-heading">
-            <details open={addedSites.length === 0 || undefined}>
+            <details>
               <summary className="routine-heading browser-site-summary">
                 <span className="browser-site-mark" aria-hidden="true">
                   <Plus size={15} />

@@ -74,7 +74,7 @@ function ModelCallHistory({
 }) {
   const { modelCalls, steps } = run.result;
   if (!modelCalls?.length && !steps.length) return null;
-  const fallbackSource = run.origin === 'replay' ? 'Evaluation replay' : 'Playground';
+  const fallbackSource = run.origin === 'replay' ? 'Evaluation replay' : 'Try-out';
   return (
     <section>
       <h3>Model calls</h3>
@@ -221,7 +221,7 @@ function ProposedActions({ run, pending }: { run: typeof runs.$inferSelect; pend
         <h3>Proposed actions</h3>
         <span className="muted">
           {run.result.actions.length}
-          {(run.origin === 'playground' || run.origin === 'replay') && ' · Simulation only'}
+          {(run.origin === 'playground' || run.origin === 'replay') && ' · Nothing was sent'}
         </span>
       </div>
       {!run.result.actions.length && (
