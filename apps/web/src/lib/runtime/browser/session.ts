@@ -16,9 +16,10 @@ import {
   OPEN_WEB,
 } from '@/lib/browser/sites';
 import type { BrowserSubmitPlan } from '@/lib/browser/submit';
-import { browserViewport, type TakeoverInput } from '@/lib/browser/takeover';
+import { browserViewport, type TakeoverEvent, type TakeoverReply } from '@/lib/browser/takeover';
 import { parseBudgets } from '@/lib/budgets';
 import { db } from '@/lib/db';
+import { browserDisplay, closeBrowserDisplay } from '@/lib/runtime/browser/display';
 import { egressProxy } from '@/lib/runtime/browser/egress';
 import { pageLoadFailure } from '@/lib/runtime/browser/page-error';
 import {
@@ -29,6 +30,7 @@ import {
   renewBrowserLease,
   saveBrowserProfile,
 } from '@/lib/runtime/browser/store';
+import { BrowserView } from '@/lib/runtime/browser/view';
 import { recordOutboundUsage } from '@/lib/runtime/outbound/usage';
 import { isPublicPage, publicPageUrl } from '@/lib/runtime/research/urls';
 import {
@@ -80,6 +82,8 @@ export type PageObservation = {
   text: string;
   posts: ObservedSitePost[];
   challenge: boolean;
+  /** The site's signed-in cookie is present, for sites that have a known one. */
+  hasSession?: boolean;
 };
 
 const viewport = browserViewport;
@@ -105,23 +109,27 @@ export async function useTestBrowserNetwork(network: { proxy: string } | undefin
 }
 
 async function browser() {
-  shared ??= Promise.all([import('playwright-core'), testNetwork?.proxy ?? egressProxy()]).then(
-    ([{ chromium }, proxy]) =>
-      chromium.launch({
-        headless: true,
-        executablePath: process.env.BROWSER_EXECUTABLE_PATH || undefined,
-        // Every connection, WebSockets included, leaves through Orbit's egress proxy, which
-        // resolves the host itself and connects only to public addresses.
-        proxy: { server: proxy, bypass: '<-loopback>' },
-        args: [
-          '--disable-dev-shm-usage',
-          '--no-first-run',
-          '--disable-background-networking',
-          '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
-          '--webrtc-ip-handling-policy=disable_non_proxied_udp',
-          ...(testNetwork ? ['--ignore-certificate-errors'] : []),
-        ],
-      }),
+  shared ??= Promise.all([
+    import('playwright-core'),
+    testNetwork?.proxy ?? egressProxy(),
+    browserDisplay(),
+  ]).then(([{ chromium }, proxy, display]) =>
+    chromium.launch({
+      headless: false,
+      env: { ...process.env, ...(display && { DISPLAY: display }) },
+      executablePath: process.env.BROWSER_EXECUTABLE_PATH || undefined,
+      // Every connection, WebSockets included, leaves through Orbit's egress proxy, which
+      // resolves the host itself and connects only to public addresses.
+      proxy: { server: proxy, bypass: '<-loopback>' },
+      args: [
+        '--disable-dev-shm-usage',
+        '--no-first-run',
+        '--disable-background-networking',
+        '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
+        '--webrtc-ip-handling-policy=disable_non_proxied_udp',
+        ...(testNetwork ? ['--ignore-certificate-errors'] : []),
+      ],
+    }),
   );
   // Several sessions may find the same browser gone. Only the first replaces it.
   const launched = shared;
@@ -169,6 +177,7 @@ export async function closeBrowser() {
   const current = shared;
   shared = undefined;
   await (await current?.catch(() => undefined))?.close().catch(() => undefined);
+  closeBrowserDisplay();
 }
 
 function releaseSlot(purpose: BrowserPurpose) {
@@ -177,15 +186,25 @@ function releaseSlot(purpose: BrowserPurpose) {
   waiting.shift()?.();
 }
 
-/** Latest frame per agent, read by the worker's private live-view endpoint. */
-const frames = new Map<
-  string,
-  { jpeg: Uint8Array; at: number; sessionId: string; purpose: BrowserPurpose }
->();
 const open = new Map<string, BrowserSession>();
+/** Live views per agent, told when its session opens, paints or closes. */
+const watchers = new Map<string, Set<() => void>>();
 
-export function latestFrame(agentId: string) {
-  return frames.get(agentId);
+function notifyWatchers(agentId: string) {
+  for (const watcher of watchers.get(agentId) ?? []) watcher();
+}
+
+/** Follow an agent's browser across sessions. Chromium sends frames only while someone watches. */
+export function watchBrowser(agentId: string, onChange: () => void) {
+  const current = watchers.get(agentId) ?? new Set();
+  watchers.set(agentId, current.add(onChange));
+  open.get(agentId)?.view.watch(true);
+  return () => {
+    current.delete(onChange);
+    if (current.size || watchers.get(agentId) !== current) return;
+    watchers.delete(agentId);
+    open.get(agentId)?.view.watch(false);
+  };
 }
 
 export function openSession(agentId: string) {
@@ -258,21 +277,62 @@ const observeScript = () => {
     text: string;
     createdAt?: string;
   }[] = [];
-  for (const article of Array.from(
-    document.querySelectorAll<HTMLElement>('article[data-testid="tweet"]'),
-  ).slice(0, 20)) {
+  // X serves two page versions. One names a post's parts by test id. The other uses element ids
+  // that share a prefix, as in "r1-time" and "r1-text", and none for the post the page is about,
+  // which is found by the page's own address.
+  const onX = /(?:^|\.)(?:x|twitter)\.com$/.test(location.hostname);
+  const statusPath = /^\/([A-Za-z0-9_]{1,15})\/status\/(\d+)/;
+  const opened = location.pathname.match(statusPath)?.[2];
+  for (const article of onX
+    ? Array.from(document.querySelectorAll<HTMLElement>('article')).slice(0, 20)
+    : []) {
     const time = article.querySelector('time');
-    const link = time?.closest('a')?.getAttribute('href') ?? '';
-    const match = link.match(/^\/([A-Za-z0-9_]{1,15})\/status\/(\d+)/);
+    // The article's own link comes first: a reply can quote, and so link, the opened post.
+    const own = Array.from(article.querySelectorAll('a[id$="-time"]')).find(
+      (link) => link.closest('article') === article,
+    );
+    // By id alone: the address may spell the handle differently from the page's links.
+    const main =
+      opened && !own
+        ? Array.from(article.querySelectorAll('a')).find(
+            (link) => link.getAttribute('href')?.match(statusPath)?.[2] === opened,
+          )
+        : undefined;
+    const stamp = time?.closest('a') ?? own ?? main ?? null;
+    const match = (stamp?.getAttribute('href') ?? '').match(statusPath);
     if (!match) continue;
-    const name = article.querySelector('[data-testid="User-Name"]')?.textContent ?? '';
+    let name: Element | null | undefined;
+    let text: Element | null | undefined;
+    if (time) {
+      name = article.querySelector('[data-testid="User-Name"]');
+      text = article.querySelector('[data-testid="tweetText"]');
+    } else if (stamp === main) {
+      name = Array.from(article.querySelectorAll(`a[href="/${match[1]}"]`)).find((link) =>
+        link.textContent?.trim(),
+      );
+      // A quoted post sits in its own block with a link to itself; its text is not this post's.
+      text = Array.from(article.querySelectorAll('[lang][dir]')).find((block) => {
+        for (let node = block; node !== article; node = node.parentElement!) {
+          const link = node.querySelector('a[href*="/status/"]');
+          if (node.tagName === 'ARTICLE' || (link && !node.contains(stamp))) return false;
+        }
+        return true;
+      });
+    } else {
+      const prefix = stamp!.id.slice(0, -'time'.length);
+      name = document.getElementById(`${prefix}author`);
+      text = document.getElementById(`${prefix}text`);
+    }
     posts.push({
       id: match[2],
       url: 'https://x.com' + match[0],
       authorHandle: match[1],
-      authorName: name.split('@')[0]?.trim() || undefined,
-      text: (article.querySelector('[data-testid="tweetText"]')?.textContent ?? '').slice(0, 2000),
-      createdAt: time?.getAttribute('datetime') ?? undefined,
+      authorName: name?.textContent?.split('@')[0]?.trim() || undefined,
+      text: (text?.textContent ?? '').slice(0, 2000),
+      // The newer version shows only "21h"; an X post id holds its time in milliseconds.
+      createdAt:
+        time?.getAttribute('datetime') ??
+        new Date(Number(BigInt(match[2]) >> BigInt(22)) + 1288834974657).toISOString(),
     });
   }
   for (const post of Array.from(document.querySelectorAll<HTMLElement>('shreddit-post')).slice(
@@ -540,6 +600,9 @@ export class BrowserSession {
   private closed = false;
   /** The session was closed by a pause or stop. */
   private stopped = false;
+  /** An administrator took the browser over from this session. */
+  private interrupted = false;
+  readonly view: BrowserView;
   observed?: PageObservation;
 
   private constructor(
@@ -570,6 +633,9 @@ export class BrowserSession {
     private readonly mayWrite = false,
   ) {
     this.page = page;
+    this.view = new BrowserView(context, page, purpose === 'takeover', () =>
+      notifyWatchers(agentId),
+    );
   }
 
   static async open(options: {
@@ -651,7 +717,10 @@ export class BrowserSession {
       await context.route('**/*', (route) => opened.guard(route));
       context.on('response', (response) => void opened.noteRecipient(response.url(), response));
       page.on('download', (download) => void download.cancel());
+      await opened.view.prepare();
       open.set(agentId, opened);
+      notifyWatchers(agentId);
+      opened.view.watch(watchers.has(agentId));
       // An administrator drives a takeover, so only the agent's own sessions stop with it.
       if (purpose !== 'takeover') {
         const before = await stopSignals(agentId);
@@ -996,8 +1065,17 @@ export class BrowserSession {
   }
 
   async observe() {
-    this.observed = await this.page.evaluate(observeScript);
+    const page = await this.page.evaluate(observeScript);
+    this.observed = { ...page, hasSession: await this.hasSessionCookie() };
     return this.observed;
+  }
+
+  private async hasSessionCookie() {
+    const site = this.site.builtIn;
+    if (!site?.sessionCookie) return false;
+    const { sessionCookie } = site;
+    const cookies = await this.context.cookies(site.home);
+    return cookies.some(({ name, value }) => name === sessionCookie && value !== '');
   }
 
   private element(ref: number) {
@@ -1295,38 +1373,31 @@ export class BrowserSession {
     await this.page.waitForTimeout(800);
   }
 
-  /** Refresh the live view without saving a step. */
-  async refreshFrame() {
-    if (this.closed) return;
-    const jpeg = await this.page
-      .screenshot({ type: 'jpeg', quality: 60, timeout: 10_000 })
-      .catch(() => undefined);
-    if (jpeg)
-      frames.set(this.agentId, {
-        jpeg,
-        at: Date.now(),
-        sessionId: this.sessionId,
-        purpose: this.purpose,
-      });
+  /** Close the agent's session so an administrator can take over, keeping its log-ins. */
+  async interrupt() {
+    if (this.purpose === 'submit')
+      throw new BrowserSessionError(
+        'The agent is carrying out an approved action. Take over when it finishes.',
+      );
+    this.interrupted = true;
+    await this.close(true);
   }
 
-  /** An administrator's input during takeover, in page coordinates. */
-  async takeoverInput(input: TakeoverInput) {
+  /** An administrator's input during takeover, in order. */
+  async takeoverInput(events: readonly TakeoverEvent[]) {
     if (this.purpose !== 'takeover')
       throw new BrowserSessionError('Only an administrator takeover accepts direct input.');
-    if (input.type === 'click') {
-      const x = Math.min(Math.max(0, input.x), viewport.width);
-      const y = Math.min(Math.max(0, input.y), viewport.height);
-      await this.page.mouse.click(x, y);
-    } else if (input.type === 'type') await this.page.keyboard.insertText(input.text);
-    else if (input.type === 'key') await this.page.keyboard.press(input.key);
-    else if (input.type === 'scroll') await this.page.mouse.wheel(0, input.dy);
-    else await this.goto(input.url);
-    await this.page.waitForTimeout(300);
-    await this.refreshFrame();
+    const reply: TakeoverReply = {};
+    for (const event of events) {
+      const answer = await this.view.input(event, (url) => browserRequestAllowed(url, this.signal));
+      if (!answer) throw new BrowserSessionError('Orbit’s browser opens only public web pages.');
+      Object.assign(reply, answer);
+    }
+    return reply;
   }
 
   get closedReason() {
+    if (this.interrupted) return 'An administrator took over the browser. Try again later.';
     return this.stopped
       ? 'Outbound actions or the agent were paused or stopped, so Orbit closed the browser.'
       : 'The browser session ended.';
@@ -1336,26 +1407,18 @@ export class BrowserSession {
     return this.closed;
   }
 
-  /** Save a step and its screenshot for replay, and refresh the live view. */
+  /** Save a step and its screenshot for replay. */
   async record(action: string, detail: Record<string, unknown> = {}) {
     const step = ++this.step;
     const jpeg = await this.page
       .screenshot({ type: 'jpeg', quality: 60, timeout: 10_000 })
       .catch(() => undefined);
     let screenshotKey: string | null = null;
-    if (jpeg) {
-      frames.set(this.agentId, {
-        jpeg,
-        at: Date.now(),
-        sessionId: this.sessionId,
-        purpose: this.purpose,
+    if (jpeg && storageConfigured()) {
+      screenshotKey = `agents/${this.agentId}/browser/${this.sessionId}/${step}.jpg`;
+      await putObject(screenshotKey, jpeg, 'image/jpeg').catch(() => {
+        screenshotKey = null;
       });
-      if (storageConfigured()) {
-        screenshotKey = `agents/${this.agentId}/browser/${this.sessionId}/${step}.jpg`;
-        await putObject(screenshotKey, jpeg, 'image/jpeg').catch(() => {
-          screenshotKey = null;
-        });
-      }
     }
     const writes = typeof detail.writes === 'number' ? detail.writes : 0;
     await db().transaction(async (tx) => {
@@ -1410,7 +1473,8 @@ export class BrowserSession {
       await this.context.close().catch(() => undefined);
       releaseSlot(this.purpose);
       if (open.get(this.agentId) === this) open.delete(this.agentId);
-      frames.delete(this.agentId);
+      this.view.close();
+      notifyWatchers(this.agentId);
       await releaseBrowserLease(this.agentId, this.sessionId);
     }
   }

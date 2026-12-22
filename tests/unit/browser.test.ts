@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 
 import {
   addedSiteRules,
+  builtInSiteRules,
   isPublishControl,
   isPublishRequest,
   normalizeHandle,
@@ -13,13 +14,14 @@ import {
   type BrowserSubmitPlan,
   planBrowserSubmit,
 } from '@/lib/browser/submit';
-import { takeoverInputSchema } from '@/lib/browser/takeover';
+import { addressUrl, takeoverInputSchema } from '@/lib/browser/takeover';
 import { parseTotpSecret, totpCode } from '@/lib/browser/totp';
 import { looksLoggedIn } from '@/lib/runtime/browser/agent';
 import { extractLoginCode } from '@/lib/runtime/browser/codes';
 import { browserLiveToken, verifyBrowserLiveToken } from '@/lib/runtime/browser/live-token';
 import { browserRequestAllowed } from '@/lib/runtime/browser/session';
 import { publishedId } from '@/lib/runtime/browser/submit';
+import { cursorKeyword } from '@/lib/runtime/browser/view';
 import { type ModelProfiles, resolveModelProfile } from '@/lib/runtime/model-profiles';
 
 const originalKey = process.env.ORBIT_ENCRYPTION_KEY;
@@ -221,12 +223,13 @@ test('live tokens are per agent, method and path, and expire', () => {
 });
 
 test('takeover input is bounded', () => {
-  expect(takeoverInputSchema.safeParse({ type: 'click', x: 10, y: 20 }).success).toBe(true);
-  expect(takeoverInputSchema.safeParse({ type: 'type', text: 'a'.repeat(501) }).success).toBe(
-    false,
-  );
-  expect(takeoverInputSchema.safeParse({ type: 'scroll', dy: 5000 }).success).toBe(false);
-  expect(takeoverInputSchema.safeParse({ type: 'eval', code: '1' }).success).toBe(false);
+  const accepts = (event: unknown) => takeoverInputSchema.safeParse({ events: [event] }).success;
+  expect(accepts({ type: 'down', x: 10, y: 20, button: 'left', clicks: 2 })).toBe(true);
+  expect(accepts({ type: 'move', x: 1281, y: 20 })).toBe(false);
+  expect(accepts({ type: 'key', key: 'Control+Shift+ArrowLeft' })).toBe(true);
+  expect(accepts({ type: 'key', key: 'Control+Launch' })).toBe(false);
+  expect(accepts({ type: 'wheel', x: 1, y: 1, dx: 0, dy: 9000 })).toBe(false);
+  expect(accepts({ type: 'eval', code: '1' })).toBe(false);
 });
 
 test('browser pages never reach local files', async () => {
@@ -285,4 +288,53 @@ test('an added site counts as signed in only without a log-in offer, or with the
       account,
     ),
   ).toBe(false);
+});
+
+test('X counts as signed in by its markers, or by its session cookie without a log-in offer', () => {
+  const x = builtInSiteRules('x');
+  const page = (label: string, hasSession: boolean, testId?: string) => ({
+    url: 'https://x.com/home',
+    title: 'X',
+    text: '',
+    posts: [],
+    challenge: false,
+    hasSession,
+    elements: label ? [{ ref: 1, role: 'link', label, testId }] : [],
+  });
+  expect(looksLoggedIn(x, page('Profile', false, 'AppTabBar_Profile_Link'))).toBe(true);
+  expect(looksLoggedIn(x, page('Notifications', true))).toBe(true);
+  expect(looksLoggedIn(x, page('Notifications', false))).toBe(false);
+  // An expired cookie stays in the browser while X shows a log-in or an empty page.
+  for (const label of ['Log in', 'Continue with phone', ''])
+    expect(looksLoggedIn(x, page(label, true))).toBe(false);
+  // Nor does a step of a log-in, a locked account or a human check.
+  for (const path of ['i/flow/login', 'i/jf/onboarding/web?mode=login', 'account/access'])
+    expect(looksLoggedIn(x, { ...page('Next', true), url: `https://x.com/${path}` })).toBe(false);
+  expect(looksLoggedIn(x, { ...page('Authenticate', true), challenge: true })).toBe(false);
+});
+
+test('X’s action labels publish with or without a count', () => {
+  for (const label of [
+    'Like',
+    '53922 Likes. Like',
+    '10,799 reposts. Repost',
+    '1.2K Replies. Reply',
+  ])
+    expect(isPublishControl('x', label)).toBe(true);
+  for (const label of ['11098827 views. View post analytics', 'Search', '3 Likes'])
+    expect(isPublishControl('x', label)).toBe(false);
+});
+
+test('a page cannot make the administrator’s browser load a pointer image', () => {
+  expect(cursorKeyword('pointer')).toBe('pointer');
+  expect(cursorKeyword('url("https://evil.example/a,b.png") 2 2, zoom-in')).toBe('zoom-in');
+  for (const value of ['url("https://evil.example/x")', 'red;background:url(//e)', undefined])
+    expect(cursorKeyword(value)).toBe('auto');
+});
+
+test('the address bar opens URLs and domains, and searches for anything else', () => {
+  expect(addressUrl(' https://x.com/home ')).toBe('https://x.com/home');
+  expect(addressUrl('reddit.com/r/bun?x=1')).toBe('https://reddit.com/r/bun?x=1');
+  for (const text of ['bun 1.5 release', 'localhost:3000', 'file:///etc/a.txt', 'javascript:a.b'])
+    expect(addressUrl(text)).toBe(`https://duckduckgo.com/?q=${encodeURIComponent(text)}`);
 });

@@ -145,7 +145,8 @@ routing edits.
 - Run `bun run test:browser` against migrated `orbit_test` when browser session
   guards, profiles or the egress proxy change. It drives real Chromium against
   local fixture sites. It needs the Chromium build that matches `playwright-core`
-  (`bunx playwright install chromium`), or set `BROWSER_EXECUTABLE_PATH` to another build.
+  (`bunx playwright install chromium`), or set `BROWSER_EXECUTABLE_PATH` to another build,
+  and `Xvfb` on Linux without a screen. On a desktop the windows open visibly.
 - Run `bun run test:knowledge` when knowledge upload/processing, embeddings,
   hybrid search or `knowledge.search` policy wiring changes (requires migrated
   `orbit_test` with pgvector and RustFS; embeddings may be stubbed).

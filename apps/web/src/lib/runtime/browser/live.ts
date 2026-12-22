@@ -1,8 +1,9 @@
 import type { z } from 'zod';
 
-import { OPEN_WEB } from '@/lib/browser/sites';
+import { onRulesDomain, OPEN_WEB } from '@/lib/browser/sites';
 import {
-  type TakeoverInput,
+  type BrowserLiveStatus,
+  type TakeoverEvent,
   takeoverInputSchema,
   takeoverStartSchema,
 } from '@/lib/browser/takeover';
@@ -10,8 +11,8 @@ import { verifyBrowserLiveToken } from '@/lib/runtime/browser/live-token';
 import {
   BrowserSession,
   BrowserSessionError,
-  latestFrame,
   openSession,
+  watchBrowser,
 } from '@/lib/runtime/browser/session';
 import {
   loadBrowserAccount,
@@ -22,11 +23,7 @@ import {
 const takeoverIdleMs = 10 * 60_000;
 const takeovers = new Map<
   string,
-  {
-    session: BrowserSession;
-    idle: ReturnType<typeof setTimeout>;
-    refresh: ReturnType<typeof setInterval>;
-  }
+  { session: BrowserSession; idle: ReturnType<typeof setTimeout> }
 >();
 
 function touch(agentId: string) {
@@ -36,16 +33,17 @@ function touch(agentId: string) {
   entry.idle = setTimeout(() => void stopTakeover(agentId), takeoverIdleMs);
 }
 
-function browserLiveStatus(agentId: string) {
+function browserLiveStatus(agentId: string): BrowserLiveStatus {
   const session = openSession(agentId);
-  const frame = latestFrame(agentId);
-  return {
-    session: session ? { purpose: session.purpose, site: session.site.key } : null,
-    frameAt: frame?.at ?? null,
-  };
+  if (!session) return { session: null };
+  const { tabs, back, forward } = session.view;
+  return { session: { purpose: session.purpose, site: session.site.key, tabs, back, forward } };
 }
 
-/** Open a takeover session from the saved profile. Waits briefly for agent work to finish. */
+/**
+ * Open a takeover session from the saved profile. Taking over the site the agent is working on
+ * ends its session and opens the page it was on; other work is given a moment to finish.
+ */
 async function startTakeover(agentId: string, input: z.infer<typeof takeoverStartSchema>) {
   const existing = takeovers.get(agentId);
   // A takeover whose session closed on its own (a lost lease) no longer blocks a new one.
@@ -57,7 +55,13 @@ async function startTakeover(agentId: string, input: z.infer<typeof takeoverStar
   // An added site can be taken over without a stored account, so an administrator can log in.
   if (site.builtIn && !(await loadBrowserAccount(agentId, site.key)))
     throw new BrowserSessionError(`This agent has no ${site.label} account.`);
-  const home = site.home;
+  let start = site.home;
+  const working = openSession(agentId);
+  if (working && working.purpose !== 'takeover' && working.site.key === site.key) {
+    const current = working.page.url();
+    await working.interrupt();
+    if (onRulesDomain(site, current)) start = current;
+  }
   const session = await BrowserSession.open({
     agentId,
     site,
@@ -66,11 +70,10 @@ async function startTakeover(agentId: string, input: z.infer<typeof takeoverStar
     signal: new AbortController().signal,
     waitMs: 15_000,
   });
-  const refresh = setInterval(() => void session.refreshFrame(), 1500);
-  takeovers.set(agentId, { session, refresh, idle: setTimeout(() => undefined, 0) });
+  takeovers.set(agentId, { session, idle: setTimeout(() => undefined, 0) });
   touch(agentId);
   try {
-    await session.goto(home);
+    await session.goto(start);
     await session.record('takeover started', { admin: input.admin });
   } catch (error) {
     // Nothing was handed over yet: release the lease and the browser slot now.
@@ -86,14 +89,13 @@ function forget(agentId: string) {
   if (!entry) return;
   takeovers.delete(agentId);
   clearTimeout(entry.idle);
-  clearInterval(entry.refresh);
 }
 
-async function takeoverInput(agentId: string, input: TakeoverInput) {
+async function takeoverInput(agentId: string, events: TakeoverEvent[]) {
   const entry = takeovers.get(agentId);
   if (!entry || entry.session.isClosed) throw new BrowserSessionError('No takeover is open.');
   touch(agentId);
-  await entry.session.takeoverInput(input);
+  return entry.session.takeoverInput(events);
 }
 
 /** Hand back: save the profile and let the agent continue on its own. */
@@ -113,7 +115,66 @@ export async function stopAllTakeovers() {
   await Promise.all([...takeovers.keys()].map((agentId) => stopTakeover(agentId)));
 }
 
-const route = /^\/agents\/([0-9a-f-]{36})\/(status|frame|takeover|takeover\/input)$/;
+const heartbeatMs = 5_000;
+/** The web service checks the administrator's session only when a stream opens, so none lasts. */
+const streamMs = 5 * 60_000;
+
+/** The agent's browser as server-sent events: `status` when a session changes, then `frame`s. */
+function browserLiveStream(agentId: string, signal: AbortSignal) {
+  const encoder = new TextEncoder();
+  let stop = () => {};
+  let flush = () => {};
+  const body = new ReadableStream<Uint8Array>(
+    {
+      start(controller) {
+        let sentStatus = '';
+        let sentFrame: string | undefined;
+        const send = (text: string) => controller.enqueue(encoder.encode(text));
+        flush = () => {
+          const status = JSON.stringify(browserLiveStatus(agentId));
+          if (status !== sentStatus) {
+            sentStatus = status;
+            send(`event: status\ndata: ${status}\n\n`);
+          }
+          // A slow viewer skips to the newest frame instead of falling behind.
+          const frame = openSession(agentId)?.view.frame;
+          if (!openSession(agentId)) sentFrame = undefined;
+          if (!frame || frame === sentFrame || (controller.desiredSize ?? 0) <= 0) return;
+          sentFrame = frame;
+          send(`event: frame\ndata: ${frame}\n\n`);
+        };
+        const unwatch = watchBrowser(agentId, () => flush());
+        const heartbeat = setInterval(() => send(': \n\n'), heartbeatMs);
+        const end = setTimeout(() => {
+          stop();
+          controller.close();
+        }, streamMs);
+        const aborted = () => {
+          stop();
+          controller.close();
+        };
+        stop = () => {
+          stop = () => {};
+          flush = () => {};
+          unwatch();
+          clearInterval(heartbeat);
+          clearTimeout(end);
+          signal.removeEventListener('abort', aborted);
+        };
+        signal.addEventListener('abort', aborted);
+        flush();
+      },
+      pull: () => flush(),
+      cancel: () => stop(),
+    },
+    new ByteLengthQueuingStrategy({ highWaterMark: 512 * 1024 }),
+  );
+  return new Response(body, {
+    headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-store, no-transform' },
+  });
+}
+
+const route = /^\/agents\/([0-9a-f-]{36})\/(stream|takeover|takeover\/input)$/;
 
 /** The worker's private live-view endpoint. Every request needs a token for its agent. */
 export async function handleBrowserLiveRequest(request: Request) {
@@ -124,15 +185,8 @@ export async function handleBrowserLiveRequest(request: Request) {
   if (!verifyBrowserLiveToken(target, request.headers.get('x-orbit-live-token')))
     return new Response(null, { status: 401 });
   try {
-    if (path === 'status' && request.method === 'GET')
-      return Response.json(browserLiveStatus(agentId));
-    if (path === 'frame' && request.method === 'GET') {
-      const frame = latestFrame(agentId);
-      if (!frame) return new Response(null, { status: 204 });
-      return new Response(new Uint8Array(frame.jpeg), {
-        headers: { 'content-type': 'image/jpeg', 'cache-control': 'no-store' },
-      });
-    }
+    if (path === 'stream' && request.method === 'GET')
+      return browserLiveStream(agentId, request.signal);
     if (path === 'takeover' && request.method === 'POST') {
       const input = takeoverStartSchema.safeParse(await request.json().catch(() => null));
       if (!input.success) return new Response(null, { status: 400 });
@@ -145,8 +199,7 @@ export async function handleBrowserLiveRequest(request: Request) {
     if (path === 'takeover/input' && request.method === 'POST') {
       const input = takeoverInputSchema.safeParse(await request.json().catch(() => null));
       if (!input.success) return new Response(null, { status: 400 });
-      await takeoverInput(agentId, input.data);
-      return new Response(null, { status: 204 });
+      return Response.json(await takeoverInput(agentId, input.data.events));
     }
     return new Response(null, { status: 405 });
   } catch (error) {

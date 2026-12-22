@@ -286,6 +286,16 @@ sources and the date they were checked are under **What things cost** on the age
 When X refuses calls because the API credits ran out, say that before anything else that is missing,
 and link to X’s console.
 
+### The agent's browser
+
+It shows as a browser window under Activity: an address bar over the live page, and tabs when a site
+opens more than one. While the agent works it is read-only, and the one action is **Take over**, which
+ends the agent's session and reopens the page it was on. It is unavailable during an approved action.
+During a takeover the window works like any browser: back, forward, reload and the address bar, which
+also searches, sit on top, and pointer, wheel, keyboard, paste and touch go straight to the page. Never
+add buttons that stand in for keys or scrolling. Shift+Escape moves keyboard focus out of the page.
+**Hand back** resets the account status, so that the agent checks the log-in next time.
+
 ### Chat and Try it out
 
 The chat fills the space beneath its heading, shows the answer as it is written and shows what the

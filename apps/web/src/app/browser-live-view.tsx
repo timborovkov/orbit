@@ -1,52 +1,139 @@
 'use client';
 
-import { useEffect, useId, useState, useTransition } from 'react';
+import { useEffect, useState, useTransition } from 'react';
 
-import { type BrowserLiveStatus, fetchBrowserLiveStatus } from '@/actions/browser';
+import { BrowserWindow } from '@/app/browser-window';
+import { useTakeoverInput } from '@/app/use-takeover-input';
 import { Button } from '@/components/ui/button';
 import { FieldError } from '@/components/ui/field';
-import { Input } from '@/components/ui/input';
-import { browserViewport, type TakeoverInput } from '@/lib/browser/takeover';
+import type { BrowserLiveStatus } from '@/lib/browser/takeover';
 
 const purposeLabels: Record<string, string> = {
   task: 'Browsing',
   submit: 'Carrying out an approved action',
   login: 'Signing in',
-  takeover: 'Taken over by a person',
+  takeover: 'You are using the browser',
 };
 
-export function BrowserLiveView({
-  agentId,
-  sites,
-}: {
-  agentId: string;
-  sites: { site: string; label: string; challenge: boolean }[];
-}) {
-  const textId = useId();
-  const [status, setStatus] = useState<BrowserLiveStatus | null>(null);
-  const [error, setError] = useState('');
-  const [text, setText] = useState('');
-  const [pending, startTransition] = useTransition();
-  const [, startPolling] = useTransition();
-  const base = `/api/agents/${agentId}/browser`;
-  const takeover = status?.session?.purpose === 'takeover';
+type LiveSite = { site: string; label: string; challenge: boolean };
+type Call = (path: string, method: string, body?: unknown) => void;
 
-  const active = Boolean(status?.session);
+/** Follow the agent's browser: which session is open, and its latest picture. */
+function useBrowserStream(base: string) {
+  const [status, setStatus] = useState<BrowserLiveStatus | null>(null);
+  const [frame, setFrame] = useState('');
+  const [unavailable, setUnavailable] = useState(false);
+
   useEffect(() => {
-    let cancelled = false;
-    function refresh() {
-      startPolling(async () => {
-        const next = await fetchBrowserLiveStatus(agentId);
-        if (!cancelled && next !== undefined) setStatus(next);
+    let source: EventSource | undefined;
+    let retry: number | undefined;
+    function connect() {
+      source = new EventSource(`${base}/stream`);
+      source.addEventListener('status', (event: MessageEvent<string>) => {
+        setUnavailable(false);
+        const next = JSON.parse(event.data) as BrowserLiveStatus;
+        if (!next.session) setFrame('');
+        setStatus(next);
+      });
+      source.addEventListener('frame', (event: MessageEvent<string>) => setFrame(event.data));
+      // The browser reconnects a dropped stream itself, but gives up on an error response.
+      source.addEventListener('error', () => {
+        if (source?.readyState !== EventSource.CLOSED) return;
+        setUnavailable(true);
+        retry = window.setTimeout(connect, 5000);
       });
     }
-    refresh();
-    const poll = window.setInterval(refresh, active ? 1500 : 5000);
+    connect();
     return () => {
-      cancelled = true;
-      window.clearInterval(poll);
+      window.clearTimeout(retry);
+      source?.close();
     };
-  }, [agentId, active]);
+  }, [base]);
+
+  return { status, setStatus, frame, unavailable };
+}
+
+/** The one action on an open session, and what it does. */
+function SessionBar({
+  session,
+  sites,
+  pending,
+  call,
+}: {
+  session: NonNullable<BrowserLiveStatus['session']>;
+  sites: LiveSite[];
+  pending: boolean;
+  call: Call;
+}) {
+  const { purpose, site } = session;
+  const known = sites.find((entry) => entry.site === site);
+  const takeover = purpose === 'takeover';
+  return (
+    <div className="browser-session">
+      <div className="min-w-0">
+        <p role="status">
+          {purposeLabels[purpose] ?? 'Working'} on {known?.label ?? site}
+        </p>
+        {!takeover && known && (
+          <p className="muted">
+            {purpose === 'submit'
+              ? 'You can take over once the approved action finishes.'
+              : 'Taking over stops the agent and reopens this page for you. Unsent text is lost.'}
+          </p>
+        )}
+      </div>
+      {takeover ? (
+        <Button type="button" disabled={pending} onClick={() => call('takeover', 'DELETE')}>
+          Hand back to the agent
+        </Button>
+      ) : known ? (
+        <Button
+          type="button"
+          disabled={pending || purpose === 'submit'}
+          onClick={() => call('takeover', 'POST', { site })}
+        >
+          Take over
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+function OpenBrowser({
+  sites,
+  pending,
+  call,
+}: {
+  sites: LiveSite[];
+  pending: boolean;
+  call: Call;
+}) {
+  return (
+    <div className="grid gap-3">
+      <p role="status">The agent is not browsing. Open its browser yourself on:</p>
+      <div className="flex flex-wrap gap-2">
+        {sites.map(({ site, label, challenge }) => (
+          <Button
+            key={site}
+            type="button"
+            variant={challenge ? 'default' : 'outline'}
+            disabled={pending}
+            onClick={() => call('takeover', 'POST', { site })}
+          >
+            {label}
+          </Button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function BrowserLiveView({ agentId, sites }: { agentId: string; sites: LiveSite[] }) {
+  const base = `/api/agents/${agentId}/browser`;
+  const { status, setStatus, frame, unavailable } = useBrowserStream(base);
+  const [error, setError] = useState('');
+  const [pending, startTransition] = useTransition();
+  const { send, cursor } = useTakeoverInput(base, setError);
 
   function call(path: string, method: string, body?: unknown) {
     startTransition(async () => {
@@ -64,131 +151,29 @@ export function BrowserLiveView({
         }
         if (response.headers.get('content-type')?.includes('json'))
           setStatus((await response.json()) as BrowserLiveStatus);
-        else if (method === 'DELETE') setStatus({ session: null, frameAt: null });
       } catch {
         setError('The browser is unreachable. Try again.');
       }
     });
   }
 
-  const input = (value: TakeoverInput) => call('input', 'POST', value);
-
-  if (status === null)
+  if (unavailable || status === null)
     return (
       <p className="muted" role="status">
-        Live view is not available right now.
+        {unavailable ? 'Live view is not available right now.' : 'Connecting to the browser…'}
       </p>
     );
 
+  const { session } = status;
   return (
     <div className="grid gap-3">
-      <p role="status">
-        {status.session
-          ? `${purposeLabels[status.session.purpose] ?? 'Working'} on ${
-              sites.find(({ site }) => site === status.session?.site)?.label ?? status.session.site
-            }`
-          : 'No browser session is open.'}
-      </p>
-      {status.session && status.frameAt ? (
-        takeover ? (
-          <button
-            type="button"
-            className="browser-live-frame"
-            aria-label="Click this point in the page"
-            disabled={pending}
-            onClick={(event) => {
-              const box = event.currentTarget.getBoundingClientRect();
-              input({
-                type: 'click',
-                x: Math.round(((event.clientX - box.left) / box.width) * browserViewport.width),
-                y: Math.round(((event.clientY - box.top) / box.height) * browserViewport.height),
-              });
-            }}
-          >
-            {/* eslint-disable-next-line @next/next/no-img-element -- live JPEG frames */}
-            <img src={`${base}/frame?at=${status.frameAt}`} alt="The agent’s browser" />
-          </button>
-        ) : (
-          <div className="browser-live-frame">
-            {/* eslint-disable-next-line @next/next/no-img-element -- live JPEG frames */}
-            <img src={`${base}/frame?at=${status.frameAt}`} alt="The agent’s browser" />
-          </div>
-        )
-      ) : null}
-      {takeover ? (
-        <div className="grid gap-3">
-          <form
-            className="flex flex-wrap items-end gap-2"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (!text) return;
-              input({ type: 'type', text });
-              setText('');
-            }}
-          >
-            <label htmlFor={textId} className="sr-only">
-              Text to type into the page
-            </label>
-            <Input
-              id={textId}
-              value={text}
-              maxLength={500}
-              autoComplete="off"
-              placeholder="Type into the focused field"
-              onChange={(event) => setText(event.target.value)}
-              className="min-w-0 flex-1"
-            />
-            <Button type="submit" variant="outline" disabled={pending || !text}>
-              Type
-            </Button>
-          </form>
-          <div className="flex flex-wrap gap-2">
-            {(['Enter', 'Tab', 'Backspace', 'Escape'] as const).map((key) => (
-              <Button
-                key={key}
-                type="button"
-                variant="outline"
-                disabled={pending}
-                onClick={() => input({ type: 'key', key })}
-              >
-                {key}
-              </Button>
-            ))}
-            <Button
-              type="button"
-              variant="outline"
-              disabled={pending}
-              onClick={() => input({ type: 'scroll', dy: -600 })}
-            >
-              Scroll up
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={pending}
-              onClick={() => input({ type: 'scroll', dy: 600 })}
-            >
-              Scroll down
-            </Button>
-            <Button type="button" disabled={pending} onClick={() => call('takeover', 'DELETE')}>
-              Hand back to the agent
-            </Button>
-          </div>
-        </div>
+      {session ? (
+        <>
+          <SessionBar session={session} sites={sites} pending={pending} call={call} />
+          <BrowserWindow session={session} frame={frame} cursor={cursor} send={send} />
+        </>
       ) : (
-        <div className="flex flex-wrap gap-2">
-          {sites.map(({ site, label, challenge }) => (
-            <Button
-              key={site}
-              type="button"
-              variant={challenge ? 'default' : 'outline'}
-              disabled={pending || Boolean(status.session)}
-              onClick={() => call('takeover', 'POST', { site })}
-            >
-              Take over {label}
-            </Button>
-          ))}
-        </div>
+        <OpenBrowser sites={sites} pending={pending} call={call} />
       )}
       {error ? <FieldError className="form-error">{error}</FieldError> : null}
     </div>

@@ -4,6 +4,7 @@
       "entry": ["site/main.js", "site/analytics.js"]
     },
     "apps/web": {
+      "ignoreBinaries": ["Xvfb"],
       "entry": ["public/theme.js"]
     },
     "apps/worker": {

@@ -12,20 +12,25 @@ import { reserveRequestQuota } from '@/lib/policy/gateway';
 import { runBrowserAgent } from '@/lib/runtime/browser/agent';
 import { browserBudget } from '@/lib/runtime/browser/budget';
 import { startEgressProxy } from '@/lib/runtime/browser/egress';
+import { handleBrowserLiveRequest, stopAllTakeovers } from '@/lib/runtime/browser/live';
+import { browserLiveToken } from '@/lib/runtime/browser/live-token';
 import {
   BrowserBusyError,
   BrowserPageError,
   BrowserSession,
   BrowserSessionError,
+  openSession,
   useTestBrowserNetwork,
 } from '@/lib/runtime/browser/session';
 import {
+  browserSecretSubject,
   loadBrowserAccount,
   openBrowserProfile,
   resolveBrowserSite,
   saveBrowserProfile,
 } from '@/lib/runtime/browser/store';
 import { performBrowserWork } from '@/lib/runtime/browser/work';
+import { encryptSecret } from '@/lib/runtime/secrets';
 import { removeBrowserAccount } from '@/lib/server/browser-mutations';
 
 // Real Chromium, the real session guards and real PostgreSQL. X and Reddit are local HTTPS
@@ -64,6 +69,25 @@ function reply() {
 function like() { call('FavoriteTweet', { tweet_id: '${id}' }); }
 </script>`;
 
+/** X's newer pages carry no test ids; a post's parts share an element id prefix instead. */
+const newerPost = (prefix: string, author: string, id: string, text: string, quoted = '') => `
+<article role="none"><div id="${prefix}-author"><a href="/${author}">Name of ${author}</a>
+<a href="/${author}">@${author}</a></div><a href="/${author}/status/${id}/photo/1">Media</a>
+<a id="${prefix}-time" href="/${author}/status/${id}">21h</a>
+${text ? `<span id="${prefix}-text">${text}</span>` : ''}${quoted}
+<button aria-label="53922 Likes. Like" onclick="fetch('/i/api/graphql/q1/FavoriteTweet',
+{method:'POST'})">53K</button></article>`;
+const newerPage = `<!doctype html><title>Newer</title>
+${newerPost('_r_1_', 'alice', '2135014448427565210', 'First post')}
+${newerPost('_r_2_', 'alice', '2135114759423078503', '', newerPost('_r_3_', 'bob', '2135000000000000000', 'Quoted'))}`;
+
+/** The post such a page is about has no element ids at all. */
+const newerOpened = `<!doctype html><title>Opened</title>
+<article><a href="/alice"></a><a href="/alice">Name of alice</a><a href="/alice">@alice</a>
+<div class="body"></div>${newerPost('_r_8_', 'bob', '2135000000000000000', 'Quoted').replace('<span id="_r_8_-text">', '<div lang="en" dir="auto"><span id="_r_8_-text">').replace('Quoted</span>', 'Quoted</span></div>')}
+<a id="_r_80_" href="/alice/status/2135014448427565210">2:08 PM</a></article>
+${newerPost('_r_9_', 'carol', '2135014450201866431', 'A reply', '<a href="/alice/status/2135014448427565210">Quote</a>')}`;
+
 /** A profile loads its account id the way X does, and offers Follow and a message box. */
 const profilePage = (handle: string, id: string) => `<!doctype html><title>@${handle}</title>
 <h1>@${handle}</h1>
@@ -92,6 +116,7 @@ const forumPage = (title: string) => `<!doctype html><title>${title}</title>
 
 const pages: Record<string, Record<string, string>> = {
   'example.com': {
+    '/rejects': '<!doctype html><input type="password" aria-label="Password">',
     '/': forumPage('Forum'),
     '/u/other_agent': forumPage('Another agent'),
     '/thread/2': forumPage('Another thread'),
@@ -169,6 +194,12 @@ const pages: Record<string, Record<string, string>> = {
 <script>document.cookie = 'tracker=1; path=/; max-age=3600';</script>`,
   },
   'x.com': {
+    '/newer': newerPage,
+    '/alice/status/2135014448427565210': newerOpened.replace(
+      '<div class="body"></div>',
+      '<div lang="en" dir="auto">Opened post <a href="https://t.co/a">link</a></div>',
+    ),
+    '/Alice/status/2135014448427565210/quote-only': newerOpened,
     '/alice': profilePage('alice', '11'),
     '/bob': profilePage('bob', '22'),
     // The inbox lists @alice, but its open conversation is with bob.
@@ -452,6 +483,176 @@ test('browsing X sends only requests known to load content', async () => {
     await session.close();
   }
 });
+
+function live(agentId: string, method: string, path: string, body?: unknown, signal?: AbortSignal) {
+  return handleBrowserLiveRequest(
+    new Request(`http://worker/agents/${agentId}/${path}`, {
+      method,
+      headers: { 'x-orbit-live-token': browserLiveToken({ agentId, method, path }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal,
+    }),
+  );
+}
+
+/** Read an agent's live view and wait for events on it. */
+async function watch(agentId: string) {
+  const stop = new AbortController();
+  const response = await live(agentId, 'GET', 'stream', undefined, stop.signal);
+  const events: { event: string; data: string }[] = [];
+  const reading = (async () => {
+    let text = '';
+    const decoder = new TextDecoder();
+    for await (const chunk of response.body!) {
+      text += decoder.decode(chunk, { stream: true });
+      const parts = text.split('\n\n');
+      text = parts.pop()!;
+      for (const part of parts) {
+        const match = /^event: (\w+)\ndata: (.*)$/.exec(part);
+        if (match) events.push({ event: match[1], data: match[2] });
+      }
+    }
+  })();
+  return {
+    events,
+    frames: () => events.filter(({ event }) => event === 'frame'),
+    async until(ready: () => boolean) {
+      const deadline = Date.now() + 10_000;
+      while (!ready()) {
+        if (Date.now() > deadline) throw new Error('The live view did not get there in time.');
+        await Bun.sleep(50);
+      }
+    },
+    async close() {
+      stop.abort();
+      await reading;
+    },
+  };
+}
+
+const jpegSize = (data: string) => {
+  const bytes = Buffer.from(data, 'base64');
+  for (let at = 2; at < bytes.length; at += 2 + bytes.readUInt16BE(at + 2))
+    if (bytes[at + 1] >= 0xc0 && bytes[at + 1] <= 0xc2)
+      return { width: bytes.readUInt16BE(at + 7), height: bytes.readUInt16BE(at + 5) };
+};
+
+test('the browser runs with a window and streams what it shows across sessions', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'read');
+  const view = await watch(agentId);
+  try {
+    await view.until(() => view.events.length > 0);
+    expect(view.events).toEqual([{ event: 'status', data: '{"session":null}' }]);
+    // Two sessions in turn: the stream outlives each, and a page change paints a new frame.
+    for (let round = 0; round < 2; round++) {
+      view.events.length = 0;
+      const session = await open(agentId, 'example.com', 'task');
+      try {
+        await session.goto('https://example.com/');
+        expect(await session.page.evaluate(() => navigator.userAgent)).not.toContain('Headless');
+        await view.until(() => view.frames().length > 0);
+        expect(view.events[0].event).toBe('status');
+        await view.until(() => view.events.some(({ data }) => data.includes('"title":"Forum"')));
+        await Bun.sleep(500);
+        const before = view.frames().length;
+        await session.page.evaluate(() => (document.body.style.background = 'red'));
+        await view.until(() => view.frames().length > before);
+        expect(jpegSize(view.frames().at(-1)!.data)).toEqual({ width: 1280, height: 900 });
+      } finally {
+        await session.close(false);
+      }
+      await view.until(() => view.events.at(-1)?.data === '{"session":null}');
+    }
+  } finally {
+    await view.close();
+  }
+}, 60_000);
+
+test('two agents’ windows stream at once, though one covers the other', async () => {
+  const agentIds = [await agent(), await agent()];
+  const views = await Promise.all(agentIds.map(watch));
+  const sessions: BrowserSession[] = [];
+  // Browsing leaves one slot free, so two agents need three.
+  const limit = process.env.BROWSER_MAX_SESSIONS;
+  process.env.BROWSER_MAX_SESSIONS = '3';
+  try {
+    for (const agentId of agentIds) {
+      await addedSite(agentId, 'example.com', 'read');
+      sessions.push(await open(agentId, 'example.com', 'task'));
+      await sessions.at(-1)!.goto('https://example.com/');
+    }
+    for (const [index, session] of sessions.entries()) {
+      await views[index].until(() => views[index].frames().length > 0);
+      await Bun.sleep(500);
+      const before = views[index].frames().length;
+      await session.page.evaluate(() => (document.body.style.background = 'red'));
+      await views[index].until(() => views[index].frames().length > before);
+    }
+  } finally {
+    if (limit === undefined) delete process.env.BROWSER_MAX_SESSIONS;
+    else process.env.BROWSER_MAX_SESSIONS = limit;
+    await Promise.all(sessions.map((session) => session.close(false)));
+    await Promise.all(views.map((view) => view.close()));
+  }
+}, 60_000);
+
+test('an administrator takes over the page the agent is on, but not an approved action', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'full');
+  const takeover = { site: 'example.com', admin: actor };
+  const session = await open(agentId, 'example.com', 'task');
+  const view = await watch(agentId);
+  try {
+    await session.goto('https://example.com/thread/2');
+    expect((await live(agentId, 'POST', 'takeover', takeover)).status).toBe(200);
+    expect(session.isClosed).toBe(true);
+    expect(session.closedReason).toContain('administrator took over');
+    const steps = await sql`select url from browser_steps
+      where agent_id = ${agentId} and action = 'takeover started'`;
+    expect(steps.map(({ url }) => url as string)).toEqual(['https://example.com/thread/2']);
+    await view.until(() => view.events.some(({ data }) => data.includes('"takeover"')));
+    const input = (...events: unknown[]) => live(agentId, 'POST', 'takeover/input', { events });
+    const shows = (text: string) =>
+      view.until(() =>
+        view.events.findLast(({ event }) => event === 'status')!.data.includes(text),
+      );
+    // A real mouse and keyboard: click a field, type, select it all and copy it.
+    const { page } = openSession(agentId)!;
+    const box = (await page.getByLabel('Comment').boundingBox())!;
+    const at = { x: box.x + 5, y: box.y + 5, button: 'left', clicks: 1 };
+    const clicked = await input({ type: 'down', ...at }, { type: 'up', ...at });
+    expect(await clicked.json()).toEqual({ cursor: 'text' });
+    await input({ type: 'text', text: 'h' }, { type: 'text', text: 'ello wörld' });
+    const copied = await input({ type: 'key', key: 'Control+a' }, { type: 'copy' });
+    expect(await copied.json()).toEqual({ copied: 'hello wörld' });
+    // The address bar, history, and a tab the page opens.
+    await input({ type: 'open', address: 'example.com' });
+    await shows('"url":"https://example.com/","title":"Forum","active":true}],"back":true');
+    await input({ type: 'back' });
+    await shows('/thread/2","title":"Another thread","active":true}],"back":');
+    expect((await input({ type: 'open', address: 'https://127.0.0.1/' })).status).toBe(409);
+    await page.evaluate(() => void window.open('/u/other_agent'));
+    await shows('"title":"Another agent","active":true');
+    await input({ type: 'close-tab', tab: 2 });
+    await shows('"title":"Another thread","active":true}]');
+    expect((await live(agentId, 'DELETE', 'takeover')).status).toBe(204);
+    await view.until(() => view.events.at(-1)?.data === '{"session":null}');
+
+    const submit = await open(agentId, 'example.com', 'submit');
+    try {
+      const refused = await live(agentId, 'POST', 'takeover', takeover);
+      expect(refused.status).toBe(409);
+      expect(submit.isClosed).toBe(false);
+    } finally {
+      await submit.close(false);
+    }
+  } finally {
+    await view.close();
+    await stopAllTakeovers();
+    await session.close(false);
+  }
+}, 60_000);
 
 test('a paused agent’s open session closes, and an administrator’s takeover does not', async () => {
   const agentId = await agent();
@@ -1069,6 +1270,46 @@ test('after finish, a ready or another step in the same turn is refused', async 
   }
 }, 30_000);
 
+test('posts on X pages without test ids are read, and their Like is still refused', async () => {
+  const agentId = await agent();
+  await account(agentId, 'x');
+  const session = await open(agentId, 'x', 'task');
+  try {
+    await session.goto('https://x.com/newer');
+    const page = await session.observe();
+    expect(page.posts.map(({ authorHandle, id, text }) => [authorHandle, id, text])).toEqual([
+      ['alice', '2135014448427565210', 'First post'],
+      ['alice', '2135114759423078503', ''],
+      ['bob', '2135000000000000000', 'Quoted'],
+    ]);
+    expect(page.posts[0]).toMatchObject({
+      url: 'https://x.com/alice/status/2135014448427565210',
+      authorName: 'Name of alice',
+    });
+    expect(page.posts[0].createdAt).toStartWith('2026-12-21');
+    received.length = 0;
+    await expect(session.click(await control(session, '53922 Likes. Like'))).rejects.toThrow(
+      'Browsing cannot publish',
+    );
+    expect(received.filter(({ method }) => method !== 'GET')).toEqual([]);
+    expect(page.hasSession).toBe(false);
+    for (const [path, text] of [
+      ['alice/status/2135014448427565210', 'Opened post link'],
+      ['Alice/status/2135014448427565210/quote-only', ''],
+    ]) {
+      await session.goto('https://x.com/' + path);
+      const { posts } = await session.observe();
+      expect(posts.map((post) => [post.authorName, post.id, post.text])).toEqual([
+        ['Name of alice', '2135014448427565210', text],
+        ['Name of bob', '2135000000000000000', 'Quoted'],
+        ['Name of carol', '2135014450201866431', 'A reply'],
+      ]);
+    }
+  } finally {
+    await session.close(false);
+  }
+}, 30_000);
+
 test('an emailed log-in code is typed before the next action in the same turn', async () => {
   const agentId = await agent();
   await addedSite(agentId, 'example.com', 'read');
@@ -1110,6 +1351,45 @@ test('an emailed log-in code is typed before the next action in the same turn', 
       ]),
     });
     expect(writes('/verify-post').map((request) => request.body)).toEqual(['code=482913']);
+  } finally {
+    await session.close(false);
+  }
+}, 30_000);
+
+test('log-in stops typing a password the site keeps rejecting', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'read');
+  const id = randomUUID();
+  await sql`insert into browser_accounts (id, agent_id, site, username, handle, encrypted_password)
+    values (${id}, ${agentId}, 'example.com', 'fixture-forum', 'fixture_forum',
+      ${encryptSecret(browserSecretSubject.password(id), 'rejected')})`;
+  const site = (await resolveBrowserSite(agentId, 'example.com'))!;
+  const session = await BrowserSession.open({
+    agentId,
+    site,
+    purpose: 'login',
+    holder: `test:${randomUUID()}`,
+    signal: new AbortController().signal,
+    waitMs: 2000,
+  });
+  try {
+    await session.goto('https://example.com/rejects');
+    const ref = await control(session, 'Password');
+    const attempt = [{ name: 'type_secret', input: { ref, secret: 'password' } }];
+    await runBrowserAgent({
+      session,
+      mode: 'login',
+      goal: 'Log in.',
+      apiKey: 'test',
+      profile: { modelId: 'test/model', maxOutputTokens: 1000 },
+      maxSteps: 4,
+      signal: new AbortController().signal,
+      account: await loadBrowserAccount(agentId, 'example.com'),
+      fetchImpl: scriptedModel([attempt, attempt, attempt, attempt]),
+    });
+    const [{ typed }] = await sql`select count(*)::int as typed from browser_steps
+      where session_id = ${session.sessionId} and action = 'type secret'`;
+    expect(typed).toBe(2);
   } finally {
     await session.close(false);
   }

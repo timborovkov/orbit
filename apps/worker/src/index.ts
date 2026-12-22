@@ -191,10 +191,15 @@ const worker = startJobWorker({
  */
 function serveLiveView(port: number) {
   try {
-    return Bun.serve({ port, hostname: '::', fetch: handleBrowserLiveRequest });
+    return Bun.serve({ port, hostname: '::', idleTimeout: 60, fetch: handleBrowserLiveRequest });
   } catch (error) {
     if ((error as { code?: string }).code !== 'EAFNOSUPPORT') throw error;
-    return Bun.serve({ port, hostname: '0.0.0.0', fetch: handleBrowserLiveRequest });
+    return Bun.serve({
+      port,
+      hostname: '0.0.0.0',
+      idleTimeout: 60,
+      fetch: handleBrowserLiveRequest,
+    });
   }
 }
 
@@ -206,7 +211,8 @@ const live =
 const shutdown = async (signal: string) => {
   console.info(`Orbit worker received ${signal}; draining in-flight jobs`);
   await stopAllTakeovers().catch(() => undefined);
-  await live?.stop();
+  // Open live views would otherwise hold the drain until they expire.
+  await live?.stop(true);
   await worker.stop();
   await closeBrowser();
   await closeDb();
