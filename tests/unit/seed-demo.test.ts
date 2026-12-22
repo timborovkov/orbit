@@ -133,7 +133,7 @@ describe('demo seed idempotency and markers', () => {
     expect(configs.every((row) => row.approvalSettings)).toBe(true);
     expect(
       configs.find((row) => row.id === DEMO_CONFIGS.sarahV2)?.approvalSettings.approvalTools,
-    ).toEqual(['escalate']);
+    ).toEqual(['escalate', 'email.send']);
   });
 
   test('knowledge documents include ready chunks and a failed upload', () => {

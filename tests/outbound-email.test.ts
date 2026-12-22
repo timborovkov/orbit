@@ -82,7 +82,7 @@ async function createAgent(lifecycle: 'shadow' | 'live' = 'live') {
   const [template] = await sql`SELECT config FROM templates WHERE id='support'`;
   const config = { ...template!.config, name: `Outbound ${lifecycle}` };
   await sql`INSERT INTO agents(id,name,mission,lifecycle,budgets,enabled_tools)
-    VALUES(${id},${config.name},${config.mission},${lifecycle},${sql.json(budgetDefaults)},'[]'::jsonb)`;
+    VALUES(${id},${config.name},${config.mission},${lifecycle},${sql.json(budgetDefaults)},'["email.send"]'::jsonb)`;
   const [version] = await sql`INSERT INTO agent_configurations(agent_id,version,config,actor)
     VALUES(${id},1,${sql.json(config)},${admin}) RETURNING id`;
   expect(await setEmailEnabled(admin, id, true)).toMatchObject({

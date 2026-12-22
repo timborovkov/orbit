@@ -1060,7 +1060,6 @@ html:has(.console-bar) {
 }
 
 .dm-inbox,
-.follow-ups-schedule,
 .memory-workbench,
 .knowledge-workspace-sections > .access-workbench,
 .workspace-tab-panel > .access-workbench {
@@ -1087,15 +1086,10 @@ html:has(.console-bar) {
   border-radius: 4px;
 }
 
-.follow-ups-workbench,
 .email-inbox {
   max-width: none;
 }
-.follow-ups-list {
-  min-width: 0;
-}
-.email-inbox > section,
-.follow-ups-workbench > section {
+.email-inbox > section {
   min-width: 0;
 }
 .email-mailbox .workspace-form-footer {
@@ -1126,11 +1120,6 @@ html:has(.console-bar) {
   overflow-wrap: anywhere;
 }
 @media (min-width: 1180px) {
-  .follow-ups-workbench {
-    grid-template-columns: minmax(0, 3fr) minmax(20rem, 2fr);
-    align-items: start;
-    gap: 24px;
-  }
   .email-inbox {
     grid-template-columns: minmax(15rem, 1fr) minmax(0, 2.3fr);
     align-items: start;
@@ -3209,6 +3198,70 @@ p.routine-note a {
 .routine-section > .person-source-link {
   display: inline-block;
   margin-top: 12px;
+}
+
+/* What the agent plans, is reminded of and did. */
+.mission-log,
+.schedules {
+  display: grid;
+  justify-items: start;
+  gap: 16px;
+  max-width: 52rem;
+}
+.mission-log > .decisions,
+.schedules > .decisions {
+  width: 100%;
+}
+.mission-log h3,
+.schedules h3 {
+  margin: 12px 0 0;
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+.mission-log-text,
+.agent-plan-text {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  font-size: 0.9375rem;
+  line-height: 1.6;
+}
+.decision > .mission-log-text {
+  margin-top: 8px;
+}
+.decision > .run-detail {
+  max-width: none;
+}
+.mission-log-part pre {
+  max-height: 20rem;
+  margin: 4px 0 12px;
+  padding: 10px 14px;
+  overflow: auto;
+  border-radius: 8px;
+  background: var(--subtle);
+  font-size: 0.8125rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.decision > .schedule-actions {
+  margin-top: 10px;
+}
+.agent-plan .panel-body {
+  display: grid;
+  gap: 14px;
+}
+.agent-plan .panel-body p {
+  margin: 0;
+}
+.weekday-choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.weekday-choice label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
 }
 
 /* What comes next. */

@@ -14,7 +14,6 @@ import { lockApprovalAgent } from '@/lib/runtime/approval-work';
 import {
   activeRoutineSetting,
   configuredRoutine,
-  X_PUBLISH_ROUTINE,
   X_REPLY_ROUTINE,
 } from '@/lib/runtime/routines/settings';
 import { decryptSecret, encryptSecret } from '@/lib/runtime/secrets';

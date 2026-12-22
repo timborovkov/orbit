@@ -37,6 +37,7 @@ import { routineActionPolicy } from '@/lib/runtime/routines/responses';
 import { countCompetingActiveRuns } from '@/lib/runtime/run-lanes';
 import { inEvaluation } from '@/lib/runtime/sessions/types';
 import { modelToolStage } from '@/lib/runtime/tool-context';
+import { X_ENGAGE_GRANT } from '@/lib/runtime/x/reply-input';
 import {
   actionIntents,
   agentIntroductionRecipients,
@@ -273,13 +274,14 @@ function isMeteredLookup(type: string) {
 }
 
 /** An agent whose list names no native tool may use them all. */
-export function nativeToolGranted(enabledTools: readonly string[], type: string) {
+function nativeToolGranted(enabledTools: readonly string[], type: string) {
   // knowledge.search is opt-in and must not flip empty-list semantics for other native tools.
   const native = enabledTools.filter((tool) => {
     return (
       !isMeteredLookup(tool) &&
       tool !== KNOWLEDGE_SEARCH_TOOL &&
       !isCommitmentTool(tool) &&
+      tool !== X_ENGAGE_GRANT &&
       !peopleGrant.safeParse(tool).success &&
       !channelAction(tool)
     );

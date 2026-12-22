@@ -13,9 +13,8 @@ import { runAsPrincipal } from '@/lib/principal';
 import { pruneBrowserScreenshots } from '@/lib/runtime/browser/store';
 import { bindBrowserSubmit, browserFollowExists } from '@/lib/runtime/browser/submit';
 import { pinMcpTools } from '@/lib/runtime/mcp';
-import { routineActionPolicy } from '@/lib/runtime/routines/responses';
 import { X_DISCOVERY_ROUTINE } from '@/lib/runtime/routines/settings';
-import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
+import { X_ENGAGE_GRANT, X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 import { addDoNotContact, removeDoNotContact } from '@/lib/server/do-not-contact';
 import { persistLifecycle } from '@/lib/server/lifecycle-mutations';
 import { persistMcpConnection } from '@/lib/server/mcp-mutations';
@@ -251,43 +250,34 @@ test('searching asks first or not by its own choice, saved with its searches and
   const id = randomUUID();
   await sql`INSERT INTO agents(id,name,mission,budgets) VALUES(${id},'Searches','Find people','{}')`;
   agents.push(id);
-  const [configuration] = await sql`INSERT INTO agent_configurations(agent_id,version,config,actor)
-    SELECT ${id},1,config || '{"name":"Searches"}'::jsonb,'fixture' FROM templates WHERE id='support' RETURNING id`;
-  const [searched, inbound] = [randomUUID(), randomUUID()];
-  await sql`INSERT INTO simulation_runs(id,agent_id,configuration_id,input,actor,origin,channel,result,expires_at) VALUES
-    (${searched},${id},${configuration!.id},'A found post','fixture','discovery','x','{}',now()),
-    (${inbound},${id},${configuration!.id},'A mention','fixture','channel','x','{}',now())`;
-  const choose = (version: number, mode: 'approval' | 'automatic', query: string) =>
+  await sql`INSERT INTO agent_configurations(agent_id,version,config,actor)
+    SELECT ${id},1,config || '{"name":"Searches"}'::jsonb,'fixture' FROM templates WHERE id='support'`;
+  const choose = (version: number, choice: 'ask' | 'auto', query: string) =>
     persistRoutineSetting(
       actor,
       id,
       version,
       X_DISCOVERY_ROUTINE,
-      { enabled: true, mode },
-      {
-        permissions: { [X_REPLY_ACTION]: true },
-        discovery: { xSearchQueries: [query], xSearchQuery: query },
-      },
+      {},
+      { choice, shared: { xSearchQueries: [query], xSearchQuery: query, xDiscoveryPaused: false } },
     );
-  const waits = async (runId: string) =>
-    (
-      await db().transaction((tx) =>
-        routineActionPolicy(tx, { agentId: id, type: X_REPLY_ACTION, runId }),
-      )
-    ).requiresApproval;
+  const now = async () => {
+    const [agent] = await sql`SELECT enabled_tools, approval_tools FROM agents WHERE id=${id}`;
+    return { may: agent!.enabled_tools, asks: agent!.approval_tools };
+  };
 
-  expect(await choose(1, 'approval', 'audit trail')).toHaveProperty('message');
-  const [agent] = await sql`SELECT enabled_tools FROM agents WHERE id=${id}`;
-  expect(agent!.enabled_tools).toContain(X_REPLY_ACTION);
+  expect(await choose(1, 'ask', 'audit trail')).toHaveProperty('message');
+  expect((await now()).may).toContain(X_ENGAGE_GRANT);
+  // Answering people who wrote to it is a choice of its own.
+  expect((await now()).may).not.toContain(X_REPLY_ACTION);
+  expect((await now()).asks).toContain(X_ENGAGE_GRANT);
   const [saved] =
-    await sql`SELECT config FROM agent_configurations WHERE agent_id=${id} AND version=2`;
+    await sql`SELECT config, approval_settings FROM agent_configurations WHERE agent_id=${id} AND version=2`;
   expect(saved!.config).toMatchObject({ xSearchQueries: ['audit trail'], xDiscoveryPaused: false });
-  expect(await waits(searched)).toBe(true);
-  // Mentions have a choice of their own.
-  expect(await waits(inbound)).toBe(false);
+  expect(saved!.approval_settings.approvalTools).toContain(X_ENGAGE_GRANT);
 
   // A form opened before that save must not replace the newer searches.
-  expect(await choose(1, 'automatic', 'stale query')).toHaveProperty('error');
-  expect(await choose(2, 'automatic', 'audit trail')).toHaveProperty('message');
-  expect(await waits(searched)).toBe(false);
+  expect(await choose(1, 'auto', 'stale query')).toHaveProperty('error');
+  expect(await choose(2, 'auto', 'audit trail')).toHaveProperty('message');
+  expect((await now()).asks).not.toContain(X_ENGAGE_GRANT);
 });

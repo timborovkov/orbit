@@ -34,7 +34,6 @@ import type { ModelCall } from '@/lib/runtime/simulation';
 import { saveMemoryRetention } from '@/lib/server/memory-mutations';
 import { selectAgentMemoryEvidence } from '@/lib/server/memory-queries';
 import { persistChannelGrant, reviewProposedAction } from '@/lib/server/policy-mutations';
-import { persistRoutineSetting } from '@/lib/server/routine-mutations';
 
 const databaseUrl =
   process.env.TEST_DATABASE_URL ??
@@ -843,10 +842,8 @@ test('another provider can configure publishing, require review and retrieve out
       actionType: action,
       minimumIntervalHours: 2,
     });
-    expect(
-      await persistRoutineSetting(admin, id, 2, routineId, { ...setting, intervalHours: 1 }),
-    ).toHaveProperty('error');
-    expect(await persistRoutineSetting(admin, id, 2, routineId, setting)).toHaveProperty('message');
+    await sql`UPDATE agent_configurations
+      SET config=config || ${sql.json({ routines: { [routineId]: setting } })} WHERE agent_id=${id}`;
 
     async function runOpportunity(name: string, draft?: string) {
       const opportunity = await ingestChannelEvent({

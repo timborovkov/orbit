@@ -4470,12 +4470,6 @@ details[open] > summary > .disclosure-chevron {
   font-family: var(--font-mono);
 }
 
-.follow-ups-workbench {
-  display: grid;
-  gap: 40px;
-  max-width: 52rem;
-}
-
 .follow-ups-empty {
   display: flex;
   align-items: center;
@@ -4545,14 +4539,6 @@ details[open] > summary > .disclosure-chevron {
 .follow-up-inspect dd {
   font-size: 0.8125rem;
   overflow-wrap: anywhere;
-}
-
-.follow-up-cancel {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
-  padding-bottom: 18px;
 }
 
 @media (max-width: 600px) {

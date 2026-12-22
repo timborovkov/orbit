@@ -71,7 +71,7 @@ afterAll(async () => {
 async function seed({
   lifecycle = 'live',
   approvalTools = [] as string[],
-  enabledTools = [] as string[],
+  enabledTools = ['email.send'],
 } = {}) {
   const id = randomUUID();
   agentIds.push(id);

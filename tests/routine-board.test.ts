@@ -12,7 +12,7 @@ const databaseUrl =
 process.env.DATABASE_URL = databaseUrl;
 const sql = postgres(databaseUrl);
 const { getComingUp, getRoutineBoard } = await import('@/lib/server/routine-board');
-const { changePlannedPost, checkRoutineNow } = await import('@/lib/server/routine-schedule');
+const { moveSchedule, persistSchedule } = await import('@/lib/server/mission');
 const { budgetDefaults } = await import('@/lib/budgets');
 
 const actor = 'routine-board@example.test';
@@ -30,9 +30,6 @@ beforeAll(async () => {
       ...template!.config,
       routines: {
         'x.publication': {
-          enabled: true,
-          mode: 'approval',
-          intervalHours: 24,
           editorialPolicy: {
             timezone: 'UTC',
             topics: '',
@@ -67,17 +64,6 @@ afterAll(async () => {
   await sql`DELETE FROM audit WHERE actor=${actor}`;
   await sql.end();
 });
-
-async function addJob(type: string, at: Date, payload = {}) {
-  const [job] = await sql`INSERT INTO jobs(type,payload,status,available_at)
-    VALUES(${type},${sql.json({ agentId, ...payload })},'pending',${at}) RETURNING id`;
-  return job!.id as string;
-}
-
-async function jobTime(id: string) {
-  const [job] = await sql`SELECT available_at, status FROM jobs WHERE id=${id}`;
-  return { at: (job!.available_at as Date).getTime(), status: job!.status as string };
-}
 
 async function received(
   text: string,
@@ -140,72 +126,89 @@ test('a week shows what came in, what was left out and what was decided', async 
   expect(weeks.get('x.public-replies')).toMatchObject({ found: 1, read: 1 });
 });
 
-test('a planned post can be moved and skipped, but not into the past or quiet hours', async () => {
-  const noon = new Date(Date.now() + 48 * hour);
-  noon.setUTCHours(12, 0, 0, 0);
-  const id = await addJob('x.publication.opportunity', noon);
-  const { planned } = await getRoutineBoard(agentId, new Date());
-  expect(planned).toEqual([
-    { jobId: id, routineId: 'x.publication', at: noon, running: false, oneOff: false },
-  ]);
-  expect(await getComingUp()).toContainEqual(
-    expect.objectContaining({ id, agentId, text: 'Writes a post', practising: false }),
-  );
+test('what the mission read and decided counts for the routine it belongs to', async () => {
+  const [mission] =
+    await sql`INSERT INTO agent_sessions(agent_id,configuration_id,kind,simulated,status,objective,actor)
+    VALUES(${agentId},${configurationId},'mission',false,'sleeping','Fixture',${actor}) RETURNING id`;
+  const sessionId = mission!.id as string;
+  const arrive = async (text: string, kind: string, read: boolean, queries?: string[]) => {
+    const post = randomUUID();
+    await sql`INSERT INTO source_events(agent_id,provider,provider_event_id,payload,text,author_username,ingested_at)
+      VALUES(${agentId},'x',${post},${sql.json({ kind, ...(queries && { discoveryQueries: queries }) })},${text},'visitor',now())`;
+    if (kind !== 'feed-post')
+      await sql`INSERT INTO session_inbox(session_id,key,source,type,body,delivered_seq)
+        VALUES(${sessionId},${`x:${post}`},'external','mention',${text},${read ? 1 : null})`;
+    return post;
+  };
+  const propose = (type: string, payload: Record<string, string>) =>
+    sql`INSERT INTO action_intents(agent_id,session_id,action_type,payload,recipients,idempotency_key,decision,review_status)
+      VALUES(${agentId},${sessionId},${type},${sql.json(payload)},'[]',${randomUUID()},'needs-approval','pending')`;
+  const before = (await getRoutineBoard(agentId, new Date())).weeks;
+  await arrive('Read and left', 'mention', true);
+  await arrive('Not read yet', 'mention', false);
+  const question = await arrive('A question', 'mention', true);
+  await propose('x.reply', { postId: question, draft: 'An answer.', reason: 'They asked us.' });
+  await arrive('Searched for', 'feed-post', true, ['audit trail']);
+  await propose('x.post', { draft: 'Our own post.', reason: 'News.' });
 
-  expect(await changePlannedPost(actor, agentId, id, { move: new Date(0) })).toHaveProperty(
-    'error',
+  const { weeks } = await getRoutineBoard(agentId, new Date());
+  const replies = weeks.get('x.public-replies')!;
+  const old = before.get('x.public-replies')!;
+  expect([replies.found - old.found, replies.read - old.read, replies.chosen - old.chosen]).toEqual(
+    [3, 2, 1],
   );
-  const quiet = new Date(noon);
-  quiet.setUTCHours(1, 30);
-  expect(await changePlannedPost(actor, agentId, id, { move: quiet })).toHaveProperty('error');
-  expect((await jobTime(id)).at).toBe(noon.getTime());
-
-  const later = new Date(noon.getTime() + hour);
-  expect(await changePlannedPost(actor, agentId, id, { move: later })).toEqual({
-    message: 'Moved.',
+  const outcomes = Object.fromEntries(replies.recent.map((item) => [item.text, item]));
+  expect(outcomes['A question']).toMatchObject({
+    outcome: 'review',
+    draft: 'An answer.',
+    reason: 'They asked us.',
   });
-  expect((await jobTime(id)).at).toBe(later.getTime());
-  await changePlannedPost(actor, agentId, id, { skip: true });
-  expect(await jobTime(id)).toEqual({ at: later.getTime() + 24 * hour, status: 'pending' });
-
-  // Skipping into quiet hours goes on to the next free time instead of failing.
-  await sql`UPDATE agent_configurations
-    SET config=jsonb_set(config,'{routines,x.publication,intervalHours}','8') WHERE id=${configurationId}`;
-  const evening = new Date(noon);
-  evening.setUTCHours(17, 30);
-  await changePlannedPost(actor, agentId, id, { move: evening });
-  expect(await changePlannedPost(actor, agentId, id, { skip: true })).toHaveProperty('message');
-  expect((await jobTime(id)).at).toBe(evening.getTime() + 16 * hour);
-
-  // A single post has no rhythm to go on with.
-  const single = await addJob('x.publication.opportunity', noon, { oneOff: true });
-  await changePlannedPost(actor, agentId, single, { skip: true });
-  expect((await jobTime(single)).status).toBe('cancelled');
-  // Another agent's page cannot reach this plan.
-  expect(await changePlannedPost(actor, randomUUID(), id, { skip: true })).toHaveProperty('error');
-  const [{ count }] = await sql`SELECT count(*)::int AS count FROM audit WHERE actor=${actor}`;
-  expect(count).toBe(5);
+  expect(outcomes['Read and left']?.outcome).toBe('skipped');
+  expect(outcomes['Not read yet']?.outcome).toBe('waiting');
+  expect(weeks.get('x.discovery')!.found).toBe(before.get('x.discovery')!.found + 1);
+  expect(weeks.get('x.publication')).toMatchObject({ found: 1, chosen: 1 });
+  expect(weeks.get('x.publication')!.recent[0]).toMatchObject({
+    outcome: 'review',
+    draft: 'Our own post.',
+  });
 });
 
-test('checking now brings only the asked routine forward, and not while paused', async () => {
-  const later = new Date(Date.now() + hour);
-  const search = await addJob('x.discovery.poll', later);
-  const mentions = await addJob('x.mentions.poll', later);
-  expect(await checkRoutineNow(actor, agentId, 'x.discovery')).toEqual({
-    message: 'Checking now.',
+test('a reminder can be moved and skipped, and comes up on Home', async () => {
+  const noon = new Date(Date.now() + 48 * hour);
+  noon.setUTCHours(12, 0, 0, 0);
+  const daily = await persistSchedule(actor, agentId, {
+    text: 'Write a post.',
+    cadence: { every: 'day', time: '12:00' },
+    at: noon,
+    routineId: 'x.publication',
   });
-  expect((await jobTime(search)).at).toBeLessThanOrEqual(Date.now());
-  expect((await jobTime(mentions)).at).toBe(later.getTime());
-  expect(await checkRoutineNow(actor, agentId, 'x_dm.inbox')).toHaveProperty('error');
+  if ('error' in daily) throw new Error(daily.error);
+  const { id } = daily.schedule;
+  const next = async () =>
+    (await getRoutineBoard(agentId, new Date())).schedules.find((row) => row.id === id)?.nextAt;
+  expect((await getRoutineBoard(agentId, new Date())).schedules).toMatchObject([
+    { id, routineId: 'x.publication', nextAt: noon },
+  ]);
+  const upcoming = () => getComingUp().then((items) => items.find((item) => item.id === id));
+  expect(await upcoming()).toMatchObject({ agentId, text: 'Write a post.', practising: false });
 
-  // The day in this key is booked again when the check ends, so the running job must let go of it.
-  const following = await addJob('x.following.review', later);
-  await sql`UPDATE jobs SET idempotency_key=${'following:' + agentId} WHERE id=${following}`;
-  await checkRoutineNow(actor, agentId, 'x.following');
-  const [job] = await sql`SELECT idempotency_key FROM jobs WHERE id=${following}`;
-  expect(job!.idempotency_key).toBeNull();
+  expect(await moveSchedule(actor, agentId, id, new Date(0))).toHaveProperty('error');
+  expect(await next()).toEqual(noon);
+  const later = new Date(noon.getTime() + hour);
+  expect(await moveSchedule(actor, agentId, id, later)).toEqual({ message: 'Moved.' });
+  expect(await next()).toEqual(later);
+  // The rhythm stays as it was, so the time after the moved one is the regular one.
+  await moveSchedule(actor, agentId, id, 'skip');
+  expect(await next()).toEqual(new Date(noon.getTime() + 24 * hour));
+  // Another agent's page cannot reach it.
+  expect(await moveSchedule(actor, randomUUID(), id, 'skip')).toHaveProperty('error');
+
+  // A single reminder has no rhythm to go on with.
+  const once = await persistSchedule(actor, agentId, { text: 'Once.', cadence: null, at: noon });
+  if ('error' in once) throw new Error(once.error);
+  await moveSchedule(actor, agentId, once.schedule.id, 'skip');
+  expect((await getRoutineBoard(agentId, new Date())).schedules).toHaveLength(1);
 
   await sql`UPDATE agents SET lifecycle='paused' WHERE id=${agentId}`;
-  expect(await checkRoutineNow(actor, agentId, 'x.public-replies')).toHaveProperty('error');
-  expect((await jobTime(mentions)).at).toBe(later.getTime());
+  expect(await upcoming()).toBeUndefined();
 });

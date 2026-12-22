@@ -727,7 +727,7 @@ export function RoutineWorkbench({
   renderedAt,
   ...input
 }: WorkbenchInput & { routines: AgentRoutine[]; renderedAt: string }) {
-  const { agentId, xAccount, board } = input;
+  const { agentId, xAccount } = input;
   const now = new Date(renderedAt);
   const tools = new Set(input.enabledTools);
   const reading = tools.has('social.feed');

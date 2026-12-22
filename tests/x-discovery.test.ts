@@ -54,10 +54,9 @@ import {
   X_MENTIONS_JOB,
   X_OWN_REPLIES_JOB,
   X_PROVIDER,
-  X_PUBLICATION_JOB,
   type XSearchRequest,
 } from '@/lib/runtime/x/types';
-import { processXMentions, processXPublication, scheduleXWork } from '@/lib/runtime/x/work';
+import { processXMentions, scheduleXWork } from '@/lib/runtime/x/work';
 import { createAgentFromTemplate } from '@/lib/server/agents-mutations';
 import { persistGlobalPause } from '@/lib/server/controls-mutations';
 import { previewDiscoveryQuery } from '@/lib/server/discovery-preview';
@@ -80,7 +79,6 @@ import {
   connectXReplyAccount,
   disconnectXReplyAccount,
   finishXOAuth,
-  queueXPublicationPreview,
   recordXReplyApproval,
   saveXPublicMaterial,
 } from '@/lib/server/x-reply-connection';
@@ -1550,6 +1548,11 @@ test.each(['scoped', 'legacy'])(
       expect(await recordXReplyApproval(admin, agentId, connectionB, true)).toHaveProperty(
         'message',
       );
+      // What was allowed for the first account is allowed for the second one on its own.
+      const [{ enabled_tools: afterSwitch }] =
+        await sql`SELECT enabled_tools FROM agents WHERE id=${agentId}`;
+      expect(afterSwitch).not.toContain(X_REPLY_ACTION);
+      await sql`UPDATE agents SET enabled_tools=enabled_tools || ${sql.json([X_REPLY_ACTION])} WHERE id=${agentId}`;
       const actionB = await evaluateMention(accountB);
       expect(actionB).toMatchObject({ intentId: expect.any(String), policy: 'allow' });
       expect(actionB.intentId).not.toBe(intent.id);
@@ -1950,23 +1953,24 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
       await processSimulationJob({ runId: source!.run_id }, () => inference, signal);
       return source!.run_id as string;
     };
-    const opportunity = async (
-      agentId: string,
-      draft = xAccountsFixture.postDraft,
-      schedule = false,
-    ) => {
-      const job = await take(X_PUBLICATION_JOB, agentId);
-      await processXPublication(job);
-      const [rescheduled] = await sql`SELECT status, available_at FROM jobs WHERE id=${job.id}`;
-      expect(rescheduled?.status).toBe('pending');
-      expect(rescheduled?.available_at.getTime()).toBeGreaterThan(Date.now());
-      // The first event has committed. Simulate a failure in the worker's
-      // post-handler finalization and replay the old lease.
-      expect(
-        await failJob(job.id, workerId, 'Fixture finalization failure', undefined, job),
-      ).toBeNull();
-      await processXPublication(job);
-      const run = await evaluate(agentId, postInference(agentId, draft, schedule));
+    const opportunity = async (agentId: string, draft = xAccountsFixture.postDraft) => {
+      const [account] =
+        await sql`SELECT user_id, connection_id, post_public_material, post_automatic
+        FROM x_reply_credentials WHERE agent_id=${agentId}`;
+      await ingestChannelEvent({
+        agentId,
+        channel: X_PROVIDER,
+        accountId: account!.user_id,
+        externalId: `publication:${randomUUID()}`,
+        text: 'Consider publishing one useful publication that advances your mission.',
+        payload: {
+          kind: 'publication',
+          connectionId: account!.connection_id,
+          requiresReview: !account!.post_automatic,
+          publicMaterial: account!.post_public_material,
+        },
+      });
+      const run = await evaluate(agentId, postInference(agentId, draft));
       const [intent] =
         await sql`SELECT * FROM action_intents WHERE run_id=${run} AND action_type=${X_POST_ACTION}`;
       expect(intent).toBeDefined();
@@ -2359,7 +2363,6 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
     expect(await disconnectXReplyAccount(admin, compass, compassConnection)).toHaveProperty(
       'error',
     );
-    expect(await queueXPublicationPreview(compass, compassConnection)).toHaveProperty('error');
     expect(
       await connectXReplyAccount(admin, compass, 'fixture-token-compass', compassConnection),
     ).toHaveProperty('error');
@@ -2413,11 +2416,7 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
       'error',
       expect.stringContaining('public material changed'),
     );
-    const pending = await opportunity(lantern, xAccountsFixture.postDraft, true);
-    expect(
-      await sql`SELECT id FROM jobs WHERE payload->>'agentId'=${lantern}
-      AND type=${X_PUBLICATION_JOB} AND payload->>'oneOff'='true' AND status='pending'`,
-    ).toHaveLength(1);
+    const pending = await opportunity(lantern);
     expect(await reviewProposedAction(admin, lantern, pending.id, 'approved')).toHaveProperty(
       'message',
     );
