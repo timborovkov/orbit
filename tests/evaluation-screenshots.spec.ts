@@ -171,9 +171,9 @@ for (const width of [1440, 390] as const) {
     );
     await page.getByRole('button', { name: 'Run', exact: true }).click();
     await page.getByRole('combobox', { name: 'Version', exact: true }).click();
-    await page.getByRole('option', { name: /^v1\b/ }).click();
+    await page.getByRole('option', { name: 'Version 1', exact: true }).click();
     await page.getByRole('combobox', { name: 'Compared with' }).click();
-    await page.getByRole('option', { name: /^v2\b/ }).click();
+    await page.getByRole('option', { name: 'Version 2', exact: true }).click();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       width,
     );

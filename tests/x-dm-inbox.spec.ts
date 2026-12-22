@@ -127,7 +127,10 @@ test('authenticated account settings and mobile private thread review', async ({
   await page.goto('/approvals');
   await expect(page.getByText('Private browser fixture question')).toHaveCount(0);
   await page
-    .getByRole('link', { name: 'DM browser fixture wants to answer a private message on X' })
+    .getByRole('article', {
+      name: /^DM browser fixture wants to answer a (private|direct) message on X/,
+    })
+    .getByRole('link', { name: 'Open the conversation' })
     .click();
   await expect(page.locator('#dm-' + intent)).toBeFocused();
   await page.setViewportSize({ width: 390, height: 844 });
