@@ -1,5 +1,8 @@
 {
   "workspaces": {
+    ".": {
+      "entry": ["site/main.js"]
+    },
     "apps/web": {
       "entry": [
         "public/theme.js",

@@ -50,10 +50,23 @@ export default defineRailway(() => {
     replicas: { [region]: 1 },
   });
 
+  // The public landing page: a static Railway Website, served from the edge without a container.
+  const site = service('site', {
+    source: github('timborovkov/orbit', {
+      branch: 'main',
+      checkSuites: false,
+      rootDirectory: 'site',
+    }),
+    build: { builder: 'RAILPACK', watchPatterns: ['/site/**'] },
+    replicas: { [region]: 1 },
+    cdn: { enabled: true },
+    domains: ['orbit.timb.dev'],
+  });
+
   return project('Orbit', {
     id: '5406a440-b29a-4c46-aabb-26882a5af4e0',
     // Variables, secrets included, stay in the Railway dashboard.
     variables: { managed: false },
-    resources: [postgres, rustfs, web, worker, postgresData, rustfsData],
+    resources: [postgres, rustfs, web, worker, site, postgresData, rustfsData],
   });
 });

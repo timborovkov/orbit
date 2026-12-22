@@ -846,6 +846,30 @@ and overflow checks in Light and Dark mode. Chromium checked the original X
 links in History, saved cases, and the People timeline. Opening a source from
 the People directory kept the directory in its original tab.
 
+## Landing page
+
+The public page in `site/` explains Orbit to people who have never used it. It is plain
+HTML, CSS and JavaScript with no build step, and it is always dark. It answers four
+questions in order: what an agent can do, where you run agents, what goes into one, and
+how much freedom it gets. Lead with worked examples such as John, Sarah and Maya rather
+than feature lists.
+
+One scene stays behind the page: the planet is the business, satellites are agents and
+peach figures are people. Scrolling moves the camera, and each section borrows an agent to
+show its point. Keep violet, cyan and blue for agents and peach for people only, so the two
+never blur together. Motion must explain something: a step in a story, a part joining an
+agent, or a message being stopped, held or sent.
+
+Mona Sans is the only typeface apart from the clone command, chosen to match the wide
+wordmark. Headlines use its expanded width with only slight negative tracking; body text
+uses the normal width. Sentence case throughout, and no text smaller than 15px.
+
+Claims must match what Orbit does today, and the console images are real screens of the demo
+seed. Replace them when the console changes. The page links to GitHub and never offers a
+sign-up. Pause agents stops the motion, and reduced motion shows still frames. Keep text off
+the lit planet. Chrome checks covered 360, 390, 1180 and 1440px, every story, the console
+and freedom switches, approve, reject, pause, keyboard use and reduced motion.
+
 ## Design review and verification
 
 The desktop and compact menus were exercised against a seeded workspace.
