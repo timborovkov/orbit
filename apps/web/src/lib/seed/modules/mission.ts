@@ -1,4 +1,4 @@
-import { inArray } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 
 import { type Cadence, nextOccurrence } from '@/lib/runtime/schedules/cadence';
 import {
@@ -29,7 +29,9 @@ export const missionModule: SeedModule = {
     const owners = [DEMO_AGENTS.john, DEMO_AGENTS.sarah];
     // A worker may have continued them since the last seed.
     await tx.delete(agentSchedules).where(inArray(agentSchedules.agentId, owners));
-    await tx.delete(agentSessions).where(inArray(agentSessions.agentId, owners));
+    await tx
+      .delete(agentSessions)
+      .where(and(inArray(agentSessions.agentId, owners), eq(agentSessions.kind, 'mission')));
 
     await tx.insert(agentSessions).values([
       {
