@@ -56,11 +56,9 @@ export function registerChannel(adapter: ChannelAdapter) {
   if (
     adapter.followUp &&
     (adapter.run.mode !== 'draft' ||
-      !adapter.actions?.some(
-        (action) => action.type === adapter.followUp?.actionType && action.alwaysRequiresApproval,
-      ))
+      !adapter.actions?.some((action) => action.type === adapter.followUp?.actionType))
   ) {
-    throw new Error('Channel follow-ups require a draft profile and an approval-required action.');
+    throw new Error('Channel follow-ups require a draft profile and a registered action.');
   }
   channels.set(adapter.id, adapter);
   return () => {
@@ -145,7 +143,7 @@ export function channelActivityActions() {
 export function channelGrantOptions() {
   return [...channels.values()].flatMap((adapter) =>
     (adapter.actions ?? [])
-      .filter((action) => !action.usesProviderGrant && action.type !== DM_ACTION)
+      .filter((action) => action.type !== DM_ACTION)
       .map((action) => ({
         type: action.type,
         label: action.label ?? `${adapter.label} · ${action.type.slice(adapter.id.length + 1)}`,

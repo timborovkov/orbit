@@ -8,6 +8,7 @@ import { canAcceptBackgroundWork } from '@/lib/lifecycle';
 import { requirePrincipalScope } from '@/lib/principal';
 import { scheduleChannelWork } from '@/lib/runtime/channels/registry';
 import { configSchema } from '@/lib/runtime/config';
+import { EMAIL_SEND_ACTION } from '@/lib/runtime/outbound/types';
 import {
   agentMcpConnections,
   agents,
@@ -19,6 +20,9 @@ import {
 } from '@/lib/schema';
 import { startingToolLibrary } from '@/lib/server/starting-tools';
 import { emptyToolDefaults, resolveStartingAccess } from '@/lib/tool-access';
+
+/** Email needs no grant of its own, so a new agent asks first until an administrator decides. */
+const reviewedAtFirst: string[] = [EMAIL_SEND_ACTION];
 
 export async function createAgentFromTemplate(
   actor: string,
@@ -47,7 +51,13 @@ export async function createAgentFromTemplate(
     const agent = (
       await tx
         .insert(agents)
-        .values({ ...data, lifecycle: 'shadow', budgets: budgetDefaults, ...startingAccess })
+        .values({
+          ...data,
+          lifecycle: 'shadow',
+          budgets: budgetDefaults,
+          approvalTools: reviewedAtFirst,
+          ...startingAccess,
+        })
         .returning()
     ).at(0);
     if (!agent) throw new Error('Agent insert failed');
@@ -75,7 +85,7 @@ export async function createAgentFromTemplate(
       actor,
       config,
       approvalSettings: {
-        approvalTools: [],
+        approvalTools: reviewedAtFirst,
         approvalExpiresAfterHours: null,
         approvalOnReject: 'continue',
         approvalSpendCents: null,

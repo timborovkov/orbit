@@ -1,7 +1,7 @@
 import { convert } from 'html-to-text';
 import { z } from 'zod';
 
-import { senderAuthentication } from '@/lib/runtime/email/opt-out';
+import { automaticEmail, senderAuthentication } from '@/lib/runtime/email/opt-out';
 import { readTextBody } from '@/lib/runtime/read-text-body';
 
 const receivedEmail = z.object({
@@ -74,6 +74,7 @@ export async function fetchReceivedEmail(
         null,
       ...(fromHeader && { fromHeader }),
       ...(authentication && { senderAuthentication: authentication }),
+      ...(automaticEmail(headers) && { automatic: true }),
       inReplyTo: emailHeaderIds(headers.get('in-reply-to')),
       referenceIds: emailHeaderIds(headers.get('references')),
     };
