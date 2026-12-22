@@ -1,5 +1,6 @@
 import 'server-only';
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 
 import { requireAdmin } from '@/lib/auth';
 import { db } from '@/lib/db';
@@ -25,12 +26,21 @@ const caseSourceJoin = and(
   eq(sourceEvents.agentId, evaluationCases.agentId),
 );
 
-export async function listEvaluationWorkspace(agentId?: string) {
+const versionNumber = (id: AnyPgColumn) =>
+  sql<number>`(select version from agent_configurations where id = ${id})`;
+
+export async function listEvaluationWorkspace(agentId?: string, caseId?: string) {
   await requireAdmin();
   const database = db();
 
-  const caseFilter = agentId ? and(eq(evaluationCases.agentId, agentId)) : undefined;
-  const comparisonFilter = agentId ? and(eq(evaluationComparisons.agentId, agentId)) : undefined;
+  const caseFilter = and(
+    agentId ? eq(evaluationCases.agentId, agentId) : undefined,
+    caseId ? eq(evaluationCases.id, caseId) : undefined,
+  );
+  const comparisonFilter = and(
+    agentId ? eq(evaluationComparisons.agentId, agentId) : undefined,
+    caseId ? eq(evaluationComparisons.caseId, caseId) : undefined,
+  );
 
   const [agentRows, cases, comparisons, versionRows] = await Promise.all([
     database.select({ id: agents.id, name: agents.name }).from(agents).orderBy(agents.name),
@@ -59,14 +69,13 @@ export async function listEvaluationWorkspace(agentId?: string) {
         caseId: evaluationComparisons.caseId,
         status: evaluationComparisons.status,
         createdAt: evaluationComparisons.createdAt,
-        finishedAt: evaluationComparisons.finishedAt,
         error: evaluationComparisons.error,
-        agentName: agents.name,
-        caseTitle: evaluationCases.title,
+        leftVersion: versionNumber(evaluationComparisons.leftConfigurationId),
+        leftTag: evaluationComparisons.leftTag,
+        rightVersion: versionNumber(evaluationComparisons.rightConfigurationId),
+        rightTag: evaluationComparisons.rightTag,
       })
       .from(evaluationComparisons)
-      .innerJoin(agents, eq(agents.id, evaluationComparisons.agentId))
-      .innerJoin(evaluationCases, eq(evaluationCases.id, evaluationComparisons.caseId))
       .where(comparisonFilter)
       .orderBy(desc(evaluationComparisons.createdAt))
       .limit(100),
@@ -131,7 +140,6 @@ export async function getEvaluationComparison(comparisonId: string) {
     .select({
       id: configurations.id,
       version: configurations.version,
-      config: configurations.config,
     })
     .from(configurations)
     .where(
@@ -174,14 +182,14 @@ export async function getEvaluationComparison(comparisonId: string) {
     left: {
       configurationId: comparison.leftConfigurationId,
       version: leftVersion?.version ?? null,
-      configName: comparison.leftTag ?? leftVersion?.config.name ?? '',
+      tag: comparison.leftTag,
       run: leftRun,
       session: leftSession,
     },
     right: {
       configurationId: comparison.rightConfigurationId,
       version: rightVersion?.version ?? null,
-      configName: comparison.rightTag ?? rightVersion?.config.name ?? '',
+      tag: comparison.rightTag,
       run: rightRun,
       session: rightSession,
     },

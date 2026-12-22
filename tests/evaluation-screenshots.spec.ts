@@ -139,13 +139,11 @@ for (const width of [1440, 390] as const) {
     const { agent, v1, v2, run } = await seedComparisonFixture();
 
     await page.goto(agentLinks.run(agent.id, run.id));
-    await expect(
-      page.getByRole('heading', { name: 'History', level: 2, exact: true }),
-    ).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Older work', exact: true })).toBeVisible();
     await expect(page.locator(`#run-${run.id}`)).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Save as case' })).toBeVisible();
-    // Ensure Save as case is laid out, then reset scroll so the sticky header is at the top.
-    await page.getByRole('button', { name: 'Save as case' }).scrollIntoViewIfNeeded();
+    await expect(page.getByRole('button', { name: 'Save as a test case' })).toBeVisible();
+    // Ensure the button is laid out, then reset scroll so the sticky header is at the top.
+    await page.getByRole('button', { name: 'Save as a test case' }).scrollIntoViewIfNeeded();
     await screenshotToArtifacts(page, `evaluation-save-case-${width}.png`);
 
     const saved = await saveEvaluationCase({
@@ -158,27 +156,27 @@ for (const width of [1440, 390] as const) {
     if (!('caseId' in saved)) return;
 
     await page.goto('/evaluations');
-    await expect(page.getByRole('heading', { name: 'Evaluations' })).toBeVisible();
-    await page.getByRole('combobox', { name: 'Case', exact: true }).click();
-    await page.getByRole('option', { name: 'CRM lead post', exact: true }).click();
-    await page.getByRole('combobox', { name: 'Configuration A', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Test cases' })).toBeVisible();
+    const added = page.getByRole('dialog', { name: 'Add a test case' });
+    await page.getByRole('button', { name: 'Add test case' }).click();
+    await added.getByLabel(/^Name/).fill('Written by hand');
+    await added.getByLabel('What someone writes to the agent').fill('Do you ship to Finland?');
+    await added.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(added).toBeHidden();
+    await expect(page.getByRole('link', { name: /^Written by hand/ })).toContainText('Never run');
+
+    await page.getByRole('link', { name: /^CRM lead post/ }).click();
+    await expect(page.getByRole('region', { name: 'What the agent is given' })).toContainText(
+      'Need a CRM that keeps follow-ups personal.',
+    );
+    await page.getByRole('button', { name: 'Run', exact: true }).click();
+    await page.getByRole('combobox', { name: 'Version', exact: true }).click();
     await page.getByRole('option', { name: /^v1\b/ }).click();
-    await page.getByRole('combobox', { name: 'Configuration B', exact: true }).click();
+    await page.getByRole('combobox', { name: 'Compared with' }).click();
     await page.getByRole('option', { name: /^v2\b/ }).click();
-    if (width === 390) {
-      const mobileCase = page.locator('.library-card-list .library-card', {
-        has: page.locator('.library-primary', { hasText: 'CRM lead post' }),
-      });
-      await expect(mobileCase).toBeVisible();
-      await mobileCase.getByText('View input', { exact: true }).click();
-      await expect(
-        mobileCase.getByText('Need a CRM that keeps follow-ups personal.', { exact: false }),
-      ).toBeVisible();
-    } else {
-      await expect(
-        page.locator('.library-table .library-primary', { hasText: 'CRM lead post' }),
-      ).toBeVisible();
-    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      width,
+    );
     await screenshotToArtifacts(page, `evaluation-choose-configs-${width}.png`);
 
     const started = await startEvaluationComparison({
@@ -207,11 +205,16 @@ for (const width of [1440, 390] as const) {
 
     await page.goto(`/evaluations/${started.comparisonId}`);
     await expect(page.getByRole('heading', { name: 'CRM lead post' })).toBeVisible();
-    await expect(page.getByText('Shared input')).toBeVisible();
-    await expect(page.getByText('Configuration A')).toBeVisible();
-    await expect(page.getByText('Configuration B')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'What they were given' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Version 1' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Version 2' })).toBeVisible();
     await expect(page.getByText('Happy to walk you through Orbit.')).toHaveCount(2);
-    await expect(page.getByText('AI spend $0.0012')).toHaveCount(2);
+    for (const details of await page
+      .getByRole('region', { name: /^Version/ })
+      .getByText('Details', { exact: true })
+      .all())
+      await details.click();
+    await expect(page.getByText('Cost $0.0012')).toHaveCount(2);
     await screenshotToArtifacts(page, `evaluation-side-by-side-${width}.png`);
 
     await page.goto(`/evaluations/${started.comparisonId}`);
@@ -245,15 +248,19 @@ test('a reviewed tag keeps its version when moved before queuing an eval', async
   const unavailable = new URL(reviewed!, page.url());
   unavailable.searchParams.set('left', '11111111-1111-4111-a111-111111111111');
   await page.goto(unavailable.href);
-  await expect(page.getByRole('button', { name: 'Start comparison' })).toBeDisabled();
-  await expect(page.getByText(/A selected version is unavailable/)).toBeVisible();
+  const runPanel = page.getByRole('dialog', { name: 'Run “Compare refs”' });
+  await runPanel.getByRole('button', { name: 'Run', exact: true }).click();
+  await expect(runPanel.getByRole('alert')).toContainText('A selected version is unavailable');
+  expect(await sql`select id from evaluation_comparisons where agent_id=${agent.id}`).toHaveLength(
+    0,
+  );
   await page.goto(reviewed!);
-  await expect(page.getByRole('combobox', { name: 'Configuration A' })).toContainText(
+  await expect(page.getByRole('combobox', { name: 'Version', exact: true })).toContainText(
     'baseline (v1)',
   );
-  await page.getByRole('button', { name: 'Start comparison' }).click();
+  await runPanel.getByRole('button', { name: 'Run', exact: true }).click();
   await expect(page).toHaveURL(/\/evaluations\/[\da-f-]+$/);
-  await expect(page.getByText('baseline', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'baseline', exact: true })).toBeVisible();
   const [result] =
     await sql`select left_configuration_id, right_configuration_id from evaluation_comparisons where agent_id=${agent.id}`;
   expect(result).toMatchObject({ left_configuration_id: v1.id, right_configuration_id: v2.id });

@@ -15,7 +15,7 @@ export function ListRows({ label, children }: { label: string; children: ReactNo
 
 /**
  * One record of a list: its name, one line about it and its state. It opens a page (`href`), a
- * panel (a button, the default) or only stands there with its own `action`.
+ * panel (a button, the default) or only stands there with its own `action`, or null for none.
  */
 export function ListRow({
   title,
@@ -41,11 +41,11 @@ export function ListRow({
     </>
   );
   const chevron = <ChevronRight className="setting-row-chevron" size={16} aria-hidden="true" />;
-  if (action)
+  if (action !== undefined)
     return (
       <div className="list-row">
         {content}
-        <span className="list-row-action">{action}</span>
+        {action && <span className="list-row-action">{action}</span>}
       </div>
     );
   if (href)

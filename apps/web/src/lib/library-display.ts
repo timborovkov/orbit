@@ -34,3 +34,6 @@ export function toolList(names: readonly string[]) {
   const shown = names.slice(0, 3).map(toolWords);
   return names.length > 3 ? `${shown.join(', ')} and ${names.length - 3} more` : shown.join(', ');
 }
+
+export const counted = (count: number, thing: string) =>
+  `${count} ${thing}${count === 1 ? '' : 's'}`;

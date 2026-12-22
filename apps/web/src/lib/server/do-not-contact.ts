@@ -70,6 +70,12 @@ export async function listDoNotContact(search = '') {
   };
 }
 
+export async function countDoNotContact() {
+  await requireScope('read');
+  const [total] = await db().select({ count: count() }).from(doNotContact);
+  return total?.count ?? 0;
+}
+
 /** Whether any of these names one person is known by is on the list. */
 export async function isDoNotContact(contacts: readonly string[]) {
   await requireScope('read');

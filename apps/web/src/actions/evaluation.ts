@@ -37,7 +37,7 @@ const sources = {
   email: (id: string) => ({ emailMessageId: id }),
 };
 
-/** The case is copied from what Orbit stored, never from the form. */
+/** Keeps something an agent received. It is copied from what Orbit stored, not from the form. */
 export async function saveCase(form: FormData) {
   await checkOrigin();
   const actor = await requireAdmin();
@@ -66,10 +66,29 @@ export async function saveCase(form: FormData) {
     results,
   });
   if (!('error' in result)) {
-    revalidatePath('/evaluations');
+    revalidatePath('/evaluations', 'layout');
     revalidatePath(`/agents/${agentId}`);
   }
   return result;
+}
+
+/** A case written by hand, which the agent reads as if someone outside had sent it. */
+export async function addCase(form: FormData): Promise<{ error?: string; message?: string }> {
+  await checkOrigin();
+  const actor = await requireAdmin();
+  const parsed = z
+    .object({ agentId: z.uuid(), title: titleSchema, text: z.string().trim().min(1).max(16_000) })
+    .safeParse({
+      agentId: form.get('agentId'),
+      title: form.get('title'),
+      text: form.get('text'),
+    });
+  if (!parsed.success) return { error: 'Choose an agent and write a name and a text.' };
+  const { agentId, title, text } = parsed.data;
+  const result = await createEvaluationCase(actor, { agentId, title, source: { text } });
+  if ('error' in result) return { error: result.error };
+  revalidatePath('/evaluations', 'layout');
+  return { message: 'Test case added' };
 }
 
 export async function startComparison(form: FormData) {
@@ -92,11 +111,11 @@ export async function startComparison(form: FormData) {
       rightConfigurationId: form.get('rightConfigurationId'),
       rightTag: form.get('rightTag') || undefined,
     });
-  if (!parsed.success) return { error: 'Select a case and two configurations.' };
+  if (!parsed.success) return { error: 'Choose a test case and two versions.' };
 
   const result = await enqueueEvaluationComparison(actor, parsed.data);
   if (!('error' in result)) {
-    revalidatePath('/evaluations');
+    revalidatePath('/evaluations', 'layout');
     revalidatePath(`/evaluations/${result.comparisonId}`);
     revalidatePath(`/agents/${parsed.data.agentId}`);
   }

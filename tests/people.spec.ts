@@ -90,7 +90,8 @@ test('the email and X surfaces share a People record and unlink preserves both s
     await expect(savePanel).toBeHidden();
     await capturePage(page, testInfo.outputPath('x-history.png'));
     await page.goto(`/evaluations?agent=${agent}`);
-    const savedCase = page.getByRole('row').filter({ hasText: 'X lead case' });
+    await page.getByRole('link', { name: /^X lead case/ }).click();
+    const savedCase = page.getByRole('region', { name: 'What the agent is given' });
     await expect(savedCase.getByRole('link', originalPost)).toHaveAttribute('href', providerPost);
     await expect(savedCase.getByRole('link', originalPost)).toHaveAttribute('target', '_blank');
     await capturePage(page, testInfo.outputPath('x-evaluation-case.png'));

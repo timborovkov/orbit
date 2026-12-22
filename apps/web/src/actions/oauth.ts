@@ -49,7 +49,7 @@ export async function approveOAuthAction(
   if (!consent.success)
     return { error: consent.error.issues[0]?.message ?? 'Check the name and access level.' };
   const target = await approveAuthorization(actor, request, consent.data, appUrl);
-  revalidatePath('/settings');
+  revalidatePath('/settings', 'layout');
   redirect(target);
 }
 
@@ -64,5 +64,5 @@ export async function revokeOAuthGrantAction(form: FormData): Promise<void> {
   await checkOrigin();
   const actor = await requireAdmin();
   await revokeOAuthGrant(actor, z.uuid().parse(form.get('grantId')));
-  revalidatePath('/settings');
+  revalidatePath('/settings', 'layout');
 }

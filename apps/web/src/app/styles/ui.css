@@ -1528,12 +1528,9 @@ input[type='checkbox']:not([aria-hidden='true']):disabled {
 }
 @media (width <= 600px) {
   .list-row {
-    flex-wrap: wrap;
-    padding: 12px 14px;
-  }
-  .list-row:is(a, button) {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
+    padding: 12px 14px;
   }
   .list-row-note {
     -webkit-line-clamp: 2;
@@ -1543,7 +1540,8 @@ input[type='checkbox']:not([aria-hidden='true']):disabled {
     max-width: none;
     text-align: start;
   }
-  .list-row .setting-row-chevron {
+  .list-row .setting-row-chevron,
+  .list-row-action {
     grid-area: 1 / 2 / span 2;
   }
 }
@@ -1552,4 +1550,14 @@ input[type='checkbox']:not([aria-hidden='true']):disabled {
   display: flex;
   gap: 8px;
   margin-top: 16px;
+}
+
+.list-more {
+  margin-top: 16px;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.list-more a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }

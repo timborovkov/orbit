@@ -142,13 +142,6 @@
   font-weight: 500;
   letter-spacing: -0.01em;
 }
-.library-table .library-secondary {
-  display: block;
-  color: var(--muted);
-  font-size: 0.8125rem;
-  margin-top: 4px;
-  overflow-wrap: anywhere;
-}
 .kv-rows {
   display: flex;
   flex-direction: column;
@@ -160,46 +153,8 @@
   gap: 8px;
   align-items: center;
 }
-.settings-section {
-  display: grid;
-  gap: 16px;
-}
-.settings-section + .settings-section {
-  margin-top: 40px;
-}
-.settings-search {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-  margin-bottom: 12px;
-  font-size: 0.8125rem;
-}
-.settings-search input {
-  flex: 0 1 280px;
-}
-.settings-section-heading {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 16px;
-}
-.settings-section-heading h2 {
-  font-size: 0.875rem;
-  font-weight: 600;
-}
-.settings-section-heading p {
-  margin-top: 4px;
-  max-width: 68ch;
-  font-size: 0.8125rem;
-}
 .api-token-secret {
   font-family: 'IBM Plex Mono', monospace;
-}
-@media (max-width: 600px) {
-  .settings-section-heading {
-    flex-direction: column;
-  }
 }
 .library-card-list {
   display: none;
@@ -247,68 +202,6 @@
   .library-card-list {
     display: grid;
   }
-}
-
-.evaluations-workbench {
-  display: grid;
-  gap: 2rem;
-}
-
-.evaluation-compare-panel {
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 1.25rem 1.5rem;
-  background: var(--surface);
-}
-
-.evaluation-compare-form {
-  display: grid;
-  gap: 1rem;
-  margin-top: 1rem;
-}
-
-.evaluation-compare-fields {
-  display: grid;
-  gap: 1rem;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.evaluation-compare-form .workspace-form-footer {
-  justify-content: flex-start;
-  margin-top: 0;
-}
-.evaluation-compare-form .workspace-form-footer [data-slot='field-description'] {
-  flex: 1 1 18rem;
-}
-.evaluation-compare-form .workspace-form-footer,
-.evaluation-compare-form [data-slot='field-error'],
-.evaluation-compare-form .form-error {
-  grid-column: 1 / -1;
-}
-
-@media (max-width: 900px) {
-  .evaluation-compare-fields {
-    grid-template-columns: 1fr;
-  }
-}
-
-.evaluation-case-preview {
-  margin-top: 1rem;
-  max-width: 68ch;
-}
-
-.evaluation-lists {
-  display: grid;
-  gap: 2rem;
-  min-width: 0;
-}
-
-.evaluation-lists .library-card-copy,
-.evaluation-lists .library-primary,
-.evaluation-lists .library-secondary,
-.evaluation-lists .library-meta {
-  overflow-wrap: anywhere;
-  min-width: 0;
 }
 
 .evaluation-comparison {
@@ -541,4 +434,7 @@
     display: inline-block;
     padding-block: 8px;
   }
+}
+.test-case-filter {
+  margin: 0 0 12px;
 }
