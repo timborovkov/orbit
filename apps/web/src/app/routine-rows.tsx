@@ -15,6 +15,7 @@ import {
 import { Moment } from '@/app/moment';
 import { AskRoutine, ChangeScheduleTime } from '@/app/routine-actions';
 import { RareRoutineSettings, RoutineSettings } from '@/app/routine-settings';
+import { outOfCredits } from '@/app/routine-summary';
 import { routineValues } from '@/app/routine-values';
 import { ScheduleDialog } from '@/app/schedule-dialog';
 import { ExternalLink } from '@/components/external-link';
@@ -32,11 +33,13 @@ import {
   X_REPLY_ROUTINE,
 } from '@/lib/runtime/routines/settings';
 import type { Schedule } from '@/lib/runtime/schedules/store';
+import { X_CONSOLE_URL } from '@/lib/runtime/x/credits';
 import { followingRoutine } from '@/lib/runtime/x/following/settings';
 import { X_POST_ACTION } from '@/lib/runtime/x/publication-input';
 import type { RoutineBoard, RoutineItem, RoutineWeek } from '@/lib/server/routine-board';
 import type { getXReplyConnection } from '@/lib/server/x-reply-connection';
 import { plainTextSnippet } from '@/lib/text/plain-snippet';
+import { routinePrice } from '@/lib/tool-prices';
 
 type XAccount = Awaited<ReturnType<typeof getXReplyConnection>>;
 type Routine = ReturnType<typeof channelRoutines>[number];
@@ -387,9 +390,15 @@ function ProblemNote({ agentId, entry }: { agentId: string; entry: AgentRoutine 
   return (
     <div className="ability-note" data-problem>
       <p>{state.problem}.</p>
-      <Link className="text-action" href={problemHref(agentId, entry)}>
-        Fix it <ArrowRight size={14} aria-hidden="true" />
-      </Link>
+      {state.problem === outOfCredits ? (
+        <ExternalLink className="text-action" href={X_CONSOLE_URL}>
+          Add credits on X
+        </ExternalLink>
+      ) : (
+        <Link className="text-action" href={problemHref(agentId, entry)}>
+          Fix it <ArrowRight size={14} aria-hidden="true" />
+        </Link>
+      )}
     </div>
   );
 }
@@ -642,6 +651,7 @@ export function RoutineRows({
         line={rowLine(entry, input.lifecycle, drafts.length, week?.sent)}
         problem={Boolean(state.problem)}
         choice={choice}
+        price={routinePrice(routine.id)}
       >
         <RoutinePanel entry={entry} input={input} values={values} drafts={drafts} />
       </AbilityRow>

@@ -6,6 +6,7 @@ import { inOrder } from '@/lib/in-order';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
 import type { JobRecord } from '@/lib/queue/types';
 import { arrivalWindowMs, deliverWaitingXArrivals, recordXArrival } from '@/lib/runtime/x/arrivals';
+import { X_OUT_OF_CREDITS } from '@/lib/runtime/x/credits';
 import { loadConfirmedXParents } from '@/lib/runtime/x/mention-context';
 import { getXUserToken } from '@/lib/runtime/x/oauth';
 import { postMedia } from '@/lib/runtime/x/post-media';
@@ -62,6 +63,7 @@ function mentionPollFailure(response: Response | null) {
   if (!response) return 'X did not respond. Orbit will retry.';
   if (response.ok)
     return 'X returned an invalid mentions response. Orbit will retry without advancing the cursor.';
+  if (response.status === 402) return X_OUT_OF_CREDITS;
   if (response.status === 401) return 'X declined authorization. Reconnect the account.';
   if (response.status === 403)
     return 'X denied mention access. Check app permissions and API access.';

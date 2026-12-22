@@ -43,6 +43,16 @@
   --radius-xl: calc(var(--radius) * 1.4);
 }
 
+/* Tailwind draws a border in the text color unless told otherwise. */
+@layer base {
+  *,
+  ::before,
+  ::after,
+  ::backdrop {
+    border-color: var(--border);
+  }
+}
+
 :root {
   --bg: #fafafa;
   --surface: #fff;

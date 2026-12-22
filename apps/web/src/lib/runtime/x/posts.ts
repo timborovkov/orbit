@@ -9,6 +9,7 @@ import {
   reconcilePeople,
   xEmailClaim,
 } from '@/lib/runtime/people/identity';
+import { xFailure } from '@/lib/runtime/x/credits';
 import { mapXPage, searchRecentXPosts, setXPostFields, X_USER_FIELDS } from '@/lib/runtime/x/live';
 import { getXUserToken } from '@/lib/runtime/x/oauth';
 import { xReplyRestriction } from '@/lib/runtime/x/own-replies';
@@ -56,7 +57,7 @@ async function read(reader: XPostReader, token: string, url: URL) {
         ? 'X did not find it.'
         : response.status === 429
           ? 'X allows no more requests right now. Try again later.'
-          : `X refused the request (HTTP ${response.status}).`,
+          : xFailure(response.status, `X refused the request (HTTP ${response.status}).`),
     );
   return (await response.json()) as unknown;
 }

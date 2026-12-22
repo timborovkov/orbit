@@ -1,4 +1,4 @@
-import { type RoutineState, routineState } from '@/app/routine-summary';
+import { outOfCredits, type RoutineState, routineState } from '@/app/routine-summary';
 import { agentLinks } from '@/lib/agent-links';
 import { canAcceptBackgroundWork, type LifecycleState } from '@/lib/lifecycle';
 import { channelRoutines } from '@/lib/runtime/channels/registry';
@@ -82,7 +82,9 @@ export function agentRoutines({
 export const X_ACCOUNT_PANEL = 'x-account';
 
 /** Where the thing a routine still needs can be given. */
-export function problemHref(agentId: string, { routine }: AgentRoutine) {
+export function problemHref(agentId: string, { routine, state }: AgentRoutine) {
+  // Only X can take the money, and the ability itself says so with the way there.
+  if (state.problem === outOfCredits) return agentLinks.ability(agentId, routine.id);
   return routine.id === EMAIL_REPLY_ROUTINE
     ? agentLinks.abilities(agentId, 'email')
     : agentLinks.ability(agentId, X_ACCOUNT_PANEL);

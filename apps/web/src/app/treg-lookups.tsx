@@ -6,6 +6,7 @@ import { AbilityPlace } from '@/app/ability-place';
 import { AbilityRow } from '@/app/ability-row';
 import { AccessCredentialForms } from '@/app/access-credential-forms';
 import { Moment } from '@/app/moment';
+import { Price } from '@/app/price';
 import { SaveButton } from '@/app/save-button';
 import { TregCatalog } from '@/app/treg-catalog';
 import { EditRow } from '@/components/edit-row';
@@ -13,6 +14,7 @@ import { Field, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import type { FormValues } from '@/lib/form-values';
 import type { assignedCatalog, recentTregActivity } from '@/lib/server/treg-catalog';
+import { sharedPrice } from '@/lib/tool-prices';
 import { isTregOperation, type TregKeySource, tregOperations } from '@/lib/treg';
 
 type Activity = Awaited<ReturnType<typeof recentTregActivity>>;
@@ -78,7 +80,12 @@ export function LookupsPlace({
       unused={unused ? 'Company and people data, paid per lookup' : undefined}
       panels={['lookups-key']}
       status={
-        <span data-problem={(missing && using) || undefined}>{connections[keySource].status}</span>
+        <>
+          <span data-problem={(missing && using) || undefined}>
+            {connections[keySource].status}
+          </span>{' '}
+          <Price of={sharedPrice(Object.keys(tregOperations))} />
+        </>
       }
       action={
         <AccountPanel

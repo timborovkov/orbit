@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { db } from '@/lib/db';
 import type { FeedProvider } from '@/lib/runtime/feeds/types';
+import { xFailure } from '@/lib/runtime/x/credits';
 import { mapXPage, setXPostFields } from '@/lib/runtime/x/live';
 import { getXUserToken } from '@/lib/runtime/x/oauth';
 import { XReadError } from '@/lib/runtime/x/posts';
@@ -93,7 +94,7 @@ export async function fetchXFeedPage(
     throw new XReadError(
       response.status === 429
         ? 'X allows no more requests right now. Try again later.'
-        : `X home timeline unavailable (HTTP ${response.status}).`,
+        : xFailure(response.status, `X home timeline unavailable (HTTP ${response.status}).`),
     );
   const page = pageSchema.parse(await response.json());
   if ((page.data?.length ?? 0) !== page.meta.result_count)

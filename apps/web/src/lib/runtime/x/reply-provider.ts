@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { xFailure } from '@/lib/runtime/x/credits';
 import { XReadLimitError } from '@/lib/runtime/x/reads';
 import { xPostId } from '@/lib/runtime/x/reply-input';
 
@@ -51,7 +52,12 @@ export async function identifyXReplyAccount(token: string, fetchImpl: typeof fet
     if (response.status === 400 || response.status === 403)
       response = await fetchImpl(api + 'users/me', options).catch(() => response);
     if (!response.ok)
-      return { error: `X could not verify this user token (HTTP ${response.status}).` };
+      return {
+        error: xFailure(
+          response.status,
+          `X could not verify this user token (HTTP ${response.status}).`,
+        ),
+      };
     const parsed = z.object({ data: identity }).safeParse(await response.json());
     if (parsed.success) return { account: parsed.data.data };
   } catch (error) {
@@ -99,7 +105,7 @@ export async function deliverXReply({
       ok: false,
       retryable: lookup.status === 429 || lookup.status >= 500,
       retryAt: xRetryAt(lookup),
-      error: `X post lookup failed (HTTP ${lookup.status}).`,
+      error: xFailure(lookup.status, `X post lookup failed (HTTP ${lookup.status}).`),
       raw: { status: lookup.status },
     } as const;
   }
@@ -160,7 +166,10 @@ export async function createXPost(
       ok: false,
       retryable: response.status === 429,
       retryAt: xRetryAt(response),
-      error: `X rejected the ${replyTo ? 'reply' : 'post'} (HTTP ${response.status}).`,
+      error: xFailure(
+        response.status,
+        `X rejected the ${replyTo ? 'reply' : 'post'} (HTTP ${response.status}).`,
+      ),
       raw: { status: response.status },
     } as const;
   }

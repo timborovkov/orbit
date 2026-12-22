@@ -8,6 +8,7 @@ import { BudgetFields } from '@/app/budget-settings';
 import { MemoryRetentionRow } from '@/app/memory-retention';
 import { Clock, Moment } from '@/app/moment';
 import { OpenTarget } from '@/app/open-target';
+import { ToolPricesRow } from '@/app/tool-prices-row';
 import { EditRow } from '@/components/edit-row';
 import { Group } from '@/components/group';
 import { SettingRow } from '@/components/setting-row';
@@ -15,15 +16,17 @@ import { agentLinks } from '@/lib/agent-links';
 import { spendingSummary } from '@/lib/budget-money';
 import { getAgent, getAgentKey, getAgentUsage } from '@/lib/server/agent-queries';
 import { getModelEditorOptions } from '@/lib/server/model-catalog';
+import { getWebResearchAccess } from '@/lib/server/research-queries';
 
 /** What an administrator sets once, each as one line that says what is true now. */
 export default async function AgentSettingsPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const [view, { keySource }, { usage }, options] = await Promise.all([
+  const [view, { keySource }, { usage }, options, research] = await Promise.all([
     getAgent(id),
     getAgentKey(id),
     getAgentUsage(id),
     getModelEditorOptions(),
+    getWebResearchAccess(id),
   ]);
   if (!view) notFound();
   const { agent, current } = view;
@@ -40,6 +43,7 @@ export default async function AgentSettingsPage({ params }: { params: Promise<{ 
         >
           <BudgetFields agentId={id} budgets={agent.budgets} usage={usage} />
         </EditRow>
+        <ToolPricesRow research={research.keySource} />
         <AgentModelSettings
           agentId={id}
           name={agent.name}

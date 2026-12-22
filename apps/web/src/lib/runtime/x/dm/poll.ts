@@ -6,6 +6,7 @@ import { canAcceptBackgroundWork } from '@/lib/lifecycle';
 import { isDoNotContact, recordOptOut } from '@/lib/policy/do-not-contact';
 import type { JobRecord } from '@/lib/queue/types';
 import { postToMission } from '@/lib/runtime/sessions/store';
+import { xFailure } from '@/lib/runtime/x/credits';
 import { DM_WAITING, dmOptOut, dmPeer, dmReady } from '@/lib/runtime/x/dm/input';
 import { dmPage } from '@/lib/runtime/x/dm/provider';
 import { reconcileDmDelivery } from '@/lib/runtime/x/dm/reconcile';
@@ -178,7 +179,7 @@ export async function processDmPoll(job: JobRecord, signal: AbortSignal, fetchIm
           dmPollResult:
             status === 401 || status === 403
               ? 'X denied DM access. Check app access and reconnect.'
-              : 'DM lookup failed. Orbit will retry.',
+              : xFailure(status, 'DM lookup failed. Orbit will retry.'),
           ...(status === 400 && c.dmPageToken ? { dmPageToken: null, dmHighWater: null } : {}),
         })
         .where(where);

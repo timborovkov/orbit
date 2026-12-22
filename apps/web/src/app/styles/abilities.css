@@ -370,6 +370,22 @@ button.ability-open::after {
   display: grid;
   min-width: 0;
 }
+.ability-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+}
+.price {
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.ability-cost {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
 .ability-title {
   font-weight: 500;
   overflow-wrap: anywhere;

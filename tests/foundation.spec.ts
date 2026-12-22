@@ -448,3 +448,20 @@ test('a new agent is guided from its model key to a first try', async ({ page })
   await step.getByRole('link', { name: 'Try it out' }).click();
   await expect(page).toHaveURL(/\/try$/);
 });
+test('agent pages state what is true and hold no field until something is edited', async ({
+  page,
+}) => {
+  await signIn(page);
+  await create(page, 'Quiet page agent', 'Answer questions about the product.');
+  const { id } = (await sql`SELECT id FROM agents`)[0];
+  // Messages, switches and the choice of how much it may do are used in place.
+  const fields = page.locator(
+    'main :is(input, textarea, select, [role=combobox]):visible:not([type=radio], [type=file], [name=message])',
+  );
+  for (const place of ['', '/activity', '/brief', '/abilities', '/settings']) {
+    await page.goto(`/agents/${id as string}${place}`, { waitUntil: 'networkidle' });
+    await expect(fields, place).toHaveCount(0);
+  }
+  await page.getByRole('button', { name: /^Spending limits/ }).click();
+  await expect(page.getByRole('dialog').getByRole('textbox').first()).toBeVisible();
+});

@@ -17,6 +17,7 @@ import {
 } from '@/lib/research';
 import type { WebResearchSeeds } from '@/lib/runtime/research/seeds';
 import { plainTextSnippet } from '@/lib/text/plain-snippet';
+import { toolPrice } from '@/lib/tool-prices';
 
 const connections: Record<ResearchKeySource, { status: string; detail: string }> = {
   agent: { status: 'Connected with its own key', detail: 'Its own Firecrawl key pays.' },
@@ -63,6 +64,7 @@ export function ResearchPlace({
   ];
   const row = (tool: WebTool) => ({
     id: tool,
+    price: toolPrice(tool, keySource),
     choice: {
       value: String(tools.includes(tool)),
       options: [

@@ -1,3 +1,4 @@
+import { xFailure } from '@/lib/runtime/x/credits';
 import { dmOptOut } from '@/lib/runtime/x/dm/input';
 import { dmPage } from '@/lib/runtime/x/dm/provider';
 import { XReadLimitError } from '@/lib/runtime/x/reads';
@@ -43,7 +44,7 @@ export async function inspectDmThread(
           response.status === 429 ||
           response.status >= 500,
         retryAt: response ? xRetryAt(response) : undefined,
-        error: 'X could not verify the original DM conversation.',
+        error: xFailure(response?.status, 'X could not verify the original DM conversation.'),
       };
     for (const event of page.data.data) {
       if (event.dm_conversation_id !== conversation)

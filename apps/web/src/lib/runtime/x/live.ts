@@ -1,3 +1,4 @@
+import { xFailure } from '@/lib/runtime/x/credits';
 import { postMedia } from '@/lib/runtime/x/post-media';
 import { xRetryAt } from '@/lib/runtime/x/reply-provider';
 import { compareSnowflake, snowflakeTime } from '@/lib/runtime/x/snowflake';
@@ -11,7 +12,7 @@ export class XSearchRequestError extends Error {
   readonly retryAt?: Date;
 
   constructor(response: Response, detail: string) {
-    super(`X recent search failed (${response.status}): ${detail}`);
+    super(xFailure(response.status, `X recent search failed (${response.status}): ${detail}`));
     this.status = response.status;
     this.retryAt = xRetryAt(response);
   }

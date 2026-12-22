@@ -20,6 +20,7 @@ import { Input } from '@/components/ui/input';
 import { agentLinks } from '@/lib/agent-links';
 import { X_DISCOVERY_ROUTINE, X_REPLY_ROUTINE } from '@/lib/runtime/routines/settings';
 import type { getXReplyConnection } from '@/lib/server/x-reply-connection';
+import { toolPrice } from '@/lib/tool-prices';
 
 type XAccount = Awaited<ReturnType<typeof getXReplyConnection>>;
 type XConnection = NonNullable<XAccount['connection']>;
@@ -155,6 +156,7 @@ function TimelineRow({
     <AbilityRow
       id={TIMELINE}
       title="Read the home timeline"
+      price={toolPrice('social.feed')}
       line={reading ? (problem ?? 'When it wants to') : undefined}
       problem={reading && Boolean(problem)}
       choice={{

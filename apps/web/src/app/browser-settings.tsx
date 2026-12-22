@@ -20,6 +20,7 @@ import { Input } from '@/components/ui/input';
 import { agentLinks } from '@/lib/agent-links';
 import type { FormValues } from '@/lib/form-values';
 import type { getBrowserWorkspace } from '@/lib/server/browser-queries';
+import { toolPrice } from '@/lib/tool-prices';
 
 const addedAutomationHelp =
   'Say in the account’s profile that it is an automated account run for its owner, and follow the site’s rules on bots.';
@@ -85,16 +86,19 @@ export function BrowserPlace({
       <AbilityRow
         id="browser.task"
         title="Use a browser"
+        price={toolPrice('browser.task')}
         choice={onOff(browsingEnabled, saveBrowserTaskGrant)}
       />
       <AbilityRow
         id="browser.open"
         title="Read any public page"
+        price={toolPrice('browser.task')}
         choice={onOff(openWeb, setBrowserOpenWebAction)}
       />
       <AbilityRow
         id="browser.submit"
         title="Post on X and Reddit"
+        price={toolPrice('browser.submit')}
         line={
           mode === 'auto' && workspaceAsksFirst.includes('browser.submit')
             ? 'Asks first, as this workspace requires'

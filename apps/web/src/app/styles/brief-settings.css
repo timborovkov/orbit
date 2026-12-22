@@ -300,14 +300,30 @@
 .model-input {
   width: 100%;
 }
-.tool-choice {
+.tool-group {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
-  gap: 14px 20px;
+  gap: 10px;
 }
-.tool-choice .check-field {
+.tool-group .check-field {
   font-size: 0.875rem;
   font-weight: 400;
+}
+.price-group ul {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.price-group li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 16px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+  font-size: 0.875rem;
+}
+.price-group li p {
+  grid-column: 1 / -1;
+  font-size: 0.8125rem;
 }
 
 /* Versions */

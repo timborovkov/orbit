@@ -5,6 +5,7 @@ import { type ReactNode, useOptimistic, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 
 import { AbilityPanel } from '@/app/ability-panel';
+import { Price } from '@/app/price';
 import { useHydrated } from '@/app/use-hydrated';
 import { type SaveAction, useSave } from '@/app/use-save';
 import { Segment, type SegmentOption } from '@/components/segment';
@@ -20,6 +21,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Switch } from '@/components/ui/switch';
 import type { FormValues } from '@/lib/form-values';
+import type { ToolPrice } from '@/lib/tool-prices';
 
 export interface AbilityOption extends SegmentOption<string> {
   label: string;
@@ -125,6 +127,7 @@ export function AbilityRow({
   line,
   problem = false,
   choice,
+  price,
   children,
 }: {
   id: string;
@@ -135,6 +138,8 @@ export function AbilityRow({
   /** The line says what stands in the way. */
   problem?: boolean;
   choice?: AbilityChoice;
+  /** What one use costs. Without one nothing is claimed. */
+  price?: ToolPrice;
   /** Its panel. Without one the row only carries its control. */
   children?: ReactNode;
 }) {
@@ -143,7 +148,10 @@ export function AbilityRow({
   const [shown, showChoice] = useOptimistic(choice?.value ?? '');
   const text = (
     <span className="ability-text">
-      <span className="ability-title">{title}</span>
+      <span className="ability-heading">
+        <span className="ability-title">{title}</span>
+        <Price of={price} />
+      </span>
       {line && (
         <span className="ability-line" data-problem={problem || undefined}>
           {line}
@@ -166,6 +174,11 @@ export function AbilityRow({
           }
         >
           {children}
+          {price && (
+            <p className="ability-cost">
+              {price.label}. {price.detail}
+            </p>
+          )}
         </AbilityPanel>
       ) : (
         <div className="ability-open">{text}</div>

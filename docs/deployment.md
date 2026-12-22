@@ -53,11 +53,10 @@ before it run against the new schema.
 Unfinished tries are marked as stopped and unfinished comparisons as failed. Start them
 again if you still need them. Before resuming an agent, check:
 
-- **Routines**: each routine kept how much it may do. What did not go out by itself
-  before now asks first.
-- **Schedules**: publishing timers and open follow-ups became reminders.
-- **Abilities → Ask me first**: a tool that was blocked only for some kinds of work now
-  waits for approval, because one session does all of it.
+- **Abilities**: each kind of work kept how much it may do. What did not go out by itself
+  before now asks first. A tool that was blocked only for some kinds of work now waits for
+  approval, because one session does all of it.
+- **Today → Reminders**: publishing timers and open follow-ups became reminders.
 - **Settings → Spending limits**: the mission spends whenever it is awake, not only when
   something arrives.
 
@@ -211,8 +210,8 @@ Turn on delivery after the worker and web service are ready. Store credentials a
 their original domain if the environment value changes. Keep receiving and sending
 configured for those addresses while they are in use.
 
-Enable email for one agent first and set its email routine to **Ask me first**. Send a
-message and a reply to the displayed address, and check that **Inbox → Email** shows a
+Enable email for one agent first and set **Abilities → Reply to email** to **Ask me first**. Send a
+message and a reply to the displayed address, and check that **Conversations** shows a
 single thread with an answer to approve. Turn on other agents afterwards. The tests stub
 Resend, so only such a check proves real delivery.
 

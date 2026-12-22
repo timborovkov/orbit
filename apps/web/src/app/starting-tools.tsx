@@ -3,9 +3,11 @@
 import { useId, useState } from 'react';
 
 import { saveStartingTools } from '@/actions/tool-access';
+import { Price } from '@/app/price';
 import { EditRow } from '@/components/edit-row';
 import { Input } from '@/components/ui/input';
 import type { ToolDefaults } from '@/lib/starting-tools';
+import { groupTools, sharedPrice, toolPrice } from '@/lib/tool-prices';
 
 /** What a new agent may do from the start. A template adds to the workspace or leaves out. */
 export function StartingTools({
@@ -66,8 +68,8 @@ function ToolChoice({
     remove: initial.remove.filter((tool) => Object.hasOwn(options, tool)),
   }));
   const [search, setSearch] = useState('');
-  const visible = Object.entries(options).filter(([, label]) =>
-    label.toLowerCase().includes(search.trim().toLowerCase()),
+  const visible = Object.keys(options).filter((tool) =>
+    options[tool].toLowerCase().includes(search.trim().toLowerCase()),
   );
 
   function change(tool: string, wanted: boolean) {
@@ -95,22 +97,30 @@ function ToolChoice({
           if (event.key === 'Enter') event.preventDefault();
         }}
       />
-      <div className="tool-choice">
-        {visible.map(([tool, label]) => (
-          <label key={tool} className="check-field" htmlFor={`${id}-${tool}`}>
-            <input
-              id={`${id}-${tool}`}
-              type="checkbox"
-              checked={startsWith(draft, workspaceGrant, tool)}
-              onChange={(event) => {
-                change(tool, event.target.checked);
-              }}
-            />
-            {label}
-          </label>
-        ))}
-        {!visible.length && <p className="muted">Nothing is called that.</p>}
-      </div>
+      {groupTools(visible).map(({ title, tools }) => {
+        const shared = sharedPrice(tools);
+        return (
+          <section key={title} className="tool-group" aria-label={title}>
+            <h3>
+              {title} <Price of={shared} />
+            </h3>
+            {tools.map((tool) => (
+              <label key={tool} className="check-field" htmlFor={`${id}-${tool}`}>
+                <input
+                  id={`${id}-${tool}`}
+                  type="checkbox"
+                  checked={startsWith(draft, workspaceGrant, tool)}
+                  onChange={(event) => {
+                    change(tool, event.target.checked);
+                  }}
+                />
+                {options[tool]} {!shared && <Price of={toolPrice(tool)} />}
+              </label>
+            ))}
+          </section>
+        );
+      })}
+      {!visible.length && <p className="muted">Nothing is called that.</p>}
     </>
   );
 }

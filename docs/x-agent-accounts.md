@@ -30,7 +30,7 @@ connection. [X automated-account labels](https://help.x.com/en/using-x/automated
 
 Permission to post, answer posts and answer direct messages belongs to the account
 it was given for. Connecting a different account, or disconnecting, withdraws those
-grants and the confirmation that X approved AI replies. Set the routines again
+grants and the confirmation that X approved AI replies. Choose again what it may do
 afterwards. Reconnecting the same account keeps them.
 
 ## Daily reads
@@ -65,8 +65,8 @@ or quoted one of its posts.** Orbit checks this with X before it sends. An agent
 may join conversations uninvited therefore still cannot do so through the API. Use
 one of these instead:
 
-- **I post the replies myself** on the X page. The agent drafts, and an administrator
-  posts from **Conversations → X Reply Review**. This also works without a connected account.
+- **I post the replies myself** in the X account panel on Abilities. The agent drafts, and an
+  administrator posts from **Conversations**. This also works without a connected account.
 - The agent's own browser, under **Abilities → Browser**.
 
 A post gets one reply, whichever way it is sent.

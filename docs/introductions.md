@@ -4,12 +4,11 @@ To give an agent a fixed introduction recipient, add an internal contact in
 **People** or confirm an email on an existing record. In the agent’s
 **Abilities → People → Who it introduces people to**, select the
 person and confirmed address. That assignment gives the agent permission to propose
-introductions to the selected person even with the introduction switch under **What it
-may do** off. Agents without an assignment use that switch for open-ended
+introductions to the selected person even with **Suggest introductions** off. Agents without an assignment use that switch for open-ended
 matchmaking. Looking people up is an independent switch, limited to the agent’s own
 observations.
 
-For email delivery, turn on **Introduce people by email** under **Routines → Introduce people**
+For email delivery, set **Abilities → People → Introduce people by email** to **Ask me first**
 and enable the agent’s email mailbox. Email delivery requires a configured
 worker Resend key and a mailbox on the configured sending domain when one is set.
 

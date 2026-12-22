@@ -6,6 +6,7 @@ import { inOrder } from '@/lib/in-order';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
 import type { JobRecord } from '@/lib/queue/types';
 import { arrivalWindowMs, recordXArrival } from '@/lib/runtime/x/arrivals';
+import { xFailure } from '@/lib/runtime/x/credits';
 import { searchRecentXPosts, XSearchRequestError } from '@/lib/runtime/x/live';
 import { recentXPublications } from '@/lib/runtime/x/mention-context';
 import { xReader, XReadLimitError } from '@/lib/runtime/x/reads';
@@ -117,7 +118,10 @@ export async function processXOwnReplies(
         .set({
           ...observed,
           ownRepliesPollResult: token
-            ? 'X recent search could not check replies. Orbit will retry.'
+            ? xFailure(
+                failure instanceof XSearchRequestError ? failure.status : undefined,
+                'X recent search could not check replies. Orbit will retry.',
+              )
             : 'X recent search access is unavailable for replies to own posts.',
         })
         .where(match);

@@ -14,6 +14,7 @@ import { EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
 import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 import type { listConsents } from '@/lib/server/ability-queries';
 import type { getIntroductionRecipientSettings } from '@/lib/server/introduction-recipient-queries';
+import { toolPrice } from '@/lib/tool-prices';
 
 const consentLabels: Record<ConsentScope, string> = {
   introduce: 'Introductions',
@@ -72,16 +73,23 @@ export function PeoplePlace({
         </Link>
       }
     >
-      <AbilityRow id={PEOPLE_SEARCH} title="Look people up" choice={grant(PEOPLE_SEARCH)} />
+      <AbilityRow
+        id={PEOPLE_SEARCH}
+        title="Look people up"
+        price={toolPrice(PEOPLE_SEARCH)}
+        choice={grant(PEOPLE_SEARCH)}
+      />
       <AbilityRow
         id={PEOPLE_INTRODUCE}
         title="Suggest introductions"
+        price={toolPrice(PEOPLE_INTRODUCE)}
         line={granted.has(PEOPLE_INTRODUCE) ? 'Any two people it knows' : undefined}
         choice={grant(PEOPLE_INTRODUCE)}
       />
       <AbilityRow
         id="introductions"
         title="Introduce people by email"
+        price={toolPrice(EMAIL_INTRODUCTION_ACTION)}
         line={granted.has(EMAIL_INTRODUCTION_ACTION) ? 'Once both people agreed' : undefined}
         choice={{
           value: granted.has(EMAIL_INTRODUCTION_ACTION) ? 'ask' : 'off',
