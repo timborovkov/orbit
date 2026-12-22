@@ -24,6 +24,12 @@ const cursorAt = ([x, y]: readonly [number, number]) => {
   return node ? getComputedStyle(node).cursor : 'auto';
 };
 
+/** Only the pointer's keyword: a `url()` image would load in the administrator's own browser. */
+export function cursorKeyword(value: unknown) {
+  const keyword = typeof value === 'string' ? value.split(',').at(-1)!.trim() : '';
+  return /^[a-z-]{1,20}$/.test(keyword) ? keyword : 'auto';
+}
+
 /**
  * A drop-down list is a system window that Chromium's frames leave out. This has Chromium draw it
  * in the page, where the administrator can see it.
@@ -211,11 +217,14 @@ export class BrowserView {
         else if (pages.length > 1) await tab.close();
       }
     }
-    if ('x' in event)
-      reply.cursor = await Promise.race([
+    if ('x' in event) {
+      const cursor = await Promise.race([
         page.evaluate(cursorAt, [event.x, event.y] as const).catch(() => undefined),
         new Promise<undefined>((resolve) => setTimeout(resolve, 200)),
       ]);
+      // A page too busy to answer leaves the pointer as it was.
+      if (cursor !== undefined) reply.cursor = cursorKeyword(cursor);
+    }
     return reply;
   }
 }

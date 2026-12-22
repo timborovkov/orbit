@@ -21,6 +21,7 @@ import { extractLoginCode } from '@/lib/runtime/browser/codes';
 import { browserLiveToken, verifyBrowserLiveToken } from '@/lib/runtime/browser/live-token';
 import { browserRequestAllowed } from '@/lib/runtime/browser/session';
 import { publishedId } from '@/lib/runtime/browser/submit';
+import { cursorKeyword } from '@/lib/runtime/browser/view';
 import { type ModelProfiles, resolveBrowserModelProfile } from '@/lib/runtime/model-profiles';
 
 const originalKey = process.env.ORBIT_ENCRYPTION_KEY;
@@ -318,6 +319,13 @@ test('X’s action labels publish with or without a count', () => {
     expect(isPublishControl('x', label)).toBe(true);
   for (const label of ['11098827 views. View post analytics', 'Search', '3 Likes'])
     expect(isPublishControl('x', label)).toBe(false);
+});
+
+test('a page cannot make the administrator’s browser load a pointer image', () => {
+  expect(cursorKeyword('pointer')).toBe('pointer');
+  expect(cursorKeyword('url("https://evil.example/a,b.png") 2 2, zoom-in')).toBe('zoom-in');
+  for (const value of ['url("https://evil.example/x")', 'red;background:url(//e)', undefined])
+    expect(cursorKeyword(value)).toBe('auto');
 });
 
 test('the address bar opens URLs and domains, and searches for anything else', () => {

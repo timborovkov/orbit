@@ -84,7 +84,7 @@ const newerOpened = `<!doctype html><title>Opened</title>
 <article><a href="/alice"></a><a href="/alice">Name of alice</a><a href="/alice">@alice</a>
 <div class="body"></div>${newerPost('_r_8_', 'bob', '2135000000000000000', 'Quoted').replace('<span id="_r_8_-text">', '<div lang="en" dir="auto"><span id="_r_8_-text">').replace('Quoted</span>', 'Quoted</span></div>')}
 <a id="_r_80_" href="/alice/status/2135014448427565210">2:08 PM</a></article>
-${newerPost('_r_9_', 'carol', '2135014450201866431', 'A reply')}`;
+${newerPost('_r_9_', 'carol', '2135014450201866431', 'A reply', '<a href="/alice/status/2135014448427565210">Quote</a>')}`;
 
 /** A profile loads its account id the way X does, and offers Follow and a message box. */
 const profilePage = (handle: string, id: string) => `<!doctype html><title>@${handle}</title>

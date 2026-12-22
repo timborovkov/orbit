@@ -275,8 +275,12 @@ const observeScript = () => {
     ? Array.from(document.querySelectorAll<HTMLElement>('article')).slice(0, 20)
     : []) {
     const time = article.querySelector('time');
-    const main = opened ? article.querySelector(`a[href="${opened}"]:not([id$="-time"])`) : null;
-    const stamp = time?.closest('a') ?? main ?? article.querySelector('a[id$="-time"]');
+    // The article's own link comes first: a reply can quote, and so link, the opened post.
+    const own = Array.from(article.querySelectorAll('a[id$="-time"]')).find(
+      (link) => link.closest('article') === article,
+    );
+    const main = opened && !own ? article.querySelector(`a[href="${opened}"]`) : null;
+    const stamp = time?.closest('a') ?? own ?? main;
     const match = (stamp?.getAttribute('href') ?? '').match(statusPath);
     if (!match) continue;
     let name: Element | null | undefined;

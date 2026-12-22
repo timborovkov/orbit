@@ -44,7 +44,11 @@ export function useTakeoverInput(base: string, onError: (message: string) => voi
             const reply = await post(base, queue.current.splice(0, maxBatch));
             onError('');
             if (reply.cursor) setCursor(reply.cursor === 'auto' ? 'default' : reply.cursor);
-            if (reply.copied) await navigator.clipboard.writeText(reply.copied);
+            // A browser may refuse the clipboard; the input still queued must reach the page.
+            if (reply.copied)
+              await navigator.clipboard
+                .writeText(reply.copied)
+                .catch(() => onError('Your browser did not allow copying from the page.'));
           }
         } catch (error) {
           queue.current = [];
