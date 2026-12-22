@@ -40,6 +40,7 @@ import {
   agentIntroductionRecipients,
   agentMcpConnections,
   agents,
+  agentSessions,
   agentSkills,
   configurations,
   controls,
@@ -91,6 +92,8 @@ export interface PolicyContext {
   actor: string;
   agentId: string;
   runId?: string | null;
+  /** The session doing the work. A context belongs to a run or a session, never both. */
+  session?: { id: string; simulated: boolean };
   /** Derived from the run origin; replay always suppresses external writes. */
   executionContext: ExecutionContext;
   runOrigin?: typeof runs.$inferSelect.origin;
@@ -136,7 +139,7 @@ export async function loadPolicyContext(
   actor: string,
   runId?: string | null,
   store: Store = db(),
-  options: { currentApproval?: boolean } = {},
+  options: { currentApproval?: boolean; sessionId?: string } = {},
 ): Promise<PolicyContext | null> {
   const [row] = await store
     .select({ agent: agents, assignmentId: agentIntroductionRecipients.id })
@@ -160,6 +163,15 @@ export async function loadPolicyContext(
           .where(and(eq(runs.id, runId), eq(runs.agentId, agentId)))
       ).at(0)
     : undefined;
+  const session = options.sessionId
+    ? (
+        await store
+          .select({ id: agentSessions.id, simulated: agentSessions.simulated })
+          .from(agentSessions)
+          .where(and(eq(agentSessions.id, options.sessionId), eq(agentSessions.agentId, agentId)))
+      ).at(0)
+    : undefined;
+  if (options.sessionId && !session) return null;
   const approval = options.currentApproval ? agent : (runRow?.settings ?? agent);
   const executionContext = executionContextForOrigin(runRow?.origin);
   const global = (await store.select().from(controls).where(eq(controls.id, 1))).at(0);
@@ -183,15 +195,16 @@ export async function loadPolicyContext(
         inArray(runs.status, ['queued', 'running', 'awaiting_approval']),
       ),
     );
-  const activeRuns = countCompetingActiveRuns(
-    activeRows,
-    runId ? { id: runId, origin: runRow?.origin } : null,
-  );
+  // A session is one worker at a time by construction, so it takes no run slot.
+  const activeRuns = session
+    ? 0
+    : countCompetingActiveRuns(activeRows, runId ? { id: runId, origin: runRow?.origin } : null);
 
   return {
     actor,
     agentId,
     runId: runId ?? null,
+    session,
     executionContext,
     runOrigin: runRow?.origin,
     runChannel: runRow && channelForRun(runRow)?.id,
@@ -204,7 +217,7 @@ export async function loadPolicyContext(
     toolContext: {
       replay: runRow?.origin === 'replay',
       introductionWork: runRow?.introductionWork,
-      flow: runRow?.flow ?? defaultToolFlow(runRow?.origin),
+      flow: runRow?.flow ?? defaultToolFlow(session?.simulated ? 'playground' : runRow?.origin),
       channel: runRow && (channelForRun(runRow)?.id ?? runRow.origin),
     },
     approvalTools: mergeApprovalTools(approval.approvalTools, global?.approvalTools),
@@ -231,6 +244,11 @@ export async function loadPolicyContext(
       activeRuns,
     },
   };
+}
+
+/** Whether a live run or session is asking, rather than an administrator or a detached check. */
+function isOwned(ctx: PolicyContext, action: CandidateAction) {
+  return Boolean(action.executionToken && (ctx.session ?? (ctx.runId && ctx.runOrigin)));
 }
 
 function isMeteredLookup(type: string) {
@@ -291,6 +309,11 @@ export function evaluateCandidate(
     return { decision: 'deny', reasons };
   }
 
+  if (ctx.session?.simulated && !action.readOnly)
+    return {
+      decision: 'suppressed',
+      reasons: ['This session is a test. External writes are recorded without dispatch.'],
+    };
   if (ctx.runOrigin === 'admin_chat' && !action.readOnly)
     return { decision: 'suppressed', reasons: ['Admin chat records proposals without dispatch.'] };
   if (
@@ -304,7 +327,7 @@ export function evaluateCandidate(
     };
   if (action.savedTregResult && action.readOnly && isTregCapability(action.type)) {
     const allowed = Boolean(
-      ctx.runId && action.executionToken && ctx.enabledTools.includes(action.type),
+      (ctx.runId || ctx.session) && action.executionToken && ctx.enabledTools.includes(action.type),
     );
     return {
       decision: allowed ? 'allow' : 'deny',
@@ -315,8 +338,7 @@ export function evaluateCandidate(
   if (['x.following.inspect', 'x.following.review', 'x.following.search'].includes(action.type)) {
     const grant = action.type === 'x.following.review' ? 'x.unfollow' : 'x.follow';
     const allowed =
-      ctx.runChannel === 'x' &&
-      ctx.runId &&
+      (ctx.session || (ctx.runChannel === 'x' && ctx.runId)) &&
       action.readOnly &&
       action.executionToken &&
       ctx.executionContext !== 'replay' &&
@@ -346,8 +368,8 @@ export function evaluateCandidate(
       : { decision: 'deny', reasons: ['Feed reply evaluation is unavailable.'] };
   }
   if (peopleGrant.safeParse(action.type).success) {
-    if (!ctx.runId || !ctx.runOrigin || !action.executionToken) {
-      return { decision: 'deny', reasons: ['People tools require an owned run.'] };
+    if (!isOwned(ctx, action)) {
+      return { decision: 'deny', reasons: ['People tools require an owned run or session.'] };
     }
     if (
       action.type === PEOPLE_INTRODUCE &&
@@ -372,8 +394,8 @@ export function evaluateCandidate(
 
   if (isCommitmentTool(action.type)) {
     if (
-      !ctx.runId ||
-      !action.executionToken ||
+      !isOwned(ctx, action) ||
+      ctx.session?.simulated ||
       ctx.runOrigin === 'playground' ||
       ctx.executionContext === 'replay'
     ) {
@@ -392,8 +414,8 @@ export function evaluateCandidate(
     action.type === MEMORY_SEARCH ||
     action.type === HISTORY_SEARCH
   ) {
-    if (!ctx.runId || !ctx.runOrigin || !action.executionToken) {
-      return { decision: 'deny', reasons: ['Memory requires an owned run.'] };
+    if (!isOwned(ctx, action)) {
+      return { decision: 'deny', reasons: ['Memory requires an owned run or session.'] };
     }
     if (
       action.type === MEMORY_CAPTURE &&
@@ -427,11 +449,7 @@ export function evaluateCandidate(
   const meteredLookup = isMeteredLookup(action.type);
   if (
     meteredLookup &&
-    (!action.readOnly ||
-      !ctx.runId ||
-      !ctx.runOrigin ||
-      !action.executionToken ||
-      ctx.executionContext === 'replay')
+    (!action.readOnly || !isOwned(ctx, action) || ctx.executionContext === 'replay')
   ) {
     return {
       decision: 'deny',
@@ -452,12 +470,13 @@ export function evaluateCandidate(
     }
   }
   const isMcp = action.type.startsWith('mcp:');
-  if (action.type === 'social.feed' && ctx.runOrigin === 'playground')
+  if (action.type === 'social.feed' && (ctx.session?.simulated || ctx.runOrigin === 'playground'))
     return { decision: 'deny', reasons: ['Feed access requires an active channel run.'] };
   const inRunTool = action.type === 'load_skill' || isMcp;
   const registered = channelAction(action.type);
   if (
     registered &&
+    !ctx.session &&
     !action.toolTargetRunId &&
     registered.channel !== 'treg' &&
     ctx.executionContext !== 'replay' &&
@@ -526,7 +545,8 @@ export function evaluateCandidate(
     month: ctx.usage.month,
     // Tools inside an already admitted run do not open another concurrency slot.
     activeRuns:
-      ctx.runId && (meteredLookup || action.type === KNOWLEDGE_SEARCH_TOOL || inRunTool)
+      (ctx.runId || ctx.session) &&
+      (meteredLookup || action.type === KNOWLEDGE_SEARCH_TOOL || inRunTool)
         ? 0
         : ctx.usage.activeRuns,
   };
@@ -605,6 +625,24 @@ export function evaluateCandidate(
   return { decision: 'allow', reasons };
 }
 
+/** Whether `token` still holds the session. Another worker taking over rotates it. */
+async function ownsSession(tx: Tx, agentId: string, id: string, token?: string) {
+  if (!token) return false;
+  const [owned] = await tx
+    .select({ id: agentSessions.id })
+    .from(agentSessions)
+    .where(
+      and(
+        eq(agentSessions.id, id),
+        eq(agentSessions.agentId, agentId),
+        eq(agentSessions.executionToken, token),
+        eq(agentSessions.status, 'awake'),
+      ),
+    )
+    .for('update');
+  return Boolean(owned);
+}
+
 /**
  * Single choke point for candidate actions. Always stores an action intent and
  * idempotency key before any dispatch would occur, then records the decision
@@ -624,7 +662,11 @@ export async function authorizeAction(
         .where(eq(agents.id, ctx.agentId))
         .for('update')
     ).at(0);
-    const current = agent && (await loadPolicyContext(ctx.agentId, ctx.actor, ctx.runId, tx));
+    const current =
+      agent &&
+      (await loadPolicyContext(ctx.agentId, ctx.actor, ctx.runId, tx, {
+        sessionId: ctx.session?.id,
+      }));
     if (!current) throw new BudgetError('cancelled');
     if (
       action.toolTargetRunId &&
@@ -669,6 +711,8 @@ export async function authorizeAction(
         current.hasMemoryEvidence = sources.length === 1;
       }
     }
+    if (ctx.session && !(await ownsSession(tx, ctx.agentId, ctx.session.id, action.executionToken)))
+      throw new BudgetError('cancelled');
     const recipients = action.recipients ?? [];
     const consentFailure =
       action.readOnly || action.type === MEMORY_CAPTURE || isCommitmentTool(action.type)
@@ -712,7 +756,7 @@ export async function authorizeAction(
     );
     const skillAttached =
       action.type !== 'load_skill' ||
-      !ctx.runId ||
+      (!ctx.runId && !ctx.session) ||
       (
         await tx
           .select({ id: skills.id })
@@ -796,6 +840,7 @@ export async function authorizeAction(
         await tx.insert(policyDecisions).values({
           agentId: current.agentId,
           runId: current.runId,
+          sessionId: current.session?.id,
           actionType: action.type,
           decision: evaluated.decision,
           reasons: evaluated.reasons,
@@ -819,6 +864,7 @@ export async function authorizeAction(
         await tx.insert(policyDecisions).values({
           agentId: ctx.agentId,
           runId: ctx.runId ?? null,
+          sessionId: ctx.session?.id,
           actionType: action.type,
           decision: existing.decision,
           reasons: Array.isArray(existing.reasons) ? existing.reasons : [],
@@ -853,6 +899,7 @@ export async function authorizeAction(
     const values = {
       agentId: ctx.agentId,
       runId: ctx.runId ?? null,
+      sessionId: ctx.session?.id,
       actionType: action.type,
       payload: action.payload ?? {},
       recipients,
@@ -882,6 +929,7 @@ export async function authorizeAction(
     await tx.insert(policyDecisions).values({
       agentId: ctx.agentId,
       runId: ctx.runId ?? null,
+      sessionId: ctx.session?.id,
       actionType: action.type,
       decision: evaluated.decision,
       reasons: evaluated.reasons,
@@ -926,6 +974,7 @@ export async function recordBlockedDispatch(
     .values({
       agentId: ctx.agentId,
       runId: ctx.runId ?? null,
+      sessionId: ctx.session?.id,
       actionType,
       decision,
       reasons,
@@ -969,6 +1018,8 @@ export async function reserveRequestQuota(
   execution?: {
     /** When set with token, reservation is scoped to an owned running simulation. */
     runId?: string;
+    /** When set with token, reservation is scoped to a session this worker holds. */
+    sessionId?: string;
     token?: string;
     signal?: AbortSignal;
     /** When set, reservation is idempotent per run+stage across queue retries. */
@@ -1023,6 +1074,12 @@ export async function reserveRequestQuota(
         ).at(0);
         if (!runRow) throw new BudgetError('cancelled');
       }
+      if (
+        execution?.sessionId &&
+        (agent.lifecycle === 'paused' ||
+          !(await ownsSession(tx, agentId, execution.sessionId, execution.token)))
+      )
+        throw new BudgetError('cancelled');
       const budgets = parseBudgets(agent.budgets);
       const today = new Date().toISOString().slice(0, 10);
       const monthStart = `${today.slice(0, 7)}-01`;

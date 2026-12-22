@@ -17,6 +17,13 @@ import {
   reconcileDeadWebCrawls,
   requestCrawlCancellation,
 } from '@/lib/runtime/research/crawls';
+import { runSession } from '@/lib/runtime/sessions/engine';
+import {
+  abandonSession,
+  endSessionsForStop,
+  reconcileSessions,
+} from '@/lib/runtime/sessions/store';
+import { SESSION_JOB_TYPE } from '@/lib/runtime/sessions/types';
 import { processTregResult, TREG_RESULT_JOB } from '@/lib/runtime/treg/results';
 
 export interface PendingWorkDefinition {
@@ -38,6 +45,18 @@ export interface PendingWorkDefinition {
 }
 
 export const pendingWork: readonly PendingWorkDefinition[] = [
+  {
+    type: SESSION_JOB_TYPE,
+    handle: (job, signal) => runSession(job, signal),
+    async onDeadLetter(job) {
+      if (typeof job.payload.sessionId === 'string')
+        await abandonSession(job.payload.sessionId, job.id);
+    },
+    reconcile: reconcileSessions,
+    async finalizeLifecycle(tx, { agentId, lifecycle }) {
+      if (lifecycle === 'stopped') await endSessionsForStop(tx, agentId);
+    },
+  },
   {
     type: TREG_RESULT_JOB,
     handle: processTregResult,

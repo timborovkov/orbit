@@ -180,6 +180,7 @@ interface ModelResult {
   providerCalls?: number;
 }
 export interface InferenceQuote {
+  contextLength?: number;
   supportsImages?: boolean;
   upperBoundMicros: number;
   endpoint: string;

@@ -1,0 +1,192 @@
+import { createOpenRouter } from '@openrouter/ai-sdk-provider';
+import {
+  APICallError,
+  type AssistantModelMessage,
+  generateText,
+  type ModelMessage,
+  tool,
+  type ToolSet,
+} from 'ai';
+import { eq } from 'drizzle-orm';
+import { z } from 'zod';
+
+import { hasSpendCap, parseBudgets } from '@/lib/budgets';
+import { db } from '@/lib/db';
+import { reserveRequestQuota } from '@/lib/policy/gateway';
+import { ProviderInferenceError } from '@/lib/runtime/errors';
+import type { ResolvedModelProfile } from '@/lib/runtime/model-profiles';
+import {
+  costMicrosFromSteps,
+  quoteOpenRouter,
+  reasoningParameter,
+  rejectedStatuses,
+} from '@/lib/runtime/openrouter';
+import { resolveOpenRouterApiKey } from '@/lib/runtime/openrouter-key';
+import { upstreamProvider } from '@/lib/runtime/openrouter-routing';
+import { inputTokenBound } from '@/lib/runtime/sessions/context';
+import type { RequestedCall } from '@/lib/runtime/sessions/store';
+import type { SessionTool } from '@/lib/runtime/sessions/types';
+import { agents, credentials } from '@/lib/schema';
+
+const CALL_TIMEOUT_MS = 180_000;
+const MAX_PROVIDERS = 3;
+
+export interface ModelStep {
+  /** Undefined when the model returned nothing at all. */
+  message: ModelMessage | undefined;
+  calls: RequestedCall[];
+  text: string;
+  costMicros: number;
+}
+
+/**
+ * One paid model call: priced, reserved against the agent's budget, sent and settled on its own.
+ * The reservation also checks that this worker still holds the session and that the agent is
+ * neither paused nor stopped, so either takes effect before the next call.
+ */
+export async function callSessionModel(options: {
+  agentId: string;
+  sessionId: string;
+  token: string;
+  profile: ResolvedModelProfile;
+  system: string;
+  messages: ModelMessage[];
+  tools: readonly SessionTool[];
+  signal: AbortSignal;
+  /** Told the model's context size once it is known. Returning true abandons this call. */
+  onContextLength?: (tokens: number | undefined) => boolean;
+  fetchImpl?: typeof fetch;
+}): Promise<ModelStep | undefined> {
+  const { agentId, profile, system, messages } = options;
+  const [agent] = await db()
+    .select({ budgets: agents.budgets, encryptedKey: credentials.encryptedKey })
+    .from(agents)
+    .leftJoin(credentials, eq(credentials.agentId, agents.id))
+    .where(eq(agents.id, agentId));
+  const { apiKey } = resolveOpenRouterApiKey(agentId, agent.encryptedKey);
+  const provider = createOpenRouter({ apiKey, fetch: options.fetchImpl });
+  // No `execute`: the engine records and authorises every call before it runs one.
+  const tools: ToolSet = Object.fromEntries(
+    options.tools.map(({ name, description, input }) => [
+      name,
+      tool({ description, inputSchema: input }),
+    ]),
+  );
+  const hasTools = options.tools.length > 0;
+  const reasoning = reasoningParameter(profile);
+  const maxInputTokens = inputTokenBound([
+    system,
+    messages,
+    options.tools.map(({ name, description, input }) => [
+      name,
+      description,
+      z.toJSONSchema(input, { io: 'input' }),
+    ]),
+  ]);
+  const rejected: string[] = [];
+  for (;;) {
+    const quote = hasSpendCap(parseBudgets(agent.budgets))
+      ? await quoteOpenRouter(
+          profile.modelId,
+          options.signal,
+          {
+            throttledProviders: rejected,
+            requireTools: hasTools,
+            plannerLoop: true,
+            profile,
+            maxInputTokens,
+          },
+          options.fetchImpl,
+        )
+      : undefined;
+    if (options.onContextLength?.(quote?.contextLength)) return;
+    const settle = await reserveRequestQuota(agentId, quote?.upperBoundMicros, {
+      sessionId: options.sessionId,
+      token: options.token,
+      signal: options.signal,
+    });
+    try {
+      const response = await generateText({
+        model: provider(profile.modelId, {
+          usage: { include: true },
+          extraBody: reasoning ? { reasoning } : undefined,
+          provider: quote
+            ? {
+                only: [quote.endpoint],
+                allow_fallbacks: false,
+                require_parameters: true,
+                max_price: quote.maxPrice,
+              }
+            : { require_parameters: true },
+        }),
+        instructions: system,
+        messages,
+        ...(hasTools && { tools, toolChoice: 'auto' as const }),
+        maxOutputTokens: profile.maxOutputTokens,
+        temperature: profile.temperature,
+        topP: profile.topP,
+        topK: profile.topK,
+        frequencyPenalty: profile.frequencyPenalty,
+        presencePenalty: profile.presencePenalty,
+        maxRetries: 0,
+        abortSignal: AbortSignal.any([options.signal, AbortSignal.timeout(CALL_TIMEOUT_MS)]),
+        telemetry: { isEnabled: false },
+      });
+      const billed = costMicrosFromSteps(response.steps);
+      // Without a billed cost the full reservation stands.
+      if (billed !== undefined) await settle(billed);
+      return {
+        ...readResponse(response.responseMessages),
+        text: response.text.trim(),
+        costMicros: billed ?? Number(settle.reservedMicros),
+      };
+    } catch (error) {
+      if (!APICallError.isInstance(error)) {
+        if (error instanceof Error && error.name === 'TimeoutError')
+          throw new ProviderInferenceError('The model did not answer in time.');
+        throw error;
+      }
+      const status = error.statusCode;
+      const refused = status === 429 || (status !== undefined && rejectedStatuses.has(status));
+      if (refused) await settle(0, 0);
+      const upstream = quote && upstreamProvider(quote.endpoint);
+      if (refused && upstream && !rejected.includes(upstream) && rejected.length < MAX_PROVIDERS) {
+        rejected.push(upstream);
+        continue;
+      }
+      throw new ProviderInferenceError(
+        `OpenRouter request failed${status ? ` (HTTP ${status})` : ''}.`,
+      );
+    }
+  }
+}
+
+/** Keep the assistant's own message. The engine answers its calls, including malformed ones. */
+function readResponse(responseMessages: readonly ModelMessage[]) {
+  const calls: RequestedCall[] = [];
+  const content: Exclude<AssistantModelMessage['content'], string> = [];
+  // Reasoning alone is not a turn: some providers reject a message without text or calls.
+  let meaningful = false;
+  for (const message of responseMessages) {
+    if (message.role !== 'assistant') continue;
+    const parts =
+      typeof message.content === 'string'
+        ? [{ type: 'text' as const, text: message.content }]
+        : message.content;
+    for (const part of parts) {
+      if (part.type === 'text') {
+        if (!part.text.trim()) continue;
+        meaningful = true;
+        content.push(part);
+      } else if (part.type === 'tool-call') {
+        meaningful = true;
+        const input: unknown = part.input;
+        calls.push({ callId: part.toolCallId, tool: part.toolName, input });
+        // Providers accept only an object here, and a malformed call can hold anything.
+        const valid = input && typeof input === 'object' && !Array.isArray(input);
+        content.push(valid ? part : { ...part, input: {} });
+      } else content.push(part);
+    }
+  }
+  return { calls, message: meaningful ? { role: 'assistant' as const, content } : undefined };
+}

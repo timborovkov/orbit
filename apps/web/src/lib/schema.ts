@@ -1,5 +1,7 @@
+import type { ModelMessage } from 'ai';
 import { sql } from 'drizzle-orm';
 import {
+  type AnyPgColumn,
   bigint,
   boolean,
   check,
@@ -644,6 +646,111 @@ export const evaluationComparisons = pgTable('evaluation_comparisons', {
   xReplyFeedbackSnapshot: jsonb('x_reply_feedback_snapshot').$type<ReplyFeedbackSnapshot>(),
 });
 
+export type SessionKind = 'playground' | 'child';
+export type SessionStatus = 'awake' | 'sleeping' | 'ended' | 'failed';
+export type SessionEventSource = 'administrator' | 'orbit' | 'external';
+
+export const agentSessions = pgTable(
+  'agent_sessions',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    agentId: uuid('agent_id')
+      .notNull()
+      .references(() => agents.id, { onDelete: 'cascade' }),
+    configurationId: uuid('configuration_id')
+      .notNull()
+      .references(() => configurations.id, { onDelete: 'cascade' }),
+    kind: text('kind').$type<SessionKind>().notNull(),
+    /** External writes are recorded and suppressed whatever the agent's lifecycle. */
+    simulated: boolean('simulated').notNull(),
+    status: text('status').$type<SessionStatus>().notNull().default('awake'),
+    parentId: uuid('parent_id').references((): AnyPgColumn => agentSessions.id, {
+      onDelete: 'cascade',
+    }),
+    parentCall: text('parent_call'),
+    objective: text('objective').notNull(),
+    plan: text('plan').notNull().default(''),
+    notes: text('notes').notNull().default(''),
+    /** Stands in for log entries before `contextFrom` in the model's context. */
+    summary: text('summary').notNull().default(''),
+    contextFrom: integer('context_from').notNull().default(1),
+    nextSeq: integer('next_seq').notNull().default(1),
+    report: text('report'),
+    wakeAt: timestamp('wake_at', { withTimezone: true }),
+    wakeReason: text('wake_reason'),
+    /** The one queue job that runs this session now or wakes it later. */
+    jobId: uuid('job_id').references(() => jobs.id, { onDelete: 'set null' }),
+    /** Rotated whenever a worker takes the session, which fences off the previous one. */
+    executionToken: uuid('execution_token'),
+    spendMicros: bigint('spend_micros', { mode: 'number' }).notNull().default(0),
+    failures: integer('failures').notNull().default(0),
+    lastError: text('last_error'),
+    actor: text('actor').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+    endedAt: timestamp('ended_at', { withTimezone: true }),
+  },
+  (table) => [
+    unique('agent_sessions_parent_call').on(table.parentId, table.parentCall),
+    index('agent_sessions_agent_idx').on(table.agentId, table.createdAt.desc()),
+  ],
+);
+
+export const sessionEntries = pgTable(
+  'session_entries',
+  {
+    sessionId: uuid('session_id')
+      .notNull()
+      .references(() => agentSessions.id, { onDelete: 'cascade' }),
+    seq: integer('seq').notNull(),
+    kind: text('kind').$type<'events' | 'assistant' | 'tools'>().notNull(),
+    message: jsonb('message').$type<ModelMessage>().notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.sessionId, table.seq] })],
+);
+
+export const sessionInbox = pgTable(
+  'session_inbox',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    sessionId: uuid('session_id')
+      .notNull()
+      .references(() => agentSessions.id, { onDelete: 'cascade' }),
+    key: text('key').notNull(),
+    source: text('source').$type<SessionEventSource>().notNull(),
+    type: text('type').notNull(),
+    body: text('body').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .default(sql`clock_timestamp()`)
+      .notNull(),
+    /** The log entry that showed it to the agent. */
+    deliveredSeq: integer('delivered_seq'),
+  },
+  (table) => [unique('session_inbox_key').on(table.sessionId, table.key)],
+);
+
+export const sessionToolCalls = pgTable(
+  'session_tool_calls',
+  {
+    sessionId: uuid('session_id').notNull(),
+    seq: integer('seq').notNull(),
+    position: integer('position').notNull(),
+    callId: text('call_id').notNull(),
+    tool: text('tool').notNull(),
+    input: jsonb('input').$type<unknown>().notNull(),
+    status: text('status').$type<'pending' | 'started' | 'done'>().notNull().default('pending'),
+    output: jsonb('output').$type<unknown>(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.sessionId, table.seq, table.position] }),
+    foreignKey({
+      columns: [table.sessionId, table.seq],
+      foreignColumns: [sessionEntries.sessionId, sessionEntries.seq],
+    }).onDelete('cascade'),
+  ],
+);
+
 export const actionIntents = pgTable('action_intents', {
   toolTargetRunId: uuid('tool_target_run_id').references(() => runs.id),
   toolStage: text('tool_stage').$type<ToolStage>(),
@@ -652,6 +759,7 @@ export const actionIntents = pgTable('action_intents', {
     .notNull()
     .references(() => agents.id),
   runId: uuid('run_id').references(() => runs.id),
+  sessionId: uuid('session_id').references(() => agentSessions.id, { onDelete: 'set null' }),
   actionType: text('action_type').notNull(),
   recipients: jsonb('recipients').$type<string[]>().notNull().default([]),
   reviewStatus: text('review_status').$type<'pending' | 'approved' | 'rejected'>(),
@@ -746,6 +854,7 @@ export const policyDecisions = pgTable('policy_decisions', {
     .notNull()
     .references(() => agents.id),
   runId: uuid('run_id'),
+  sessionId: uuid('session_id').references(() => agentSessions.id, { onDelete: 'set null' }),
   actionType: text('action_type').notNull(),
   decision: text('decision').notNull(),
   reasons: jsonb('reasons').$type<string[]>().notNull().default([]),

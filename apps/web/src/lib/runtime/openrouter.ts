@@ -73,7 +73,15 @@ function explicitParameters(profile: ResolvedModelProfile) {
   return parameters;
 }
 
-async function quoteOpenRouter(
+/** The SDK's reasoning type lacks `max` and toggle-only requests, but extraBody forwards them. */
+export function reasoningParameter({ reasoning }: ResolvedModelProfile) {
+  if (reasoning?.mode === 'effort') return { effort: reasoning.effort };
+  if (reasoning?.mode === 'budget') return { max_tokens: reasoning.tokens };
+  if (reasoning?.mode === 'toggle') return { enabled: reasoning.enabled };
+  return undefined;
+}
+
+export async function quoteOpenRouter(
   model: string,
   signal: AbortSignal,
   options?: {
@@ -82,6 +90,8 @@ async function quoteOpenRouter(
     plannerLoop?: boolean;
     imageCount?: number;
     profile?: ResolvedModelProfile;
+    /** An upper bound on this request's input, when known. Otherwise the full context is priced. */
+    maxInputTokens?: number;
   },
   fetchImpl = fetch,
 ): Promise<InferenceQuote | undefined> {
@@ -132,7 +142,7 @@ async function quoteOpenRouter(
       // Bound separately priced reasoning without assuming that it replaces completion charges.
       const outputRate = completionRate + reasoningRate;
       const upperBoundMicros = Math.ceil(
-        (context_length * inputRate +
+        (Math.min(context_length, options?.maxInputTokens ?? context_length) * inputRate +
           profile.maxOutputTokens * outputRate +
           requestRate +
           Math.min(4, options?.imageCount ?? 0) * Math.max(...rates.map((r) => r.image ?? 0))) *
@@ -142,6 +152,7 @@ async function quoteOpenRouter(
       return [
         {
           endpoint: tag,
+          ...(options?.maxInputTokens !== undefined && { contextLength: context_length }),
           ...(options?.imageCount ? { supportsImages } : {}),
           upperBoundMicros,
           maxPrice: {
@@ -196,7 +207,7 @@ export class RateLimitedInference extends RejectedInference {
 }
 
 /** Statuses that refuse a request outright. A 5xx or timeout may still have been billed. */
-const rejectedStatuses = new Set([400, 404, 422]);
+export const rejectedStatuses = new Set([400, 404, 422]);
 /** Chunks the SDK emits even when the provider generated nothing. */
 const streamLifecycle = new Set(['start', 'start-step', 'error', 'finish-step', 'finish']);
 
@@ -229,16 +240,7 @@ export function openRouterInference(apiKey: string, fetchImpl?: typeof fetch): M
     const schema = simulationDecisionSchema(request);
     const splitStructuredOutputFromTools =
       hasTools && !modelSupportsStructuredOutputWithTools(model);
-    const { reasoning } = profile;
-    // The SDK's reasoning type lacks `max` and toggle-only requests, but extraBody forwards them.
-    const reasoningParameter =
-      reasoning?.mode === 'effort'
-        ? { effort: reasoning.effort }
-        : reasoning?.mode === 'budget'
-          ? { max_tokens: reasoning.tokens }
-          : reasoning?.mode === 'toggle'
-            ? { enabled: reasoning.enabled }
-            : undefined;
+    const reasoning = reasoningParameter(profile);
     const strict =
       hasTools ||
       profile.maxOutputTokens !== defaultOutputTokens ||
@@ -249,7 +251,7 @@ export function openRouterInference(apiKey: string, fetchImpl?: typeof fetch): M
         request.stage === 'evaluator' && !request.onAnswerPreview
           ? [{ id: 'response-healing' }]
           : undefined,
-      extraBody: reasoningParameter ? { reasoning: reasoningParameter } : undefined,
+      extraBody: reasoning ? { reasoning } : undefined,
       provider: quote
         ? {
             only: [quote.endpoint],
