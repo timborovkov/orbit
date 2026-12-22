@@ -68,7 +68,7 @@ export const operateOperations = [
   defineOperation({
     name: 'pause_agent',
     title: 'Pause an agent',
-    description: `Pause a shadow or live agent. It stops accepting new work and pending jobs are cancelled; running work finishes or expires. ${confirm}`,
+    description: `Pause a shadow or live agent. It stops accepting new work and sends nothing; approved deliveries wait and are checked again after it resumes. Running work finishes or expires. ${confirm}`,
     scope: 'operate',
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
     http: { method: 'POST', path: '/agents/{agentId}/pause' },

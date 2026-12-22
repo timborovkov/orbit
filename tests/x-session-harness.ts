@@ -254,8 +254,8 @@ export async function deliver(agent: Agent) {
     types: [CHANNEL_OUTBOUND_JOB],
     limit: 50,
   }))
-    if (job.payload.agentId === agent.id) await processOutboundJob(job, signal);
-    else await releaseClaim(job.id, worker);
+    if (job.payload.agentId !== agent.id || (await processOutboundJob(job, signal))?.deferUntil)
+      await releaseClaim(job.id, worker);
   const [sent] =
     await sql`SELECT * FROM outbound_actions WHERE agent_id=${agent.id} ORDER BY created_at DESC LIMIT 1`;
   return sent;

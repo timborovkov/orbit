@@ -1,6 +1,6 @@
 import { and, eq, inArray, sql } from 'drizzle-orm';
 
-import { db, type Tx } from '@/lib/db';
+import { type Db, db, type Tx } from '@/lib/db';
 import { recipientConsentFailure } from '@/lib/policy/consent';
 import { evaluateCandidate, loadPolicyContext } from '@/lib/policy/gateway';
 import type { JobRecord } from '@/lib/queue/types';
@@ -27,10 +27,34 @@ import {
 } from '@/lib/runtime/x/manual-reply-review';
 import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 import { reconcileThreadSegment } from '@/lib/runtime/x/thread-recovery';
-import { actionIntents, controls, jobs, outboundActions, policyDecisions } from '@/lib/schema';
+import {
+  actionIntents,
+  agents,
+  controls,
+  jobs,
+  outboundActions,
+  policyDecisions,
+} from '@/lib/schema';
 
 const uncertainDelivery =
   'Delivery could not be confirmed. Check the provider account before taking further action.';
+
+const PAUSE_CHECK_MS = 60_000;
+
+/** Why a delivery waits for an administrator, who paused the agent or everything. */
+async function pauseReason(store: Db | Tx, agentId: string) {
+  const [agent] = await store
+    .select({ lifecycle: agents.lifecycle })
+    .from(agents)
+    .where(eq(agents.id, agentId));
+  if (agent?.lifecycle === 'paused') return 'Waiting for the agent to be resumed.';
+  const [global] = await store
+    .select({ paused: controls.paused })
+    .from(controls)
+    .where(eq(controls.id, 1));
+  if (agent?.lifecycle !== 'stopped' && (global?.paused ?? true))
+    return 'Waiting for the global outbound pause to end.';
+}
 
 async function lockOwnedJob(tx: Tx, job: JobRecord, outboundId: string) {
   const [row] = await tx.select().from(jobs).where(eq(jobs.id, job.id)).for('update');
@@ -123,6 +147,15 @@ export async function processOutboundJob(
   const handler = channelAction(outbound.actionType)?.action;
   if (override && override.actionType !== outbound.actionType) return;
   if (handler && job.type !== (handler.jobType ?? CHANNEL_OUTBOUND_JOB)) return;
+  // Before anything is prepared, spent or marked. The dispatch transaction checks it again.
+  const paused = outbound.status === 'queued' && (await pauseReason(db(), outbound.agentId));
+  if (paused) {
+    await db()
+      .update(outboundActions)
+      .set({ reason: paused, updatedAt: new Date() })
+      .where(and(eq(outboundActions.id, outbound.id), eq(outboundActions.status, 'queued')));
+    return { deferUntil: new Date(Date.now() + PAUSE_CHECK_MS) };
+  }
   if (handler?.dispatch && !override) return handler.dispatch(job, signal);
   const prepare = override?.prepareDelivery ?? handler?.prepareDelivery;
   const nonIdempotent = handler?.requiresDispatchMarker;
@@ -213,6 +246,8 @@ export async function processOutboundJob(
       });
       return { deferUntil };
     };
+    const held = await pauseReason(tx, row.agentId);
+    if (held) return deferBeforeSend(held, new Date(Date.now() + PAUSE_CHECK_MS));
     const timing = await deliveryTiming(tx, intent, row);
     if (timing.eligibleAt && timing.eligibleAt.getTime() > Date.now())
       return deferBeforeSend(
@@ -427,6 +462,12 @@ export async function finalizeExhaustedOutboundJob(
   if (!outboundId) return;
   const inspectable = exhaustedOutboundMessage(reason);
   await db().transaction(async (tx) => {
+    const [owner] = await tx
+      .select({ agentId: outboundActions.agentId })
+      .from(outboundActions)
+      .where(eq(outboundActions.id, outboundId));
+    if (!owner) return;
+    await lockApprovalAgent(tx, owner.agentId);
     const row = (
       await tx
         .select()
@@ -460,8 +501,23 @@ export async function finalizeExhaustedOutboundJob(
  * it only touches rows that are still open.
  */
 async function closeOrphanedDeliveries(jobStatus: 'dead' | 'cancelled', message: string) {
-  await db().transaction(async (tx) => {
-    const closed = await tx.execute<{ id: string }>(sql`
+  const orphaned = sql`o.status IN ('queued', 'sending')
+    AND EXISTS (
+      SELECT 1 FROM jobs AS j
+      WHERE j.status = ${jobStatus}
+        AND j.type IN (${sql.join(
+          channelOutboundJobTypes().map((type) => sql`${type}`),
+          sql`, `,
+        )})
+        AND (j.id = o.job_id OR j.payload->>'outboundId' = o.id::text)
+    )`;
+  const owners = await db().execute<{ agent_id: string }>(
+    sql`SELECT DISTINCT o.agent_id FROM outbound_actions AS o WHERE ${orphaned}`,
+  );
+  for (const { agent_id: agentId } of owners)
+    await db().transaction(async (tx) => {
+      await lockApprovalAgent(tx, agentId);
+      const closed = await tx.execute<{ id: string }>(sql`
       UPDATE outbound_actions AS o
       SET
         status = CASE
@@ -480,23 +536,14 @@ async function closeOrphanedDeliveries(jobStatus: 'dead' | 'cancelled', message:
         END,
         completed_at = coalesce(o.completed_at, now()),
         updated_at = now()
-      WHERE o.status IN ('queued', 'sending')
-        AND EXISTS (
-          SELECT 1 FROM jobs AS j
-          WHERE j.status = ${jobStatus}
-            AND j.type IN (${sql.join(
-              channelOutboundJobTypes().map((type) => sql`${type}`),
-              sql`, `,
-            )})
-            AND (j.id = o.job_id OR j.payload->>'outboundId' = o.id::text)
-        )
+      WHERE o.agent_id = ${agentId} AND ${orphaned}
       RETURNING o.id
     `);
-    await reportOutcomes(
-      tx,
-      closed.map(({ id }) => id),
-    );
-  });
+      await reportOutcomes(
+        tx,
+        closed.map(({ id }) => id),
+      );
+    });
 }
 
 /** Deliveries whose job died before its dead-letter callback finished, or was cancelled. */
@@ -508,7 +555,7 @@ export async function reconcileOutboundJobs() {
   await closeOrphanedDeliveries('cancelled', 'Outbound send cancelled before dispatch.');
 }
 
-/** A pause or stop cancelled these jobs: close their deliveries so nothing stays queued. */
+/** A stop cancelled these jobs: close their deliveries so nothing stays queued. */
 export async function finalizeOutboundForCancelledJobs(
   store: Tx,
   cancelledJobIds: string[],

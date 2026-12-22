@@ -7,7 +7,7 @@ import './shim-server-only';
 
 import { budgetDefaults } from '@/lib/budgets';
 import { closeDb } from '@/lib/db';
-import { claimJobs, completeJob } from '@/lib/queue/jobs';
+import { claimJobs, completeJob, releaseClaim } from '@/lib/queue/jobs';
 import { processEmailReceiveJob } from '@/lib/runtime/email/receive';
 import { processEmailSendJob } from '@/lib/runtime/email/send';
 import { EMAIL_RECEIVE_JOB } from '@/lib/runtime/email/settings';
@@ -225,11 +225,12 @@ async function turn(sessionId: string, steps: Call[][]) {
 async function deliver(agentId: string) {
   const transport = createStubEmailTransport();
   await sql`UPDATE action_intents SET not_before=now() WHERE agent_id=${agentId}`;
-  await sql`UPDATE jobs SET available_at=now()
+  await sql`UPDATE jobs SET available_at=now() - interval '1 second'
     WHERE type=${EMAIL_SEND_JOB} AND status='pending' AND payload->>'agentId'=${agentId}`;
   for (const job of await claimJobs({ workerId, types: [EMAIL_SEND_JOB], limit: 20 })) {
-    await processEmailSendJob(job, new AbortController().signal, transport);
-    await completeJob(job.id, workerId);
+    const result = await processEmailSendJob(job, new AbortController().signal, transport);
+    if (result?.deferUntil) await releaseClaim(job.id, workerId);
+    else await completeJob(job.id, workerId);
   }
   return transport.calls;
 }
@@ -331,6 +332,26 @@ test('a newer message withdraws an unapproved answer, stops a queued one and is 
       idempotency_key: `email.send:${second.id}`,
     });
   }
+});
+
+test('an answer held by a pause is checked again and gives way to a newer message', async () => {
+  const agent = await seed();
+  const first = await receive(agent, {});
+  const mission = await missionOf(agent.id);
+  await turn(mission, [[['reply_to_email', { messageId: first.id, text: 'Before the pause.' }]]]);
+  await persistLifecycle(actor, agent.id, 'paused');
+  expect(await deliver(agent.id)).toHaveLength(0);
+  const state = async () =>
+    (await sql`SELECT status FROM outbound_actions WHERE agent_id=${agent.id}`).map(
+      ({ status }) => status as string,
+    );
+  expect(await state()).toEqual(['queued']);
+  const second = await receive(agent, { inReplyTo: [first.message_id], body: 'Found it!' });
+  await sql`UPDATE agents SET lifecycle='live' WHERE id=${agent.id}`;
+  expect(await deliver(agent.id)).toHaveLength(0);
+  expect(await state()).toEqual(['blocked']);
+  await turn(mission, [[['reply_to_email', { messageId: second.id, text: 'Glad to hear.' }]]]);
+  expect((await deliver(agent.id)).map(({ text }) => text)).toEqual(['Glad to hear.']);
 });
 
 test('an answer after a people lookup waits for approval even when replies are automatic', async () => {

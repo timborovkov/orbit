@@ -20,7 +20,7 @@ import {
   costMicrosFromSteps,
   quoteOpenRouter,
   reasoningParameter,
-  rejectedStatuses,
+  refusedUnbilled,
 } from '@/lib/runtime/openrouter';
 import { resolveOpenRouterApiKey } from '@/lib/runtime/openrouter-key';
 import { upstreamProvider } from '@/lib/runtime/openrouter-routing';
@@ -160,7 +160,7 @@ export async function callSessionModel(options: {
         throw error;
       }
       const status = error.statusCode;
-      const refused = status === 429 || (status !== undefined && rejectedStatuses.has(status));
+      const refused = refusedUnbilled(error);
       if (refused) await settle(0, 0);
       const upstream = quote && upstreamProvider(quote.endpoint);
       if (refused && upstream && !rejected.includes(upstream) && rejected.length < MAX_PROVIDERS) {

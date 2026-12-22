@@ -25,7 +25,10 @@ export interface WorkerOptions {
   pollMs?: number;
   recoveryMs?: number;
   leaseMs?: number;
+  /** Jobs that run at once, apart from those in `lanes`. */
   concurrency?: number;
+  /** Types with slots of their own, so that they never wait for other work. */
+  lanes?: { types: string[]; slots: number }[];
   onError?: (error: unknown) => void;
   /** Called when failJob dead-letters a job so callers can finalize linked domain state. */
   onDeadLetter?: (job: JobRecord, error: string) => Promise<void>;
@@ -55,8 +58,16 @@ export function startJobWorker(options: WorkerOptions) {
   const pollMs = options.pollMs ?? DEFAULT_POLL_MS;
   const recoveryMs = options.recoveryMs ?? DEFAULT_RECOVERY_MS;
   const leaseMs = options.leaseMs ?? DEFAULT_LEASE_MS;
-  const concurrency = options.concurrency ?? 1;
-  const types = Object.keys(options.handlers);
+  const grouped = new Set(options.lanes?.flatMap(({ types }) => types));
+  const lanes = [
+    ...(options.lanes ?? []),
+    {
+      types: Object.keys(options.handlers).filter((type) => !grouped.has(type)),
+      slots: options.concurrency ?? 1,
+    },
+  ]
+    .filter(({ types }) => types.length)
+    .map((lane) => ({ ...lane, running: 0 }));
   const claim = options.claimJobs ?? claimJobs;
   const complete = options.completeJob ?? completeJob;
   const fail = options.failJob ?? failJob;
@@ -91,13 +102,15 @@ export function startJobWorker(options: WorkerOptions) {
     if (hasStopped()) return;
     const run = (async () => {
       try {
-        const slots = concurrency - inFlight.size;
-        if (slots > 0) {
+        for (const lane of lanes) {
+          if (hasStopped()) return;
+          const limit = lane.slots - lane.running;
+          if (limit <= 0) continue;
           const claimed = await claim({
             workerId: options.workerId,
-            types,
+            types: lane.types,
             leaseMs,
-            limit: slots,
+            limit,
           });
           if (hasStopped()) {
             // Release unexecuted claims without burning attempts or dead-lettering.
@@ -113,11 +126,15 @@ export function startJobWorker(options: WorkerOptions) {
             return;
           }
           for (const job of claimed) {
+            lane.running++;
             const work = runClaimed(job)
               .catch((error: unknown) => {
                 options.onError?.(error);
               })
-              .finally(() => inFlight.delete(work));
+              .finally(() => {
+                lane.running--;
+                inFlight.delete(work);
+              });
             inFlight.add(work);
           }
         }
@@ -131,7 +148,9 @@ export function startJobWorker(options: WorkerOptions) {
     } finally {
       if (activeTick === run) activeTick = null;
     }
-    schedulePoll(inFlight.size >= concurrency ? pollMs : Math.min(pollMs, 250));
+    schedulePoll(
+      lanes.every(({ slots, running }) => running >= slots) ? pollMs : Math.min(pollMs, 250),
+    );
   };
 
   const runClaimed = async (job: JobRecord) => {
@@ -140,14 +159,22 @@ export function startJobWorker(options: WorkerOptions) {
     // Transient heartbeat transport errors are reported but do not abort — aborting would
     // give up work that its lease still allows and burn a retry.
     const jobCancel = new AbortController();
+    // A delivery locks its job until the provider has answered. One renewal waits for that, not
+    // several, each with a database connection.
+    let renewing = false;
     const heartbeat = setInterval(
       () => {
+        if (renewing) return;
+        renewing = true;
         void beat(job.id, options.workerId, leaseMs, undefined, job)
           .then((ok) => {
             if (!ok) jobCancel.abort();
           })
           .catch((error: unknown) => {
             options.onError?.(error);
+          })
+          .finally(() => {
+            renewing = false;
           });
       },
       options.heartbeatIntervalMs ?? Math.max(1_000, Math.floor(leaseMs / 3)),
@@ -183,7 +210,11 @@ export function startJobWorker(options: WorkerOptions) {
     }
   };
 
+  // Reconciling can wait for an agent that is busy sending. The next round waits for this one.
+  let recovering = false;
   recoveryTimer = setInterval(() => {
+    if (recovering) return;
+    recovering = true;
     void recover()
       .then(async (recovered) => {
         await Promise.all(
@@ -203,6 +234,9 @@ export function startJobWorker(options: WorkerOptions) {
       })
       .catch((error: unknown) => {
         options.onError?.(error);
+      })
+      .finally(() => {
+        recovering = false;
       });
   }, recoveryMs);
 

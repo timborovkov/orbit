@@ -12,11 +12,13 @@ import { authorizeAction, loadPolicyContext } from '@/lib/policy/gateway';
 import type { Principal } from '@/lib/principal';
 import { claimJobs, completeJob } from '@/lib/queue/jobs';
 import { registerChannel } from '@/lib/runtime/channels/registry';
+import { configSchema } from '@/lib/runtime/config';
 import { processOutboundJob } from '@/lib/runtime/outbound/process';
 import { CHANNEL_OUTBOUND_JOB } from '@/lib/runtime/outbound/types';
 import { encryptCredential } from '@/lib/runtime/secrets';
 import { summaryInstructions } from '@/lib/runtime/sessions/context';
 import { budgetRenewal, type EngineOptions, runSession } from '@/lib/runtime/sessions/engine';
+import { configurationActivated } from '@/lib/runtime/sessions/mission';
 import {
   abandonSession,
   ensureMission,
@@ -35,6 +37,7 @@ import { operations } from '@/lib/server/operations';
 import { runOperation } from '@/lib/server/operations/registry';
 import { reviewProposedAction } from '@/lib/server/policy-mutations';
 import { messageTestSession, startTestSession } from '@/lib/server/sessions';
+import { persistCredential } from '@/lib/server/workspace-mutations';
 
 import { openSession } from './session-harness';
 
@@ -950,6 +953,83 @@ test('a refusal for lack of credit or access keeps no reservation', async () => 
     const [day] = await sql`SELECT requests, spend_micros FROM usage_counters
       WHERE agent_id=${agent.id} AND period='day'`;
     expect(day).toMatchObject({ requests: 0, spend_micros: '0' });
+  }
+});
+
+test('a mission that is refused asks ever less often and recovers when something changes', async () => {
+  const agent = await seed();
+  const sessionId = await missionOf(agent.id);
+  await post(sessionId, 'external', 'one', 'Hello');
+  const refuse = async () => {
+    await makeDue(sessionId);
+    expect(await turn(sessionId, scripted([{ status: 429 }]))).toBe(true);
+    const { status, failures, wake_at: wakeAt } = await read(sessionId);
+    expect(status).toBe('sleeping');
+    return { failures: failures as number, gap: wakeAt.getTime() - Date.now() };
+  };
+  let previous = 0;
+  for (let failures = 1; failures <= 14; failures++) {
+    const next = await refuse();
+    expect(next.failures).toBe(failures);
+    expect(next.gap).toBeGreaterThan(Math.min(previous * 1.5, 23 * 3_600_000));
+    expect(next.gap).toBeLessThanOrEqual(24 * 3_600_000);
+    previous = next.gap;
+  }
+  expect(previous).toBeGreaterThan(23 * 3_600_000);
+
+  // Mail and mentions do not cut the wait short. They are read afterwards.
+  await post(sessionId, 'external', 'two', 'Anyone there?');
+  expect(await claim(sessionId)).toBeUndefined();
+
+  const changes: Record<string, () => Promise<unknown>> = {
+    administrator: () => post(sessionId, 'administrator', 'three', 'Try again'),
+    key: () => persistCredential(actor, agent.id, 'fixture-key', false),
+    budget: () =>
+      persistBudgets(actor, agent.id, (current) => ({ ...current, dailyRequests: 900 })),
+    configuration: async () => {
+      const [{ config }] =
+        await sql`SELECT config FROM agent_configurations WHERE id=${agent.versionId}`;
+      const parsed = configSchema.parse(config);
+      await db().transaction((tx) => configurationActivated(tx, agent.id, parsed, parsed, 1));
+    },
+  };
+  for (const [name, change] of Object.entries(changes)) {
+    await change();
+    expect({ name, failures: (await read(sessionId)).failures }).toEqual({ name, failures: 0 });
+    // Due at once, and counting from the start.
+    expect(await turn(sessionId, scripted([{ status: 429 }]))).toBe(true);
+    expect((await read(sessionId)).failures).toBe(1);
+    await refuse();
+  }
+  await makeDue(sessionId);
+  const model = scripted([{ text: 'Back.' }]);
+  expect(await turn(sessionId, model)).toBe(true);
+  expect(JSON.stringify(model.requests[0].messages)).toContain('Anyone there?');
+  expect(await read(sessionId)).toMatchObject({ failures: 0, last_error: null });
+});
+
+test('a failed request keeps its reservation only when the provider may have billed it', async () => {
+  const lost = (code: string) => () => {
+    throw Object.assign(new TypeError('fetch failed'), { code });
+  };
+  for (const [reply, kept] of [
+    [{ status: 503 }, false],
+    [lost('ConnectionRefused'), false],
+    [{ status: 500 }, true],
+    [{ status: 504 }, true],
+    [lost('ECONNRESET'), true],
+  ] as const) {
+    const agent = await seed({ budgets: { dailySpendCents: 100 } });
+    const sessionId = await start(agent);
+    await turn(sessionId, scripted([reply, reply, reply]));
+    expect(await read(sessionId)).toMatchObject({ status: 'sleeping', failures: 1 });
+    const [day] = await sql`SELECT requests, spend_micros::int AS spend FROM usage_counters
+      WHERE agent_id=${agent.id} AND period='day'`;
+    expect({ reply, requests: day.requests as number, spent: day.spend > 0 }).toEqual({
+      reply,
+      requests: kept ? 1 : 0,
+      spent: kept,
+    });
   }
 });
 

@@ -21,6 +21,7 @@ import { modelProfileIssueLabel, modelProfileIssues } from '@/lib/runtime/model-
 import { environmentOpenRouterKey } from '@/lib/runtime/openrouter-key';
 import { encryptCredential } from '@/lib/runtime/secrets';
 import { activeConfig, configurationActivated } from '@/lib/runtime/sessions/mission';
+import { wakeAfterError } from '@/lib/runtime/sessions/store';
 import {
   agents,
   type ApprovalSettings,
@@ -274,7 +275,11 @@ export async function persistCredential(
   }
   await db().transaction(async (tx) => {
     const agent = (
-      await tx.select({ name: agents.name }).from(agents).where(eq(agents.id, agentId))
+      await tx
+        .select({ name: agents.name })
+        .from(agents)
+        .where(eq(agents.id, agentId))
+        .for('update')
     ).at(0);
     if (revoke) await tx.delete(credentials).where(eq(credentials.agentId, agentId));
     else
@@ -282,6 +287,8 @@ export async function persistCredential(
         .insert(credentials)
         .values({ agentId, encryptedKey })
         .onConflictDoUpdate({ target: credentials.agentId, set: { encryptedKey } });
+    // Without its own key the agent uses the shared one, which may be the one that works.
+    await wakeAfterError(tx, agentId);
     await tx.insert(audit).values({
       actor,
       action: `${revoke ? 'Revoked' : 'Replaced'} OpenRouter credential for ${agent?.name ?? 'agent'}`,

@@ -624,7 +624,7 @@ test('dispatch blocks revoked or changed disclosure and current policy or sender
         [
           'paused agent',
           ({ agent }) => sql`update agents set lifecycle = 'paused' where id = ${agent.id}`,
-          /paused/,
+          /Waiting for the agent/,
         ],
         [
           'budget',
@@ -647,7 +647,7 @@ test('dispatch blocks revoked or changed disclosure and current policy or sender
         [
           'global pause',
           () => sql`update controls set paused = true where id = 1`,
-          /Global outbound pause/,
+          /Waiting for the global outbound pause/,
         ],
       ];
     for (const [name, change, reason] of cases) {
@@ -668,7 +668,8 @@ test('dispatch blocks revoked or changed disclosure and current policy or sender
       const [delivery] =
         await sql`select status, reason from outbound_actions where intent_id = ${intentId}`;
       expect(delivery, name).toMatchObject({
-        status: 'blocked',
+        // A pause only holds a delivery up.
+        status: /pause/.test(name) ? 'queued' : 'blocked',
         reason: expect.stringMatching(reason),
       });
       expect((await reviewIntent(intentId)).reviewStatus).toBe('approved');

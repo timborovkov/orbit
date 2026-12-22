@@ -1,3 +1,4 @@
+import type { APICallError } from 'ai';
 import { z } from 'zod';
 
 import {
@@ -143,8 +144,25 @@ export async function quoteOpenRouter(
   }
 }
 
-/** Statuses that refuse a request before any model runs. A 5xx or timeout may still have been billed. */
-export const rejectedStatuses = new Set([400, 401, 402, 403, 404, 422]);
+/** Statuses that refuse a request before any model runs. 503 means that no provider took it. */
+const rejectedStatuses = new Set([400, 401, 402, 403, 404, 422, 429, 503]);
+const unsentCodes = new Set([
+  'ConnectionRefused',
+  'FailedToOpenSocket',
+  'ECONNREFUSED',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+]);
+
+/**
+ * Whether a failed request certainly ran no model. After any other 5xx, a timeout or a lost
+ * connection the provider may have done the work and billed it.
+ */
+export function refusedUnbilled({ statusCode, cause }: APICallError) {
+  if (statusCode !== undefined) return rejectedStatuses.has(statusCode);
+  const code = (cause as { code?: unknown } | undefined)?.code;
+  return typeof code === 'string' && unsentCodes.has(code);
+}
 
 const stepCostSchema = z.object({
   usage: z.object({

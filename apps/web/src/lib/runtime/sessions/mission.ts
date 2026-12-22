@@ -16,6 +16,7 @@ import {
   postToMission,
   reconcileSessions,
   type SessionEvent,
+  wakeAfterError,
 } from '@/lib/runtime/sessions/store';
 import { agents, agentSessions, audit, configurations, credentials } from '@/lib/schema';
 
@@ -49,6 +50,7 @@ async function isUsable(tx: Tx, agentId: string) {
  */
 export async function startMission(tx: Tx, agentId: string) {
   if (!(await isUsable(tx, agentId))) return;
+  await wakeAfterError(tx, agentId);
   await postToMission(tx, agentId, {
     key: `started:${randomUUID()}`,
     source: 'orbit',
@@ -112,6 +114,8 @@ export async function configurationActivated(
   after: AgentConfig,
   version: number,
 ) {
+  // A change of model, for one, is not told to the agent but may be what its work waited for.
+  await wakeAfterError(tx, agentId);
   if (agentTimeZone(before) !== agentTimeZone(after))
     await moveSchedules(tx, agentId, agentTimeZone(after));
   const [left, right] = [before, after].map((config) => {

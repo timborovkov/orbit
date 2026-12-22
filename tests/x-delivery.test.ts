@@ -173,7 +173,7 @@ test('a Shadow agent keeps one editable reply that an administrator can approve 
   ]);
 });
 
-test('a global pause after approval blocks the reviewed reply before sending', async () => {
+test('a reviewed reply waits out a global pause and is sent once afterwards', async () => {
   const { agent, intent } = await proposed({ approve: [X_REPLY_ACTION] });
   expect(await reviewProposedAction(admin, agent.id, intent.id, 'approved')).toHaveProperty(
     'message',
@@ -181,17 +181,19 @@ test('a global pause after approval blocks the reviewed reply before sending', a
   await persistGlobalPause(admin, true);
   try {
     expect(await deliver(agent)).toMatchObject({
-      status: 'blocked',
-      reason: expect.stringContaining('Global outbound pause'),
+      status: 'queued',
+      reason: expect.stringContaining('global outbound pause'),
     });
+    expect(writes()).toHaveLength(0);
   } finally {
     await persistGlobalPause(admin, false);
   }
-  expect(writes()).toHaveLength(0);
+  expect(await deliver(agent)).toMatchObject({ status: 'sent' });
+  await deliver(agent);
+  expect(writes()).toHaveLength(1);
 });
 
 test.each([
-  ['global pause', () => persistGlobalPause(admin, true), 'Global outbound pause'],
   [
     'agent grant',
     ({ id }: Agent) => persistChannelGrant(admin, id, X_REPLY_ACTION, false),
@@ -210,7 +212,7 @@ test.each([
       }),
     'revoked consent',
   ],
-  ['lifecycle', ({ id }: Agent) => persistLifecycle(admin, id, 'paused'), 'Agent is paused'],
+  ['lifecycle', ({ id }: Agent) => persistLifecycle(admin, id, 'stopped'), ''],
   [
     'budget',
     ({ id }: Agent) => persistBudgets(admin, id, { ...budgetDefaults, dailyOutboundActions: 0 }),
@@ -230,16 +232,36 @@ test.each([
   const { agent, author } = await proposed();
   const job = await claimOutbound(agent);
   await change(agent, author);
-  try {
-    await processOutboundJob(job, signal);
-    expect(await outbound(agent)).toMatchObject({
-      status: 'blocked',
-      reason: expect.stringContaining(reason),
-    });
-  } finally {
-    await persistGlobalPause(admin, false);
-  }
+  await processOutboundJob(job, signal);
+  expect(await outbound(agent)).toMatchObject({
+    status: 'blocked',
+    reason: expect.stringContaining(reason),
+  });
   expect(writes()).toHaveLength(0);
+});
+
+test('a target is free again after a block that sent nothing, not after a reply that may be out', async () => {
+  const { agent, postId, intent } = await proposed({ approve: [X_REPLY_ACTION] });
+  const again = () => call(agent, 'x_reply', { postId, text: 'A new answer.', reason: 'Fixture' });
+  await reviewProposedAction(admin, agent.id, intent.id, 'approved');
+  await persistLifecycle(admin, agent.id, 'stopped');
+  expect(await deliver(agent)).toMatchObject({ status: 'blocked' });
+  await sql`UPDATE agents SET lifecycle='live' WHERE id=${agent.id}`;
+  await again();
+  const all = await intents(agent);
+  expect(all).toHaveLength(2);
+  const next = all.find(({ id }) => id !== intent.id)!;
+  // The old approval does not carry over.
+  expect(next).toMatchObject({ review_status: 'pending', decision: 'needs-approval' });
+  await reviewProposedAction(admin, agent.id, next.id as string, 'approved');
+  const accepted = xApi.answer;
+  xApi.answer = (url, body, method, token) => {
+    if (method === 'POST') throw new Error('Connection lost.');
+    return accepted(url, body, method, token);
+  };
+  expect(await deliver(agent)).toMatchObject({ status: 'failed' });
+  await again();
+  expect(await intents(agent)).toHaveLength(2);
 });
 
 test('a reply requires consent and a real connection', async () => {

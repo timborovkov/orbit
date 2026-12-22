@@ -589,6 +589,29 @@ test('one agent has one browser session at a time', async () => {
   await second.close(false);
 }, 60_000);
 
+test('browsing leaves a slot free for an approved action', async () => {
+  const [one, two, three] = [await agent(), await agent(), await agent()];
+  const first = await open(one, 'x', 'task');
+  let browsing = false;
+  const second = open(two, 'x', 'task').then((session) => {
+    browsing = true;
+    return session;
+  });
+  try {
+    const approved = plan({
+      site: 'x',
+      kind: 'reply',
+      target: 'https://x.com/alice/status/100',
+      text: 'Approved reply',
+    });
+    await (await open(three, 'x', 'submit', approved)).close(false);
+    expect(browsing).toBe(false);
+  } finally {
+    await first.close(false);
+    await (await second).close(false);
+  }
+}, 60_000);
+
 const cookie = (name: string, domain: string) => ({
   name,
   value: 'fixture',

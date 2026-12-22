@@ -50,7 +50,7 @@ export class BrowserSessionError extends Error {}
 
 export class BrowserBusyError extends BrowserSessionError {
   constructor() {
-    super('The agent’s browser is busy with other work. Try later.');
+    super('The browser is busy with other work. Try later.');
   }
 }
 
@@ -85,6 +85,7 @@ export type PageObservation = {
 const viewport = browserViewport;
 let shared: Promise<Browser> | undefined;
 let active = 0;
+let browsing = 0;
 const waiting: (() => void)[] = [];
 
 function maxSessions() {
@@ -122,20 +123,29 @@ async function browser() {
         ],
       }),
   );
-  const instance = await shared.catch((error: unknown) => {
-    shared = undefined;
+  // Several sessions may find the same browser gone. Only the first replaces it.
+  const launched = shared;
+  const instance = await launched.catch((error: unknown) => {
+    if (shared === launched) shared = undefined;
     throw error;
   });
   if (!instance.isConnected()) {
-    shared = undefined;
+    if (shared === launched) shared = undefined;
     return browser();
   }
   return instance;
 }
 
-async function slot(signal: AbortSignal) {
-  while (active >= maxSessions()) {
+/** How long browsing waits for a slot before the agent goes on with something else. */
+const SLOT_WAIT_MS = 60_000;
+
+/** Browsing never takes the last slot of several, so that an approved action need not wait for it. */
+async function slot(signal: AbortSignal, purpose: BrowserPurpose) {
+  const task = purpose === 'task';
+  const deadline = Date.now() + SLOT_WAIT_MS;
+  while (active >= maxSessions() || (task && browsing >= Math.max(1, maxSessions() - 1))) {
     signal.throwIfAborted();
+    if (task && Date.now() > deadline) throw new BrowserBusyError();
     await new Promise<void>((resolve) => {
       const timer = setTimeout(() => {
         // Poll again without leaving a stale waiter for releaseSlot to wake.
@@ -151,6 +161,7 @@ async function slot(signal: AbortSignal) {
     });
   }
   active++;
+  if (task) browsing++;
 }
 
 /** Close the shared Chromium on worker shutdown. */
@@ -160,8 +171,9 @@ export async function closeBrowser() {
   await (await current?.catch(() => undefined))?.close().catch(() => undefined);
 }
 
-function releaseSlot() {
+function releaseSlot(purpose: BrowserPurpose) {
   active = Math.max(0, active - 1);
+  if (purpose === 'task') browsing = Math.max(0, browsing - 1);
   waiting.shift()?.();
 }
 
@@ -597,7 +609,7 @@ export class BrowserSession {
       }, 30_000),
     };
     let context: BrowserContext | undefined;
-    await slot(signal).catch(async (error: unknown) => {
+    await slot(signal, purpose).catch(async (error: unknown) => {
       clearInterval(lease.renew);
       await releaseBrowserLease(agentId, sessionId);
       throw error;
@@ -652,7 +664,7 @@ export class BrowserSession {
     } catch (error) {
       clearInterval(lease.renew);
       await context?.close().catch(() => undefined);
-      releaseSlot();
+      releaseSlot(purpose);
       await releaseBrowserLease(agentId, sessionId);
       throw error;
     }
@@ -1396,7 +1408,7 @@ export class BrowserSession {
       }
     } finally {
       await this.context.close().catch(() => undefined);
-      releaseSlot();
+      releaseSlot(this.purpose);
       if (open.get(this.agentId) === this) open.delete(this.agentId);
       frames.delete(this.agentId);
       await releaseBrowserLease(this.agentId, this.sessionId);

@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, expect, test } from 'bun:test';
 import './shim-server-only';
 
 import { budgetDefaults } from '@/lib/budgets';
-import { claimJobs, completeJob } from '@/lib/queue/jobs';
+import { claimJobs, completeJob, releaseClaim } from '@/lib/queue/jobs';
 import type { JobRecord } from '@/lib/queue/types';
 import { processOutboundJob } from '@/lib/runtime/outbound/process';
 import { CHANNEL_OUTBOUND_JOB } from '@/lib/runtime/outbound/types';
@@ -102,8 +102,9 @@ async function dispatch(job: JobRecord, transport: () => unknown) {
       data: [msg(source.account_id, Number(source.event_id), source.body)],
     };
   };
-  await processOutboundJob(job, signal);
-  await completeJob(job.id, worker, undefined, job);
+  const result = await processOutboundJob(job, signal);
+  if (result?.deferUntil) await releaseClaim(job.id, worker);
+  else await completeJob(job.id, worker, undefined, job);
   return writes;
 }
 const refused = () => {
@@ -204,10 +205,29 @@ test('automatic Live reply, paused dispatch, uncertain echo and account replacem
     if (gate === 'account')
       await sql`UPDATE x_reply_credentials SET user_id=${a.account + '9'},connection_id=gen_random_uuid() WHERE agent_id=${a.id}`;
     expect(await dispatch(send, refused)).toBe(0);
-    expect((await delivery(send)).status).toBe('blocked');
+    const waits = gate === 'global' || gate === 'agent';
+    expect((await delivery(send)).status).toBe(waits ? 'queued' : 'blocked');
     await sql`UPDATE controls SET paused=false WHERE id=1`;
     await sql`UPDATE agents SET lifecycle='live',budgets=${sql.json({ ...budgetDefaults, dailySpendCents: null, monthlySpendCents: null })} WHERE id=${a.id}`;
     await sql`UPDATE x_reply_credentials SET oauth_scopes=ARRAY['dm.read','dm.write'] WHERE agent_id=${a.id}`;
+    if (waits)
+      expect(
+        await dispatch(await outbound(a), () => ({
+          data: {
+            dm_event_id: String(9001 + index),
+            dm_conversation_id: a.account + '-99999999999',
+          },
+        })),
+      ).toBe(1);
+    // Nothing was sent, so the message waits for an answer again.
+    if (gate === 'budget') {
+      expect(await answer(a, 205 + index)).not.toHaveProperty('error');
+      expect(
+        await dispatch(await outbound(a), () => ({
+          data: { dm_event_id: '9010', dm_conversation_id: a.account + '-99999999999' },
+        })),
+      ).toBe(1);
+    }
   }
 });
 

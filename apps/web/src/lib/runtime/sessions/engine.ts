@@ -22,7 +22,6 @@ import { routineGuidance } from '@/lib/runtime/sessions/guidance';
 import { callSessionModel } from '@/lib/runtime/sessions/model';
 import {
   appendEntry,
-  BUDGET_WAIT,
   callsOf,
   closeSession,
   loadSession,
@@ -62,6 +61,9 @@ const MAX_STEP_CHARS = 100_000;
 /** Rounds of one step, or of two in turn, with identical results before the engine stops them. */
 const MAX_REPEATS = 3;
 const MAX_FAILURES = 5;
+const MODEL_RETRY_MS = 30_000;
+/** A mission is never given up. It asks less and less often instead. */
+const MAX_MODEL_RETRY_MS = 24 * 60 * 60_000;
 /** A mission never just stops: an agent that names no wake time looks at its work again by then. */
 const MISSION_WAKE_MINUTES = 60;
 
@@ -465,7 +467,7 @@ async function stopAfterError(id: string, token: string, error: unknown) {
     }
     await sleepSession(id, token, {
       at: budgetRenewal(error.kind),
-      reason: BUDGET_WAIT,
+      reason: 'Waiting for the budget to renew.',
       error: error.message,
       unavailable: true,
     });
@@ -481,12 +483,12 @@ async function stopAfterError(id: string, token: string, error: unknown) {
   if (!(error instanceof ProviderInferenceError)) throw error;
   const { session } = await loadSession(id);
   const failures = session.failures + 1;
-  if (failures >= MAX_FAILURES) {
+  if (failures >= MAX_FAILURES && session.kind !== 'mission') {
     await closeSession(id, { error: error.message }, token);
     return;
   }
   await sleepSession(id, token, {
-    at: new Date(Date.now() + 30_000 * 2 ** (failures - 1)),
+    at: new Date(Date.now() + Math.min(MAX_MODEL_RETRY_MS, MODEL_RETRY_MS * 2 ** (failures - 1))),
     reason: 'Trying the model again.',
     error: error.message,
     failures,
