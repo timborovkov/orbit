@@ -227,29 +227,25 @@ export async function processXMentions(job: JobRecord, signal: AbortSignal, fetc
           author: parent.author,
           text: parent.text,
         });
-      await recordXArrival(
-        tx,
-        {
-          agentId: current.agentId,
-          providerEventId: post.id,
-          accountId: current.userId,
-          threadId: post.conversation_id,
-          authorId: post.author_id,
-          authorUsername: author.username,
-          authorName: author.name,
-          providerCreatedAt: new Date(post.created_at),
-          text: post.text,
-          payload: {
-            kind: 'mention',
-            mediaContext: postMedia(post, page.includes?.media),
-            ...(quote ? { discoveryThread: quote } : {}),
-            connectionId: current.connectionId,
-            replyRestriction: null,
-            ...(parent ? { threadParent: parent } : {}),
-          },
+      await recordXArrival(tx, {
+        agentId: current.agentId,
+        providerEventId: post.id,
+        accountId: current.userId,
+        threadId: post.conversation_id,
+        authorId: post.author_id,
+        authorUsername: author.username,
+        authorName: author.name,
+        providerCreatedAt: new Date(post.created_at),
+        text: post.text,
+        payload: {
+          kind: 'mention',
+          mediaContext: postMedia(post, page.includes?.media),
+          ...(quote ? { discoveryThread: quote } : {}),
+          connectionId: current.connectionId,
+          replyRestriction: null,
+          ...(parent ? { threadParent: parent } : {}),
         },
-        post.in_reply_to_user_id === current.userId,
-      );
+      });
     }
     const recentPage =
       page.data.length > 0 &&

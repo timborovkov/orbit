@@ -12,14 +12,12 @@ import {
   expireApproval,
   lockApprovalAgent,
   recordApprovalReviews,
-  settleApprovalRun,
 } from '@/lib/runtime/approval-work';
 import { channelAction } from '@/lib/runtime/channels/registry';
 import { introductionDisclosureFailure } from '@/lib/runtime/introductions/disclosure';
 import { INTRODUCTION_REVIEW } from '@/lib/runtime/introductions/types';
 import { enqueueOutbound } from '@/lib/runtime/outbound/dispatch';
 import { EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
-import { routineActionPolicy } from '@/lib/runtime/routines/responses';
 import { recordApprovalDecision } from '@/lib/runtime/telemetry';
 import { DM_ACTION, replyText } from '@/lib/runtime/x/dm/input';
 import { xActionGrant } from '@/lib/runtime/x/grants';
@@ -199,22 +197,12 @@ export async function reviewProposedAction(
       await expireApproval(tx, agent, intent, now);
       return {
         outcome: { error: 'This proposal expired and was rejected.' },
-        runId: intent.runId,
+        sessionId: intent.sessionId,
         decision: 'rejected' as const,
       };
     }
 
     const approved = reviewStatus === 'approved';
-    if (approved && !intent.sessionId) {
-      const response = await routineActionPolicy(tx, {
-        agentId,
-        type: intent.actionType,
-        runId: intent.runId,
-        targetRunId: intent.toolTargetRunId,
-        payload: intent.payload,
-      });
-      if (response.error) return { error: response.error };
-    }
     if (approved && options.editedPayload && ['x.follow', 'x.unfollow'].includes(intent.actionType))
       return { error: 'A relationship change must be approved as proposed.' };
     if (approved && intent.actionType === EMAIL_INTRODUCTION_ACTION && options.editedPayload) {
@@ -249,8 +237,9 @@ export async function reviewProposedAction(
         return { error };
       }
     } else if (approved) {
-      const ctx = await loadPolicyContext(agentId, actor, intent.runId, tx, {
-        sessionId: intent.sessionId ?? undefined,
+      const ctx = await loadPolicyContext(agentId, actor, {
+        sessionId: intent.sessionId,
+        store: tx,
       });
       if (!ctx) return { error: 'Agent not found.' };
       if (ctx.lifecycle === 'shadow' && channelAction(intent.actionType)?.action.reviewInShadow) {
@@ -271,8 +260,6 @@ export async function reviewProposedAction(
         {
           type: intent.actionType,
           grant: await xActionGrant(tx, agentId, { ...intent, type: intent.actionType }),
-          toolStage: intent.toolStage ?? undefined,
-          toolTargetRunId: intent.toolTargetRunId ?? undefined,
           idempotencyKey: intent.idempotencyKey,
           payload,
           recipients: intent.recipients,
@@ -338,25 +325,27 @@ export async function reviewProposedAction(
       }
     }
 
-    const settled = intent.runId && (await settleApprovalRun(tx, agent, intent.runId, actor));
     return {
       outcome: {
         message: approved
           ? approvalDecision === 'allow'
             ? 'Approved. It goes out shortly.'
             : 'Proposal approved.'
-          : settled === 'ended'
-            ? 'Rejected, and the run ended.'
-            : 'Rejected.',
+          : 'Rejected.',
       },
-      runId: intent.runId,
+      sessionId: intent.sessionId,
       decision: reviewStatus,
     };
   });
 
   if (result.error) return { error: result.error };
   if (!result.outcome) throw new Error('Review returned no outcome.');
-  recordApprovalDecision({ intentId, agentId, runId: result.runId, decision: result.decision });
+  recordApprovalDecision({
+    intentId,
+    agentId,
+    sessionId: result.sessionId,
+    decision: result.decision,
+  });
   return result.outcome;
 }
 

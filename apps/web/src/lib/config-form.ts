@@ -1,5 +1,4 @@
 import { configSchema, type ConfigSection, configSectionSchemas } from '@/lib/runtime/config';
-import { compactModelProfiles } from '@/lib/runtime/model-profiles';
 
 /** The multi-value discovery fields as submitted, before the schema normalizes them. */
 function discoveryInput(form: FormData) {
@@ -40,14 +39,12 @@ function modelsInput(form: FormData): unknown {
 
 /** Parse agent/template configuration forms, including multi-value discovery fields. */
 export function parseConfigForm(form: FormData, overrides: Record<string, unknown> = {}) {
-  const parsed = configSchema.safeParse({
+  return configSchema.safeParse({
     ...Object.fromEntries(form.entries()),
     ...overrides,
     models: modelsInput(form),
     ...discoveryInput(form),
   });
-  if (parsed.success) parsed.data.models = compactModelProfiles(parsed.data.models);
-  return parsed;
 }
 
 /** Parse what an agent searches for, which its search activity saves. */
@@ -59,7 +56,5 @@ export function parseDiscoveryForm(form: FormData) {
 export function parseConfigSection(section: Exclude<ConfigSection, 'discovery'>, form: FormData) {
   if (section === 'brief')
     return configSectionSchemas.brief.safeParse(Object.fromEntries(form.entries()));
-  const parsed = configSectionSchemas.models.safeParse({ models: modelsInput(form) });
-  if (parsed.success) parsed.data.models = compactModelProfiles(parsed.data.models);
-  return parsed;
+  return configSectionSchemas.models.safeParse({ models: modelsInput(form) });
 }

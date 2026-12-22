@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 
 import { db, type Tx } from '@/lib/db';
 import { KNOWLEDGE_JOB_TYPE } from '@/lib/knowledge/types';
@@ -7,11 +7,10 @@ import { lockApprovalAgent, recordApprovalReviews } from '@/lib/runtime/approval
 import { EMAIL_RECEIVE_JOB } from '@/lib/runtime/email/settings';
 import { finalizeOutboundForCancelledJobs } from '@/lib/runtime/outbound/process';
 import { pendingWork } from '@/lib/runtime/pending-work';
-import { actionIntents, agents, emailMessages, runs } from '@/lib/schema';
+import { actionIntents, agents, emailMessages } from '@/lib/schema';
 
 /**
- * Cancel jobs for a pause/stop transition and interrupt linked non-terminal runs.
- * Pause keeps claimed work running; stop cancels claims and interrupts all active runs.
+ * Cancel jobs for a pause/stop transition. Pause keeps claimed work running; stop cancels it.
  * Knowledge ingestion jobs are excluded so documents are not left stuck in pending.
  */
 export async function cancelWorkForLifecycle(
@@ -21,7 +20,7 @@ export async function cancelWorkForLifecycle(
 ): Promise<string[]> {
   if (!store) {
     return db().transaction(async (tx) => {
-      // Lock order for cancellation: agents → jobs → sessions → comparisons (→ runs / approvals).
+      // Lock order for cancellation: agents → jobs → sessions → comparisons (→ approvals).
       await lockApprovalAgent(tx, agentId);
       return cancelWorkForLifecycle(agentId, next, tx);
     });
@@ -66,38 +65,6 @@ export async function cancelWorkForLifecycle(
     cancelledIds,
     `Agent ${next}; outbound send cancelled.`,
   );
-  if (next === 'stopped') {
-    await store
-      .update(runs)
-      .set({
-        status: 'interrupted',
-        finishedAt: new Date(),
-        deferReason: 'Agent stopped; pending work cancelled.',
-      })
-      .where(
-        and(
-          eq(runs.agentId, agentId),
-          inArray(runs.status, ['queued', 'running', 'awaiting_approval']),
-        ),
-      );
-  } else if (cancelledIds.length) {
-    // Interrupt queued runs and retry-waiting running runs whose pending jobs were cancelled.
-    // Preserve genuinely active claimed executions (pause does not cancel claimed jobs).
-    await store
-      .update(runs)
-      .set({
-        status: 'interrupted',
-        finishedAt: new Date(),
-        deferReason: 'Agent paused; queued work cancelled.',
-      })
-      .where(
-        and(
-          eq(runs.agentId, agentId),
-          inArray(runs.status, ['queued', 'running']),
-          inArray(runs.jobId, cancelledIds),
-        ),
-      );
-  }
   if (next === 'stopped') {
     const agent = (
       await store.select({ name: agents.name }).from(agents).where(eq(agents.id, agentId))

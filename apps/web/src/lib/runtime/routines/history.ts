@@ -1,11 +1,10 @@
-import { and, desc, eq, exists, ilike, inArray, isNull, lt, ne, or, sql } from 'drizzle-orm';
+import { and, desc, eq, exists, ilike, inArray, lt, ne, or, sql } from 'drizzle-orm';
 
 import { type Db, db, type Tx } from '@/lib/db';
 import { channelRoutines } from '@/lib/runtime/channels/registry';
 import { publicationRates } from '@/lib/runtime/routines/metrics';
 import {
   actionIntents,
-  followUps,
   outboundActions,
   publicationMetrics,
   runs,
@@ -19,7 +18,6 @@ export async function publishingHistory(
     before?: Date;
     limit: number;
     sentOnly?: boolean;
-    excludeRun?: string;
   },
   store: Db | Tx = db(),
 ) {
@@ -62,9 +60,6 @@ export async function publishingHistory(
         eq(actionIntents.agentId, agentId),
         inArray(actionIntents.actionType, actionTypes),
         options.before ? lt(actionIntents.createdAt, options.before) : undefined,
-        options.excludeRun
-          ? or(ne(actionIntents.runId, options.excludeRun), isNull(actionIntents.runId))
-          : undefined,
         options.sentOnly
           ? or(
               eq(outboundActions.status, 'sent'),
@@ -109,7 +104,6 @@ export async function publishingHistory(
               eq(runs.status, 'completed'),
               sql`${runs.result}->'actions' = '[]'::jsonb`,
               options.before ? lt(runs.createdAt, options.before) : undefined,
-              options.excludeRun ? ne(runs.id, options.excludeRun) : undefined,
               query ? or(ilike(skipReason, query), ilike(runs.input, query)) : undefined,
             ),
           )
@@ -180,19 +174,4 @@ export async function publishingHistory(
     })),
     comments: comments.map(({ text, ...row }) => ({ ...row, text: text.slice(0, 1000) })),
   };
-}
-
-export async function publishingBriefing(agentId: string, runId: string) {
-  const [history, open] = await Promise.all([
-    publishingHistory(agentId, { limit: 5, excludeRun: runId }),
-    db()
-      .select({ channel: followUps.channel, subject: followUps.subject, dueAt: followUps.dueAt })
-      .from(followUps)
-      .where(
-        and(eq(followUps.agentId, agentId), inArray(followUps.status, ['scheduled', 'running'])),
-      )
-      .orderBy(followUps.dueAt)
-      .limit(5),
-  ]);
-  return { ...history, open };
 }

@@ -20,8 +20,8 @@ export const lifecycleDescriptions: Record<LifecycleState, string> = {
   stopped: 'Waiting work is cancelled and nothing is sent until you turn it back on.',
 };
 
-/** Simulations and worker jobs are refused while paused or stopped. */
-export function canEnqueueSimulation(lifecycle: LifecycleState): boolean {
+/** A paused or stopped agent starts nothing, not even a test. */
+export function canStartSession(lifecycle: LifecycleState): boolean {
   return lifecycle !== 'stopped' && lifecycle !== 'paused';
 }
 

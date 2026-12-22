@@ -22,7 +22,6 @@ import {
   templates,
 } from '@/lib/schema';
 import { startingToolLibrary } from '@/lib/server/starting-tools';
-import { emptyToolDefaults, resolveStartingAccess } from '@/lib/tool-access';
 
 /** What a new agent writes under its own name waits until an administrator decides otherwise. */
 const reviewedAtFirst: string[] = [EMAIL_SEND_ACTION, X_POST_ACTION, DM_ACTION];
@@ -42,13 +41,14 @@ export async function createAgentFromTemplate(
     if (!template) return null;
     const [workspace] = await tx.select().from(controls).where(eq(controls.id, 1)).for('share');
     const config = configSchema.parse({ ...template.config, ...data });
-    const startingAccess = resolveStartingAccess(
-      workspace?.toolDefaults ?? emptyToolDefaults,
-      template.toolDefaults,
-    );
     const { options, skills, remote } = await startingToolLibrary(tx);
-    const granted = new Set(startingAccess.enabledTools.filter((id) => Object.hasOwn(options, id)));
-    startingAccess.enabledTools = Array.from(granted).filter(
+    const { grant, remove } = template.toolDefaults;
+    const granted = new Set(
+      [...(workspace?.toolDefaults.grant ?? []), ...grant].filter(
+        (id) => Object.hasOwn(options, id) && !remove.includes(id),
+      ),
+    );
+    const enabledTools = Array.from(granted).filter(
       (id) => !id.startsWith('skill:') && !id.startsWith('mcp:'),
     );
     const agent = (
@@ -59,7 +59,7 @@ export async function createAgentFromTemplate(
           lifecycle: 'shadow',
           budgets: budgetDefaults,
           approvalTools: reviewedAtFirst,
-          ...startingAccess,
+          enabledTools,
         })
         .returning()
     ).at(0);
@@ -90,7 +90,6 @@ export async function createAgentFromTemplate(
       approvalSettings: {
         approvalTools: reviewedAtFirst,
         approvalExpiresAfterHours: null,
-        approvalOnReject: 'continue',
         approvalSpendCents: null,
       },
     });

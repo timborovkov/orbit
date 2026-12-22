@@ -1,14 +1,73 @@
 import 'server-only';
 
-import { sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { requireAdmin } from '@/lib/auth';
-import { db } from '@/lib/db';
+import { type Db, db, type Tx } from '@/lib/db';
 import { configSchema } from '@/lib/runtime/config';
-import { repeatedReplyFeedback } from '@/lib/runtime/x/reply-feedback';
-import { agents, configurations } from '@/lib/schema';
+import type { ReplyFeedbackKind } from '@/lib/runtime/x/manual-reply-input';
+import {
+  agents,
+  configurations,
+  sourceEvents,
+  xReplyReviewOutcomes,
+  xReplyReviews,
+} from '@/lib/schema';
 import { lockConfiguration, saveNextConfiguration } from '@/lib/server/workspace-mutations';
+
+const kind = sql<ReplyFeedbackKind>`case
+  when ${xReplyReviewOutcomes.status} = 'posted'
+    then case when regexp_replace(${xReplyReviews.originalDraft}, '^[[:space:]]+|[[:space:]]+$', '', 'g')
+      = ${xReplyReviewOutcomes.finalText}
+      then 'posted' else 'edited' end
+  else ${xReplyReviewOutcomes.category} end`;
+
+function feedbackRows(store: Db | Tx, agentId: string) {
+  return store
+    .select({
+      id: xReplyReviews.id,
+      postId: xReplyReviews.postId,
+      kind: kind.as('kind'),
+      original: xReplyReviews.originalDraft,
+      final: xReplyReviewOutcomes.finalText,
+      note: xReplyReviewOutcomes.note,
+      source: sourceEvents.text,
+      reviewedAt: xReplyReviewOutcomes.createdAt,
+    })
+    .from(xReplyReviews)
+    .innerJoin(
+      xReplyReviewOutcomes,
+      and(
+        eq(xReplyReviewOutcomes.reviewId, xReplyReviews.id),
+        eq(xReplyReviewOutcomes.agentId, xReplyReviews.agentId),
+      ),
+    )
+    .innerJoin(
+      sourceEvents,
+      and(
+        eq(sourceEvents.id, xReplyReviews.sourceEventId),
+        eq(sourceEvents.agentId, xReplyReviews.agentId),
+      ),
+    )
+    .where(and(eq(xReplyReviews.agentId, agentId), sql`${kind} is not null`))
+    .as('own_review_feedback');
+}
+
+async function repeatedReplyFeedback(store: Db | Tx, agentId: string) {
+  const eligible = feedbackRows(store, agentId);
+  return await store
+    .select({
+      kind: eligible.kind,
+      count: sql<number>`count(distinct ${eligible.postId})::int`,
+      shortened: sql<number>`count(distinct ${eligible.postId}) filter (
+      where length(${eligible.final}) <= length(${eligible.original}) * 0.8
+    )::int`,
+    })
+    .from(eligible)
+    .groupBy(eligible.kind)
+    .having(sql`count(distinct ${eligible.postId}) >= 3`);
+}
 
 export const replyPreferenceKind = z.enum(['posted', 'edited', 'conversation', 'wording']);
 const suggestions = {

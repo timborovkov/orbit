@@ -50,12 +50,13 @@ export const prepareTregDelivery: ChannelAction['prepareDelivery'] = async (
   const available = await tregAllowance(tx, intent.agentId, intent.id);
   if (available === 0) return { error: 'Treg spending limit reached.' };
   const ceiling = available === null ? null : Math.min(reservation.held, available);
-  const ctx = await loadPolicyContext(intent.agentId, 'system:outbound', intent.runId, tx, {
-    sessionId: intent.sessionId ?? undefined,
+  const ctx = await loadPolicyContext(intent.agentId, 'system:outbound', {
+    sessionId: intent.sessionId,
+    store: tx,
   });
   if (!ctx) return { error: 'Agent unavailable.' };
   const violation = checkRequestBudgets(
-    { budgets: ctx.budgets, activeRuns: 0, day: ctx.usage, month: ctx.usage.month },
+    { budgets: ctx.budgets, day: ctx.usage, month: ctx.usage.month },
     BigInt(0),
     1,
     { checkSpend: false },

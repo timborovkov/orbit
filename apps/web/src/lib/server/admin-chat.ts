@@ -3,7 +3,7 @@ import { and, desc, eq, inArray, ne } from 'drizzle-orm';
 
 import { requireAdmin } from '@/lib/auth';
 import { type Db, db, type Tx } from '@/lib/db';
-import { canEnqueueSimulation } from '@/lib/lifecycle';
+import { canStartSession } from '@/lib/lifecycle';
 import { reviewableChatConfig } from '@/lib/runtime/chat-config-proposal';
 import { createSession, postEvent } from '@/lib/runtime/sessions/store';
 import {
@@ -146,7 +146,7 @@ export async function sendAdminMessage(
   return await db().transaction(async (tx) => {
     const [agent] = await tx.select().from(agents).where(eq(agents.id, agentId)).for('update');
     if (!agent) return { error: 'Agent unavailable.' };
-    if (!canEnqueueSimulation(agent.lifecycle))
+    if (!canStartSession(agent.lifecycle))
       return { error: 'Resume this agent on its Overview to continue chatting.' };
     const [latest] = await tx
       .select({ id: configurations.id })

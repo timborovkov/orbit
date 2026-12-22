@@ -12,7 +12,7 @@ export const API_TOKEN_EXPIRY_DAYS = [30, 90, 365] as const;
 export const API_TOKEN_SCOPE_HELP: Record<Scope, string> = {
   read: 'View agents, activity, runs, conversations, approvals, budgets, memory and knowledge.',
   operate:
-    'Read, and decide approvals, pause or resume agents, run playground and simulation, and propose configuration versions.',
+    'Read, and decide approvals, pause or resume agents, run test sessions, and propose configuration versions.',
   admin:
     'Operate, and switch agents between shadow and live, change the global pause, budgets, libraries and knowledge, and create agents.',
 };

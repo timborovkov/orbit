@@ -3,32 +3,12 @@ import 'server-only';
 import { and, eq } from 'drizzle-orm';
 
 import { db } from '@/lib/db';
-import { agents, audit, controls, templates } from '@/lib/schema';
-import type { ToolDefaults, ToolException } from '@/lib/tool-access';
+import { audit, controls, templates } from '@/lib/schema';
+import type { ToolDefaults } from '@/lib/starting-tools';
 
 const stale = {
   error: 'Access changed since you opened this page. Refresh and review your changes.',
 };
-export async function persistToolExceptions(
-  actor: string,
-  id: string,
-  revision: number,
-  exceptions: ToolException[],
-) {
-  return db().transaction(async (tx) => {
-    const [saved] = await tx
-      .update(agents)
-      .set({ toolExceptions: exceptions, toolAccessRevision: revision + 1 })
-      .where(and(eq(agents.id, id), eq(agents.toolAccessRevision, revision)))
-      .returning({ id: agents.id });
-    if (!saved) return stale;
-    await tx.insert(audit).values({
-      actor,
-      action: `Updated tool exceptions for agent ${id} to revision ${revision + 1}: ${JSON.stringify(exceptions)}`,
-    });
-    return { message: 'Blocked tools saved.' };
-  });
-}
 export async function persistToolDefaults(
   actor: string,
   templateId: string | null,

@@ -1,8 +1,8 @@
-import type { StoredAgentConfig } from '@/lib/runtime/config';
+import type { AgentConfig } from '@/lib/runtime/config';
 
 const formatters = new Map<string, Intl.DateTimeFormat>();
 
-export function agentTimeZone(config: Pick<StoredAgentConfig, 'timeZone'>) {
+export function agentTimeZone(config: Pick<AgentConfig, 'timeZone'>) {
   return config.timeZone ?? 'UTC';
 }
 

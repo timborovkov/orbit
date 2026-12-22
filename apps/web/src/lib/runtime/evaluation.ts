@@ -1,9 +1,10 @@
 import { and, asc, eq, inArray, isNotNull, isNull, like, ne, or, sql } from 'drizzle-orm';
 
 import { db, type Tx } from '@/lib/db';
-import { canEnqueueSimulation } from '@/lib/lifecycle';
+import { canStartSession } from '@/lib/lifecycle';
 import { redactValue } from '@/lib/observability/redact';
-import { channelAdapter, channelForRun } from '@/lib/runtime/channels/registry';
+import { channelForRun } from '@/lib/runtime/channels/registry';
+import { buildEmailDraftInput } from '@/lib/runtime/email/receive';
 import { DEEP_MEMORY_LIMIT, type RecalledMemory } from '@/lib/runtime/memory/types';
 import { createSession, endSession, postEvent } from '@/lib/runtime/sessions/store';
 import type { Session } from '@/lib/runtime/sessions/types';
@@ -15,6 +16,7 @@ import {
   agents,
   agentSessions,
   configurations,
+  emailMessages,
   evaluationCases,
   type EvaluationCaseSource,
   evaluationComparisons,
@@ -157,9 +159,11 @@ async function snapshot(
       recorded: run.result.toolFixtures ?? [],
     };
   }
-  const email = channelAdapter('email');
-  const message = await email?.run.evaluationInput?.(tx, agentId, source.emailMessageId);
-  if (!email || !message) return { error: 'Inbound email message not found for this agent.' };
+  const [message] = await tx
+    .select()
+    .from(emailMessages)
+    .where(and(eq(emailMessages.id, source.emailMessageId), eq(emailMessages.agentId, agentId)));
+  if (!message) return { error: 'Inbound email message not found for this agent.' };
   const [run] = message.runId
     ? await tx
         .select({ result: runs.result })
@@ -168,10 +172,10 @@ async function snapshot(
     : [];
   return {
     sourceKind: 'email',
-    sourceChannel: email.id,
+    sourceChannel: 'email',
     sourceRunId: run ? message.runId : null,
     sourceEmailMessageId: source.emailMessageId,
-    events: [outside(email.id, message.input)],
+    events: [outside('email', await buildEmailDraftInput(tx, message))],
     recorded: run?.result.toolFixtures ?? [],
   };
 }
@@ -253,7 +257,7 @@ export async function startEvaluationComparison(input: {
   return await db().transaction(async (tx) => {
     const [agent] = await tx.select().from(agents).where(eq(agents.id, agentId)).for('update');
     if (!agent) return { error: 'Agent not found.' };
-    if (!canEnqueueSimulation(agent.lifecycle))
+    if (!canStartSession(agent.lifecycle))
       return {
         error:
           agent.lifecycle === 'paused'

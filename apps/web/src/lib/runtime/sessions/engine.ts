@@ -9,7 +9,7 @@ import { agentClock, agentTimeZone } from '@/lib/runtime/agent-clock';
 import { lockApprovalAgent } from '@/lib/runtime/approval-work';
 import { type AgentConfig, configSchema, defaultLimits } from '@/lib/runtime/config';
 import { MissingOpenRouterCredentialError, ProviderInferenceError } from '@/lib/runtime/errors';
-import { modelProfiles, resolveModelProfile } from '@/lib/runtime/model-profiles';
+import { resolveModelProfile } from '@/lib/runtime/model-profiles';
 import { enqueueOutbound } from '@/lib/runtime/outbound/dispatch';
 import {
   buildMessages,
@@ -154,10 +154,9 @@ async function takeSteps({
     ({ session, entries } = await loadSession(sessionId));
 
     const request = {
-      agentId: session.agentId,
-      sessionId,
+      session,
       token,
-      profile: resolveModelProfile(modelProfiles(config), 'main'),
+      profile: resolveModelProfile(config.models, session.kind === 'child' ? 'reading' : 'main'),
       signal,
       fetchImpl: options.fetchImpl,
     };
@@ -303,7 +302,7 @@ async function perform(
   };
   let intentId = '';
   if (tool.effect !== 'internal') {
-    const context = await loadPolicyContext(session.agentId, session.actor, null, db(), {
+    const context = await loadPolicyContext(session.agentId, session.actor, {
       sessionId: session.id,
     });
     if (!context) throw new SessionLostError();

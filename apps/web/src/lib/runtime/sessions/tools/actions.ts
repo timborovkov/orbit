@@ -109,4 +109,5 @@ const withdraw = sessionTool({
   }),
 });
 
-export const actionsTools: ToolSource = () => [listActions, withdraw];
+export const actionsTools: ToolSource = ({ session }) =>
+  session.kind === 'child' ? [listActions] : [listActions, withdraw];

@@ -33,14 +33,3 @@ export function postMedia(
     .slice(0, 8);
   return images.length || destinations.length ? { images, destinations } : undefined;
 }
-export const storedPostMedia = z.object({
-  images: z
-    .array(
-      z.object({
-        url: z.url().regex(/^https:\/\/pbs\.twimg\.com\/media\//),
-        alt: z.string().max(1000).optional(),
-      }),
-    )
-    .max(4),
-  destinations: z.array(z.string().max(2048)).max(8),
-});

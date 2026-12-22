@@ -170,7 +170,7 @@ export async function getEvaluationComparison(comparisonId: string) {
     comparison,
     sourceLabel: channelId ? channelLabel(channelId) : 'Try-out',
     externalSourceHref: channelItemHref(comparison.sourceProvider, comparison.sourceProviderId),
-    preferDraftAnswer: channelAdapter(channelId)?.run.mode === 'draft',
+    preferDraftAnswer: channelId === 'email',
     left: {
       configurationId: comparison.leftConfigurationId,
       version: leftVersion?.version ?? null,

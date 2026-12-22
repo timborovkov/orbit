@@ -14,11 +14,11 @@ import {
   deliveryTiming,
   loadOutboundForDispatch,
   markOutboundStatus,
+  reportOutcomes,
 } from '@/lib/runtime/outbound/dispatch';
 import { CHANNEL_OUTBOUND_JOB, OUTBOUND_PAUSE_LOCK } from '@/lib/runtime/outbound/types';
 import { recordOutboundUsage } from '@/lib/runtime/outbound/usage';
 import { schedulePublicationMetrics } from '@/lib/runtime/routines/metrics';
-import { recordRoutineResponseSent } from '@/lib/runtime/routines/responses';
 import { unconfirmedDmHoldsBudget } from '@/lib/runtime/x/dm/reconcile';
 import { xActionGrant } from '@/lib/runtime/x/grants';
 import {
@@ -214,10 +214,6 @@ export async function processOutboundJob(
       return { deferUntil };
     };
     const timing = await deliveryTiming(tx, intent, row);
-    if (timing.error && timing.response) {
-      await block(timing.error);
-      return null;
-    }
     if (timing.eligibleAt && timing.eligibleAt.getTime() > Date.now())
       return deferBeforeSend(
         timing.waitingFor ?? 'Waiting for the response delay.',
@@ -225,29 +221,22 @@ export async function processOutboundJob(
       );
     const delivery = await prepare(tx, row, intent);
     if ('error' in delivery) {
-      if (delivery.deferUntil && !timing.error)
-        return deferBeforeSend(delivery.error, delivery.deferUntil);
+      if (delivery.deferUntil) return deferBeforeSend(delivery.error, delivery.deferUntil);
       // Preserve terminal provider diagnostics, such as a disconnected account.
-      const reason = delivery.deferUntil ? (timing.error ?? delivery.error) : delivery.error;
       await tx.insert(policyDecisions).values({
         agentId: row.agentId,
         actionType: row.actionType,
         intentId: intent.id,
         actor,
         decision: 'deny',
-        reasons: [reason],
+        reasons: [delivery.error],
       });
-      await block(reason);
+      await block(delivery.error);
       return null;
     }
-    if (timing.error) {
-      await block(timing.error);
-      return null;
-    }
-
-    const ctx = await loadPolicyContext(row.agentId, actor, intent.runId, tx, {
-      currentApproval: intent.reviewStatus === null,
-      sessionId: intent.sessionId ?? undefined,
+    const ctx = await loadPolicyContext(row.agentId, actor, {
+      sessionId: intent.sessionId,
+      store: tx,
     });
     if (!ctx) {
       await block('Agent unavailable for dispatch policy checks.');
@@ -266,12 +255,8 @@ export async function processOutboundJob(
       {
         type: row.actionType,
         grant: await xActionGrant(tx, row.agentId, { ...intent, type: row.actionType }),
-        toolStage: intent.toolStage ?? undefined,
-        toolTargetRunId: intent.toolTargetRunId ?? undefined,
         idempotencyKey: row.idempotencyKey,
         payload: intent.payload,
-        routineAutomatic: timing.automatic && !ctx.toolContext?.introductionWork,
-        requiresReview: timing.requiresApproval,
         recipients: delivery.recipients,
       },
       consent,
@@ -370,7 +355,6 @@ export async function processOutboundJob(
           return { deferUntil: sentAt };
         }
       }
-      if (timing.response) await recordRoutineResponseSent(tx, timing.response, sentAt);
       await schedulePublicationMetrics(tx, row, intent, sentAt);
       await markOutboundStatus(tx, row.id, {
         status: 'sent',
@@ -472,50 +456,59 @@ export async function finalizeExhaustedOutboundJob(
 }
 
 /**
- * Durable reconcile for dead outbound jobs whose onDeadLetter callback
- * previously failed. Idempotent: only touches queued/sending rows linked to dead jobs.
+ * Close deliveries whose job reached this end without them, and tell the agent. Safe to repeat:
+ * it only touches rows that are still open.
  */
-export async function reconcileDeadOutboundJobs() {
-  const inspectable = exhaustedOutboundMessage('reconciled after dead-letter callback failure');
-  await db().execute(sql`
-    UPDATE outbound_actions AS o
-    SET
-      status = CASE
-        WHEN o.provider_message_id IS NOT NULL THEN 'sent'
-        ELSE 'failed'
-      END,
-      reason = CASE
-        WHEN o.provider_message_id IS NOT NULL THEN NULL
-        WHEN o.status = 'sending' AND o.dispatch_attempt IS NOT NULL THEN ${uncertainDelivery}
-        ELSE ${inspectable}
-      END,
-      provider_result = CASE
-        WHEN o.provider_message_id IS NOT NULL THEN coalesce(o.provider_result, '{"reconciled":true}'::jsonb)
-        ELSE o.provider_result
-      END,
-      completed_at = coalesce(o.completed_at, now()),
-      updated_at = now()
-    WHERE o.status IN ('queued', 'sending')
-      AND EXISTS (
-        SELECT 1 FROM jobs AS j
-        WHERE j.status = 'dead'
-          AND j.type IN (${sql.join(
-            channelOutboundJobTypes().map((type) => sql`${type}`),
-            sql`, `,
-          )})
-          AND (
-            j.id = o.job_id
-            OR j.payload->>'outboundId' = o.id::text
-          )
-      )
-  `);
-  await reconcileCancelledOutboundJobs();
+async function closeOrphanedDeliveries(jobStatus: 'dead' | 'cancelled', message: string) {
+  await db().transaction(async (tx) => {
+    const closed = await tx.execute<{ id: string }>(sql`
+      UPDATE outbound_actions AS o
+      SET
+        status = CASE
+          WHEN o.provider_message_id IS NOT NULL THEN 'sent'
+          WHEN ${jobStatus} = 'dead' OR (o.status = 'sending' AND o.dispatch_attempt IS NOT NULL) THEN 'failed'
+          ELSE 'blocked'
+        END,
+        reason = CASE
+          WHEN o.provider_message_id IS NOT NULL THEN NULL
+          WHEN o.status = 'sending' AND o.dispatch_attempt IS NOT NULL THEN ${uncertainDelivery}
+          ELSE ${message}
+        END,
+        provider_result = CASE
+          WHEN o.provider_message_id IS NOT NULL THEN coalesce(o.provider_result, '{"reconciled":true}'::jsonb)
+          ELSE o.provider_result
+        END,
+        completed_at = coalesce(o.completed_at, now()),
+        updated_at = now()
+      WHERE o.status IN ('queued', 'sending')
+        AND EXISTS (
+          SELECT 1 FROM jobs AS j
+          WHERE j.status = ${jobStatus}
+            AND j.type IN (${sql.join(
+              channelOutboundJobTypes().map((type) => sql`${type}`),
+              sql`, `,
+            )})
+            AND (j.id = o.job_id OR j.payload->>'outboundId' = o.id::text)
+        )
+      RETURNING o.id
+    `);
+    await reportOutcomes(
+      tx,
+      closed.map(({ id }) => id),
+    );
+  });
 }
 
-/**
- * When lifecycle pause/stop cancels pending outbound jobs, mark linked
- * non-terminal outbound rows blocked so the activity does not stay queued.
- */
+/** Deliveries whose job died before its dead-letter callback finished, or was cancelled. */
+export async function reconcileOutboundJobs() {
+  await closeOrphanedDeliveries(
+    'dead',
+    exhaustedOutboundMessage('reconciled after dead-letter callback failure'),
+  );
+  await closeOrphanedDeliveries('cancelled', 'Outbound send cancelled before dispatch.');
+}
+
+/** A pause or stop cancelled these jobs: close their deliveries so nothing stays queued. */
 export async function finalizeOutboundForCancelledJobs(
   store: Tx,
   cancelledJobIds: string[],
@@ -523,12 +516,11 @@ export async function finalizeOutboundForCancelledJobs(
 ) {
   if (!cancelledJobIds.length) return;
   const now = new Date();
-  const message = reason.trim().slice(0, 500) || 'Outbound send cancelled.';
-  await store
+  const closed = await store
     .update(outboundActions)
     .set({
       status: sql`CASE WHEN ${outboundActions.status} = 'sending' AND ${outboundActions.dispatchAttempt} IS NOT NULL THEN 'failed' ELSE 'blocked' END`,
-      reason: sql`CASE WHEN ${outboundActions.status} = 'sending' AND ${outboundActions.dispatchAttempt} IS NOT NULL THEN ${uncertainDelivery} ELSE ${message} END`,
+      reason: sql`CASE WHEN ${outboundActions.status} = 'sending' AND ${outboundActions.dispatchAttempt} IS NOT NULL THEN ${uncertainDelivery} ELSE ${reason} END`,
       completedAt: now,
       updatedAt: now,
     })
@@ -537,32 +529,10 @@ export async function finalizeOutboundForCancelledJobs(
         inArray(outboundActions.jobId, cancelledJobIds),
         inArray(outboundActions.status, ['queued', 'sending']),
       ),
-    );
-}
-
-/** Repair outbound rows whose send jobs were cancelled but never finalized. */
-export async function reconcileCancelledOutboundJobs() {
-  const reason = 'Outbound send cancelled before dispatch.';
-  await db().execute(sql`
-    UPDATE outbound_actions AS o
-    SET
-      status = CASE WHEN o.status = 'sending' AND o.dispatch_attempt IS NOT NULL THEN 'failed' ELSE 'blocked' END,
-      reason = CASE WHEN o.status = 'sending' AND o.dispatch_attempt IS NOT NULL THEN ${uncertainDelivery} ELSE coalesce(nullif(o.reason, ''), ${reason}) END,
-      completed_at = coalesce(o.completed_at, now()),
-      updated_at = now()
-    WHERE o.status IN ('queued', 'sending')
-      AND o.provider_message_id IS NULL
-      AND EXISTS (
-        SELECT 1 FROM jobs AS j
-        WHERE j.status = 'cancelled'
-          AND j.type IN (${sql.join(
-            channelOutboundJobTypes().map((type) => sql`${type}`),
-            sql`, `,
-          )})
-          AND (
-            j.id = o.job_id
-            OR j.payload->>'outboundId' = o.id::text
-          )
-      )
-  `);
+    )
+    .returning({ id: outboundActions.id });
+  await reportOutcomes(
+    store,
+    closed.map(({ id }) => id),
+  );
 }

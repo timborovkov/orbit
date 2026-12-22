@@ -16,12 +16,6 @@ import { processOutboundJob } from '@/lib/runtime/outbound/process';
 import { EMAIL_SEND_ACTION } from '@/lib/runtime/outbound/types';
 import { emailMailboxes, emailMessages } from '@/lib/schema';
 
-export {
-  finalizeExhaustedOutboundJob,
-  reconcileCancelledOutboundJobs,
-  reconcileDeadOutboundJobs,
-} from '@/lib/runtime/outbound/process';
-
 export async function validateEmailApproval(tx: Tx, intent: ActionIntent) {
   const [mailbox] = await tx
     .select({ enabled: emailMailboxes.enabled })

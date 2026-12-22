@@ -4,8 +4,7 @@ import { z } from 'zod';
 
 import { configurationDiff } from '@/lib/configuration-diff';
 import { lifecycleStates } from '@/lib/lifecycle';
-import { modelProfiles } from '@/lib/runtime/model-profiles';
-import { draftAnswerFromResult, type SimulationResult } from '@/lib/runtime/simulation';
+import { draftAnswerFromResult, type RunResult } from '@/lib/runtime/run-history';
 import { listDoNotContact } from '@/lib/server/do-not-contact';
 import { getEmailInbox } from '@/lib/server/email-queries';
 import { listKnowledgeDocuments } from '@/lib/server/knowledge-queries';
@@ -125,7 +124,7 @@ export async function workspace(id: string) {
   return found;
 }
 
-function runOutcome(result: SimulationResult) {
+function runOutcome(result: RunResult) {
   const answer = draftAnswerFromResult(result)?.answer;
   return {
     answer: untrusted(answer),
@@ -198,7 +197,7 @@ export const readOperations = [
             mission: config.mission,
             instructions: config.instructions,
             engagementCriteria: config.engagementCriteria,
-            models: modelProfiles(config).defaults,
+            models: config.models.defaults,
             xSearchQueries: config.xSearchQueries,
             xDiscoveryPaused: config.xDiscoveryPaused,
           },
@@ -228,9 +227,9 @@ export const readOperations = [
   }),
   defineOperation({
     name: 'list_agent_runs',
-    title: 'List recent runs',
+    title: 'List recorded runs',
     description:
-      'Recent runs (activity) for an agent, newest first: channel work, discovery, email and playground simulations, with status and outcome. Inputs and drafts are external or model-written text.',
+      'What an agent did before it worked in sessions, newest first, with status and outcome. Its current work is in get_agent_plan. Inputs and drafts are external or model-written text.',
     scope: 'read',
     annotations: read,
     http: { method: 'GET', path: '/agents/{agentId}/runs' },

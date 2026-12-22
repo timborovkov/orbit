@@ -1,6 +1,6 @@
 /**
  * Starts the Bun worker alongside the production web server for Playwright.
- * Playwright waits on the web login URL; the worker drains queued simulations.
+ * Playwright waits on the web login URL; the worker works through queued sessions.
  */
 export {};
 

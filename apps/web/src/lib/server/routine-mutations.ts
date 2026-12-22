@@ -9,7 +9,7 @@ import { db } from '@/lib/db';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
 import { type ActivityMode, routinePermissions } from '@/lib/routine-permissions';
 import { channelRoutines } from '@/lib/runtime/channels/registry';
-import { type AgentConfig, configSchema, type StoredAgentConfig } from '@/lib/runtime/config';
+import { type AgentConfig, configSchema } from '@/lib/runtime/config';
 import {
   configuredRoutine,
   EMAIL_REPLY_ROUTINE,
@@ -28,7 +28,7 @@ import { saveDmSettings } from '@/lib/server/x-dm';
 const dmModes = { off: 'disabled', read: 'disabled', ask: 'approval', auto: 'automatic' } as const;
 
 /** Which part of a saved configuration a form was filled from. */
-function startedFrom(config: StoredAgentConfig, routineId: string, shared: Partial<AgentConfig>) {
+function startedFrom(config: AgentConfig, routineId: string, shared: Partial<AgentConfig>) {
   const parsed = configSchema.parse(config);
   return [
     configuredRoutine(config, routineId),

@@ -22,8 +22,8 @@ import {
   setBrowserAccountStatus,
 } from '@/lib/runtime/browser/store';
 import { configSchema } from '@/lib/runtime/config';
-import { resolveBrowserModelProfile } from '@/lib/runtime/model-profiles';
-import { openRouterInference, settleRejection } from '@/lib/runtime/openrouter';
+import { resolveModelProfile } from '@/lib/runtime/model-profiles';
+import { quoteOpenRouter } from '@/lib/runtime/openrouter';
 import { resolveOpenRouterApiKey } from '@/lib/runtime/openrouter-key';
 import { configurations, credentials, sourceEvents } from '@/lib/schema';
 
@@ -53,7 +53,7 @@ async function modelFor(agentId: string) {
       .where(eq(credentials.agentId, agentId)),
   ]);
   if (!config) throw new BrowserSessionError('The agent has no saved configuration.');
-  const profile = resolveBrowserModelProfile(configSchema.parse(config.config).models);
+  const profile = resolveModelProfile(configSchema.parse(config.config).models, 'browser');
   return { profile, apiKey: resolveOpenRouterApiKey(agentId, credential?.encryptedKey).apiKey };
 }
 
@@ -73,7 +73,6 @@ async function recordSeenPosts(
   agentId: string,
   site: BrowserSiteKey,
   posts: readonly ObservedSitePost[],
-  runId: string | null,
 ) {
   if (!posts.length) return;
   await db()
@@ -90,7 +89,6 @@ async function recordSeenPosts(
         authorUsername: post.authorHandle,
         authorName: post.authorName ?? null,
         providerCreatedAt: post.createdAt ? new Date(post.createdAt) : null,
-        runId,
       })),
     )
     .onConflictDoNothing();
@@ -109,8 +107,6 @@ export async function performBrowserWork(options: {
   approvedText?: string;
   /** Submit mode: the approved action; the session publishes only for its target. */
   submission?: BrowserSubmitPlan;
-  /** The run that proposed an action before sessions, which is still delivered under it. */
-  runId?: string | null;
   /** The agent's session the work is for; the token when that session is waiting for it. */
   agentSession?: { id: string; token?: string };
   intentId?: string | null;
@@ -157,11 +153,7 @@ export async function performBrowserWork(options: {
       summary: `${site.label} asked for a check only an administrator can complete. It is waiting in the Browser tab.`,
     };
   const { profile, apiKey } = await modelFor(agentId);
-  const quote = await openRouterInference(apiKey, options.fetchImpl).quote?.(
-    profile.modelId,
-    signal,
-    { requireTools: true, plannerLoop: true, profile },
-  );
+  const quote = await quoteOpenRouter(profile, signal, { requireTools: true }, options.fetchImpl);
   const budget = browserBudget({
     perCallMicros: quote?.upperBoundMicros,
     reserve: (upperBoundMicros, providerCalls) =>
@@ -187,7 +179,6 @@ export async function performBrowserWork(options: {
       purpose: options.mode,
       holder: options.holder,
       signal,
-      runId: options.runId,
       agentSessionId: options.agentSession?.id,
       intentId: options.intentId,
       submission: options.submission,
@@ -250,7 +241,7 @@ export async function performBrowserWork(options: {
     });
     if (result.status === 'challenge' && account)
       await setBrowserAccountStatus(account.id, 'challenge', result.summary);
-    await recordSeenPosts(agentId, site.key, result.posts, options.runId ?? null);
+    await recordSeenPosts(agentId, site.key, result.posts);
     const ready = result.readyRef;
     if (options.mode === 'submit' && ready === undefined && result.status === 'done')
       return { ...empty, status: 'failed', summary: 'The action was not prepared for publishing.' };
@@ -269,10 +260,6 @@ export async function performBrowserWork(options: {
       published: session.published,
     };
   } catch (error) {
-    await settleRejection(error, (micros, extra) => {
-      budget.add(micros, extra);
-      return Promise.resolve();
-    }).catch(() => undefined);
     if (error instanceof BrowserBusyError)
       return { ...empty, status: 'busy', summary: error.message };
     // Settings then names the refusal; the next successful visit clears it.

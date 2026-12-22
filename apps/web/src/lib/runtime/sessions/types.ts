@@ -46,10 +46,7 @@ export interface ToolOutcome {
 }
 
 /** The action a tool asks the policy gateway to decide on. The engine adds the rest. */
-type ToolAction = Omit<
-  CandidateAction,
-  'readOnly' | 'idempotencyKey' | 'executionToken' | 'preliminary' | 'toolStage'
->;
+type ToolAction = Omit<CandidateAction, 'readOnly' | 'idempotencyKey' | 'executionToken'>;
 
 type Refusal = { error: string };
 type MaybePromise<T> = T | Promise<T>;

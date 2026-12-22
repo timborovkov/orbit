@@ -29,25 +29,12 @@ export const DEMO_RUNS = {
   johnFailed: '00000000-0000-4000-a200-000000000002',
   johnInterrupted: '00000000-0000-4000-a200-000000000003',
   sarahSucceeded: '00000000-0000-4000-a200-000000000011',
-  sarahFailed: '00000000-0000-4000-a200-000000000012',
-  sarahAwaitingApproval: '00000000-0000-4000-a200-000000000013',
   mayaSucceeded: '00000000-0000-4000-a200-000000000021',
-} as const;
-
-export const DEMO_JOBS = {
-  johnSucceeded: '00000000-0000-4000-a300-000000000001',
-  johnFailed: '00000000-0000-4000-a300-000000000002',
-  johnInterrupted: '00000000-0000-4000-a300-000000000003',
-  sarahSucceeded: '00000000-0000-4000-a300-000000000011',
-  sarahFailed: '00000000-0000-4000-a300-000000000012',
-  sarahAwaitingApproval: '00000000-0000-4000-a300-000000000013',
-  mayaSucceeded: '00000000-0000-4000-a300-000000000021',
 } as const;
 
 export const DEMO_INTENTS = {
   johnXReply: '00000000-0000-4000-a400-000000000021',
   sarahEscalatePending: '00000000-0000-4000-a400-000000000001',
-  sarahEscalateSuspended: '00000000-0000-4000-a400-000000000002',
   mayaIntroduceApproved: '00000000-0000-4000-a400-000000000011',
   mayaIntroducePending: '00000000-0000-4000-a400-000000000012',
   mayaPeopleIntroduction: '00000000-0000-4000-a400-000000000013',
@@ -55,7 +42,6 @@ export const DEMO_INTENTS = {
 
 export const DEMO_POLICY = {
   sarahEscalate: '00000000-0000-4000-a500-000000000001',
-  sarahEscalateSuspended: '00000000-0000-4000-a500-000000000002',
   mayaIntroduce: '00000000-0000-4000-a500-000000000011',
   mayaPeopleIntroduction: '00000000-0000-4000-a500-000000000012',
 } as const;
@@ -94,10 +80,8 @@ export const DEMO_KNOWLEDGE_CHUNK_IDS = Object.values(DEMO_KNOWLEDGE_CHUNKS);
 export const DEMO_EMAIL = {
   threadId: '00000000-0000-4000-a800-000000000001',
   messageId: '00000000-0000-4000-a800-000000000002',
-  runId: '00000000-0000-4000-a800-000000000003',
   intentId: '00000000-0000-4000-a800-000000000004',
   policyId: '00000000-0000-4000-a800-000000000005',
-  outboundId: '00000000-0000-4000-a800-000000000006',
 } as const;
 
 /** Fixed X discovery fixture rows for John (shadow). */
@@ -109,7 +93,6 @@ export const DEMO_SOURCE_EVENTS = {
 } as const;
 
 export const DEMO_DISCOVERY_RUNS = {
-  johnPost1001: '00000000-0000-4000-a910-000000000001',
   johnPost1002: '00000000-0000-4000-a910-000000000002',
 } as const;
 
