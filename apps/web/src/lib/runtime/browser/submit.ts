@@ -15,6 +15,7 @@ import type { JobRecord } from '@/lib/queue/types';
 import { BROWSER_PROVIDER, BROWSER_SUBMIT, performBrowserWork } from '@/lib/runtime/browser/work';
 import type { ActionIntent, ChannelAction } from '@/lib/runtime/channels/types';
 import { loadOutboundForDispatch } from '@/lib/runtime/outbound/dispatch';
+import { limitDelay } from '@/lib/runtime/outbound/limits';
 import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 import { X_PROVIDER } from '@/lib/runtime/x/types';
 import {
@@ -527,7 +528,16 @@ async function mayNotDeliver(
   outbound: { id: string; agentId: string },
 ): Promise<{ error: string; deferUntil?: Date } | null> {
   const refused = await deliveryRefusal(tx, outbound.agentId, plan);
-  return refused ? { error: refused } : deliveryLimit(tx, outbound.agentId, plan, outbound.id);
+  if (refused) return { error: refused };
+  const held = await limitDelay(
+    tx,
+    outbound.agentId,
+    { type: BROWSER_SUBMIT, payload: { kind: plan.kind } },
+    outbound.id,
+  );
+  return held
+    ? { error: held.reason, deferUntil: held.until }
+    : deliveryLimit(tx, outbound.agentId, plan, outbound.id);
 }
 
 /**

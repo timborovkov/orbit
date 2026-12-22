@@ -98,9 +98,11 @@ export const emailChannel: ChannelAdapter = {
     },
     {
       type: EMAIL_SEND_ACTION,
+      label: 'Email replies',
       jobType: EMAIL_SEND_JOB,
       provider: 'resend',
-      alwaysRequiresApproval: true,
+      alwaysRequiresApproval: false,
+      reviewInShadow: true,
       usesProviderGrant: true,
       legacyReferences({ payload }) {
         return {

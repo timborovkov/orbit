@@ -32,6 +32,7 @@ import {
   memoryCaptureOrigin,
 } from '@/lib/runtime/memory/types';
 import { crawlAllowed, publicPageUrl } from '@/lib/runtime/research/urls';
+import { postLimitRefusal } from '@/lib/runtime/outbound/limits';
 import { routineActionPolicy } from '@/lib/runtime/routines/responses';
 import { countCompetingActiveRuns } from '@/lib/runtime/run-lanes';
 import { modelToolStage } from '@/lib/runtime/tool-context';
@@ -733,6 +734,8 @@ export async function authorizeAction(
             current.consentRequiredTools,
             action.payload,
           );
+    const limitFailure =
+      ctx.session && !action.readOnly ? await postLimitRefusal(tx, current.agentId, action) : null;
     const mcp = action.type.startsWith('mcp:') && action.readOnly ? action.mcp : undefined;
     const grant =
       mcp &&
@@ -805,7 +808,7 @@ export async function authorizeAction(
               routineAutomatic: routine.automatic && current.lifecycle === 'live',
               requiresReview: action.requiresReview || routine.requiresApproval,
             },
-            consentFailure,
+            consentFailure ?? limitFailure,
             mcpGranted,
           )
       : {

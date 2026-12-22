@@ -57,7 +57,11 @@ const endings: Record<Session['kind'], string> = {
 };
 
 /** Stable for the whole session, so providers can cache it. Anything that changes goes last. */
-export function systemPrompt(session: Session, config: AgentConfig) {
+export function systemPrompt(
+  session: Session,
+  config: AgentConfig,
+  guidance: readonly string[] = [],
+) {
   return [
     rules,
     endings[session.kind],
@@ -70,6 +74,7 @@ export function systemPrompt(session: Session, config: AgentConfig) {
       Instructions: config.instructions,
       'What to engage with': config.engagementCriteria,
     }).flatMap(([label, value]) => (value ? [`## ${label}\n${value}`] : [])),
+    ...guidance,
     ...(session.kind === 'child' ? [`## Your task\n${session.objective}`] : []),
   ].join('\n\n');
 }

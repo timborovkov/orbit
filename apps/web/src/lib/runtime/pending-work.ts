@@ -6,23 +6,13 @@ import type { JobRecord } from '@/lib/queue/types';
 import type { JobHandler } from '@/lib/queue/worker';
 import { WEB_CRAWL_JOB } from '@/lib/research';
 import {
-  finalizeFailedFollowUpJob,
-  FOLLOW_UP_JOB_TYPE,
-  processFollowUpJob,
-  reconcileDeadFollowUpJobs,
-  skipScheduledFollowUpsForLifecycle,
-} from '@/lib/runtime/follow-ups/process';
-import {
   processWebCrawl,
   reconcileDeadWebCrawls,
   requestCrawlCancellation,
 } from '@/lib/runtime/research/crawls';
 import { runSession } from '@/lib/runtime/sessions/engine';
-import {
-  abandonSession,
-  endSessionsForStop,
-  reconcileSessions,
-} from '@/lib/runtime/sessions/store';
+import { reconcileMissions } from '@/lib/runtime/sessions/mission';
+import { abandonSession, endSessionsForStop } from '@/lib/runtime/sessions/store';
 import { SESSION_JOB_TYPE } from '@/lib/runtime/sessions/types';
 import { processTregResult, TREG_RESULT_JOB } from '@/lib/runtime/treg/results';
 
@@ -52,7 +42,7 @@ export const pendingWork: readonly PendingWorkDefinition[] = [
       if (typeof job.payload.sessionId === 'string')
         await abandonSession(job.payload.sessionId, job.id);
     },
-    reconcile: reconcileSessions,
+    reconcile: reconcileMissions,
     async finalizeLifecycle(tx, { agentId, lifecycle }) {
       if (lifecycle === 'stopped') await endSessionsForStop(tx, agentId);
     },
@@ -76,15 +66,6 @@ export const pendingWork: readonly PendingWorkDefinition[] = [
         sql`update treg_usage set result_status='unconfirmed' where agent_id=${agentId} and result_status='pending'`,
       );
     },
-  },
-  {
-    type: FOLLOW_UP_JOB_TYPE,
-    handle: processFollowUpJob,
-    onDeadLetter: (job, reason) =>
-      finalizeFailedFollowUpJob(job.payload, reason, { attempts: job.attempts }),
-    reconcile: reconcileDeadFollowUpJobs,
-    finalizeLifecycle: (tx, { agentId, lifecycle }) =>
-      skipScheduledFollowUpsForLifecycle(agentId, lifecycle, tx),
   },
   {
     type: WEB_CRAWL_JOB,

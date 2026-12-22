@@ -1,3 +1,4 @@
+import { actionsTools } from '@/lib/runtime/sessions/tools/actions';
 import { browserTools } from '@/lib/runtime/sessions/tools/browser';
 import { chatTools } from '@/lib/runtime/sessions/tools/chat';
 import { coreTools } from '@/lib/runtime/sessions/tools/core';
@@ -15,6 +16,7 @@ import type { SessionTool, ToolContext } from '@/lib/runtime/sessions/types';
 
 const sources = [
   coreTools,
+  actionsTools,
   browserTools,
   chatTools,
   emailTools,

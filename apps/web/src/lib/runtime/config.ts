@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { modelProfilesSchema } from '@/lib/runtime/model-profiles';
 import { routineSettings } from '@/lib/runtime/routines/settings';
+import { timeWindow, timeZoneName } from '@/lib/runtime/time-zone';
 import {
   clampDiscoveryMaxPosts,
   X_DISCOVERY_DEFAULT_MAX_POSTS,
@@ -67,7 +68,13 @@ function normalizeDiscoveryConfig(raw: unknown): unknown {
 const agentLimits = z.object({
   /** The least time between an incoming message and the agent's answer to it. */
   responseDelaySeconds: z.number().int().min(0).max(86_400).default(60),
+  /** Nothing leaves during these hours, in the agent's time zone. It waits until they end. */
+  quietHours: timeWindow.optional(),
+  maxPostsPerDay: z.number().int().min(1).max(24).optional(),
+  /** The least time between two posts. */
+  postSpacingHours: z.number().min(0).max(168).optional(),
 });
+export type AgentLimits = z.infer<typeof agentLimits>;
 export const defaultLimits = agentLimits.parse({});
 
 export const configValues = z.object({
@@ -92,6 +99,8 @@ export const configValues = z.object({
   /** Deterministic discovery filters applied before relevance and LLM evaluation. */
   xDiscoveryFilters: discoveryFiltersSchema.default(() => normalizeDiscoveryFilters(undefined)),
   routines: routineSettings.optional(),
+  /** Where the agent's day starts and ends. UTC when unset. */
+  timeZone: timeZoneName.optional(),
   limits: agentLimits.optional(),
   models: modelProfilesSchema,
 });

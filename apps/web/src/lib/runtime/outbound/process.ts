@@ -212,13 +212,16 @@ export async function processOutboundJob(
       });
       return { deferUntil };
     };
-    const timing = await deliveryTiming(tx, intent);
+    const timing = await deliveryTiming(tx, intent, row);
     if (timing.error && timing.response) {
       await block(timing.error);
       return null;
     }
     if (timing.eligibleAt && timing.eligibleAt.getTime() > Date.now())
-      return deferBeforeSend('Waiting for the response delay.', timing.eligibleAt);
+      return deferBeforeSend(
+        timing.waitingFor ?? 'Waiting for the response delay.',
+        timing.eligibleAt,
+      );
     const delivery = await prepare(tx, row, intent);
     if ('error' in delivery) {
       if (delivery.deferUntil && !timing.error)

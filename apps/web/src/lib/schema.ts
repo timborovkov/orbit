@@ -44,6 +44,7 @@ import type {
   PersonMemoryField,
   RecalledMemory,
 } from '@/lib/runtime/memory/types';
+import type { Cadence, ScheduleOwner } from '@/lib/runtime/schedules/cadence';
 import type { SimulationResult } from '@/lib/runtime/simulation';
 import type {
   ReplyRejectionCategory,
@@ -1415,6 +1416,27 @@ export const followUps = pgTable('follow_ups', {
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
+
+export const agentSchedules = pgTable(
+  'agent_schedules',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    agentId: uuid('agent_id')
+      .notNull()
+      .references(() => agents.id, { onDelete: 'cascade' }),
+    owner: text('owner').$type<ScheduleOwner>().notNull(),
+    text: text('text').notNull(),
+    /** The routine this belongs to, such as publishing. */
+    routineId: text('routine_id'),
+    /** Null for a one-off reminder. */
+    cadence: jsonb('cadence').$type<Cadence>(),
+    nextAt: timestamp('next_at', { withTimezone: true }).notNull(),
+    createdBy: text('created_by').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index('agent_schedules_agent_idx').on(table.agentId, table.nextAt)],
+);
 
 export const agentActivityEvents = pgTable('agent_activity_events', {
   id: uuid('id').defaultRandom().primaryKey(),
