@@ -4,6 +4,9 @@ import type { Tx } from '@/lib/db';
 import { X_PROVIDER } from '@/lib/runtime/x/types';
 import { sourceEvents } from '@/lib/schema';
 
+const strings = (value: unknown) =>
+  Array.isArray(value) ? value.filter((entry) => typeof entry === 'string') : [];
+
 /**
  * Record a post under the agent lock, before a provider cursor advances. Returns the row when it
  * is new, or when a post Orbit only knew from a search turns out to address the account.
@@ -12,6 +15,9 @@ export async function persistXPost(
   tx: Tx,
   event: Omit<typeof sourceEvents.$inferInsert, 'provider'>,
 ) {
+  const { payload: seen } = event;
+  const found = seen.kind === 'feed-post';
+  const account = event.accountId ?? (typeof seen.accountId === 'string' ? seen.accountId : null);
   const [existing] = await tx
     .select()
     .from(sourceEvents)
@@ -20,8 +26,8 @@ export async function persistXPost(
         eq(sourceEvents.agentId, event.agentId),
         eq(sourceEvents.provider, X_PROVIDER),
         eq(sourceEvents.providerEventId, event.providerEventId),
-        event.accountId
-          ? or(eq(sourceEvents.accountId, event.accountId), isNull(sourceEvents.accountId))
+        account
+          ? or(eq(sourceEvents.accountId, account), isNull(sourceEvents.accountId))
           : undefined,
       ),
     )
@@ -35,13 +41,36 @@ export async function persistXPost(
       .returning();
     return source;
   }
-  if (event.payload?.kind === 'feed-post') return;
+  if (found) {
+    // Reading a post again binds it to the account that is connected now, so that it can be
+    // answered, and notes the search, so that its next run asks only for newer posts.
+    const queries = new Set([
+      ...strings(existing.payload.discoveryQueries),
+      ...strings(seen.discoveryQueries),
+    ]);
+    await tx
+      .update(sourceEvents)
+      .set({
+        payload: {
+          ...existing.payload,
+          ...(account && { connectionId: seen.connectionId }),
+          ...(account &&
+            !existing.accountId && {
+              accountId: account,
+              replyRestriction: seen.replyRestriction,
+            }),
+          ...(queries.size && { discoveryQueries: [...queries] }),
+        },
+      })
+      .where(eq(sourceEvents.id, existing.id));
+    return;
+  }
   const addressed = Boolean(event.accountId && !existing.accountId);
-  const payload = addressed
-    ? { ...existing.payload, ...event.payload }
-    : { ...event.payload, ...existing.payload };
-  if (event.payload?.kind === 'own-post-quote' && event.payload.discoveryThread)
-    payload.discoveryThread = event.payload.discoveryThread;
+  const payload: typeof seen = addressed
+    ? { ...existing.payload, ...seen }
+    : { ...seen, ...existing.payload, connectionId: seen.connectionId };
+  if (seen.kind === 'own-post-quote' && seen.discoveryThread)
+    payload.discoveryThread = seen.discoveryThread;
   const [updated] = await tx
     .update(sourceEvents)
     .set({

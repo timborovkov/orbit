@@ -3,7 +3,7 @@ import { z } from 'zod';
 
 import { db, type Tx } from '@/lib/db';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
-import { recordOptOut } from '@/lib/policy/do-not-contact';
+import { isDoNotContact, recordOptOut } from '@/lib/policy/do-not-contact';
 import type { JobRecord } from '@/lib/queue/types';
 import { postToMission } from '@/lib/runtime/sessions/store';
 import { DM_WAITING, dmOptOut, dmPeer, dmReady } from '@/lib/runtime/x/dm/input';
@@ -82,7 +82,8 @@ async function releaseMessages(tx: Tx, c: Connection) {
     WHERE m.agent_id=${c.agentId} AND m.connection_id=${c.connectionId} AND m.status='received'
     ORDER BY m.occurred_at,m.event_id::numeric`);
   for (const row of rows) {
-    if (row.eligible)
+    const eligible = row.eligible && !(await isDoNotContact(tx, `x:${row.peer_id}`));
+    if (eligible)
       await postToMission(tx, c.agentId, {
         key: `x_dm:${row.id}`,
         source: 'external',
@@ -96,7 +97,7 @@ async function releaseMessages(tx: Tx, c: Connection) {
         }),
       });
     await tx.execute(
-      sql`UPDATE x_dm_messages SET status=${row.eligible ? DM_WAITING : 'History'} WHERE id=${row.id}`,
+      sql`UPDATE x_dm_messages SET status=${eligible ? DM_WAITING : 'History'} WHERE id=${row.id}`,
     );
   }
 }

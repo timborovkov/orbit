@@ -18,6 +18,7 @@ import {
 } from '@/lib/runtime/x/following/store';
 import { getXUserToken, refreshXOutboundCredential } from '@/lib/runtime/x/oauth';
 import { xReader, XReadLimitError } from '@/lib/runtime/x/reads';
+import { OTHER_AGENT_ACCOUNT, runByAnotherAgent } from '@/lib/runtime/x/reply';
 
 const binding = z.object({
   accountId: xId,
@@ -42,6 +43,7 @@ async function validate(tx: Tx, intent: ActionIntent) {
   );
   if (intent.actionType === 'x.follow') {
     if (row) return 'This account is already followed or pending.';
+    if (await runByAnotherAgent(tx, intent.agentId, targetId)) return OTHER_AGENT_ACCOUNT;
     if ((await occupiedSlots(tx, intent.agentId, accountId, intent.id)) >= current.cap)
       return 'The following cap has been reached.';
   } else if (

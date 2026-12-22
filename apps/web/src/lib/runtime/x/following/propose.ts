@@ -9,6 +9,7 @@ import { resolveFollowingUser, XFollowingError } from '@/lib/runtime/x/following
 import { currentFollowing, occupiedSlots } from '@/lib/runtime/x/following/store';
 import { getXUserToken } from '@/lib/runtime/x/oauth';
 import { xReader, XReadLimitError } from '@/lib/runtime/x/reads';
+import { OTHER_AGENT_ACCOUNT, runByAnotherAgent } from '@/lib/runtime/x/reply';
 import { X_PROVIDER } from '@/lib/runtime/x/types';
 import { sourceEvents } from '@/lib/schema';
 
@@ -83,6 +84,7 @@ export async function proposeFollowing(
     const account = await resolveAccount(tx, agentId, username, credential.token, signal);
     if ('error' in account) return account;
     if (account.id === accountId) return { error: 'This is your own account.' };
+    if (await runByAnotherAgent(tx, agentId, account.id)) return { error: OTHER_AGENT_ACCOUNT };
     targetId = account.id;
     if ((await occupiedSlots(tx, agentId, accountId)) >= settings.cap)
       return { error: `The limit of ${settings.cap} followed accounts is reached.` };

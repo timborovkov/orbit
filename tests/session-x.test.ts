@@ -124,6 +124,22 @@ test('the home feed is a separate permission and is read as the agent’s own ac
   expect(await readsToday(agent)).toBeGreaterThan(0);
 });
 
+test('the agent learns why its home feed cannot be read, and a test keeps no trends', async () => {
+  const agent = await seed({ tools: ['x.post', 'social.feed'] });
+  xApi.answer = () => new Response('{}', { status: 429 });
+  expect((await call(agent, 'x_home_feed', {})).result).toEqual({
+    error: expect.stringContaining('Try again later'),
+  });
+  xApi.answer = () => ({ data: [{ trend_name: 'Work logs' }] });
+  const saved = () =>
+    sql`SELECT 1 FROM x_reply_credentials WHERE agent_id=${agent.id} AND trend_snapshot::text LIKE '%Work logs%'`;
+  const inTest = await call(agent, 'x_trends', {}, await testSession(agent));
+  expect(JSON.stringify(inTest.result)).toContain('Work logs');
+  expect(await saved()).toHaveLength(0);
+  await call(agent, 'x_trends', {});
+  expect(await saved()).toHaveLength(1);
+});
+
 test('a post is read with its thread, a profile with its posts, and trends with a clear refusal', async () => {
   const agent = await seed({ tools: ['x.reply', 'x.post'] });
   const [root, answer] = [newId(), newId()];
@@ -497,6 +513,30 @@ test('turning on manual review takes over replies that still wait', async () => 
   ]);
 });
 
+/** Switch direct messages on, with one that has just arrived. */
+async function withDms(agent: Agent, peer: string) {
+  await sql`UPDATE x_reply_credentials SET oauth_scopes=${dmScopes},dm_enabled_at=now()-interval '1 day',
+    dm_reply_mode='automatic',dm_replies_since=now()-interval '1 day',dm_automatic_since=now()-interval '1 day'
+    WHERE agent_id=${agent.id}`;
+  const conversation = [peer, agent.account]
+    .sort((a, b) => Number(BigInt(a) - BigInt(b)))
+    .join('-');
+  const page = {
+    data: [
+      {
+        id: newId(),
+        event_type: 'MessageCreate',
+        dm_conversation_id: conversation,
+        sender_id: peer,
+        created_at: minutesAgo(5),
+        text: 'Can you help me?',
+      },
+    ],
+    meta: {},
+  };
+  return { page, conversation };
+}
+
 const dmScopes = ['dm.read', 'dm.write', 'users.read', 'tweet.read', 'offline.access'];
 
 test('a direct message reaches the inbox and its answer keeps to the reply mode', async () => {
@@ -639,4 +679,164 @@ test('only the checks a connection needs are scheduled, and settings of the past
   );
   expect(config.xSearchQueries).toEqual(['work history']);
   expect(config).not.toHaveProperty('xDiscoveryFilters');
+});
+
+/** What disconnecting and connecting an X account leaves behind. */
+async function connectAgain(agent: Agent, account = agent.account) {
+  const [old] = await sql`DELETE FROM x_reply_credentials WHERE agent_id=${agent.id} RETURNING *`;
+  const [{ connection_id }] = await sql<{ connection_id: string }[]>`
+    INSERT INTO x_reply_credentials(agent_id,user_id,username,encrypted_token,ai_reply_approved_at,ai_reply_approved_by)
+    VALUES(${agent.id},${account},'orbit_fixture',${old.encrypted_token},now(),${admin}) RETURNING connection_id`;
+  return { ...agent, account, connectionId: connection_id };
+}
+
+test('a post read again after X was connected again can be answered from the new account', async () => {
+  const author = newId();
+  const before = await seed({ tools: ['x.reply', 'x.engage'] });
+  await consent(before, author);
+  const found = await findPost(before, author);
+  const mentioned = await receiveMention(before, author);
+  const reply = { text: 'Hello.', reason: 'Fixture' };
+  const readAgain = async (agent: Agent, postId: string) => {
+    expect((await call(agent, 'x_reply', { postId, ...reply })).result).toEqual({
+      error: expect.stringContaining('x_read_post'),
+    });
+    xApi.answer = (url) =>
+      url.pathname === '/2/tweets'
+        ? {
+            data: [xPost(postId, author, 'A post', mentions(agent))],
+            includes: { users: [user(author)] },
+          }
+        : { data: [], meta: {} };
+    await call(agent, 'x_read_post', { postId });
+    return (await call(agent, 'x_reply', { postId, ...reply })).result;
+  };
+  const again = await connectAgain(before);
+  expect(await readAgain(again, found)).toMatchObject({ status: 'queued' });
+  expect(await readAgain(again, mentioned)).toMatchObject({ status: 'queued' });
+
+  // For another account, a mention of the first one is a conversation it was not asked into.
+  const third = await receiveMention(again, author);
+  const other = await connectAgain(again, `${again.account}1`);
+  await sql`UPDATE agents SET enabled_tools='["x.reply"]' WHERE id=${other.id}`;
+  expect(await readAgain(other, third)).toMatchObject({ error: 'Refused by policy.' });
+  await sql`UPDATE agents SET enabled_tools='["x.engage"]' WHERE id=${other.id}`;
+  expect((await call(other, 'x_reply', { postId: third, ...reply })).result).toMatchObject({
+    status: 'queued',
+  });
+});
+
+test('a repeated search does not pay again for posts the agent knew from elsewhere', async () => {
+  const agent = await seed({ tools: ['x.engage'] });
+  const id = newId();
+  xApi.answer = () => ({
+    data: [xPost(id, '501', 'Which tool keeps a work history?')],
+    includes: { users: [user('501', 'ada')] },
+    meta: {},
+  });
+  for (const query of ['work history', 'history tool', 'history tool'])
+    await call(agent, 'x_search_posts', { query });
+  expect(xApi.requests.map(({ url }) => url.searchParams.get('since_id'))).toEqual([
+    null,
+    null,
+    id,
+  ]);
+});
+
+test('people who may not be contacted never wake the agent on X', async () => {
+  const agent = await seed({ tools: ['x.reply'] });
+  const author = newId();
+  await sql`INSERT INTO do_not_contact(recipient,source,evidence,actor,agent_id)
+    VALUES(${`x:${author}`},'opt-out','Fixture',${admin},${agent.id})`;
+  try {
+    const postId = await receiveMention(agent, author);
+    expect(await inbox(agent)).toHaveLength(0);
+    const recorded = () =>
+      sql`SELECT admission_status AS status FROM source_events WHERE agent_id=${agent.id} AND provider_event_id=${postId}`;
+    expect([...(await recorded())]).toEqual([{ status: 'rejected' }]);
+    // Later checks leave it alone, while other people still get through.
+    await receiveMention(agent, newId());
+    expect(await inbox(agent)).toHaveLength(1);
+
+    const { page } = await withDms(agent, author);
+    xApi.answer = () => page;
+    await processDmPoll(await check(agent, DM_POLL), signal);
+    expect(await inbox(agent)).toHaveLength(1);
+    expect([...(await sql`SELECT status FROM x_dm_messages WHERE agent_id=${agent.id}`)]).toEqual([
+      { status: 'History' },
+    ]);
+  } finally {
+    await sql`DELETE FROM do_not_contact WHERE recipient=${`x:${author}`}`;
+  }
+});
+
+test('an answer to a direct message that the agent took back can be replaced', async () => {
+  const agent = await seed({ tools: ['x_dm.reply'], approve: ['x_dm.reply'], scopes: dmScopes });
+  const { page } = await withDms(agent, newId());
+  xApi.answer = () => page;
+  await processDmPoll(await check(agent, DM_POLL), signal);
+  const { messageId } = JSON.parse((await inbox(agent))[0].body) as { messageId: string };
+  // The message also names its author wherever a person can be given.
+  expect((await call(agent, 'search_conversations', { person: messageId })).result).toMatchObject({
+    untrustedResults: [{ channel: 'x_dm', excerpt: 'Can you help me?' }],
+  });
+  expect((await call(agent, 'x_dm_reply', { messageId, text: 'Teh first.' })).result).toMatchObject(
+    { status: 'waiting for approval' },
+  );
+  const { id: actionId } = (await intents(agent)).find(
+    (intent) => intent.action_type === 'x_dm.reply',
+  )!;
+  expect((await call(agent, 'withdraw_action', { actionId })).result).toEqual({ withdrawn: true });
+  expect(
+    (await call(agent, 'x_dm_reply', { messageId, text: 'The second.' })).result,
+  ).toMatchObject({ status: 'waiting for approval' });
+  const [{ draft }] = await sql`SELECT draft FROM x_dm_messages WHERE agent_id=${agent.id}`;
+  expect(draft).toStartWith('The second.');
+});
+
+test('a draft an administrator may still post by hand keeps the agent from replying itself', async () => {
+  const agent = await seed({ tools: ['x.reply'] });
+  const author = newId();
+  await consent(agent, author);
+  await setManualXReplyReview(admin, agent.id, true);
+  const postId = await receiveMention(agent, author);
+  const reply = { postId, text: 'Hello.', reason: 'They asked.' };
+  await call(agent, 'x_reply', reply);
+  await setManualXReplyReview(admin, agent.id, false);
+  expect((await reviews(agent)).pending).toBe(1);
+  expect((await call(agent, 'x_reply', reply)).result).toMatchObject({
+    error: expect.stringContaining('waits for review'),
+  });
+});
+
+test('two Orbit agents do not reply to or follow each other', async () => {
+  const [agent, other] = [
+    await seed({
+      tools: ['x.reply', 'x.follow'],
+      scopes: ['follows.read', 'follows.write', 'users.read', 'tweet.read'],
+    }),
+    await seed(),
+  ];
+  await consent(agent, other.account);
+  const postId = await receiveMention(agent, other.account);
+  const refusal = { error: expect.stringContaining('Another Orbit agent') };
+  expect(
+    (await call(agent, 'x_reply', { postId, text: 'Hello.', reason: 'They asked.' })).result,
+  ).toEqual(refusal);
+
+  await sql`INSERT INTO x_following_sync(agent_id,account_id,synced_at)
+    VALUES(${agent.id},${agent.account},now())`;
+  xApi.answer = () => ({ data: { id: other.account, username: 'twin' } });
+  expect((await call(agent, 'x_follow', { username: 'twin', reason: 'Fixture' })).result).toEqual(
+    refusal,
+  );
+
+  // An account that becomes an agent's after the proposal is refused at delivery.
+  const author = newId();
+  await consent(agent, author);
+  const later = await receiveMention(agent, author);
+  await call(agent, 'x_reply', { postId: later, text: 'Hello.', reason: 'They asked.' });
+  await sql`UPDATE x_reply_credentials SET user_id=${author} WHERE agent_id=${other.id}`;
+  acceptWrites(agent, author);
+  expect(await deliver(agent)).toMatchObject({ status: 'blocked' });
 });

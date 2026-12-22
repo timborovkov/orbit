@@ -167,11 +167,15 @@ CREATE FUNCTION pg_temp.session_models(config jsonb) RETURNS jsonb LANGUAGE sql 
 $$;
 UPDATE agent_configurations SET config = pg_temp.session_models(config);
 UPDATE templates SET config = pg_temp.session_models(config);
+-- A suggestion with a setting that no longer exists could not be shown or applied at all.
 UPDATE configuration_proposals SET changes = (
-  SELECT jsonb_agg(CASE WHEN change->>'field' = 'evaluatorModel'
-    THEN change || '{"field": "readingModel"}' ELSE change END ORDER BY position)
+  SELECT coalesce(jsonb_agg(CASE WHEN change->>'field' = 'evaluatorModel'
+    THEN change || '{"field": "readingModel"}' ELSE change END ORDER BY position), '[]')
   FROM jsonb_array_elements(changes) WITH ORDINALITY AS suggested(change, position)
-) WHERE changes @> '[{"field": "evaluatorModel"}]';
+  WHERE change->>'field' NOT IN ('xDiscoveryMaxPostsPerPoll', 'xDiscoveryFilters')
+) WHERE changes @> '[{"field": "evaluatorModel"}]'
+  OR changes @> '[{"field": "xDiscoveryMaxPostsPerPoll"}]'
+  OR changes @> '[{"field": "xDiscoveryFilters"}]';
 
 UPDATE agents SET budgets = budgets - 'maxConcurrentRuns' - 'maxToolStepsPerRun' - 'runDeadlineSeconds';
 ALTER TABLE agents ALTER COLUMN budgets SET DEFAULT '{

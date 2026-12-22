@@ -151,6 +151,24 @@ test('a reply anywhere in a conversation another agent is in is refused', async 
   expect(allowed).toMatchObject({ candidate: { payload: { threadId: elsewhere } } });
 });
 
+test('a reply an administrator posts by hand counts as the agent’s reply', async () => {
+  const self = await agent(`hand_${postId().slice(0, 8)}`);
+  const id = postId();
+  await seenPost(self, id, id);
+  const [review] = await sql<{ id: string }[]>`insert into x_reply_reviews
+    (agent_id, source_event_id, post_id, origin_key, original_draft)
+    select ${self}, id, ${id}, 'fixture', 'Hello' from source_events
+    where agent_id = ${self} and provider_event_id = ${id} returning id`;
+  const reply = () =>
+    bind(self, { site: 'x', kind: 'reply', target: `https://x.com/dave/status/${id}`, text: 'Hi' });
+  expect(await reply()).toEqual({
+    error: 'This agent already has a reply to this post in manual review.',
+  });
+  await sql`insert into x_reply_review_outcomes (review_id, agent_id, status, actor)
+    values (${review.id}, ${self}, 'dismissed', ${actor})`;
+  expect(await reply()).toHaveProperty('candidate');
+});
+
 test('another agent’s browser action in the conversation also counts', async () => {
   const self = await agent(`bconv_${postId().slice(0, 8)}`);
   const other = await agent(`bconvb_${postId().slice(0, 8)}`);

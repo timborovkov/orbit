@@ -45,22 +45,7 @@ async function routineWeeks(agentId: string, since: Date) {
     ]),
   ];
   const from = since.toISOString();
-  const rows = await db().execute<{
-    routine: string;
-    id: string;
-    at: string;
-    author: string | null;
-    body: string | null;
-    run_id: string | null;
-    outcome: Outcome;
-    reason: string | null;
-    draft: string | null;
-    found: number;
-    read: number;
-    chosen: number;
-    sent: number;
-    filtered: number;
-  }>(sql`
+  const query = sql`
     WITH mission AS (
       SELECT id FROM agent_sessions WHERE agent_id = ${agentId} AND kind = 'mission'
     ), item AS (
@@ -101,6 +86,37 @@ async function routineWeeks(agentId: string, since: Date) {
       FROM action_intents i
       WHERE i.agent_id = ${agentId} AND i.session_id IS NOT NULL AND i.created_at > ${from}
         AND i.action_type IN ('x.post', 'x.follow', 'x.unfollow')
+    ), acted AS (
+      SELECT i.id, i.run_id, i.review_status, i.created_at, i.session_id IS NOT NULL AS in_session,
+        i.payload->>'reason' AS reason, i.payload->>'postId' AS post_id,
+        i.payload->>'emailMessageId' AS email_id, o.status,
+        coalesce(o.body, i.payload->>'draft',
+          CASE i.action_type WHEN 'x.follow' THEN 'Follow @' WHEN 'x.unfollow' THEN 'Unfollow @' END
+            || (i.payload->>'username')) AS draft
+      FROM action_intents i LEFT JOIN outbound_actions o ON o.intent_id = i.id
+      WHERE i.agent_id = ${agentId} AND i.created_at > ${from}
+        AND i.action_type IN (${sql.join(
+          actions.map((action) => sql`${action}`),
+          sql`, `,
+        )})
+    ), link AS (
+      -- One join per key, so that a busy week does not compare every item with every action.
+      SELECT item.id AS item_id, acted.id FROM item JOIN acted ON acted.run_id = item.run_id
+      UNION SELECT item.id, acted.id FROM item JOIN acted ON acted.id = item.intent_id
+      UNION SELECT item.id, acted.id FROM item
+        JOIN acted ON acted.in_session AND acted.post_id = item.target
+      UNION SELECT item.id, acted.id FROM item
+        JOIN acted ON acted.in_session AND acted.email_id = item.target
+    ), intent AS (
+      SELECT link.item_id, count(*) AS total,
+        (array_agg(acted.reason) FILTER (WHERE in_session))[1] AS reason,
+        count(*) FILTER (WHERE status = 'sent') AS sent,
+        count(*) FILTER (WHERE status IN ('queued', 'sending')) AS leaving,
+        count(*) FILTER (WHERE status IN ('failed', 'blocked')) AS failed,
+        count(*) FILTER (WHERE review_status = 'pending') AS pending,
+        count(*) FILTER (WHERE review_status = 'rejected') AS rejected,
+        (array_agg(acted.draft ORDER BY acted.created_at))[1] AS draft
+      FROM link JOIN acted USING (id) GROUP BY link.item_id
     ), judged AS (
       SELECT item.*, r.id AS known_run,
         r.id IS NOT NULL OR item.come_across OR intent.total > 0 OR arrival.read AS seen,
@@ -127,26 +143,7 @@ async function routineWeeks(agentId: string, since: Date) {
         SELECT b.delivered_seq IS NOT NULL AS read FROM session_inbox b
         WHERE b.session_id = (SELECT id FROM mission) AND b.key = item.inbox_key
       ) arrival ON true
-      LEFT JOIN LATERAL (
-        SELECT count(*) AS total, (array_agg(i.payload->>'reason') FILTER (WHERE i.session_id IS NOT NULL))[1] AS reason,
-          count(*) FILTER (WHERE o.status = 'sent') AS sent,
-          count(*) FILTER (WHERE o.status IN ('queued', 'sending')) AS leaving,
-          count(*) FILTER (WHERE o.status IN ('failed', 'blocked')) AS failed,
-          count(*) FILTER (WHERE i.review_status = 'pending') AS pending,
-          count(*) FILTER (WHERE i.review_status = 'rejected') AS rejected,
-          (array_agg(coalesce(o.body, i.payload->>'draft',
-            CASE i.action_type WHEN 'x.follow' THEN 'Follow @' WHEN 'x.unfollow' THEN 'Unfollow @' END
-              || (i.payload->>'username')) ORDER BY i.created_at))[1] AS draft
-        FROM action_intents i LEFT JOIN outbound_actions o ON o.intent_id = i.id
-        WHERE i.agent_id = ${agentId} AND (i.run_id = r.id
-            OR i.id = item.intent_id
-            OR (i.session_id IS NOT NULL
-              AND item.target IN (i.payload->>'postId', i.payload->>'emailMessageId')))
-          AND i.action_type IN (${sql.join(
-            actions.map((action) => sql`${action}`),
-            sql`, `,
-          )})
-      ) intent ON true
+      LEFT JOIN intent ON intent.item_id = item.id
       -- What it read in its timeline, or reposts of its own posts, belong to no routine here.
       WHERE item.routine IS NOT NULL
         AND (NOT coalesce(item.come_across, false) OR item.searched OR intent.total > 0)
@@ -166,7 +163,27 @@ async function routineWeeks(agentId: string, since: Date) {
     SELECT routine, id, at, author, body, known_run AS run_id, outcome,
       left(reason, 500) AS reason, left(draft, 1000) AS draft,
       found::int, read::int, chosen::int, sent::int, filtered::int
-    FROM ranked WHERE place <= 8 ORDER BY routine, place`);
+    FROM ranked WHERE place <= 8 ORDER BY routine, place`;
+  const rows = await db().transaction(async (tx) => {
+    // PostgreSQL overestimates the joins above and would compile for seconds what runs in a moment.
+    await tx.execute(sql`SET LOCAL jit = off`);
+    return await tx.execute<{
+      routine: string;
+      id: string;
+      at: string;
+      author: string | null;
+      body: string | null;
+      run_id: string | null;
+      outcome: Outcome;
+      reason: string | null;
+      draft: string | null;
+      found: number;
+      read: number;
+      chosen: number;
+      sent: number;
+      filtered: number;
+    }>(query);
+  });
   return new Map<string, RoutineWeek>(
     [...Map.groupBy(rows, (row) => row.routine)].map(([routineId, items]) => [
       routineId,
