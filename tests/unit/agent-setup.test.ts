@@ -40,11 +40,11 @@ test('a mission without instructions is not a finished brief', () => {
 describe('old workspace links open where the setting lives now', () => {
   for (const [link, expected] of [
     ['?tab=configure', { tab: 'configure' }],
-    ['?tab=configure&config=discovery', { tab: 'x-channel' }],
+    ['?tab=configure&config=discovery', { tab: 'routines', routine: 'x.discovery' }],
     ['?config=models', { tab: 'access', access: 'models' }],
-    ['?tab=routines', { tab: 'x-channel' }],
-    ['?tab=routines#routine-email.inbox-heading', { tab: 'email-channel' }],
-    ['?tab=access&access=feeds', { tab: 'x-channel' }],
+    ['?tab=routines', { tab: 'routines' }],
+    ['?tab=routines#routine-email.inbox-heading', { tab: 'routines', routine: 'email.inbox' }],
+    ['?tab=access&access=feeds', { tab: 'routines', routine: 'timeline' }],
     ['?tab=access&access=approvals#x-account', { tab: 'x-channel' }],
     ['?tab=access&access=budgets', { tab: 'access', access: 'budgets' }],
     ['?tab=playground&run=1', { tab: 'history' }],

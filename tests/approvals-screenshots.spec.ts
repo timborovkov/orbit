@@ -25,11 +25,14 @@ import { DEMO_AGENTS, DEMO_INTENTS } from '@/lib/seed/ids';
 import { completeRun } from './completed-run';
 import { truncateWorkspaceFixtures } from './fixture-cleanup';
 import {
-  chooseActivity,
+  chooseMode,
+  chooseOption,
   openAccessSection,
-  openActivity,
   openChannel,
+  openRoutine,
+  openSetting,
   openWorkspaceTab,
+  saveSetting,
 } from './workspace-nav';
 
 const databaseUrl = 'postgres://orbit:orbit_dev@127.0.0.1:5432/orbit_test';
@@ -153,11 +156,10 @@ test('Discovery keeps preview results with the tested query and reveals invalid 
   }
   // An old bookmark of the discovery settings.
   await page.goto(`/agents/${DEMO_AGENTS.john}?tab=configure&config=discovery`);
-  await openActivity(page, 'Find conversations to join');
-  const source = page.getByRole('region', { name: 'X search', exact: true });
-  const editor = page.getByRole('region', { name: 'Find conversations to join', exact: true });
-  await expect(source.getByLabel('Posts to read each time')).toBeHidden();
-  await editor.screenshot({ path: artifactPath('x-discovery-settings.png') });
+  const discovery = page.getByRole('article', { name: 'Find conversations to join', exact: true });
+  await expect(discovery).toBeVisible();
+  await discovery.screenshot({ path: artifactPath('x-discovery-settings.png') });
+  const source = await openSetting(discovery, 'What it searches for');
 
   await source.getByRole('textbox', { name: 'Search 1' }).fill('work-history');
   await source.getByRole('button', { name: 'Add search' }).click();
@@ -175,12 +177,11 @@ test('Discovery keeps preview results with the tested query and reveals invalid 
   await second.getByRole('textbox').fill('delivery');
   await expect(second.getByRole('heading', { name: 'Test results' })).toBeHidden();
 
-  const limits = source.locator('summary').filter({ hasText: 'How many posts to read' });
-  await limits.click();
-  const cap = source.getByLabel('Posts to read each time');
+  await source.getByRole('button', { name: 'Cancel', exact: true }).click();
+  const pace = await openSetting(discovery, 'How often');
+  const cap = pace.getByLabel('Posts to read each time, at most');
   await cap.fill('51');
-  await limits.click();
-  await editor.getByRole('button', { name: 'Save changes', exact: true }).click();
+  await pace.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(cap).toBeFocused();
 });
 
@@ -241,9 +242,9 @@ test('John reviews a discovered X reply and sees its fixture delivery in History
     await openWorkspaceTab(page, 'Settings');
     await page.getByRole('button', { name: 'Go live', exact: true }).click();
     await expect(page.locator('#lifecycle .lifecycle-card.is-selected h3')).toHaveText('Live');
+    const replies = await openRoutine(page, 'Reply to mentions and comments');
+    await expect(replies.getByRole('radio', { name: 'Off', exact: true })).toBeVisible();
     await openChannel(page, 'X');
-    const replies = await openActivity(page, 'Reply to mentions and comments');
-    await expect(replies.getByRole('radio', { name: /^Off/ })).toBeVisible();
     await page.locator('#x-account summary').click();
     await expect(page.getByLabel('X user access token')).toHaveAccessibleDescription(
       'A user token with tweet.read, tweet.write and users.read access.',
@@ -564,10 +565,6 @@ test('two X accounts expose isolated settings and a practice preview', async ({ 
   process.env.OPENROUTER_API_KEY = 'fixture-inference';
   const john = `/agents/${DEMO_AGENTS.john}?tab=x-channel`;
   const sarah = `/agents/${DEMO_AGENTS.sarah}?tab=x-channel`;
-  const postingInterval = page.getByRole('spinbutton', {
-    name: 'Post every (hours)',
-    exact: true,
-  });
   try {
     await runDemoSeed();
     await sql`UPDATE x_reply_credentials SET revoked_at=NULL WHERE agent_id IN (${DEMO_AGENTS.john},${DEMO_AGENTS.sarah})`;
@@ -578,39 +575,36 @@ test('two X accounts expose isolated settings and a practice preview', async ({ 
     const account = page.locator('#x-account');
     await expect(account.getByRole('heading', { name: '@orbit_lantern' })).toBeVisible();
     await expect(account.getByText('User token connected')).toBeVisible();
-    const publishing = await openActivity(page, 'Publish posts');
-    // An example only makes sense once the agent may write posts.
-    await expect(publishing.getByRole('button', { name: 'Draft an example post' })).toHaveCount(0);
-    await chooseActivity(publishing, 'Ask me first');
-    await postingInterval.fill('24');
-    await publishing.getByRole('button', { name: 'Save changes' }).click();
-    await expect(page.getByText('Changes saved.', { exact: true })).toBeVisible();
-    await expect(publishing.getByRole('button', { name: 'Draft an example post' })).toBeEnabled();
-    await page
-      .getByLabel('Safe to publish')
-      .fill('Public changelogs explain what shipped and when.');
-    await page.getByRole('button', { name: 'Save facts' }).click();
-    await expect(page.getByText('Public facts saved.')).toBeVisible();
-    const mentions = await openActivity(page, 'Reply to mentions and comments');
-    await chooseActivity(mentions, 'Ask me first');
-    await mentions.getByRole('button', { name: 'Save changes' }).click();
-    await expect(page.getByText('The first check for mentions has not run yet.')).toBeVisible();
     await expect(page.getByRole('checkbox', { name: /X has approved AI replies/ })).toHaveAttribute(
       'required',
       '',
     );
+    const publishing = await openRoutine(page, 'Publish posts');
+    // A draft only makes sense once the agent may write posts.
+    await expect(publishing.getByRole('button', { name: 'Draft one now' })).toHaveCount(0);
+    await chooseMode(publishing, 'Ask me first');
+    const rhythm = await openSetting(publishing, 'How often');
+    await rhythm.getByRole('radio', { name: /^At a fixed interval/ }).check();
+    await chooseOption(rhythm.getByRole('combobox', { name: 'Post' }), '24');
+    await saveSetting(rhythm);
+    await expect(publishing.getByRole('button', { name: /^How often/ })).toContainText('Every day');
+    await expect(publishing.getByRole('button', { name: 'Draft one now' })).toBeEnabled();
+    const facts = await openSetting(publishing, 'Facts it may share');
+    await facts.getByRole('textbox').fill('Public changelogs explain what shipped and when.');
+    await saveSetting(facts);
+    await expect(publishing.getByText('Public changelogs explain what shipped')).toBeVisible();
+    const mentions = await openRoutine(page, 'Reply to mentions and comments');
+    await chooseMode(mentions, 'Ask me first');
     await sql`UPDATE x_reply_credentials SET mentions_polled_at=now(),
       mentions_poll_result='X denied mention access. Check app permissions and API access.' WHERE agent_id=${DEMO_AGENTS.john}`;
-    await page.goto(john);
-    await openActivity(page, 'Reply to mentions and comments');
-    const pollStatus = page.getByText(/X denied mention access/);
+    await page.reload();
+    const pollStatus = mentions.getByText(/X denied mention access/);
     await expect(pollStatus).toBeVisible();
-    await pollStatus.scrollIntoViewIfNeeded();
     await screenshotToArtifacts(page, 'x-lantern-desktop.png');
 
-    await openActivity(page, 'Publish posts');
-    await page.getByRole('button', { name: 'Draft an example post' }).click();
-    await expect(page.getByText('X post preview queued for the agent.')).toBeVisible();
+    await openRoutine(page, 'Publish posts');
+    await publishing.getByRole('button', { name: 'Draft one now' }).click();
+    await expect(page.getByText(/^Writing a draft/)).toBeVisible();
     const worker = 'browser-x-publication-fixture';
     const [eventJob] = await claimJobs({ workerId: worker, types: [CHANNEL_EVENT_JOB] });
     expect(eventJob?.payload.agentId).toBe(DEMO_AGENTS.john);
@@ -704,14 +698,30 @@ test('two X accounts expose isolated settings and a practice preview', async ({ 
     await expect(account.getByRole('heading', { name: '@orbit_compass' })).toBeVisible();
     await expect(account.getByText('User token connected')).toBeVisible();
     await expect(page.getByText('@orbit_lantern', { exact: false })).toHaveCount(0);
-    await openActivity(page, 'Reply to mentions and comments');
-    await expect(
-      page
-        .getByRole('region', { name: 'Reply to mentions and comments', exact: true })
-        .getByRole('radio', { name: /^Off/ }),
-    ).toBeChecked();
-    await chooseActivity(await openActivity(page, 'Publish posts'), 'Ask me first');
-    await expect(postingInterval).toHaveValue('');
+    // What John was set to do does not carry over.
+    const replies = await openRoutine(page, 'Reply to mentions and comments');
+    await expect(replies.getByRole('radio', { name: 'Off', exact: true })).toBeChecked();
+    const posts = await openRoutine(page, 'Publish posts');
+    await expect(posts.getByRole('button', { name: /^How often/ })).toContainText('Only when');
+    const posting = await openSetting(posts, 'What to post about');
+    await posting.getByRole('textbox').focus();
+    await page.keyboard.press('Tab');
+    await expect(posting.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    expect((await new AxeBuilder({ page }).include('[role=dialog]').analyze()).violations).toEqual(
+      [],
+    );
+    await page.keyboard.press('Escape');
+    expect(
+      (await new AxeBuilder({ page }).include('.routine-browser').analyze()).violations,
+    ).toEqual([]);
+    for (const width of [320, 768, 1024]) {
+      await page.setViewportSize({ width, height: 844 });
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+      ).toBe(true);
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(sarah);
     await account.scrollIntoViewIfNeeded();
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
@@ -720,9 +730,6 @@ test('two X accounts expose isolated settings and a practice preview', async ({ 
     expect((await new AxeBuilder({ page }).include('.channel-page').analyze()).violations).toEqual(
       [],
     );
-    await page.getByLabel('What to post about, and how').focus();
-    await page.keyboard.press('Tab');
-    await expect(postingInterval).toBeFocused();
     for (const width of [320, 768, 1024]) {
       await page.setViewportSize({ width, height: 844 });
       expect(
@@ -801,34 +808,47 @@ test('X publishing shows account formats and saves a flexible editorial policy',
     VALUES(${agent.id},'880010','editorial_fixture','unusable',ARRAY['tweet.read','tweet.write','users.read'])
     ON CONFLICT(agent_id) DO UPDATE SET revoked_at=NULL,oauth_scopes=excluded.oauth_scopes`;
   await page.goto('/agents/' + agent.id + '?tab=routines');
-  const form = await openActivity(page, 'Publish posts');
-  await chooseActivity(form, 'Ask me first');
-  await form.locator('summary', { hasText: 'Posting plan' }).click();
-  await expect(form.getByLabel('Thread', { exact: true })).toBeVisible();
-  await expect(form.getByLabel('Image with alt text')).toHaveCount(0);
-  await expect(form.getByLabel('Native long-form post', { exact: true })).toHaveCount(0);
-  await form.screenshot({ path: artifactPath('x-editorial-before-configuration.png') });
-  await form.getByLabel('Follow this plan').check();
-  await form.getByLabel('Thread', { exact: true }).check();
-  await form.getByLabel('Topics', { exact: true }).fill('Open source infrastructure');
-  await form.getByLabel('Timezone').fill('Europe/London');
-  await form
+  const form = await openRoutine(page, 'Publish posts');
+  await chooseMode(form, 'Ask me first');
+  const rhythm = await openSetting(form, 'How often');
+  await rhythm.getByRole('radio', { name: /^A few times a week/ }).check();
+  await rhythm.getByLabel('At least per week').fill('2');
+  await saveSetting(rhythm);
+  await expect(form.getByRole('button', { name: /^How often/ })).toContainText('2 to 5 a week');
+  const topics = await openSetting(form, 'Topics and formats');
+  await expect(topics.getByLabel('Threads', { exact: true })).toBeVisible();
+  await expect(topics.getByLabel('Images with a description')).toHaveCount(0);
+  await expect(topics.getByLabel('Long posts', { exact: true })).toHaveCount(0);
+  await topics.screenshot({ path: artifactPath('x-editorial-before-configuration.png') });
+  await topics.getByLabel('Threads', { exact: true }).check();
+  await topics.getByLabel('Topics', { exact: true }).fill('Open source infrastructure');
+  await topics
     .getByLabel('Mix of formats')
     .fill('Mostly short takes; an occasional sourced link or thread');
-  await form.getByRole('button', { name: 'Save changes' }).click();
+  await saveSetting(topics);
+  const hours = await openSetting(form, 'Time of day');
+  await hours.getByLabel('Timezone').fill('Europe/London');
+  await saveSetting(hours);
+  // Each of these saved on its own and left the others as they were.
   await expect
     .poll(async () => {
       const [latest] =
         await sql`SELECT config FROM agent_configurations WHERE agent_id=${agent.id} ORDER BY version DESC LIMIT 1`;
-      return latest?.config?.routines?.['x.publication']?.editorialPolicy?.topics;
+      return latest?.config?.routines?.['x.publication']?.editorialPolicy;
     })
-    .toBe('Open source infrastructure');
+    .toMatchObject({
+      topics: 'Open source infrastructure',
+      timezone: 'Europe/London',
+      weeklyMinimum: 2,
+      formats: ['thread'],
+    });
   await page.reload();
-  await openActivity(page, 'Publish posts');
-  await expect(form.getByLabel('Thread', { exact: true })).toBeChecked();
-  await expect(form.getByLabel('Topics', { exact: true })).toHaveValue(
+  await openSetting(form, 'Topics and formats');
+  await expect(topics.getByLabel('Threads', { exact: true })).toBeChecked();
+  await expect(topics.getByLabel('Topics', { exact: true })).toHaveValue(
     'Open source infrastructure',
   );
+  await page.keyboard.press('Escape');
   await form.screenshot({ path: artifactPath('x-editorial-after-configuration.png') });
 });
 

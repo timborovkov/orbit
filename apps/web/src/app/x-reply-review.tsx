@@ -72,7 +72,7 @@ function XReplyReview({
           Choose a conversation, refine the reply, then post it yourself on X.
         </p>
         {!enabled && (
-          <Link href={'/agents/' + agentId + '?tab=x-channel#routine-x.public-replies-heading'}>
+          <Link href={'/agents/' + agentId + '?tab=x-channel'}>
             Choose to post replies yourself on the X page
           </Link>
         )}

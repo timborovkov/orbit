@@ -5,7 +5,14 @@ import { expect, test } from '@playwright/test';
 import postgres from 'postgres';
 
 import { capturePage } from './screenshot';
-import { openActivity, openChannel, openWorkspaceTab } from './workspace-nav';
+import {
+  chooseOption,
+  openChannel,
+  openRoutine,
+  openSetting,
+  openWorkspaceTab,
+  saveSetting,
+} from './workspace-nav';
 
 test('the admin can enable Sarah’s inbox and inspect a draft on mobile', async ({
   page,
@@ -50,21 +57,19 @@ test('the admin can enable Sarah’s inbox and inspect a draft on mobile', async
     await expect(address).toHaveText(assigned);
     await expect(page.getByRole('button', { name: 'Turn off email' })).toBeVisible();
 
-    const emailRoutine = await openActivity(page, 'Reply to email');
-    await expect(emailRoutine.getByRole('radio', { name: /^Ask me first/ })).toBeChecked();
-    await expect(emailRoutine.getByLabel('Wait before replying (seconds)')).toHaveValue('60');
-    await openChannel(page, 'X');
-    const discovery = page.getByRole('region', { name: 'Find conversations to join', exact: true });
-    const discoverySummary = discovery.locator('summary').first();
-    await expect(discovery.getByLabel('Search every (minutes)')).toBeHidden();
-    await discoverySummary.focus();
-    await discoverySummary.press('Enter');
-    // The settings follow once the activity is on.
-    await expect(discovery.getByLabel('Search every (minutes)')).toBeHidden();
-    await discovery.getByRole('radio', { name: /^Ask me first/ }).check();
-    await discovery.locator('summary', { hasText: 'How often to search' }).click();
-    await expect(discovery.getByLabel('Search every (minutes)')).toBeVisible();
-    await openChannel(page, 'Email');
+    const emailRoutine = await openRoutine(page, 'Reply to email');
+    await expect(emailRoutine.getByRole('radio', { name: 'Ask me first' })).toBeChecked();
+    const pace = emailRoutine.getByRole('button', { name: /^How fast it answers/ });
+    await expect(pace).toContainText('After 1 minute');
+    // The list and its routines work from the keyboard.
+    const discovery = page.getByRole('article', { name: 'Find conversations to join' });
+    await page
+      .getByRole('navigation', { name: 'Routines' })
+      .getByRole('button', { name: /^Find conversations to join/ })
+      .press('Enter');
+    await expect(discovery).toBeVisible();
+    await expect(emailRoutine).toBeHidden();
+    await page.goBack();
     const originalSize = page.viewportSize();
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 900 });
@@ -87,25 +92,25 @@ test('the admin can enable Sarah’s inbox and inspect a draft on mobile', async
     const video = recordedPage.video();
     try {
       await recordedPage.goto(page.url());
-      const recordedRoutine = recordedPage.getByRole('region', {
+      const recordedRoutine = recordedPage.getByRole('article', {
         name: 'Reply to email',
         exact: true,
       });
-      const versionInput = recordedRoutine.locator('input[name=version]');
-      await expect(versionInput).toHaveValue('1');
-      await recordedRoutine.locator('summary', { hasText: 'More options' }).click();
-      await recordedRoutine.getByLabel('Wait before replying (seconds)').fill('30');
-      await recordedRoutine.getByRole('button', { name: 'Save changes' }).click();
-      await expect(versionInput).toHaveValue('2');
+      const delay = await openSetting(recordedRoutine, 'How fast it answers');
+      await chooseOption(delay.getByRole('combobox'), 'custom');
+      await delay.getByLabel('Seconds to wait').fill('30');
+      await saveSetting(delay);
+      const recordedPace = recordedRoutine.getByRole('button', { name: /^How fast it answers/ });
+      await expect(recordedPace).toContainText('After 30 seconds');
       await recordedPage.reload();
-      await expect(recordedRoutine.getByLabel('Wait before replying (seconds)')).toHaveValue('30');
+      await expect(recordedPace).toContainText('After 30 seconds');
     } finally {
       await recording.close();
     }
     await video?.saveAs(testInfo.outputPath('routine-delay.webm'));
     await page.reload();
-    await expect(emailRoutine.getByLabel('Wait before replying (seconds)')).toHaveValue('30');
-    await expect(emailRoutine.getByRole('radio', { name: /^Ask me first/ })).toBeChecked();
+    await expect(pace).toContainText('After 30 seconds');
+    await expect(emailRoutine.getByRole('radio', { name: 'Ask me first' })).toBeChecked();
     await openWorkspaceTab(page, 'Email');
 
     const result = {

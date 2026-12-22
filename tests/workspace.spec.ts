@@ -7,8 +7,9 @@ import { capturePage } from './screenshot';
 import {
   chooseOption,
   openAccessSection,
-  openActivity,
   openChannel,
+  openRoutine,
+  openSetting,
   openWorkspaceTab,
 } from './workspace-nav';
 
@@ -66,31 +67,31 @@ test('template copies, independent versions, encrypted keys and durable manual r
   await expect(browsing).toBeEnabled();
   await browsing.click();
   await expect(browsing).not.toBeChecked();
-  await openChannel(page, 'X');
-  const discovery = await openActivity(page, 'Find conversations to join');
-  const polling = discovery.getByRole('radio', { name: /^Ask me first/ });
-  const savedPolling = await polling.isChecked();
-  await polling.click();
+  const discovery = await openRoutine(page, 'Find conversations to join');
+  const pace = await openSetting(discovery, 'How often');
+  const cap = pace.getByLabel('Posts to read each time, at most');
+  await cap.fill('51');
+  await pace.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(cap).toBeFocused();
+  await pace.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(pace).toBeHidden();
+  // Working alone is confirmed first, and backing out changes nothing.
+  await discovery.getByRole('radio', { name: 'By itself' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click();
+  await expect(discovery.getByRole('radio', { name: 'By itself' })).not.toBeChecked();
+  await openWorkspaceTab(page, 'Brief');
+  const personality = page.getByLabel('Personality', { exact: true });
+  const savedPersonality = await personality.inputValue();
+  await personality.fill('Not kept.');
   const discard = page.getByRole('button', { name: 'Discard changes', exact: true });
   await discard.click();
   await page.getByRole('button', { name: 'Keep editing' }).click();
   await expect(discard).toBeFocused();
-  await expect(polling).toBeChecked({ checked: !savedPolling });
+  await expect(personality).toHaveValue('Not kept.');
   await discard.click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Discard changes' }).click();
-  await expect(polling).toBeChecked({ checked: savedPolling });
-  await expect(discovery.getByRole('button', { name: 'Save changes' })).toBeFocused();
-  // The rest of the activity shows once it is on.
-  await polling.check();
-  const limits = page.getByText('How many posts to read', { exact: true });
-  await limits.click();
-  const cap = page.getByLabel('Posts to read each time');
-  const originalCap = await cap.inputValue();
-  await cap.fill('51');
-  await limits.click();
-  await discovery.getByRole('button', { name: 'Save changes' }).click();
-  await expect(cap).toBeFocused();
-  await cap.fill(originalCap);
+  await expect(personality).toHaveValue(savedPersonality);
+  await expect(page.getByRole('button', { name: 'Save brief', exact: true })).toBeFocused();
   await openWorkspaceTab(page, 'Brief');
   await expect(page.getByLabel('Role', { exact: true })).toHaveValue('Sales representative');
   await page
@@ -288,7 +289,7 @@ test('template copies, independent versions, encrypted keys and durable manual r
           await openChannel(page, channel);
           await capturePage(page, `test-results/agent-${channel}-${mode}-${width}.png`);
         }
-        for (const tab of ['Try it out', 'History', 'Settings']) {
+        for (const tab of ['Routines', 'Try it out', 'History', 'Settings']) {
           await openWorkspaceTab(page, tab);
           if (tab === 'Settings') {
             await openAccessSection(page, 'AI model');

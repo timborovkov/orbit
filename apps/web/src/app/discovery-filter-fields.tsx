@@ -62,9 +62,11 @@ function serializeFilters(filters: DiscoveryFilters): string {
 export function DiscoveryFilterFields({
   prefix,
   initial,
+  open,
 }: {
   prefix: string;
   initial: DiscoveryFilters;
+  open?: boolean;
 }) {
   const [maxPostAgeHours, setMaxPostAgeHours] = useState(initial.maxPostAgeHours);
   const [skipRecentlyEngaged, setSkipRecentlyEngaged] = useState(
@@ -129,7 +131,7 @@ export function DiscoveryFilterFields({
   );
 
   return (
-    <details className="discovery-setting">
+    <details className="discovery-setting" open={open}>
       <summary>
         <ListFilter size={16} aria-hidden="true" />
         <span>

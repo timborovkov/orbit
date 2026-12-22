@@ -32,6 +32,7 @@ export function XSearchFields({
   initialMaxPosts,
   initialFilters,
   prefix,
+  searchesOnly = false,
 }: {
   agentId?: string;
   initialQueries: XSearchQuery[];
@@ -40,6 +41,8 @@ export function XSearchFields({
   initialMaxPosts: number;
   initialFilters: DiscoveryFilters;
   prefix: string;
+  /** An agent keeps its filters and pace as settings of their own. */
+  searchesOnly?: boolean;
 }) {
   const [queries, setQueries] = useState<QueryRow[]>(() =>
     initialQueries.length
@@ -211,38 +214,40 @@ export function XSearchFields({
         </details>
       </section>
 
-      <div className="discovery-settings-list">
-        <DiscoveryFilterFields prefix={prefix} initial={initialFilters} />
-        <details className="discovery-setting">
-          <summary>
-            <SlidersHorizontal size={16} aria-hidden="true" />
-            <span>
-              <strong>How many posts to read</strong>
-              <small>Up to {maxPosts} posts each time, across all searches</small>
-            </span>
-            <ChevronDown size={16} className="disclosure-chevron" aria-hidden="true" />
-          </summary>
-          <div className="discovery-setting-body">
-            <Field>
-              <FieldLabel htmlFor={`${prefix}-x-discovery-max-posts`}>
-                Posts to read each time
-              </FieldLabel>
-              <Input
-                id={`${prefix}-x-discovery-max-posts`}
-                name="xDiscoveryMaxPostsPerPoll"
-                type="number"
-                min={1}
-                max={50}
-                value={maxPosts}
-                onChange={(event) => setMaxPosts(Number(event.target.value))}
-                className="max-w-[140px]"
-                aria-describedby={`${prefix}-cost`}
-              />
-              <FieldDescription id={`${prefix}-cost`}>{costHint}</FieldDescription>
-            </Field>
-          </div>
-        </details>
-      </div>
+      {!searchesOnly && (
+        <div className="discovery-settings-list">
+          <DiscoveryFilterFields prefix={prefix} initial={initialFilters} />
+          <details className="discovery-setting">
+            <summary>
+              <SlidersHorizontal size={16} aria-hidden="true" />
+              <span>
+                <strong>How many posts to read</strong>
+                <small>Up to {maxPosts} posts each time, across all searches</small>
+              </span>
+              <ChevronDown size={16} className="disclosure-chevron" aria-hidden="true" />
+            </summary>
+            <div className="discovery-setting-body">
+              <Field>
+                <FieldLabel htmlFor={`${prefix}-x-discovery-max-posts`}>
+                  Posts to read each time
+                </FieldLabel>
+                <Input
+                  id={`${prefix}-x-discovery-max-posts`}
+                  name="xDiscoveryMaxPostsPerPoll"
+                  type="number"
+                  min={1}
+                  max={50}
+                  value={maxPosts}
+                  onChange={(event) => setMaxPosts(Number(event.target.value))}
+                  className="max-w-[140px]"
+                  aria-describedby={`${prefix}-cost`}
+                />
+                <FieldDescription id={`${prefix}-cost`}>{costHint}</FieldDescription>
+              </Field>
+            </div>
+          </details>
+        </div>
+      )}
     </section>
   );
 }

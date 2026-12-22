@@ -80,20 +80,47 @@ export async function openChannel(page: Page, name: 'Email' | 'X' | 'Browser') {
   await expect(page.getByRole('heading', { name, level: 2, exact: true })).toBeVisible();
 }
 
-/** One activity on a channel page. Opens it when it is closed. */
-export async function openActivity(page: Page, name: string) {
-  const activity = page.getByRole('region', { name, exact: true });
-  const disclosure = activity.locator(':scope > details');
-  await expect(disclosure).toBeVisible();
-  if (!(await disclosure.evaluate((element: HTMLDetailsElement) => element.open)))
-    await disclosure.locator(':scope > summary').click();
-  await expect(activity.locator('.activity-body')).toBeVisible();
-  return activity;
+/** Open one of the agent's routines from the page of any of its views. */
+export async function openRoutine(page: Page, name: string) {
+  const routine = page.getByRole('article', { name, exact: true });
+  const url = new URL(page.url());
+  if (url.searchParams.get('tab') !== 'routines') await page.goto(`${url.pathname}?tab=routines`);
+  const list = page.getByRole('navigation', { name: 'Routines', exact: true });
+  const back = page.getByRole('button', { name: 'All routines' });
+  await expect(list.or(back).first()).toBeVisible({ timeout: 15000 });
+  // A click before hydration does nothing.
+  await expect(async () => {
+    if (await back.isVisible()) await back.click({ timeout: 2000 });
+    await list.getByRole('button', { name: new RegExp(`^${name}`) }).click({ timeout: 2000 });
+    await expect(routine).toBeVisible({ timeout: 2000 });
+    await expect(page).toHaveURL(/routine=/, { timeout: 2000 });
+  }).toPass({ timeout: 20000 });
+  return routine;
 }
 
-/** Choose what an agent does with one activity: Off, Only read, Ask me first or By itself. */
-export async function chooseActivity(activity: Locator, label: string) {
-  await activity.getByRole('radio', { name: new RegExp(`^${label}`) }).check();
+/** Choose how much a routine may do: Off, Only read, Ask me first or By itself. Saves at once. */
+export async function chooseMode(routine: Locator, label: string) {
+  const mode = routine.getByRole('radio', { name: label, exact: true });
+  await expect(mode).toBeEnabled();
+  // The input reacts to the click, but shows the answer that was saved.
+  await mode.click();
+  if (label === 'By itself')
+    await routine.page().getByRole('button', { name: 'Let it work by itself' }).click();
+  await expect(mode).toBeChecked();
+  await expect(mode).toBeEnabled();
+}
+
+/** Open the controls of one setting of a routine. */
+export async function openSetting(routine: Locator, label: string) {
+  await routine.getByRole('button', { name: new RegExp(`^${label}`) }).click();
+  const dialog = routine.page().getByRole('dialog', { name: label, exact: true });
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+
+export async function saveSetting(dialog: Locator) {
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(dialog).toBeHidden();
 }
 
 /** Choose from a shared Select by the option's submitted value, or by its visible label. */

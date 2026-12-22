@@ -1,47 +1,27 @@
 import Link from 'next/link';
 
 import { updateEmailMailbox } from '@/actions/email';
-import { saveChannelGrant } from '@/actions/policy';
-import { ChannelActivity, RoutineForm } from '@/app/channel-activity';
-import { routineState } from '@/app/routine-summary';
-import { SettingSwitch } from '@/app/setting-switch';
+import type { AgentRoutine } from '@/app/agent-routines';
+import { RoutineLinks } from '@/app/routine-links';
 import { WorkspaceForm } from '@/app/workspace-form';
-import { channelRoutines } from '@/lib/runtime/channels/registry';
-import type { StoredAgentConfig } from '@/lib/runtime/config';
-import { EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
-import { EMAIL_REPLY_ROUTINE } from '@/lib/runtime/routines/settings';
 import type { getEmailInbox } from '@/lib/server/email-queries';
-import type { getXReplyConnection } from '@/lib/server/x-reply-connection';
 
 type Inbox = Awaited<ReturnType<typeof getEmailInbox>>;
 
-/** The agent's email address, how it answers, and what else it may send. */
+/** The agent's email address. How it answers is one of its routines. */
 export function EmailChannel({
   agentId,
   agentName,
-  version,
-  config,
   mailbox,
   configured,
-  xAccount,
-  approvalTools,
-  enabledTools,
+  routines,
 }: {
   agentId: string;
   agentName: string;
-  version: number;
-  config: StoredAgentConfig;
   mailbox: Inbox['mailbox'];
   configured: boolean;
-  xAccount: Awaited<ReturnType<typeof getXReplyConnection>>;
-  approvalTools: string[];
-  enabledTools: string[];
+  routines: AgentRoutine[];
 }) {
-  const enabled = mailbox?.enabled ?? false;
-  const tools = new Set(enabledTools);
-  const routine = channelRoutines().find(({ id }) => id === EMAIL_REPLY_ROUTINE);
-  const state =
-    routine && routineState(routine, config, xAccount, enabled, new Set(approvalTools), tools);
   return (
     <div className="channel-page">
       <header className="editor-section-heading">
@@ -52,39 +32,8 @@ export function EmailChannel({
       </header>
       <MailboxPanel agentId={agentId} mailbox={mailbox} configured={configured} />
       <section className="channel-section" aria-labelledby="email-activities-heading">
-        <h3 id="email-activities-heading">What {agentName} does with email</h3>
-        <div className="routine-list">
-          {routine && state && (
-            <ChannelActivity id={routine.id} state={state} open>
-              <RoutineForm
-                agentId={agentId}
-                version={version}
-                routine={routine}
-                state={state}
-                connection={null}
-              />
-            </ChannelActivity>
-          )}
-        </div>
-        <div className="setting-list">
-          <SettingSwitch
-            action={saveChannelGrant}
-            fields={{ agentId, type: EMAIL_INTRODUCTION_ACTION }}
-            enabled={tools.has(EMAIL_INTRODUCTION_ACTION)}
-            title="Introduce people by email"
-            description={
-              <>
-                Once both people agreed. You approve each email.{' '}
-                <Link
-                  className="person-source-link"
-                  href={`/agents/${agentId}?tab=access&access=consent`}
-                >
-                  Who it may introduce
-                </Link>
-              </>
-            }
-          />
-        </div>
+        <h3 id="email-activities-heading">What {agentName} does here</h3>
+        <RoutineLinks agentId={agentId} routines={routines} />
       </section>
     </div>
   );

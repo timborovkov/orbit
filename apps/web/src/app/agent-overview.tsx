@@ -5,19 +5,20 @@ import Link from 'next/link';
 import { ArrowRight, CircleCheck } from 'lucide-react';
 
 import { setAgentLifecycle } from '@/actions/lifecycle';
+import { type AgentRoutine, problemHref, routineHref } from '@/app/agent-routines';
 import type { BudgetUsageView } from '@/app/budget-settings';
-import { routineState } from '@/app/routine-summary';
+import { Moment } from '@/app/moment';
+import { RoutineLinks } from '@/app/routine-links';
 import { WorkspaceForm } from '@/app/workspace-form';
 import { formatCapDollars, formatSpendDollars } from '@/lib/budget-money';
 import type { AgentBudgets } from '@/lib/budgets';
 import { formatAge, formatUtcTimestamp } from '@/lib/format';
-import type { LifecycleState } from '@/lib/lifecycle';
+import { canAcceptBackgroundWork, type LifecycleState } from '@/lib/lifecycle';
 import { runStatusLabel } from '@/lib/run-status';
-import { channelRoutines } from '@/lib/runtime/channels/registry';
-import type { StoredAgentConfig } from '@/lib/runtime/config';
 import { sortHistoryRunsNewestFirst } from '@/lib/runtime/history-filters';
 import type { OpenRouterKeySource } from '@/lib/runtime/openrouter-key';
-import { EMAIL_REPLY_ROUTINE } from '@/lib/runtime/routines/settings';
+import { X_PUBLISH_ROUTINE } from '@/lib/runtime/routines/settings';
+import type { RoutineBoard } from '@/lib/server/routine-board';
 import type { getAgentWorkspace } from '@/lib/server/workspace-queries';
 import type { getXReplyConnection } from '@/lib/server/x-reply-connection';
 import { plainTextSnippet } from '@/lib/text/plain-snippet';
@@ -62,7 +63,6 @@ function plural(count: number, one: string, many: string) {
 }
 
 type XAccount = Awaited<ReturnType<typeof getXReplyConnection>>;
-type Mailbox = { enabled: boolean; address: string } | null | undefined;
 interface AttentionItem {
   id: string;
   text: string;
@@ -71,6 +71,7 @@ interface AttentionItem {
 }
 
 function attentionItems({
+  id: agentId,
   base,
   pendingApprovals,
   keySource,
@@ -80,6 +81,7 @@ function attentionItems({
   settingUp,
   routines,
 }: {
+  id: string;
   base: string;
   pendingApprovals: number;
   keySource: OpenRouterKeySource;
@@ -88,7 +90,7 @@ function attentionItems({
   failedKnowledge: number;
   /** The setup steps already ask for what is missing. */
   settingUp: boolean;
-  routines: OverviewRoutine[];
+  routines: AgentRoutine[];
 }) {
   const items: (AttentionItem | false)[] = [
     pendingApprovals > 0 && {
@@ -115,14 +117,14 @@ function attentionItems({
       ? []
       : [
           ...Map.groupBy(
-            routines.filter((routine) => routine.problem),
-            (routine) => `${routine.tab}:${routine.problem}`,
+            routines.filter((entry) => entry.state.problem),
+            (entry) => entry.state.problem,
           ).values(),
         ].map((blocked) => ({
-          id: `routine-${blocked[0].id}`,
-          text: `${blocked.map(({ title }) => `“${title}”`).join(' and ')} cannot run fully. ${blocked[0].problem}`,
+          id: `routine-${blocked[0].routine.id}`,
+          text: `${blocked.map(({ state }) => `“${state.title}”`).join(' and ')} cannot run fully. ${blocked[0].state.problem}`,
           action: 'Fix',
-          href: `${base}?tab=${blocked[0].tab}#routine-${blocked[0].id}-heading`,
+          href: problemHref(agentId, blocked[0]),
         }))),
     recentFailures > 0 && {
       id: 'failures',
@@ -265,59 +267,107 @@ function RecentRunsPanel({
   );
 }
 
-function overviewRoutines({
-  config,
-  xAccount,
-  mailbox,
-  approvalTools,
-  enabledTools,
-}: {
-  config: StoredAgentConfig;
-  xAccount: XAccount;
-  mailbox: Mailbox;
-  approvalTools: string[];
-  enabledTools: string[];
-}) {
-  const approvals = new Set(approvalTools);
-  const tools = new Set(enabledTools);
-  return channelRoutines().map((routine) => ({
-    id: routine.id,
-    tab: routine.id === EMAIL_REPLY_ROUTINE ? 'email-channel' : 'x-channel',
-    ...routineState(routine, config, xAccount, Boolean(mailbox?.enabled), approvals, tools),
-  }));
+interface UpNextItem {
+  id: string;
+  at: Date;
+  text: string;
+  detail: string;
+  href: string;
 }
-type OverviewRoutine = ReturnType<typeof overviewRoutines>[number];
 
-function ChannelsPanel({
+/** What it will do at a known time. Checks happen all day, so the routines list shows those. */
+function upNext(
+  id: string,
+  base: string,
+  routines: AgentRoutine[],
+  board: RoutineBoard,
+  followUps: { id: string; subject: string; dueAt: Date }[],
+): UpNextItem[] {
+  const publishing = routines.find(({ routine }) => routine.id === X_PUBLISH_ROUTINE);
+  const posts = publishing?.tone === 'on' ? publishing.planned : [];
+  return [
+    ...posts
+      .filter((run) => !run.running)
+      .map((run) => ({
+        id: run.jobId,
+        at: run.at,
+        text: 'Writes a post',
+        detail: publishing?.state.summary ?? '',
+        href: routineHref(id, X_PUBLISH_ROUTINE),
+      })),
+    ...board.delayed.map((reply) => ({
+      id: reply.id,
+      at: reply.at,
+      text: `Answers ${reply.author ?? 'a message'}`,
+      detail: 'Waits in case they write more',
+      href: routineHref(id, reply.routine),
+    })),
+    ...followUps.map((item) => ({
+      id: item.id,
+      at: item.dueAt,
+      text: item.subject,
+      detail: 'Follow-up',
+      href: `${base}?tab=follow-ups`,
+    })),
+  ]
+    .toSorted((a, b) => a.at.getTime() - b.at.getTime())
+    .slice(0, 5);
+}
+
+function UpNextPanel({ items, working }: { items: UpNextItem[]; working: boolean }) {
+  return (
+    <section className="surface" aria-labelledby="agent-next-heading">
+      <div className="panel-heading">
+        <h2 id="agent-next-heading">Up next</h2>
+      </div>
+      {working && items.length ? (
+        <ol className="up-next">
+          {items.map((item) => (
+            <li key={item.id}>
+              <Link href={item.href}>
+                <Moment at={item.at.toISOString()} />
+                <span>
+                  <strong>{item.text}</strong>
+                  <small>{item.detail}</small>
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <p className="panel-body muted">
+          {working
+            ? 'No posts or follow-ups are planned. It still answers what comes in.'
+            : 'Nothing happens until you resume it.'}
+        </p>
+      )}
+    </section>
+  );
+}
+
+function RoutinesPanel({
+  id,
   base,
   version,
   runningVersion,
-  xAccount,
-  mailbox,
-  browsing,
   routines,
 }: {
+  id: string;
   base: string;
   version: number;
   runningVersion?: number;
-  xAccount: XAccount;
-  mailbox: Mailbox;
-  browsing: boolean;
-  routines: OverviewRoutine[];
+  routines: AgentRoutine[];
 }) {
-  const channels = [
-    { tab: 'email-channel', label: 'Email', value: mailbox?.enabled ? mailbox.address : undefined },
-    {
-      tab: 'x-channel',
-      label: 'X',
-      value: xAccount.connection ? `@${xAccount.connection.username}` : undefined,
-    },
-    { tab: 'browser-settings', label: 'Browser', value: browsing ? 'On' : undefined },
-  ];
+  const active = routines.filter(({ tone }) => tone !== 'off');
+  const off = routines.length - active.length;
   return (
-    <section className="surface" aria-labelledby="agent-channels-heading">
+    <section className="surface" aria-labelledby="agent-routines-heading">
       <div className="panel-heading">
-        <h2 id="agent-channels-heading">Where it works</h2>
+        <h2 id="agent-routines-heading">Routines</h2>
+        <Link className="text-action" href={`${base}?tab=routines`}>
+          Change
+          <span className="sr-only"> routines</span>
+        </Link>
       </div>
       {runningVersion && runningVersion !== version && (
         // Routine states come from the saved settings, which the agent picks up on activation.
@@ -325,35 +375,12 @@ function ChannelsPanel({
           As saved in version {version}. The agent still runs version {runningVersion}.
         </p>
       )}
-      <ul className="overview-channels" role="list">
-        {channels.map(({ tab, label, value }) => {
-          const active = routines.filter(
-            (routine) => routine.tab === tab && routine.choice !== 'off',
-          );
-          return (
-            <li key={tab}>
-              <p>
-                <strong>{label}</strong>
-                <span className="muted">{value ?? 'Not set up'}</span>
-                <Link className="text-action" href={`${base}?tab=${tab}`}>
-                  {value ? 'Change' : 'Set up'}
-                  <span className="sr-only"> {label}</span>
-                </Link>
-              </p>
-              {active.length > 0 && (
-                <ul role="list">
-                  {active.map((routine) => (
-                    <li key={routine.id} data-problem={Boolean(routine.problem)}>
-                      <span>{routine.title}</span>
-                      <span className="muted">{routine.problem ?? routine.summary}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </li>
-          );
-        })}
-      </ul>
+      <RoutineLinks agentId={id} routines={active} />
+      {off > 0 && (
+        <p className="routines-off muted">
+          {active.length ? `${off} more ${off === 1 ? 'is' : 'are'} off.` : 'All of them are off.'}
+        </p>
+      )}
     </section>
   );
 }
@@ -405,10 +432,8 @@ export function AgentOverview({
   id,
   name,
   setup,
-  enabledTools,
   lifecycle,
   globalPaused,
-  config,
   version,
   runningVersion,
   history,
@@ -418,20 +443,18 @@ export function AgentOverview({
   budgets,
   keySource,
   xAccount,
-  mailbox,
-  approvalTools,
+  routines,
+  board,
   failedKnowledge,
-  scheduledFollowUps,
+  followUps,
   renderedAt,
 }: {
   id: string;
   name: string;
   /** The remaining setup steps, while there are any. */
   setup?: ReactNode;
-  enabledTools: string[];
   lifecycle: LifecycleState;
   globalPaused: boolean;
-  config: StoredAgentConfig;
   version: number;
   runningVersion?: number;
   history: Workspace['history'];
@@ -442,17 +465,18 @@ export function AgentOverview({
   budgets: AgentBudgets;
   keySource: OpenRouterKeySource;
   xAccount: XAccount;
-  mailbox: Mailbox;
-  approvalTools: string[];
+  routines: AgentRoutine[];
+  board: RoutineBoard;
   failedKnowledge: number;
-  scheduledFollowUps: number;
+  /** Those still to come. */
+  followUps: { id: string; subject: string; dueAt: Date }[];
   renderedAt: string;
 }) {
   const base = `/agents/${id}`;
   const now = new Date(renderedAt);
   const runs = sortHistoryRunsNewestFirst(history);
-  const routines = overviewRoutines({ config, xAccount, mailbox, approvalTools, enabledTools });
   const items = attentionItems({
+    id,
     base,
     pendingApprovals,
     keySource,
@@ -483,23 +507,25 @@ export function AgentOverview({
       <div className="agent-overview-grid">
         <div className="agent-overview-column">
           <AttentionPanel items={items} />
+          <UpNextPanel
+            items={upNext(id, base, routines, board, followUps)}
+            working={canAcceptBackgroundWork(lifecycle)}
+          />
           <RecentRunsPanel base={base} runs={runs} now={now} />
         </div>
         <div className="agent-overview-column">
-          <ChannelsPanel
+          <RoutinesPanel
+            id={id}
             base={base}
             version={version}
             runningVersion={runningVersion}
-            xAccount={xAccount}
-            mailbox={mailbox}
-            browsing={enabledTools.includes('browser.task')}
             routines={routines}
           />
           <UsagePanel
             base={base}
             usage={usage}
             budgets={budgets}
-            scheduledFollowUps={scheduledFollowUps}
+            scheduledFollowUps={followUps.length}
           />
         </div>
       </div>

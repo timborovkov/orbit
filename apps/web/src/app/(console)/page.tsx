@@ -7,9 +7,11 @@ import { ArrowRight, ChevronDown, CircleCheck, CirclePause, Play } from 'lucide-
 import { setGlobalPause } from '@/actions/controls';
 import { AgentRoster } from '@/app/agent-roster';
 import { CreateAgent } from '@/app/create-agent';
+import { Clock, Moment } from '@/app/moment';
 import { OverviewSkeleton } from '@/app/overview-sections';
 import { SubmitButton } from '@/components/ui/submit-button';
 import { formatRelativeTime, formatUtcTimestamp } from '@/lib/format';
+import { getComingUp } from '@/lib/server/routine-board';
 import { getOverview } from '@/lib/server/workspace-queries';
 
 export default async function Home() {
@@ -88,7 +90,8 @@ function SendingControl({ paused }: { paused: boolean }) {
 }
 
 async function OverviewContent({ data }: Awaited<ReturnType<typeof getOverview>>) {
-  const { team, events, state, presets } = await data;
+  const [{ team, events, state, presets }, comingUp] = await Promise.all([data, getComingUp()]);
+  const now = new Date().toISOString();
   const paused = state.at(0)?.paused ?? true;
   const waiting = waitingItems(team);
   // While it is off it explains why nothing goes out, so it moves to the top.
@@ -126,6 +129,7 @@ async function OverviewContent({ data }: Awaited<ReturnType<typeof getOverview>>
             )}
           </section>
         )}
+        {comingUp.length > 0 && <ComingUp items={comingUp} now={now} />}
         <section className="surface" id="agents" aria-labelledby="agents-title">
           <div className="panel-heading">
             <h2 id="agents-title">Agents</h2>
@@ -171,5 +175,33 @@ async function OverviewContent({ data }: Awaited<ReturnType<typeof getOverview>>
         )}
       </div>
     </>
+  );
+}
+
+function ComingUp({ items, now }: { items: Awaited<ReturnType<typeof getComingUp>>; now: string }) {
+  return (
+    <section className="surface" aria-labelledby="coming-title">
+      <div className="panel-heading">
+        <h2 id="coming-title">Coming up</h2>
+      </div>
+      <Clock now={now}>
+        <ol className="up-next">
+          {items.map((item) => (
+            <li key={item.id}>
+              <Link href={item.href}>
+                <Moment at={item.at.toISOString()} />
+                <span>
+                  <strong>{item.text}</strong>
+                  <small>
+                    {item.agent}
+                    {item.practising ? ', practising' : ''}
+                  </small>
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ol>
+      </Clock>
+    </section>
   );
 }

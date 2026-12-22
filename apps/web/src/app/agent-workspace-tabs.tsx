@@ -3,6 +3,7 @@ import { Suspense } from 'react';
 import { AccessWorkbench } from '@/app/access-workbench';
 import { AgentBrief } from '@/app/agent-brief';
 import { AgentOverview } from '@/app/agent-overview';
+import { agentRoutines, type AgentRoutinesInput } from '@/app/agent-routines';
 import { AgentSetupPanel, AgentSetupStrip } from '@/app/agent-setup-panel';
 import type { BudgetUsageView } from '@/app/budget-settings';
 import { EmailChannel } from '@/app/email-channel';
@@ -13,9 +14,11 @@ import { KnowledgeWorkbench } from '@/app/knowledge-workbench';
 import { LoadingStatus } from '@/app/loading-status';
 import { MemoryWorkbench } from '@/app/memory-workbench';
 import type { ModelEditorOptions } from '@/app/model-profiles-editor';
+import { Clock } from '@/app/moment';
 import { PlaygroundPanel } from '@/app/playground-panel';
 import { ProposalReview } from '@/app/proposal-review';
 import { PublicationActivity } from '@/app/publication-activity';
+import { RoutineWorkbench } from '@/app/routine-workbench';
 import { WorkspaceTabs } from '@/app/workspace-tabs';
 import { XChannel } from '@/app/x-channel';
 import { FollowingList } from '@/app/x-following';
@@ -27,7 +30,7 @@ import { discoverySettings } from '@/lib/runtime/config';
 import { isCommitmentTool } from '@/lib/runtime/follow-ups/types';
 import { modelProfiles } from '@/lib/runtime/model-profiles';
 import type { OpenRouterKeySource } from '@/lib/runtime/openrouter-key';
-import { configuredRoutine } from '@/lib/runtime/routines/settings';
+import { configuredRoutine, EMAIL_REPLY_ROUTINE } from '@/lib/runtime/routines/settings';
 import { followingRoutine } from '@/lib/runtime/x/following/settings';
 import { configuredXQueries } from '@/lib/runtime/x/search-query';
 import type { getEmailInbox } from '@/lib/server/email-queries';
@@ -43,12 +46,64 @@ import type {
 import type { listMcpConnections } from '@/lib/server/mcp-queries';
 import type { listAgentMemories } from '@/lib/server/memory-queries';
 import type { getWebResearchAccess, getWebResearchActivity } from '@/lib/server/research-queries';
+import type { RoutineBoard } from '@/lib/server/routine-board';
 import type { listSkillSummaries } from '@/lib/server/skills-queries';
 import type { getAgentWorkspace } from '@/lib/server/workspace-queries';
 import type { getXReplyConnection } from '@/lib/server/x-reply-connection';
 import { storageConfigured } from '@/lib/storage/objects';
 
 type Workspace = NonNullable<Awaited<ReturnType<typeof getAgentWorkspace>>>;
+
+interface AgentWorkspaceTabsInput {
+  id: string;
+  agent: Workspace['agent'];
+  current: Workspace['current'];
+  modelOptions: ModelEditorOptions;
+  versions: Workspace['versions'];
+  history: Workspace['history'];
+  latestPlaygroundRun: Workspace['latestPlaygroundRun'];
+  reviews: Workspace['reviews'];
+  usage: BudgetUsageView;
+  skillIds: Workspace['skillIds'];
+  mcpSelections: Workspace['mcpSelections'];
+  consents: Workspace['consents'];
+  recipientSettings: Awaited<ReturnType<typeof getIntroductionRecipientSettings>>;
+  hasAgentCredential: boolean;
+  keySource: OpenRouterKeySource;
+  tregActivity: Workspace['tregActivity'];
+  tregGrants: Workspace['tregGrants'];
+  tregKeySource: Workspace['tregKeySource'];
+  canSimulate: boolean;
+  lifecycle: LifecycleState;
+  globalPaused: boolean;
+  knowledgeDocuments: Awaited<ReturnType<typeof listKnowledgeDocuments>>;
+  sharedLibraries: Awaited<ReturnType<typeof listGrantedKnowledgeLibraries>>;
+  librarySkills: Awaited<ReturnType<typeof listSkillSummaries>>['items'];
+  libraryMcp: Awaited<ReturnType<typeof listMcpConnections>>['items'];
+  inbox: Awaited<ReturnType<typeof getEmailInbox>>;
+  followUps: Awaited<ReturnType<typeof listFollowUpsForAgent>>;
+  activityEvents: Awaited<ReturnType<typeof listActivityEventsForAgent>>;
+  xAccount: Awaited<ReturnType<typeof getXReplyConnection>>;
+  board: RoutineBoard;
+  memory: Awaited<ReturnType<typeof listAgentMemories>>;
+  followingPage: number;
+  memoryPage: number;
+  dmInbox: React.ReactNode;
+  /** Whether each channel holds anything to review on any page. */
+  inboxPresence: { email: boolean; dms: boolean; replyReviews: boolean };
+  recentFailures: number;
+  liveBlocker: string | null;
+  replyReview: React.ReactNode;
+  browser: React.ReactNode;
+  browserSettings: React.ReactNode;
+  emailPage: number;
+  today: string;
+  focusRunId?: string;
+  webResearch: Awaited<ReturnType<typeof getWebResearchActivity>>;
+  webResearchAccess: Awaited<ReturnType<typeof getWebResearchAccess>>;
+  knowledgeDocumentCount: number;
+  renderedAt: string;
+}
 
 export function AgentWorkspaceTabs({
   id,
@@ -80,6 +135,7 @@ export function AgentWorkspaceTabs({
   followUps,
   activityEvents,
   xAccount,
+  board,
   memory,
   followingPage,
   memoryPage,
@@ -97,58 +153,8 @@ export function AgentWorkspaceTabs({
   webResearchAccess,
   knowledgeDocumentCount,
   renderedAt,
-}: {
-  id: string;
-  agent: Workspace['agent'];
-  current: Workspace['current'];
-  modelOptions: ModelEditorOptions;
-  versions: Workspace['versions'];
-  history: Workspace['history'];
-  latestPlaygroundRun: Workspace['latestPlaygroundRun'];
-  reviews: Workspace['reviews'];
-  usage: BudgetUsageView;
-  skillIds: Workspace['skillIds'];
-  mcpSelections: Workspace['mcpSelections'];
-  consents: Workspace['consents'];
-  recipientSettings: Awaited<ReturnType<typeof getIntroductionRecipientSettings>>;
-  hasAgentCredential: boolean;
-  keySource: OpenRouterKeySource;
-  tregActivity: Workspace['tregActivity'];
-  tregGrants: Workspace['tregGrants'];
-  tregKeySource: Workspace['tregKeySource'];
-  canSimulate: boolean;
-  lifecycle: LifecycleState;
-  globalPaused: boolean;
-  knowledgeDocuments: Awaited<ReturnType<typeof listKnowledgeDocuments>>;
-  sharedLibraries: Awaited<ReturnType<typeof listGrantedKnowledgeLibraries>>;
-  librarySkills: Awaited<ReturnType<typeof listSkillSummaries>>['items'];
-  libraryMcp: Awaited<ReturnType<typeof listMcpConnections>>['items'];
-  inbox: Awaited<ReturnType<typeof getEmailInbox>>;
-  followUps: Awaited<ReturnType<typeof listFollowUpsForAgent>>;
-  activityEvents: Awaited<ReturnType<typeof listActivityEventsForAgent>>;
-  xAccount: Awaited<ReturnType<typeof getXReplyConnection>>;
-  memory: Awaited<ReturnType<typeof listAgentMemories>>;
-  followingPage: number;
-  memoryPage: number;
-  dmInbox: React.ReactNode;
-  /** Whether each channel holds anything to review on any page. */
-  inboxPresence: { email: boolean; dms: boolean; replyReviews: boolean };
-  recentFailures: number;
-  liveBlocker: string | null;
-  replyReview: React.ReactNode;
-  browser: React.ReactNode;
-  browserSettings: React.ReactNode;
-  emailPage: number;
-  today: string;
-  focusRunId?: string;
-  webResearch: Awaited<ReturnType<typeof getWebResearchActivity>>;
-  webResearchAccess: Awaited<ReturnType<typeof getWebResearchAccess>>;
-  knowledgeDocumentCount: number;
-  renderedAt: string;
-}) {
+}: AgentWorkspaceTabsInput) {
   const approvalSettings = current.approvalSettings ?? agent;
-  const versionFor = (configurationId: string) =>
-    versions.find((version) => version.id === configurationId)?.version ?? '—';
   const enabledTools = new Set(agent.enabledTools);
   const pendingApprovals = reviews.filter((review) => review.status === 'pending').length;
 
@@ -169,171 +175,277 @@ export function AgentWorkspaceTabs({
   // Once live, whatever is missing shows under Needs you instead.
   const settingUp = !setup.ready && lifecycle !== 'live';
 
+  const emailAddress = inbox.mailbox?.enabled ? inbox.mailbox.address : undefined;
+  const routineInput = {
+    lifecycle,
+    config: current.config,
+    xAccount,
+    emailAddress,
+    approvalTools: approvalSettings.approvalTools,
+    enabledTools: agent.enabledTools,
+    board,
+  };
+  const routines = agentRoutines(routineInput);
+
   return (
-    <WorkspaceTabs
-      key={id}
-      notice={settingUp && <AgentSetupStrip agentId={id} setup={setup} />}
-      items={[
-        overviewTab({
-          id,
-          setup: settingUp ? setup : undefined,
-          liveBlocker,
-          recentFailures,
-          agent,
-          current,
-          versions,
-          history,
-          pendingApprovals,
-          usage,
-          keySource,
-          xAccount,
-          inbox,
-          lifecycle,
-          globalPaused,
-          knowledgeDocuments,
-          followUps,
-          renderedAt,
-        }),
-        {
-          id: 'approvals',
-          area: 'Inbox',
-          attention: true,
-          label: 'Approvals',
-          count: pendingApprovals,
-          content: (
-            <ProposalReview
-              agentId={id}
-              reviews={reviews}
-              lifecycle={lifecycle}
-              globalPaused={globalPaused}
-            />
-          ),
-        },
-        ...channelTabs({
-          id,
-          manualXReplyReview: agent.manualXReplyReview,
-          dmEnabled: Boolean(xAccount.connection?.dmEnabledAt),
-          inbox,
-          inboxPresence,
-          emailPage,
-          replyReview,
-          dmInbox,
-        }),
-        historyTab({ id, history, versions, activityEvents, webResearch, focusRunId, renderedAt }),
-        {
-          id: 'follow-ups',
-          area: 'Activity',
-          label: 'Follow-ups',
-          count: followUps.length,
-          content: <FollowUpsWorkbench agentId={id} items={followUps} />,
-        },
-        followingTab(id, followingPage, xAccount, current),
-        { id: 'browser', area: 'Activity', label: 'Browser', content: browser },
-        {
-          id: 'configure',
-          area: 'Brief',
-          label: 'Brief',
-          content: (
-            <AgentBrief
-              id={id}
-              name={agent.name}
-              pictureKey={agent.pictureKey}
-              configurationId={current.id}
-              version={current.version}
-              config={current.config}
-              storageReady={storageConfigured()}
-            />
-          ),
-        },
-        ...channelPages({ id, agent, current, inbox, xAccount, browserSettings }),
-        ...knowledgePages({
-          id,
-          agent,
-          knowledgeDocuments,
-          knowledgeDocumentCount,
-          sharedLibraries,
-          memory,
-          memoryPage,
-          today,
-        }),
-        {
-          id: 'playground',
-          area: 'Try it out',
-          label: 'Try it out',
-          // The page header opens it, so it only joins the navigation while it is open.
-          unlisted: true,
-          content: (
-            <PlaygroundPanel
-              agentId={id}
-              agentName={agent.name}
-              canSimulate={canSimulate}
-              lifecycle={lifecycle}
-              versions={versions}
-              currentConfigurationId={agent.pinnedConfigurationId ?? current.id}
-              history={history}
-              latestRun={latestPlaygroundRun}
-              versionFor={versionFor}
-            />
-          ),
-        },
-        {
-          id: 'access',
-          area: 'Settings',
-          ownNavigation: true,
-          label: 'Settings',
-          content: (
-            <Suspense fallback={<LoadingStatus>Loading settings…</LoadingStatus>}>
-              <AccessWorkbench
+    <Clock now={renderedAt}>
+      <WorkspaceTabs
+        key={id}
+        notice={settingUp && <AgentSetupStrip agentId={id} setup={setup} />}
+        items={[
+          overviewTab({
+            id,
+            setup: settingUp ? setup : undefined,
+            liveBlocker,
+            recentFailures,
+            agent,
+            current,
+            versions,
+            history,
+            pendingApprovals,
+            usage,
+            keySource,
+            xAccount,
+            routines,
+            board,
+            inbox,
+            lifecycle,
+            globalPaused,
+            knowledgeDocuments,
+            followUps,
+            renderedAt,
+          }),
+          routinesTab({ id, agent, current, reviews, routines, input: routineInput, renderedAt }),
+          {
+            id: 'approvals',
+            area: 'Inbox',
+            attention: true,
+            label: 'Approvals',
+            count: pendingApprovals,
+            content: (
+              <ProposalReview
                 agentId={id}
-                agentName={agent.name}
+                reviews={reviews}
                 lifecycle={lifecycle}
-                budgets={agent.budgets}
-                usage={usage}
-                configurationVersion={current.version}
-                approvalTools={approvalSettings.approvalTools}
-                approvalExpiresAfterHours={approvalSettings.approvalExpiresAfterHours}
-                approvalOnReject={approvalSettings.approvalOnReject}
-                approvalSpendCents={approvalSettings.approvalSpendCents}
-                models={modelProfiles(current.config)}
-                modelOptions={modelOptions}
-                configurationId={current.id}
-                enabledCommitmentTools={agent.enabledTools.filter(isCommitmentTool)}
-                channelActions={channelGrantOptions()}
-                consentRequiredTools={agent.consentRequiredTools}
-                enabledTools={agent.enabledTools}
-                consents={consents}
-                recipientSettings={recipientSettings}
-                hasAgentCredential={hasAgentCredential}
-                keySource={keySource}
-                tregKeySource={tregKeySource}
-                tregGrants={tregGrants}
-                mailboxEnabled={mailboxEnabled}
-                tregActivity={tregActivity}
-                tregCaps={{ day: agent.tregDailyCents, month: agent.tregMonthlyCents }}
-                toolExceptions={agent.toolExceptions}
-                toolAccessRevision={agent.toolAccessRevision}
-                skills={librarySkills}
-                skillIds={skillIds}
-                mcpConnections={libraryMcp.map(
-                  ({ id: connectionId, name, url, transport, toolAllowlist, updatedAt }) => ({
-                    id: connectionId,
-                    name,
-                    url,
-                    transport,
-                    revision: updatedAt.toISOString(),
-                    readOnlyTools:
-                      toolAllowlist?.filter((tool) => tool.readOnly).map((tool) => tool.name) ?? [],
-                  }),
-                )}
-                mcpSelections={mcpSelections}
-                research={webResearchAccess}
+                globalPaused={globalPaused}
               />
-            </Suspense>
-          ),
-        },
-      ]}
-    />
+            ),
+          },
+          ...channelTabs({
+            id,
+            manualXReplyReview: agent.manualXReplyReview,
+            dmEnabled: Boolean(xAccount.connection?.dmEnabledAt),
+            inbox,
+            inboxPresence,
+            emailPage,
+            replyReview,
+            dmInbox,
+          }),
+          historyTab({
+            id,
+            history,
+            versions,
+            activityEvents,
+            webResearch,
+            focusRunId,
+            renderedAt,
+          }),
+          {
+            id: 'follow-ups',
+            area: 'Activity',
+            label: 'Follow-ups',
+            count: followUps.length,
+            content: <FollowUpsWorkbench agentId={id} items={followUps} />,
+          },
+          followingTab(id, followingPage, xAccount, current),
+          { id: 'browser', area: 'Activity', label: 'Browser', content: browser },
+          {
+            id: 'configure',
+            area: 'Brief',
+            label: 'Brief',
+            content: (
+              <AgentBrief
+                id={id}
+                name={agent.name}
+                pictureKey={agent.pictureKey}
+                configurationId={current.id}
+                version={current.version}
+                config={current.config}
+                storageReady={storageConfigured()}
+              />
+            ),
+          },
+          ...channelPages({
+            id,
+            agentName: agent.name,
+            routines,
+            inbox,
+            xAccount,
+            browserSettings,
+          }),
+          ...knowledgePages({
+            id,
+            agent,
+            knowledgeDocuments,
+            knowledgeDocumentCount,
+            sharedLibraries,
+            memory,
+            memoryPage,
+            today,
+          }),
+          playgroundTab({
+            id,
+            agent,
+            canSimulate,
+            lifecycle,
+            versions,
+            current,
+            history,
+            latestPlaygroundRun,
+          }),
+          {
+            id: 'access',
+            area: 'Settings',
+            ownNavigation: true,
+            label: 'Settings',
+            content: (
+              <Suspense fallback={<LoadingStatus>Loading settings…</LoadingStatus>}>
+                <AccessWorkbench
+                  agentId={id}
+                  agentName={agent.name}
+                  lifecycle={lifecycle}
+                  budgets={agent.budgets}
+                  usage={usage}
+                  configurationVersion={current.version}
+                  approvalTools={approvalSettings.approvalTools}
+                  approvalExpiresAfterHours={approvalSettings.approvalExpiresAfterHours}
+                  approvalOnReject={approvalSettings.approvalOnReject}
+                  approvalSpendCents={approvalSettings.approvalSpendCents}
+                  models={modelProfiles(current.config)}
+                  modelOptions={modelOptions}
+                  configurationId={current.id}
+                  enabledCommitmentTools={agent.enabledTools.filter(isCommitmentTool)}
+                  channelActions={channelGrantOptions()}
+                  consentRequiredTools={agent.consentRequiredTools}
+                  enabledTools={agent.enabledTools}
+                  consents={consents}
+                  recipientSettings={recipientSettings}
+                  hasAgentCredential={hasAgentCredential}
+                  keySource={keySource}
+                  tregKeySource={tregKeySource}
+                  tregGrants={tregGrants}
+                  mailboxEnabled={mailboxEnabled}
+                  tregActivity={tregActivity}
+                  tregCaps={{ day: agent.tregDailyCents, month: agent.tregMonthlyCents }}
+                  toolExceptions={agent.toolExceptions}
+                  toolAccessRevision={agent.toolAccessRevision}
+                  skills={librarySkills}
+                  skillIds={skillIds}
+                  mcpConnections={libraryMcp.map(
+                    ({ id: connectionId, name, url, transport, toolAllowlist, updatedAt }) => ({
+                      id: connectionId,
+                      name,
+                      url,
+                      transport,
+                      revision: updatedAt.toISOString(),
+                      readOnlyTools:
+                        toolAllowlist?.filter((tool) => tool.readOnly).map((tool) => tool.name) ??
+                        [],
+                    }),
+                  )}
+                  mcpSelections={mcpSelections}
+                  research={webResearchAccess}
+                />
+              </Suspense>
+            ),
+          },
+        ]}
+      />
+    </Clock>
   );
+}
+
+function routinesTab({
+  id,
+  agent,
+  current,
+  reviews,
+  routines,
+  input,
+  renderedAt,
+}: {
+  id: string;
+  agent: Workspace['agent'];
+  current: Workspace['current'];
+  reviews: Workspace['reviews'];
+  routines: ReturnType<typeof agentRoutines>;
+  input: AgentRoutinesInput;
+  renderedAt: string;
+}) {
+  return {
+    id: 'routines',
+    area: 'Routines',
+    label: 'Routines',
+    content: (
+      <RoutineWorkbench
+        {...input}
+        agentId={id}
+        agentName={agent.name}
+        version={current.version}
+        routines={routines}
+        renderedAt={renderedAt}
+        drafts={reviews
+          .filter(({ status }) => status === 'pending')
+          .map(({ id: draftId, actionType, draft, followingAccount, createdAt }) => ({
+            id: draftId,
+            actionType,
+            draft:
+              draft ??
+              (followingAccount &&
+                `${actionType === 'x.follow' ? 'Follow' : 'Unfollow'} @${followingAccount}`),
+            createdAt,
+          }))}
+      />
+    ),
+  };
+}
+
+function playgroundTab({
+  id,
+  agent,
+  canSimulate,
+  lifecycle,
+  versions,
+  current,
+  history,
+  latestPlaygroundRun,
+}: {
+  id: string;
+  canSimulate: boolean;
+  lifecycle: LifecycleState;
+} & Pick<Workspace, 'agent' | 'versions' | 'current' | 'history' | 'latestPlaygroundRun'>) {
+  return {
+    id: 'playground',
+    area: 'Try it out',
+    label: 'Try it out',
+    // The page header opens it, so it only joins the navigation while it is open.
+    unlisted: true,
+    content: (
+      <PlaygroundPanel
+        agentId={id}
+        agentName={agent.name}
+        canSimulate={canSimulate}
+        lifecycle={lifecycle}
+        versions={versions}
+        currentConfigurationId={agent.pinnedConfigurationId ?? current.id}
+        history={history}
+        latestRun={latestPlaygroundRun}
+        versionFor={(configurationId) =>
+          versions.find((version) => version.id === configurationId)?.version ?? '—'
+        }
+      />
+    ),
+  };
 }
 
 function overviewTab({
@@ -349,6 +461,8 @@ function overviewTab({
   usage,
   keySource,
   xAccount,
+  routines,
+  board,
   inbox,
   lifecycle,
   globalPaused,
@@ -369,6 +483,8 @@ function overviewTab({
   usage: BudgetUsageView;
   keySource: OpenRouterKeySource;
   xAccount: Awaited<ReturnType<typeof getXReplyConnection>>;
+  routines: ReturnType<typeof agentRoutines>;
+  board: RoutineBoard;
   inbox: Awaited<ReturnType<typeof getEmailInbox>>;
   lifecycle: LifecycleState;
   globalPaused: boolean;
@@ -397,10 +513,8 @@ function overviewTab({
             />
           )
         }
-        enabledTools={agent.enabledTools}
         lifecycle={lifecycle}
         globalPaused={globalPaused}
-        config={current.config}
         version={current.version}
         runningVersion={
           versions.find((version) => version.id === agent.pinnedConfigurationId)?.version
@@ -412,10 +526,10 @@ function overviewTab({
         budgets={agent.budgets}
         keySource={keySource}
         xAccount={xAccount}
-        mailbox={inbox.mailbox}
-        approvalTools={(current.approvalSettings ?? agent).approvalTools}
+        routines={routines}
+        board={board}
         failedKnowledge={knowledgeDocuments.filter((doc) => doc.status === 'failed').length}
-        scheduledFollowUps={followUps.filter((item) => item.status === 'scheduled').length}
+        followUps={followUps.filter((item) => item.status === 'scheduled')}
         renderedAt={renderedAt}
       />
     ),
@@ -424,20 +538,19 @@ function overviewTab({
 
 function channelPages({
   id,
-  agent,
-  current,
+  agentName,
+  routines,
   inbox,
   xAccount,
   browserSettings,
 }: {
   id: string;
-  agent: Workspace['agent'];
-  current: Workspace['current'];
+  agentName: string;
+  routines: ReturnType<typeof agentRoutines>;
   inbox: Awaited<ReturnType<typeof getEmailInbox>>;
   xAccount: Awaited<ReturnType<typeof getXReplyConnection>>;
   browserSettings: React.ReactNode;
 }) {
-  const { approvalTools } = current.approvalSettings ?? agent;
   return [
     {
       id: 'email-channel',
@@ -446,14 +559,10 @@ function channelPages({
       content: (
         <EmailChannel
           agentId={id}
-          agentName={agent.name}
-          version={current.version}
-          config={current.config}
+          agentName={agentName}
           mailbox={inbox.mailbox}
           configured={inbox.configured}
-          xAccount={xAccount}
-          approvalTools={approvalTools}
-          enabledTools={agent.enabledTools}
+          routines={routines.filter(({ routine }) => routine.id === EMAIL_REPLY_ROUTINE)}
         />
       ),
     },
@@ -464,12 +573,9 @@ function channelPages({
       content: (
         <XChannel
           agentId={id}
-          agentName={agent.name}
-          version={current.version}
-          config={current.config}
+          agentName={agentName}
           xAccount={xAccount}
-          approvalTools={approvalTools}
-          enabledTools={agent.enabledTools}
+          routines={routines.filter(({ routine }) => routine.id !== EMAIL_REPLY_ROUTINE)}
         />
       ),
     },

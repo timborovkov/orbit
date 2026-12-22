@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import postgres from 'postgres';
 
-import { chooseActivity, chooseOption, openActivity } from './workspace-nav';
+import { chooseMode, chooseOption, openRoutine } from './workspace-nav';
 
 const sql = postgres(
   process.env.TEST_DATABASE_URL ?? 'postgres://orbit:orbit_dev@localhost:5432/orbit_test',
@@ -89,10 +89,10 @@ test('authenticated account settings and mobile private thread review', async ({
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
   await page.goto(settings);
-  const messages = await openActivity(page, 'Answer direct messages');
-  await chooseActivity(messages, 'Ask me first');
-  await messages.getByRole('button', { name: 'Save changes' }).click();
-  await expect(messages.getByText('Reconnect X to allow direct messages')).toBeVisible();
+  const messages = await openRoutine(page, 'Answer direct messages');
+  await chooseMode(messages, 'Ask me first');
+  await expect(messages.getByText('Reconnect X to allow direct messages.')).toBeVisible();
+  await messages.getByRole('link', { name: 'Fix it' }).click();
   await page.route('https://x.com/i/oauth2/authorize**', async (route) => {
     const params = new URL(route.request().url()).searchParams;
     expect(params.get('scope')?.split(' ')).toEqual(
@@ -113,7 +113,9 @@ test('authenticated account settings and mobile private thread review', async ({
   await expect(page).toHaveURL(/xConnection=connected/);
   // The synthetic inbound event belongs to the newly enabled reply interval.
   await sql`UPDATE x_dm_messages SET occurred_at=now() WHERE id=${message}`;
-  await expect(messages.getByText('Asks you first', { exact: true })).toBeVisible();
+  await openRoutine(page, 'Answer direct messages');
+  await expect(messages.getByRole('radio', { name: 'Ask me first' })).toBeChecked();
+  await expect(messages.getByText('Reconnect X to allow direct messages.')).toHaveCount(0);
   await sql`INSERT INTO x_dm_messages(thread_id,agent_id,account_id,connection_id,event_id,sender_id,occurred_at,body,status)
     SELECT ${thread},${id},'610001',${connection},n::text,'610001',now()+interval '1 minute','Later synthetic message','History'
     FROM generate_series(200,250) n`;

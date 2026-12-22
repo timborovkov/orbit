@@ -26,18 +26,8 @@ const destinations = [
       'Agent',
       'name role mission personality tone voice instructions prompt who to respond to engagement criteria picture identity behaviour',
     ],
-    [
-      'email-channel',
-      'Email',
-      'Channels',
-      'inbox address mailbox reply routine sending introductions',
-    ],
-    [
-      'x-channel',
-      'X',
-      'Channels',
-      'twitter account connect token mentions replies DM direct messages posting publishing schedule discovery search queries following strategy pinned handles cleanup target hard cap home timeline feed routine',
-    ],
+    ['email-channel', 'Email address', 'Channels', 'inbox mailbox connect turn on'],
+    ['x-channel', 'X account', 'Channels', 'twitter connect token reconnect approval AI replies'],
     [
       'browser-settings',
       'Browser',
@@ -55,8 +45,47 @@ const destinations = [
     ['following', 'Following', 'Activity', 'X followers follow back relationships'],
     ['browser', 'Browser', 'Activity', 'live view takeover screenshots steps human check'],
   ].map(([tab, title, context, terms]) => ({ tab, title, context, terms, section: '' })),
+  ...[
+    [
+      'x.publication',
+      'Publish posts',
+      'posting publishing schedule how often time of day quiet hours topics formats trends facts',
+    ],
+    [
+      'x.discovery',
+      'Find conversations to join',
+      'discovery search queries filters skip how often X twitter',
+    ],
+    [
+      'x.public-replies',
+      'Reply to mentions and comments',
+      'mentions replies delay images quotes X',
+    ],
+    ['x_dm.inbox', 'Answer direct messages', 'DM direct messages replies delay X'],
+    [
+      'x.following',
+      'Follow the right people',
+      'following strategy pinned handles cleanup limits X',
+    ],
+    ['timeline', 'Read the home timeline', 'home timeline feed scroll X'],
+    ['email.inbox', 'Reply to email', 'email reply delay sending'],
+    ['introductions', 'Introduce people', 'introductions email'],
+  ].map(([section, title, terms]) => ({
+    tab: 'routines',
+    title,
+    context: 'Routines',
+    terms: `routine ${terms}`,
+    section,
+  })),
 ];
-const suggested = new Set(['configure', 'x-channel', 'email-channel', 'budgets', 'approvals']);
+const suggested = new Set([
+  'configure',
+  'x.publication',
+  'x.discovery',
+  'x-channel',
+  'budgets',
+  'approvals',
+]);
 
 export function AgentSettingsFinder() {
   const router = useRouter();
@@ -97,11 +126,15 @@ export function AgentSettingsFinder() {
               key={item.tab + item.section}
               onClick={() => {
                 const url = new URL(window.location.href);
-                for (const key of ['run', 'config', 'access', 'xConnection'])
+                for (const key of ['run', 'config', 'access', 'xConnection', 'routine'])
                   url.searchParams.delete(key);
                 url.hash = '';
                 url.searchParams.set('tab', item.tab);
-                if (item.section) url.searchParams.set('access', item.section);
+                if (item.section)
+                  url.searchParams.set(
+                    item.tab === 'routines' ? 'routine' : 'access',
+                    item.section,
+                  );
                 router.push(url.pathname + url.search, { scroll: false });
                 setOpen(false);
               }}

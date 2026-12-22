@@ -98,9 +98,14 @@ export function WorkspaceTabs({
   useEffect(() => {
     const url = new URL(window.location.href);
     // Only the browser knows the fragment, which old links used to name a setting.
-    const { tab } = workspaceLocation(url.searchParams, url.hash);
-    if (tab && tab !== selected && items.some((item) => item.id === tab)) {
+    const { tab, routine } = workspaceLocation(url.searchParams, url.hash);
+    const moved = tab !== selected || routine !== workspaceLocation(url.searchParams).routine;
+    if (tab && moved && items.some((item) => item.id === tab)) {
       url.searchParams.set('tab', tab);
+      if (routine) {
+        url.searchParams.set('routine', routine);
+        url.hash = '';
+      }
       window.history.replaceState(null, '', url);
       return;
     }

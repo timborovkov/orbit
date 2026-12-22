@@ -152,7 +152,7 @@ Group daily work under Workspace (Home, Agents, Approvals and People), what
 agents have in common under Shared by your agents (Knowledge, Skills and
 Connected tools) and occasional work under Setup (Templates, Evaluations and
 Settings). Highlight the current section on detail pages.
-Show the pending count beside Approvals. Find settings in the agent header searches every agent view, channel activity and Settings entry by task or field. Selecting a result updates the URL so Back returns to the prior task. Before typing, show a short set of common settings. The agent breadcrumb returns to the directory. Show the signed-in identity in the rail or compact menu.
+Show the pending count beside Approvals. Find settings in the agent header searches every agent view, routine and Settings entry by task or field. Selecting a result updates the URL so Back returns to the prior task. Before typing, show a short set of common settings. The agent breadcrumb returns to the directory. Show the signed-in identity in the rail or compact menu.
 
 Give main content 24–48px horizontal gutters on larger screens and 16px on
 phones. Start content 32px below the bar on desktop and 24px on phones.
@@ -172,7 +172,7 @@ channel's permalink builder for X and future channels such as Reddit.
 
 Home answers one question: does anything need me? Lead with **Needs you**, one
 plain sentence per thing that waits, each with the link that resolves it, then
-the agents with what each is for and when it last worked. When sending is off
+**Coming up** with the next posts and follow-ups of every working agent, then the agents with what each is for and when it last worked. When sending is off
 for every agent, say so in a banner above both, with **Resume sending** in it;
 while sending is on, pausing everything stays available but quiet. Recent
 changes to the workspace sit in a closed disclosure at the end.
@@ -284,7 +284,7 @@ carries the setup checklist until the agent has been tried.
 The person using this console runs an agent; they did not build Orbit. Arrange
 every screen by what they want the agent to do. Write labels as they would say
 them (“Ask me before sending each reply”, “Spending limits”), and keep runtime
-terms such as routine, grant, evaluator, polling and shadow out of the copy.
+terms such as grant, evaluator, polling and shadow out of the copy.
 Internal IDs, URLs and stored values keep their names. Call the shadow
 lifecycle **Practice**.
 
@@ -303,15 +303,16 @@ Then lead with the lifecycle in a sentence and
 the one-step moves out of it, with the full set of modes in Settings. Needs you lists pending approvals, a missing model key, an X account
 that must be reconnected, recent failed runs and failed knowledge documents,
 each with a link to where it is resolved. Say so plainly when nothing is
-waiting. Where it works lists each channel with its state and a link to set it
-up or change it. Recent runs, spending against limits and the mission sit
+waiting. **Up next** lists the coming posts, delayed replies and follow-ups with
+their times. **Routines** lists what the agent does on its own and when each runs
+next. Recent runs, spending against limits and the mission sit
 beside it, and each panel links to the place that edits it.
 Count attention items and runs in progress over all runs, not the History
 preview. When the agent runs an older version than the one being edited, say
-that the channel states describe the saved version.
+that the routine states describe the saved version.
 
-Navigate in two levels. The first row holds seven areas: Overview, Inbox,
-Activity, Brief, Channels, Knowledge and Settings. An area with
+Navigate in two levels. The first row holds eight areas: Overview,
+Routines, Inbox, Activity, Brief, Channels, Knowledge and Settings. An area with
 several views shows them in a second row. Inbox holds what waits for the
 administrator: Approvals, X Reply Review, Email and X DMs. Leave an inbox view out of the navigation while
 its channel is off and holds nothing to review; links still open it, and it
@@ -343,7 +344,7 @@ with one save action. What few administrators change sits in a closed disclosure
 named after its contents.
 
 - **On, off and practice** shows the current mode and a button for each alternative. Explain that the choice applies immediately. Going live is refused with a reason until the version in use has a completed run and its newest evaluation has not failed.
-- **Ask me first** lists what must wait in Approvals whatever an activity chose, split into what happens on its channels and everything else. The spend threshold, expiry and rejection behavior sit in a disclosure. Whether an agent may do something at all belongs to the channel that does it.
+- **Ask me first** lists what must wait in Approvals whatever a routine chose, split into what happens on its channels and everything else. The spend threshold, expiry and rejection behavior sit in a disclosure. Whether an agent may do something at all belongs to the channel that does it.
 - **Spending limits** leads with money per day and per month, each with a No limit switch and what was spent so far beside it. Counts of calls, messages and searches sit in a disclosure. Spend totals include reservations and use UTC accounting periods.
 - **AI model** holds the key and the models together. Identify the active key as the agent’s own, the server’s or missing; clear the password input after submission and display only the source. Lead with the Main and Screening rows. Channel overrides show only the channel-stage pairs the operator adds; choose the channel before the stage. In each expanded row, show the effective settings and where they come from. Keep Inherit and Provider default distinct so operators can omit a parameter explicitly. Put row-specific validation beside the affected summary, and stack fields when space is tight.
 - **Follow-ups** shows the two independent permissions as switches.
@@ -357,28 +358,50 @@ named after its contents.
 - **Company and people data** leads with the suggested lookups. Searching the Treg catalog for more, limits and the account key follow. Show an operation’s provider, method, price and effect alongside its control. Try it out and History show citations with the operation name and an expandable source excerpt.
 - **Blocked tools** starts with access everywhere. Admins pick a tool and where to block it, preview the effective access and can remove the block. Templates use the same vocabulary for workspace and template starting access.
 
-### Channels and activities
+### Routines
 
-Each channel is one page under Channels: the account at the top, then **What
-{name} does** as a list of activities. An activity is one thing the agent can
-do there, named as a task (“Reply to email”, “Find conversations to join”). Its
-closed row says what it does and whether it is off, asks first, works by itself, or is missing
-something.
+A routine is one thing the agent does without being asked, named as a task
+(“Publish posts”, “Find conversations to join”). An administrator comes here to
+see when it runs, what it will send and why, and to change that on the spot. The
+page is a view of the work with settings in it, not a form.
 
-An activity has one control, a row of radio cards: **Off**, **Only read** where
-that makes sense, **Ask me first** and **By itself**. Each card says what happens.
-Choosing one and saving also gives the agent the permission it needs, so there
-is no separate switch or grant. While the activity is off its other settings are
-hidden. Otherwise they follow in the order an administrator decides them: what
-to look for or write about, then how often, with rarely changed values under
-**More options**. Do not send the administrator to another area to finish. When
-a rule in Settings holds an activity that is set to work by itself, say so there
-and link to the rule.
+List the routines on the left under their channel. Each entry carries one line
+that answers “what happens next?”: the next post or check, Off, or the one thing
+it still needs. A dot repeats on, off or problem, never color alone. The open
+routine fills the rest. At 900px and below, show the list or one routine with
+**All routines** to go back. Keep the routine in the URL.
 
-Give each activity its own save action and keep unsaved values when a save fails. A
-save conflicts only when the same activity changed in another tab.
+Every routine reads top to bottom in the same order:
 
-Show publishing metrics beside the agent’s run history with the age of each snapshot.
+1. **How much it may do**, one segmented control: Off, Only read where that makes
+   sense, Ask me first, By itself. Choosing saves at once and grants the
+   permission it needs. Working by itself asks for confirmation. Below it, name
+   what is still missing with the action that fixes it, or the rule in Settings
+   that holds it back.
+2. **Next**: the coming time with the actions on it. A post can be drafted now,
+   moved or skipped; a check can run now. Publishing adds a week with what was
+   posted, what is planned, and dashed times that only follow from the rhythm.
+   Drafts that wait for a decision show in full here with the post they answer.
+3. **How it works**: each setting is a row with its current value in words and
+   **Change**. The row opens a dialog with only its own controls, and saving one
+   leaves the others as they were. Writing gets a tall field in a wide dialog.
+   Offer usual answers in a list before asking for a number.
+4. **The last 7 days**: from what came in to what went out, in counts, including
+   what the filters skipped.
+5. **What it decided**: each item with its outcome, the text, the draft and the
+   agent’s own reason. Publishing shows its posts with their numbers instead,
+   and the times it chose not to post.
+
+Reading the home timeline and introducing people have no schedule and stay in
+the list with a switch. A save conflicts only when the same routine changed in
+another tab. Keep what was written when a save fails, and do not close a dialog
+with edits on a click outside it. Show times in the viewer’s timezone.
+
+### Channels
+
+Each channel page holds the connection: the account or address, its health and
+what it needs. **What {name} does here** links to its routines with their state.
+Do not repeat a routine’s settings there.
 
 ### Brief and writing fields
 
@@ -775,11 +798,9 @@ handle and connection health together. Offer OAuth connection and reconnection
 when configured and keep the user token entry masked. After X returns to Orbit,
 the callback page automatically returns the administrator to the agent's
 settings and provides a **Return to Orbit** link. Require explicit
-confirmation of written X approval on the connected account. Mention replies,
-publishing, follow suggestions, direct messages and home timeline reading are
-activities on the same page. Facts the agent may publish sit with **Publish
-posts**, next to the action that drafts an example. The example is a reviewable
-draft from the same execution path as scheduled opportunities. Activity links the original
+confirmation of written X approval on the connected account. Facts the agent may
+publish are a setting of **Publish posts**. **Draft one now** makes a reviewable
+draft on the same execution path as scheduled opportunities. Activity links the original
 post to X once the provider confirms delivery.
 
 ### Manual X reply review
@@ -811,7 +832,7 @@ violations in the review workbench.
 
 ### X direct messages
 
-**Answer direct messages** on the X page decides whether the agent reads and
+**Answer direct messages** in Routines decides whether the agent reads and
 answers them. **Only read** leaves the inbox available without replies.
 Show the connected handle in the **X DMs** task, with conversation navigation,
 chronological plain-text messages, opt-outs, draft review and delivery status.
@@ -837,7 +858,7 @@ comparisons soft-refresh like other in-flight workspace work. Replay runs use
 origin `replay`; the policy gateway and outbound dispatch gate always suppress
 external writes for that execution context.
 
-### Channel activity
+### Sources and channel names
 
 Use the registered channel name in History, Evaluations and People. Show a
 direct link beside the external item in run details, evaluation cases, People,
@@ -940,10 +961,10 @@ Version history opens on the active, latest, and tagged revisions. Keep tag name
 
 Browser verification covered creating and removing a tag at 390px, then comparing tagged versions, moving a tag before queuing an eval, and switching the running version at desktop width.
 
-The Following view in Activity shows the connected X account, list limits and relationship history. Following settings opens **Follow the right people** and focuses its strategy field. Keep handle lists and account limits paired on larger screens and stack the fields on phones. Chromium verified keyboard focus and horizontal fit at 320, 390, 1024 and 1440px.
+The Following view in Activity shows the connected X account, list limits and relationship history. Following settings opens the **Follow the right people** routine.
 
-With that activity on, a daily paginated scan tracks the connected account’s followers. The first complete scan establishes a baseline. Later scans surface up to 12 newly observed followers at a time for the agent to evaluate against its strategy. Follow-back proposals verify the incoming relationship by X account ID and use the usual approval and capacity checks.
+With that routine on, a daily paginated scan tracks the connected account’s followers. The first complete scan establishes a baseline. Later scans surface up to 12 newly observed followers at a time for the agent to evaluate against its strategy. Follow-back proposals verify the incoming relationship by X account ID and use the usual approval and capacity checks.
 
-The posting plan groups editorial preferences with their local timezone and posting windows. Explicit daily limits, minimum spacing and quiet hours apply at dispatch. The format controls depend on the connected account, and Publishing activity links each confirmed segment of a partial thread.
+Posting hours belong to the timezone in **Time of day**. Daily limits, minimum spacing and quiet hours apply at dispatch, and a post cannot be moved into quiet hours. The formats offered depend on the connected account. Published posts link each confirmed segment of a partial thread.
 
 The manual editor displays the raw character count. X’s composer handles account-specific posting limits. Open in X keeps the review queue in place and loads the saved draft in a separate tab. When the browser blocks the popup, the queue offers a link to the saved reply.

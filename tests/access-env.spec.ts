@@ -4,11 +4,12 @@ import postgres from 'postgres';
 import { truncateWorkspaceFixtures } from './fixture-cleanup';
 import { capturePage } from './screenshot';
 import {
-  chooseActivity,
+  chooseMode,
   openAccessSection,
-  openActivity,
-  openChannel,
+  openRoutine,
+  openSetting,
   openWorkspaceTab,
+  saveSetting,
 } from './workspace-nav';
 
 const sql = postgres('postgres://orbit:orbit_dev@localhost:5432/orbit_test');
@@ -35,26 +36,26 @@ test('Access tab shows environment default and agent override without revealing 
   await page.getByRole('button', { name: 'Create agent', exact: true }).click();
   await expect(page.getByRole('dialog')).not.toBeVisible();
   await expect(page).toHaveURL(/\/agents\//);
-  await openChannel(page, 'X');
-  const following = await openActivity(page, 'Follow the right people');
-  await chooseActivity(following, 'Ask me first');
-  await following.getByLabel('Who to follow').fill('Follow authors of primary research.');
-  await following.getByRole('button', { name: 'Save changes' }).click();
-  await expect(page.getByText('Changes saved.', { exact: true })).toBeVisible();
+  const following = await openRoutine(page, 'Follow the right people');
+  await chooseMode(following, 'Ask me first');
+  // It is on, so what it still needs comes first.
+  await expect(following.getByText('Needs an X account.')).toBeVisible();
+  const strategy = await openSetting(following, 'Who to follow');
+  await strategy.getByRole('textbox').fill('Follow authors of primary research.');
+  await saveSetting(strategy);
   await page.reload();
-  await openActivity(page, 'Follow the right people');
-  await expect(following.getByRole('radio', { name: /^Ask me first/ })).toBeChecked();
-  await expect(following.getByLabel('Who to follow')).toHaveValue(
-    'Follow authors of primary research.',
-  );
-  await following.scrollIntoViewIfNeeded();
+  await expect(following.getByRole('radio', { name: 'Ask me first' })).toBeChecked();
+  await expect(following.getByText('Follow authors of primary research.')).toBeVisible();
   await capturePage(page, 'test-results/x-following-routine.png');
   await openWorkspaceTab(page, 'Following');
   await expect(page.getByRole('link', { name: 'Following settings' })).toBeVisible();
   await capturePage(page, 'test-results/x-following-list.png');
   await page.getByRole('link', { name: 'Following settings' }).click();
-  await expect(following.getByLabel('Who to follow')).toBeFocused();
+  await expect(following.getByText('Follow authors of primary research.')).toBeVisible();
+  await following.getByRole('link', { name: 'Fix it' }).click();
   await expect(page.getByRole('heading', { name: 'Connect an X account' })).toBeVisible();
+  // Links from before the settings moved still open the right place.
+  await page.goto(`${new URL(page.url()).pathname}?tab=access&access=feeds`);
   const feed = page.getByRole('switch', { name: 'Read its home timeline' });
   await feed.click();
   await expect(feed).toBeChecked();
@@ -68,9 +69,6 @@ test('Access tab shows environment default and agent override without revealing 
   await feed.click();
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect(feed).not.toBeChecked();
-  // Links from before the settings moved still open the right place.
-  await page.goto(`${new URL(page.url()).pathname}?tab=access&access=feeds`);
-  await expect(page.locator('#x-account')).toBeVisible();
   await openWorkspaceTab(page, 'Settings');
   await openAccessSection(page, 'AI model');
 

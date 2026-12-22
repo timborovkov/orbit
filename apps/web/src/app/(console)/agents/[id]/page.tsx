@@ -14,7 +14,11 @@ import { PendingRunRefresh } from '@/app/pending-run-refresh';
 import { DmInbox } from '@/app/x-dm-inbox';
 import { XReplyReviewTab } from '@/app/x-reply-review';
 import { requireAdmin } from '@/lib/auth';
-import { canEnqueueSimulation } from '@/lib/lifecycle';
+import {
+  canAcceptBackgroundWork,
+  canEnqueueSimulation,
+  type LifecycleState,
+} from '@/lib/lifecycle';
 import { ACTIVE_CRAWL_STATES, type CrawlStatus } from '@/lib/research';
 import { followUpWorkspaceRefresh } from '@/lib/runtime/follow-ups/refresh';
 import { getEmailInbox } from '@/lib/server/email-queries';
@@ -28,6 +32,7 @@ import { listMcpConnections } from '@/lib/server/mcp-queries';
 import { listAgentMemories } from '@/lib/server/memory-queries';
 import { getModelEditorOptions } from '@/lib/server/model-catalog';
 import { getWebResearchAccess, getWebResearchActivity } from '@/lib/server/research-queries';
+import { getRoutineBoard, type RoutineBoard } from '@/lib/server/routine-board';
 import { listSkillSummaries } from '@/lib/server/skills-queries';
 import { getAgentWorkspace, getInboxPresence } from '@/lib/server/workspace-queries';
 import { getDmInbox } from '@/lib/server/x-dm';
@@ -62,6 +67,51 @@ function loadedRecords(search: WorkspaceSearch) {
     focusMessageId: z.uuid().safeParse(search.emailMessage).data,
     emailPage: pageNumber.safeParse(search.emailPage).data ?? 1,
     messagePage: pageNumber.safeParse(search.messagePage).data ?? 1,
+    followingPage: pageNumber.safeParse(search.followingPage).data ?? 1,
+    dmPage: pageNumber.safeParse(search.dmPage).data ?? 1,
+    dmMessagePage: pageNumber.safeParse(search.dmMessagePage).data ?? 1,
+  };
+}
+
+/** When the page should look again: soon while something runs, else at the next known time. */
+function workspaceRefresh({
+  hasActiveWork,
+  followUps,
+  board,
+  lifecycle,
+  now,
+}: {
+  hasActiveWork: boolean;
+  followUps: Awaited<ReturnType<typeof listFollowUpsForAgent>>;
+  board: RoutineBoard;
+  lifecycle: LifecycleState;
+  now: Date;
+}) {
+  const followUpRefresh = followUpWorkspaceRefresh({
+    now,
+    scheduled: followUps
+      .filter((item) => item.status === 'scheduled')
+      .map((item) => ({
+        dueAt: item.dueAt,
+        jobStatus: item.jobStatus,
+        waitForReply: item.waitForEvent === 'reply',
+      })),
+  });
+  // A routine whose time has come is about to run, and a paused agent's never is.
+  const planned = canAcceptBackgroundWork(lifecycle)
+    ? board.planned.map(({ at }) => at.getTime())
+    : [];
+  const routineDue = planned.some((at) => at <= now.getTime());
+  const refreshTimes = planned.filter((at) => at > now.getTime());
+  if (followUpRefresh.refreshAt) refreshTimes.push(followUpRefresh.refreshAt.getTime());
+  const active = hasActiveWork || followUpRefresh.pollFrequently;
+  let intervalMs = followUpRefresh.intervalMs;
+  if (hasActiveWork) intervalMs = undefined;
+  else if (routineDue && !active) intervalMs = 5000;
+  return {
+    active: active || routineDue,
+    refreshAt: refreshTimes.length ? new Date(Math.min(...refreshTimes)) : null,
+    intervalMs,
   };
 }
 
@@ -77,11 +127,17 @@ export default async function AgentWorkspace({
   const { id } = await params;
   if (!z.uuid().safeParse(id).success) notFound();
   const search = await searchParams;
-  const { focusRunId, selectedThread, focusMessageId, emailPage, messagePage, memoryPage } =
-    loadedRecords(search);
-  const page = z.coerce.number().int().min(1).max(100000);
-  const dmPage = page.safeParse(search.dmPage).data ?? 1;
-  const dmMessagePage = page.safeParse(search.dmMessagePage).data ?? 1;
+  const {
+    focusRunId,
+    selectedThread,
+    focusMessageId,
+    emailPage,
+    messagePage,
+    memoryPage,
+    dmPage,
+    dmMessagePage,
+    followingPage,
+  } = loadedRecords(search);
   const workspace = await getAgentWorkspace(id, focusRunId);
   if (!workspace) notFound();
   const {
@@ -99,6 +155,7 @@ export default async function AgentWorkspace({
     skillIds,
     mcpSelections,
   } = workspace;
+  const now = new Date();
   const [
     knowledgeDocuments,
     sharedLibraries,
@@ -115,6 +172,7 @@ export default async function AgentWorkspace({
     modelOptions,
     dmInbox,
     inboxPresence,
+    board,
   ] = await Promise.all([
     listKnowledgeDocuments(id),
     listGrantedKnowledgeLibraries(id),
@@ -143,21 +201,11 @@ export default async function AgentWorkspace({
       z.uuid().safeParse(search.dmIntent).data,
     ),
     getInboxPresence(id),
+    getRoutineBoard(id, now),
   ]);
   const lifecycle = agent.lifecycle;
   const canSimulate = canEnqueueSimulation(lifecycle);
-  const now = new Date();
   const today = now.toISOString().slice(0, 10);
-  const followUpRefresh = followUpWorkspaceRefresh({
-    now,
-    scheduled: followUps
-      .filter((item) => item.status === 'scheduled')
-      .map((item) => ({
-        dueAt: item.dueAt,
-        jobStatus: item.jobStatus,
-        waitForReply: item.waitForEvent === 'reply',
-      })),
-  });
   const activeCrawlStates = new Set<CrawlStatus>(ACTIVE_CRAWL_STATES);
   const activeCrawls = webResearch.crawls.some((crawl) => activeCrawlStates.has(crawl.status));
   const hasPendingRuns = history.some(
@@ -189,9 +237,7 @@ export default async function AgentWorkspace({
           runningVersion={runningVersion}
         />
         <PendingRunRefresh
-          active={hasActiveWork || followUpRefresh.pollFrequently}
-          refreshAt={followUpRefresh.refreshAt}
-          intervalMs={hasActiveWork ? undefined : followUpRefresh.intervalMs}
+          {...workspaceRefresh({ hasActiveWork, followUps, board, lifecycle, now })}
         />
         <DraftPendingNotice
           agentId={id}
@@ -268,8 +314,9 @@ export default async function AgentWorkspace({
             followUps={followUps}
             activityEvents={activityEvents}
             xAccount={xReplyConnection}
+            board={board}
             memory={memory}
-            followingPage={page.safeParse(search.followingPage).data ?? 1}
+            followingPage={followingPage}
             memoryPage={memoryPage}
             emailPage={emailPage}
             today={today}
