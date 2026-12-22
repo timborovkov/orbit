@@ -24,6 +24,7 @@ import {
   xOAuthConfig,
   xTokenValues,
 } from '@/lib/runtime/x/oauth';
+import { xReader } from '@/lib/runtime/x/reads';
 import { identifyXReplyAccount } from '@/lib/runtime/x/reply-provider';
 import { cancelXWork } from '@/lib/runtime/x/work';
 import { agents, audit, configurations, xOAuthAttempts, xReplyCredentials } from '@/lib/schema';
@@ -267,7 +268,7 @@ export async function connectXReplyAccount(
   token: string,
   expectedConnectionId: string | null,
 ) {
-  const { account, error } = await identifyXReplyAccount(token);
+  const { account, error } = await identifyXReplyAccount(token, xReader(agentId));
   if (!account) return { error };
   try {
     return await db().transaction(async (tx) => {
@@ -364,7 +365,7 @@ export async function finishXOAuth(
       const verifier = decryptSecret(`x-oauth:${agentId}`, attempt.encryptedVerifier);
       const { tokens } = await exchangeXToken({ code, verifier });
       if (!tokens) return { agentId, status: 'failed' };
-      const { account } = await identifyXReplyAccount(tokens.access_token);
+      const { account } = await identifyXReplyAccount(tokens.access_token, xReader(agentId, tx));
       if (!account) return { agentId, status: 'failed' };
       await saveConnection(
         tx,

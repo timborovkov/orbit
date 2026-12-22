@@ -4,14 +4,14 @@ import { parseBudgets } from '@/lib/budgets';
 import { db, type Tx } from '@/lib/db';
 import { agents, usageCounters } from '@/lib/schema';
 
-/** The agent's daily X reads are used up. Nothing more is requested from X before `renewsAt`. */
+/** What is left of the agent's daily X reads does not cover a request. They renew at `renewsAt`. */
 export class XReadLimitError extends Error {
   constructor(
     limit: number,
     readonly renewsAt: Date,
   ) {
     super(
-      `Today's limit of ${limit} X reads is reached. It renews at ${renewsAt.toISOString()}. Until then, work with what you already have.`,
+      `Not enough is left of today's limit of ${limit} X reads. It renews at ${renewsAt.toISOString()}. Until then, work with what you already have.`,
     );
     this.name = 'XReadLimitError';
   }
