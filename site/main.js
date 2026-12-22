@@ -1,5 +1,5 @@
 // Page controls. Without this script every example and one console screen are simply listed.
-import { setPaused, start } from './scene.js';
+import { start } from './scene.js';
 
 const $ = (id) => document.getElementById(id);
 document.documentElement.classList.add('js');
@@ -19,12 +19,6 @@ function switcher(buttons, panels) {
 switcher($('jobs'), $('stories'));
 switcher($('views'), $('screens'));
 
-$('pause').addEventListener('click', () => {
-  const paused = $('pause').getAttribute('aria-pressed') !== 'true';
-  $('pause').setAttribute('aria-pressed', String(paused));
-  setPaused(paused);
-});
-
 $('copy').addEventListener('click', async () => {
   try {
     await navigator.clipboard.writeText($('clone').textContent);
@@ -36,6 +30,5 @@ $('copy').addEventListener('click', async () => {
   setTimeout(() => ($('copy').textContent = 'Copy'), 1800);
 });
 
-$('pause').hidden = false;
 $('copy').hidden = false;
 start();

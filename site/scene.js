@@ -1,4 +1,4 @@
-// The opening picture: a planet (your business) with agents in orbit around it. It is drawn
+// The opening picture: a planet (your business) with personas in orbit around it. It is drawn
 // around the .planet-slot element, so the page layout alone decides where it sits.
 import { createPlanet } from './planet.js';
 
@@ -9,12 +9,28 @@ const SPEED = 0.09;
 const INK = '246,243,255';
 
 // One speed and evenly spaced starting points, so the names never run into each other.
-const agents = [
-  { name: 'John, sales', color: '178,250,255', angle: 0.5, orbit: 1 },
-  { name: 'Sarah, support', color: '169,192,255', angle: 0.5 + TAU / 4, orbit: 0.86 },
-  { name: 'Maya, introductions', color: '213,185,255', angle: 0.5 + TAU / 2, orbit: 1 },
-  { name: 'Nora, social', color: '243,166,255', angle: 0.5 + (TAU * 3) / 4, orbit: 0.86 },
+const personas = [
+  { id: 'john', label: 'John, sales', color: '178,250,255', angle: 0.85, orbit: 1 },
+  {
+    id: 'sarah',
+    label: 'Sarah, support',
+    color: '169,192,255',
+    angle: 0.85 + TAU / 4,
+    orbit: 0.86,
+  },
+  { id: 'maya', label: 'Maya, connector', color: '213,185,255', angle: 0.85 + TAU / 2, orbit: 1 },
+  {
+    id: 'nora',
+    label: 'Nora, devrel',
+    color: '243,166,255',
+    angle: 0.85 + (TAU * 3) / 4,
+    orbit: 0.86,
+  },
 ];
+for (const persona of personas) {
+  persona.face = new Image();
+  persona.face.src = `assets/personas/${persona.id}.svg`;
+}
 
 const stars = Array.from({ length: 90 }, (_, i) => ({
   x: (i * 0.754877) % 1,
@@ -35,7 +51,6 @@ let height = 0;
 let view = null;
 let clock = 0;
 let last = 0;
-let paused = false;
 let visible = true;
 let queued = false;
 
@@ -93,6 +108,41 @@ function label(text, x, y, size) {
   ctx.fillText(text, tx, y);
 }
 
+function drawPersonas(front) {
+  const size = view.small ? 17 : 24;
+  for (const persona of personas) {
+    const spot = place(persona);
+    if (spot.front !== front) continue;
+    const { x, y } = spot;
+    ctx.fillStyle = `rgba(${persona.color},0.22)`;
+    ctx.beginPath();
+    ctx.arc(x, y, size + 5, 0, TAU);
+    ctx.fill();
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(x, y, size, 0, TAU);
+    ctx.clip();
+    ctx.fillStyle = `rgb(${persona.color})`;
+    ctx.fill();
+    if (persona.face.naturalWidth)
+      ctx.drawImage(persona.face, x - size, y - size, size * 2, size * 2);
+    ctx.restore();
+  }
+}
+
+// Names go on top of everything, and fade as their persona slips behind the planet.
+function drawNames() {
+  const text = view.small ? 13 : 15;
+  const size = view.small ? 17 : 24;
+  for (const persona of personas) {
+    const { x, y, front } = place(persona);
+    const clear = Math.hypot(x - view.x, y - view.y) - view.radius;
+    ctx.globalAlpha = front ? 1 : Math.min(1, Math.max(0, clear / size));
+    label(persona.label, x, y + size + text + 9, text);
+  }
+  ctx.globalAlpha = 1;
+}
+
 function draw() {
   ctx.clearRect(0, 0, width, height);
   for (const star of stars) {
@@ -103,7 +153,9 @@ function draw() {
 
   // Cut the planet's disc out of what passes behind it.
   drawOrbits(false);
+  drawPersonas(false);
   ctx.globalCompositeOperation = 'destination-out';
+  ctx.fillStyle = '#000';
   ctx.beginPath();
   ctx.arc(view.x, view.y, view.radius, 0, TAU);
   ctx.fill();
@@ -112,20 +164,8 @@ function draw() {
 
   const text = view.small ? 13 : 15;
   label('Your business', view.x, view.y - view.radius * 0.25, text);
-  const dot = view.small ? 6 : 8;
-  for (const agent of agents) {
-    const { x, y, front } = place(agent);
-    if (!front && Math.hypot(x - view.x, y - view.y) < view.radius + dot) continue;
-    ctx.fillStyle = `rgba(${agent.color},0.2)`;
-    ctx.beginPath();
-    ctx.arc(x, y, dot * 2, 0, TAU);
-    ctx.fill();
-    ctx.fillStyle = `rgb(${agent.color})`;
-    ctx.beginPath();
-    ctx.arc(x, y, dot, 0, TAU);
-    ctx.fill();
-    label(agent.name, x, y + dot + text + 6, text);
-  }
+  drawPersonas(true);
+  drawNames();
 }
 
 // Slower graphics chips get a softer planet instead of a stuttering page.
@@ -147,19 +187,14 @@ function frame(now) {
   queued = false;
   const seconds = Math.min(0.05, (now - last) / 1000 || 0);
   last = now;
-  const moving = visible && !paused && !reducedMotion.matches;
+  const moving = visible && !reducedMotion.matches;
   if (moving) {
     clock += seconds;
-    for (const agent of agents) agent.angle += SPEED * seconds;
+    for (const persona of personas) persona.angle += SPEED * seconds;
     easeLoad(seconds);
     requestFrame();
   }
   draw();
-}
-
-export function setPaused(value) {
-  paused = value;
-  requestFrame();
 }
 
 export function start() {
@@ -174,5 +209,6 @@ export function start() {
     if (visible) requestFrame();
   }).observe(hero);
   reducedMotion.addEventListener('change', requestFrame);
+  for (const { face } of personas) face.addEventListener('load', requestFrame);
   document.fonts.load("500 1em 'Mona Sans'").finally(requestFrame);
 }

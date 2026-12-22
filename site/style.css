@@ -94,7 +94,7 @@ h2 {
 }
 
 h1 {
-  font-size: clamp(2.375rem, 4.6vw, 4rem);
+  font-size: clamp(2.375rem, 4.2vw, 3.5rem);
 }
 
 h2 {
@@ -265,28 +265,6 @@ nav {
   margin-top: 4px;
 }
 
-.pause {
-  position: absolute;
-  right: 10px;
-  bottom: 10px;
-  display: grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  border-radius: 8px;
-  color: var(--soft);
-}
-
-.pause svg {
-  width: 18px;
-  fill: currentColor;
-}
-
-.pause[aria-pressed='true'] .bars,
-.pause[aria-pressed='false'] .play {
-  display: none;
-}
-
 section + section {
   padding-top: var(--between);
 }
@@ -295,7 +273,7 @@ section + section {
   border-top: 1px solid var(--line);
 }
 
-/* What an agent can do --------------------------------------------------- */
+/* The personas ----------------------------------------------------------- */
 
 [data-tint='cyan'] {
   --tint: var(--cyan);
@@ -334,24 +312,25 @@ section + section {
   transition: background-color 120ms;
 }
 
-.jobs b {
+.jobs button {
   display: flex;
   align-items: center;
-  gap: 9px;
-  font-size: 1rem;
+  gap: 12px;
+}
+
+.jobs img {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+}
+
+.jobs b {
+  font-size: 1.0625rem;
   font-weight: 600;
 }
 
-.jobs b::before {
-  content: '';
-  flex: none;
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: var(--tint);
-}
-
-.jobs span {
+.jobs small {
   display: none;
 }
 
@@ -370,15 +349,6 @@ section + section {
 
 .stories article + article {
   margin-top: 16px;
-}
-
-.stories h3 {
-  margin-bottom: 18px;
-}
-
-.js .stories h3 {
-  position: absolute;
-  clip-path: inset(50%);
 }
 
 .js .stories article:not(.on) {
@@ -402,6 +372,54 @@ section + section {
 
 .stories li + li {
   margin-top: 24px;
+}
+
+/* Who is speaking, above the conversation. */
+.profile {
+  display: grid;
+  grid-template-columns: 72px 1fr;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 24px;
+  padding-bottom: 22px;
+  border-bottom: 1px solid var(--line);
+}
+
+.profile img {
+  border-radius: 16px;
+}
+
+.profile h3 {
+  font-size: 1.375rem;
+}
+
+.profile h3 + p,
+.profile dt {
+  color: var(--soft);
+}
+
+.voice,
+.profile dl {
+  grid-column: 1 / -1;
+}
+
+.voice {
+  font-size: 1.125rem;
+}
+
+.profile dl {
+  display: grid;
+  gap: 8px;
+  font-size: 1rem;
+}
+
+.profile dl div {
+  display: grid;
+  grid-template-columns: 5.5rem 1fr;
+}
+
+.profile dd {
+  margin: 0;
 }
 
 /* The line that ties one conversation together. */
@@ -518,7 +536,7 @@ section + section {
   font-size: 1rem;
 }
 
-/* Inside an agent -------------------------------------------------------- */
+/* Inside a persona -------------------------------------------------------- */
 
 .parts {
   display: grid;
@@ -595,6 +613,20 @@ section + section {
   background: #7fe0b0;
 }
 
+/* Questions -------------------------------------------------------------- */
+
+.faq {
+  display: grid;
+  gap: 28px;
+  margin-top: 32px;
+}
+
+.faq p {
+  margin-top: 6px;
+  color: var(--soft);
+  text-wrap: pretty;
+}
+
 /* Finale ----------------------------------------------------------------- */
 
 .clone {
@@ -617,7 +649,13 @@ footer .wrap {
   padding-block: 18px calc(18px + env(safe-area-inset-bottom));
 }
 
+footer p + p {
+  display: flex;
+  gap: 24px;
+}
+
 footer a {
+  display: inline-block;
   padding: 10px 0;
   color: var(--ink);
   text-underline-offset: 5px;
@@ -684,11 +722,6 @@ footer a {
     margin: 0;
   }
 
-  .pause {
-    right: 20px;
-    bottom: 20px;
-  }
-
   .js .work {
     display: grid;
     grid-template-columns: 340px 1fr;
@@ -713,13 +746,14 @@ footer a {
     box-shadow: none;
   }
 
-  .jobs b {
-    font-size: 1.125rem;
+  .jobs img {
+    width: 44px;
+    height: 44px;
+    border-radius: 11px;
   }
 
-  .jobs span {
+  .jobs small {
     display: block;
-    margin: 4px 0 0 18px;
     font-size: 1rem;
     line-height: 1.45;
   }
@@ -743,6 +777,15 @@ footer a {
     padding: 32px;
   }
 
+  .profile dl {
+    grid-template-columns: repeat(3, 1fr);
+    gap: 20px;
+  }
+
+  .profile dl div {
+    display: block;
+  }
+
   .views {
     margin-top: 36px;
   }
@@ -757,6 +800,12 @@ footer a {
     grid-template-columns: 1fr;
     align-content: start;
     gap: 14px;
+  }
+
+  .faq {
+    grid-template-columns: 1fr 1fr;
+    gap: 44px 64px;
+    margin-top: 44px;
   }
 
   .modes {
@@ -790,10 +839,6 @@ footer a {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .pause {
-    display: none;
-  }
-
   * {
     transition: none !important;
   }
