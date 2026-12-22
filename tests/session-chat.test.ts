@@ -330,3 +330,55 @@ test('a try goes on with its version, shows exactly what was held back, and can 
   // Version 1 was tried. Version 2 is the one that would go live.
   expect(await liveBlocker(db(), agent.id)).toContain('has not been checked');
 });
+
+test('the log names the sources of a result, and links only web addresses', async () => {
+  const agent = await seed();
+  const started = await startTestSession(admin, agent.id, agent.versionIds[0], {
+    text: 'What does it cost?',
+    from: 'external',
+  });
+  if ('error' in started) throw new Error(started.error);
+  const found = (name: string, untrustedResults: unknown[]) =>
+    sessionTool({
+      name,
+      description: 'Look something up.',
+      effect: 'internal',
+      input: z.object({}),
+      execute: () => Promise.resolve({ result: { untrustedResults } }),
+    });
+  const tools = [
+    found('search_knowledge', [
+      { title: 'Prices.pdf', section: 'Plans', page: 2, passage: 'Ten.' },
+      { title: 'Prices.pdf', section: 'Plans', page: 2, passage: 'Twenty.' },
+    ]),
+    found('web_search', [
+      { title: 'Pricing', url: 'https://a.test/pricing', excerpt: 'Ten.' },
+      { title: 'Trap', url: 'javascript:alert(1)', excerpt: 'Ten.' },
+    ]),
+  ];
+  const model = scriptedModel((request) =>
+    said(request).includes('web_search')
+      ? { text: 'Ten.' }
+      : {
+          calls: [
+            ['search_knowledge', {}],
+            ['web_search', {}],
+          ],
+        },
+  );
+  await drainSessions(sql, agent.id, (job) =>
+    runSession(job, new AbortController().signal, {
+      fetchImpl: model.fetchImpl,
+      loadTools: () => Promise.resolve({ tools, close: () => Promise.resolve() }),
+    }),
+  );
+  const view = await as(admin, () => getSessionView(started.sessionId));
+  const calls = view!.entries.flatMap((entry) => (entry.kind === 'assistant' ? entry.calls : []));
+  expect(calls.map(({ sources }) => sources)).toEqual([
+    [{ title: 'Prices.pdf · Plans · page 2', url: null }],
+    [
+      { title: 'Pricing', url: 'https://a.test/pricing' },
+      { title: 'Trap', url: null },
+    ],
+  ]);
+});

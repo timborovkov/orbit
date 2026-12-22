@@ -35,6 +35,7 @@ import {
 import { crawlAllowed, publicPageUrl } from '@/lib/runtime/research/urls';
 import { routineActionPolicy } from '@/lib/runtime/routines/responses';
 import { countCompetingActiveRuns } from '@/lib/runtime/run-lanes';
+import { inEvaluation } from '@/lib/runtime/sessions/types';
 import { modelToolStage } from '@/lib/runtime/tool-context';
 import {
   actionIntents,
@@ -100,7 +101,7 @@ export interface PolicyContext {
   agentId: string;
   runId?: string | null;
   /** The session doing the work. A context belongs to a run or a session, never both. */
-  session?: Pick<typeof agentSessions.$inferSelect, 'id' | 'kind' | 'simulated'>;
+  session?: Pick<typeof agentSessions.$inferSelect, 'id' | 'kind' | 'simulated' | 'memorySnapshot'>;
   /** Derived from the run origin; replay always suppresses external writes. */
   executionContext: ExecutionContext;
   runOrigin?: typeof runs.$inferSelect.origin;
@@ -178,6 +179,7 @@ export async function loadPolicyContext(
             // A delegated task is bound by whatever its parent is for.
             kind: sql<SessionKind>`coalesce(${parentSessions.kind}, ${agentSessions.kind})`,
             simulated: agentSessions.simulated,
+            memorySnapshot: agentSessions.memorySnapshot,
           })
           .from(agentSessions)
           .leftJoin(parentSessions, eq(parentSessions.id, agentSessions.parentId))
@@ -187,7 +189,7 @@ export async function loadPolicyContext(
   if (options.sessionId && !session) return null;
   const approval = options.currentApproval ? agent : (runRow?.settings ?? agent);
   const executionContext =
-    session?.kind === 'evaluation' ? 'replay' : executionContextForOrigin(runRow?.origin);
+    session && inEvaluation(session) ? 'replay' : executionContextForOrigin(runRow?.origin);
   const global = (await store.select().from(controls).where(eq(controls.id, 1))).at(0);
   const today = new Date().toISOString().slice(0, 10);
   const monthStart = `${today.slice(0, 7)}-01`;
@@ -285,6 +287,22 @@ function isMeteredLookup(type: string) {
     isWebTool(type) ||
     (isTregCapability(type) && !type.startsWith('treg.write.'))
   );
+}
+
+/** An agent whose list names no native tool may use them all. */
+export function nativeToolGranted(enabledTools: readonly string[], type: string) {
+  // knowledge.search is opt-in and must not flip empty-list semantics for other native tools.
+  const native = enabledTools.filter((tool) => {
+    const channelGrant = channelAction(tool)?.action;
+    return (
+      !isMeteredLookup(tool) &&
+      tool !== KNOWLEDGE_SEARCH_TOOL &&
+      !isCommitmentTool(tool) &&
+      !peopleGrant.safeParse(tool).success &&
+      (!channelGrant || channelGrant.usesProviderGrant)
+    );
+  });
+  return !native.length || native.includes(type);
 }
 
 export function evaluateCandidate(
@@ -433,7 +451,7 @@ export function evaluateCandidate(
     return { decision: 'allow', reasons: ['The conversation commitment is permitted.'] };
   }
 
-  // Internal memory operations are tied to a persisted, owned run. Capture does
+  // Internal memory operations are tied to a persisted, owned run or session. Capture does
   // not dispatch outbound actions or change any configuration or permissions.
   if (
     action.type === MEMORY_CAPTURE ||
@@ -445,11 +463,12 @@ export function evaluateCandidate(
     }
     if (
       action.type === MEMORY_CAPTURE &&
-      (ctx.executionContext === 'replay' || !memoryCaptureOrigin(ctx.runOrigin))
+      (ctx.executionContext === 'replay' || (!ctx.session && !memoryCaptureOrigin(ctx.runOrigin)))
     ) {
       return { decision: 'deny', reasons: ['This run can read memory only.'] };
     }
-    if (action.type === MEMORY_CAPTURE && !ctx.hasMemoryEvidence) {
+    // A session's own work is the source of what it concludes. A test never gets this far.
+    if (action.type === MEMORY_CAPTURE && !ctx.session && !ctx.hasMemoryEvidence) {
       return { decision: 'deny', reasons: ['Memory capture requires a persisted source.'] };
     }
     return { decision: 'allow', reasons: ['Agent memory operation permitted.'] };
@@ -517,17 +536,6 @@ export function evaluateCandidate(
   ) {
     return { decision: 'deny', reasons: [`Tool ${action.type} is not enabled for this agent.`] };
   }
-  // knowledge.search is opt-in and must not flip empty-list semantics for other native tools.
-  const nativeEnablementTools = ctx.enabledTools.filter((tool) => {
-    const channelGrant = channelAction(tool)?.action;
-    return (
-      !isMeteredLookup(tool) &&
-      tool !== KNOWLEDGE_SEARCH_TOOL &&
-      !isCommitmentTool(tool) &&
-      !peopleGrant.safeParse(tool).success &&
-      (!channelGrant || channelGrant.usesProviderGrant)
-    );
-  });
   if (
     action.toolTargetRunId &&
     !registered?.action.usesProviderGrant &&
@@ -541,8 +549,7 @@ export function evaluateCandidate(
       : meteredLookup || action.type === KNOWLEDGE_SEARCH_TOOL
         ? !ctx.enabledTools.includes(followingGrant ?? action.type)
         : (!registered || registered.action.usesProviderGrant) &&
-          nativeEnablementTools.length > 0 &&
-          !nativeEnablementTools.includes(action.type);
+          !nativeToolGranted(ctx.enabledTools, action.type);
   if (toolDenied) {
     reasons.push(`Tool ${action.type} is not enabled for this agent.`);
     return { decision: 'deny', reasons };

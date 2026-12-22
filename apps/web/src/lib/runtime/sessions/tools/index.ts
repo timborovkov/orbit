@@ -39,15 +39,13 @@ export interface Toolbox {
 /** Everything this session can use. The gateway still decides each call that leaves it. */
 export async function loadTools(context: ToolContext): Promise<Toolbox> {
   const recorded = await evaluationResults(context.session);
-  // Listing remote tools already contacts their servers, which an evaluation never does.
-  const offered = recorded ? sources.filter((source) => source !== mcpTools) : sources;
-  const loaded = await Promise.all(offered.map(async (source) => await source(context)));
+  const loaded = await Promise.all(sources.map(async (source) => await source(context)));
   const boxes = loaded.map((entry) =>
     'tools' in entry ? entry : { tools: entry, close: () => Promise.resolve() },
   );
   const tools = boxes.flatMap((box) => box.tools);
   return {
-    tools: recorded ? evaluationTools(tools, recorded) : tools,
+    tools: recorded ? evaluationTools(tools, recorded, context.agent.enabledTools) : tools,
     close: async () => {
       await Promise.allSettled(boxes.map(({ close }) => close()));
     },

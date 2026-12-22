@@ -50,9 +50,12 @@ function topicKey(candidate: { subject: string; topic: string }) {
   return JSON.stringify([normalize(candidate.subject), normalize(candidate.topic)]);
 }
 
-type CaptureEvidence = NonNullable<Awaited<ReturnType<typeof memoryRunSource>>>;
+type CaptureEvidence = Pick<
+  NonNullable<Awaited<ReturnType<typeof memoryRunSource>>>,
+  'body' | 'text' | 'author' | 'personIdentityId'
+>;
 
-function identityKey(candidate: MemoryCandidate, evidence: CaptureEvidence) {
+export function identityKey(candidate: MemoryCandidate, evidence: CaptureEvidence) {
   return candidate.subjectKind === 'person'
     ? JSON.stringify([evidence.personIdentityId, candidate.personFact.field])
     : `[${JSON.stringify(evidence.personIdentityId)},${topicKey(candidate)}]`;
@@ -202,7 +205,7 @@ export async function captureRunMemories(
   );
 }
 
-function personFields(
+export function personFields(
   { field, value }: Extract<MemoryCandidate, { subjectKind: 'person' }>['personFact'],
   author: string | null,
 ) {

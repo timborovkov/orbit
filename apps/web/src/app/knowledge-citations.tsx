@@ -1,6 +1,6 @@
-import { z } from 'zod';
+import type { z } from 'zod';
 
-import { knowledgeSourceHref, knowledgeSourceSchema } from '@/app/knowledge-shared';
+import { knowledgeSourceHref, type knowledgeSourceSchema } from '@/app/knowledge-shared';
 
 export function KnowledgeCitations({
   agentId,

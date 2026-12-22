@@ -343,8 +343,12 @@ export const browserSteps = pgTable(
     agentId: uuid('agent_id')
       .notNull()
       .references(() => agents.id, { onDelete: 'cascade' }),
+    /** The browser session. `agentSessionId` is the agent's own session that opened it. */
     sessionId: uuid('session_id').notNull(),
     runId: uuid('run_id'),
+    agentSessionId: uuid('agent_session_id').references((): AnyPgColumn => agentSessions.id, {
+      onDelete: 'set null',
+    }),
     intentId: uuid('intent_id'),
     site: text('site').notNull(),
     purpose: text('purpose').$type<BrowserPurpose>().notNull(),
@@ -571,6 +575,10 @@ export const emailMessages = pgTable(
     runId: uuid('run_id')
       .unique()
       .references(() => runs.id, { onDelete: 'set null' }),
+    /** The mission this message was handed to. */
+    sessionId: uuid('session_id').references((): AnyPgColumn => agentSessions.id, {
+      onDelete: 'set null',
+    }),
     threadId: uuid('thread_id').notNull(),
     messageId: text('message_id'),
     inReplyTo: text('in_reply_to').array().notNull().default([]),
@@ -579,7 +587,6 @@ export const emailMessages = pgTable(
     /** What the receiving server found for SPF, DKIM and DMARC; null when it did not say. */
     senderAuthentication: text('sender_authentication').$type<'pass' | 'fail'>(),
     skipReason: text('skip_reason'),
-    waitingForCapacity: boolean('waiting_for_capacity').notNull().default(false),
   },
   (table) => [
     unique().on(table.agentId, table.id),
@@ -707,6 +714,8 @@ export const agentSessions = pgTable(
     failures: integer('failures').notNull().default(0),
     lastError: text('last_error'),
     actor: text('actor').notNull(),
+    /** The memories an evaluation may read, fixed when it starts. Null means live memory. */
+    memorySnapshot: jsonb('memory_snapshot').$type<RecalledMemory[]>(),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
     endedAt: timestamp('ended_at', { withTimezone: true }),
@@ -839,7 +848,8 @@ export const introductionProposals = pgTable(
       .primaryKey()
       .references(() => actionIntents.id, { onDelete: 'cascade' }),
     agentId: uuid('agent_id').notNull(),
-    runId: uuid('run_id').notNull(),
+    runId: uuid('run_id'),
+    sessionId: uuid('session_id').references(() => agentSessions.id, { onDelete: 'cascade' }),
     firstPersonId: uuid('first_person_id')
       .notNull()
       .references(() => people.id),
@@ -858,6 +868,10 @@ export const introductionProposals = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
+    check(
+      'introduction_proposals_owner',
+      sql`num_nonnulls(${table.runId}, ${table.sessionId}) = 1`,
+    ),
     check(
       'introduction_proposals_dismissal_pair',
       sql`(${table.dismissedAt} IS NULL) = (${table.dismissedBy} IS NULL)`,
@@ -1003,7 +1017,8 @@ export const webCrawls = pgTable(
   {
     id: uuid('id').defaultRandom().primaryKey(),
     agentId: uuid('agent_id').notNull(),
-    runId: uuid('run_id').notNull(),
+    runId: uuid('run_id'),
+    sessionId: uuid('session_id').references(() => agentSessions.id, { onDelete: 'cascade' }),
     intentId: uuid('intent_id')
       .notNull()
       .unique()
@@ -1028,6 +1043,7 @@ export const webCrawls = pgTable(
     finishedAt: timestamp('finished_at', { withTimezone: true }),
   },
   (table) => [
+    check('web_crawls_owner', sql`num_nonnulls(${table.runId}, ${table.sessionId}) = 1`),
     foreignKey({
       name: 'web_crawls_owned_run_fk',
       columns: [table.agentId, table.runId],
@@ -1045,7 +1061,8 @@ export const webCitations = pgTable(
   {
     id: uuid('id').defaultRandom().primaryKey(),
     agentId: uuid('agent_id').notNull(),
-    runId: uuid('run_id').notNull(),
+    runId: uuid('run_id'),
+    sessionId: uuid('session_id').references(() => agentSessions.id, { onDelete: 'cascade' }),
     intentId: uuid('intent_id')
       .notNull()
       .references(() => actionIntents.id, { onDelete: 'cascade' }),
@@ -1059,6 +1076,7 @@ export const webCitations = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
+    check('web_citations_owner', sql`num_nonnulls(${table.runId}, ${table.sessionId}) = 1`),
     foreignKey({
       name: 'web_citations_owned_run_fk',
       columns: [table.agentId, table.runId],
@@ -1344,7 +1362,8 @@ export const agentMemories = pgTable(
     personValue: text('person_value'),
     note: jsonb('note').$type<MemoryNote>(),
     quote: text('quote').notNull(),
-    runId: uuid('run_id').notNull(),
+    runId: uuid('run_id'),
+    sessionId: uuid('session_id').references(() => agentSessions.id, { onDelete: 'cascade' }),
     sourceKind: text('source_kind').notNull(),
     sourceId: uuid('source_id').notNull(),
     sourceAt: timestamp('source_at', { withTimezone: true }).notNull(),
@@ -1360,6 +1379,7 @@ export const agentMemories = pgTable(
   (table) => [
     unique().on(table.agentId, table.subjectKind, table.identityKey),
     unique().on(table.agentId, table.id),
+    check('agent_memories_owner', sql`num_nonnulls(${table.runId}, ${table.sessionId}) = 1`),
     foreignKey({
       columns: [table.agentId, table.runId],
       foreignColumns: [runs.agentId, runs.id],
@@ -1376,7 +1396,8 @@ export const agentMemoryEvidenceVersions = pgView('agent_memory_evidence_version
   quote: text('quote').notNull(),
   sourceAt: timestamp('source_at', { withTimezone: true }).notNull(),
   correctedBy: text('corrected_by'),
-  runId: uuid('run_id').notNull(),
+  runId: uuid('run_id'),
+  sessionId: uuid('session_id'),
   sourceKind: text('source_kind').notNull(),
   sourceId: uuid('source_id').notNull(),
 }).existing();
@@ -1385,7 +1406,7 @@ const memoryEvidenceColumns = () => ({
   sourceKind: text('source_kind').notNull(),
   sourceId: uuid('source_id').notNull(),
   agentId: uuid('agent_id').notNull(),
-  runId: uuid('run_id').notNull(),
+  runId: uuid('run_id'),
   sourceAt: timestamp('source_at', { withTimezone: true }).notNull(),
   title: text('title'),
   author: text('author'),
@@ -1397,6 +1418,8 @@ const memoryEvidenceColumns = () => ({
   personIdentityId: uuid('person_identity_id'),
   observedAt: timestamp('observed_at', { withTimezone: true }).notNull(),
 });
+/** Every message and post the agent received. */
+export const messageEvidence = pgView('message_evidence', memoryEvidenceColumns()).existing();
 export const runMemoryEvidence = pgView('run_memory_evidence', memoryEvidenceColumns()).existing();
 export const memoryEvidence = pgView('memory_evidence', memoryEvidenceColumns()).existing();
 

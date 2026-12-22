@@ -146,11 +146,7 @@ test('a follow through the X API and one through the browser are the same follow
     values (${id}, 'x', ${`${tag}@example.test`}, ${`own_${tag}`}, 'unused', true)`;
   const follow = () =>
     db().transaction((tx) =>
-      bindBrowserSubmit(
-        tx,
-        { agentId: id, runId: randomUUID() } as Parameters<typeof bindBrowserSubmit>[1],
-        { site: 'x', kind: 'follow', target: `@${handle}` },
-      ),
+      bindBrowserSubmit(tx, id, { site: 'x', kind: 'follow', target: `@${handle}` }, randomUUID()),
     );
   const proposed = await follow();
   if ('error' in proposed) throw new Error(proposed.error);
@@ -163,7 +159,7 @@ test('a follow through the X API and one through the browser are the same follow
   const exists = () => db().transaction((tx) => browserFollowExists(tx, id, handle.toUpperCase()));
   expect(await exists()).toBe(false);
   await sql`insert into action_intents (agent_id, action_type, payload, idempotency_key, decision)
-    values (${id}, 'browser.submit', '{}', ${proposed.candidate.idempotencyKey}, 'allow')`;
+    values (${id}, 'browser.submit', '{}', ${proposed.candidate.idempotencyKey!}, 'allow')`;
   expect(await exists()).toBe(true);
 });
 

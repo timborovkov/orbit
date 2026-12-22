@@ -4,12 +4,14 @@ import { ChevronDown } from 'lucide-react';
 
 import { Moment } from '@/app/moment';
 import { Message, MessageContent } from '@/components/ai-elements/message';
+import { ExternalLink } from '@/components/external-link';
 import type {
   SessionLogAction,
   SessionLogCall,
   SessionLogEntry,
   SessionLogEvent,
   SessionLogProposal,
+  SessionLogSource,
   SessionView,
 } from '@/lib/server/session-queries';
 
@@ -92,6 +94,7 @@ function LogEntry({
             {entry.calls.map((call) => (
               <li key={call.position} className="min-w-0">
                 <LogCall call={call} />
+                {call.sources.length > 0 && <LogSources sources={call.sources} />}
               </li>
             ))}
           </ul>
@@ -163,6 +166,18 @@ function LogCall({ call }: { call: SessionLogCall }) {
         {call.result !== null && <LogText label="Result" text={call.result} />}
       </div>
     </details>
+  );
+}
+
+function LogSources({ sources }: { sources: SessionLogSource[] }) {
+  return (
+    <ul className="muted mt-1 grid min-w-0 gap-1 text-xs" role="list" aria-label="Sources">
+      {sources.map(({ title, url }) => (
+        <li key={url ?? title} className="wrap-anywhere">
+          {url ? <ExternalLink href={url}>{title}</ExternalLink> : title}
+        </li>
+      ))}
+    </ul>
   );
 }
 

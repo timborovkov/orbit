@@ -231,13 +231,23 @@ test('both versions read one snapshot of what the agent remembers, without facts
   await remember('project', 'Shipping to Norway takes nine days.', 'one');
   await remember('person', 'Kari ships to Norway for Acme.', 'two');
   const { comparisonId } = await compare(agent, { text: 'Do you ship to Norway?' });
-  const events = await sql`SELECT i.session_id, i.body FROM session_inbox i
-    JOIN evaluation_comparisons c ON i.session_id IN (c.left_session_id, c.right_session_id)
-    WHERE c.id=${comparisonId} AND i.key='memory'`;
-  expect(events).toHaveLength(2);
-  expect(events[0].body).toBe(events[1].body);
-  expect(events[0].body).toContain('nine days');
-  expect(events[0].body).not.toContain('Kari');
+  const { left_session_id: left, right_session_id: right } = await comparison(comparisonId);
+  const sides =
+    await sql`SELECT memory_snapshot FROM agent_sessions WHERE id IN (${left}, ${right})`;
+  expect(sides).toHaveLength(2);
+  expect(sides[0]).toEqual(sides[1]);
+  expect(sides[0].memory_snapshot).toMatchObject([
+    { subjectKind: 'project', topic: 'Norway', fact: 'Shipping to Norway takes nine days.' },
+  ]);
+
+  const requests = await work(agent.id, (request) =>
+    said(request).includes('search_memory')
+      ? { text: 'Nine days.' }
+      : { calls: [['search_memory', { query: 'Norway' }]] },
+  );
+  const recalled = requests.map(said).filter((text) => text.includes('takes nine days'));
+  expect(recalled).toHaveLength(2);
+  expect(recalled.join()).not.toContain('Kari');
 });
 
 test('a read without a recorded result says so, and names the inputs that have one', async () => {
@@ -261,6 +271,14 @@ test('a read without a recorded result says so, and names the inputs that have o
     recordedInputs: [{ url: 'a' }],
   });
   expect(reached).toBe(0);
+  // A connected tool the agent has is named even when the case recorded nothing for it.
+  const [granted] = evaluationTools([], [], ['web.search', 'x.post', 'knowledge.search']);
+  expect(granted.name).toBe('web_search');
+  expect(evaluationTools([], [], ['web.search', 'x.post', 'knowledge.search'])).toHaveLength(1);
+  const [old] = evaluationTools([], [recorded[1]]);
+  if (old.effect !== 'internal') throw new Error('A recorded tool can leave Orbit');
+  expect(old.name).toBe('web_search');
+  expect((await old.execute({ url: 'b' }, {} as never)).result).toBe('B');
   // Knowledge and skills are Orbit's own and answer the same for both versions.
   const local = { ...service[0], name: 'search_knowledge' } as SessionTool;
   expect(evaluationTools([local], [])[0]).toBe(local);

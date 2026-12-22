@@ -4,7 +4,7 @@ import { db, type Tx } from '@/lib/db';
 import { canEnqueueSimulation } from '@/lib/lifecycle';
 import { redactValue } from '@/lib/observability/redact';
 import { channelAdapter, channelForRun } from '@/lib/runtime/channels/registry';
-import { MEMORY_LIMIT } from '@/lib/runtime/memory/types';
+import { DEEP_MEMORY_LIMIT, type RecalledMemory } from '@/lib/runtime/memory/types';
 import { createSession, endSession, postEvent } from '@/lib/runtime/sessions/store';
 import type { Session } from '@/lib/runtime/sessions/types';
 import { hashContract } from '@/lib/runtime/treg/catalog';
@@ -209,13 +209,16 @@ export async function saveEvaluationCase(input: {
  * Facts about a person stay out. So does anything learned from one when the case is a message
  * from someone else; an administrator's own try may use it.
  */
-async function memorySnapshot(tx: Tx, agentId: string, text: string, ownTry: boolean) {
-  const rows = await tx.execute<{ topic: string; fact: string }>(sql`
+async function recallForCase(tx: Tx, agentId: string, text: string, ownTry: boolean) {
+  const rows = await tx.execute<Omit<RecalledMemory, 'learnedAt'> & { learnedAt: Date | string }>(
+    sql`
     WITH terms AS (
       SELECT string_agg(quote_literal(term), ' | ')::tsquery AS query
       FROM unnest(tsvector_to_array(to_tsvector('english', ${text.slice(0, 2000)}))) AS term
     )
-    SELECT topic, fact FROM agent_memories CROSS JOIN terms
+    SELECT id, revision, subject_kind AS "subjectKind", subject, topic, fact, note,
+      learned_at AS "learnedAt"
+    FROM agent_memories CROSS JOIN terms
     WHERE agent_id = ${agentId} AND subject_kind <> 'person'
       AND (expires_on IS NULL OR expires_on > (now() AT TIME ZONE 'UTC')::date)
       AND search_vector @@ terms.query
@@ -225,8 +228,13 @@ async function memorySnapshot(tx: Tx, agentId: string, text: string, ownTry: boo
           AND evidence.source_id = agent_memories.source_id
           AND (${ownTry} OR evidence.person_identity_id IS NULL))
     ORDER BY ts_rank_cd(search_vector, terms.query) DESC, id
-    LIMIT ${MEMORY_LIMIT}`);
-  return [...rows].map(({ topic, fact }) => `- ${topic}: ${fact}`).join('\n');
+    LIMIT ${DEEP_MEMORY_LIMIT}`,
+  );
+  return [...rows].map(({ note, learnedAt, ...memory }): RecalledMemory => ({
+    ...memory,
+    ...(note && { note }),
+    learnedAt: new Date(learnedAt).toISOString(),
+  }));
 }
 
 export async function startEvaluationComparison(input: {
@@ -264,7 +272,7 @@ export async function startEvaluationComparison(input: {
     if (known.length !== 2) return { error: 'One of the selected configurations is unavailable.' };
 
     const { events } = evaluationCase;
-    const memories = await memorySnapshot(
+    const memorySnapshot = await recallForCase(
       tx,
       agentId,
       events.map(({ body }) => body).join('\n'),
@@ -279,15 +287,8 @@ export async function startEvaluationComparison(input: {
         simulated: true,
         objective: '',
         actor,
+        memorySnapshot,
       });
-      if (memories)
-        await postEvent(tx, sessionId, {
-          key: 'memory',
-          // Remembered facts come from what others said.
-          source: 'external',
-          type: 'memory.snapshot',
-          body: `What you remember that may matter here:\n${memories}`,
-        });
       await postCaseEvent(tx, sessionId, events, 0);
       sides.push(sessionId);
     }

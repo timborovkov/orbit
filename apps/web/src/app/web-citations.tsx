@@ -1,15 +1,13 @@
-import { z } from 'zod';
-
 import { ExternalLink } from '@/components/external-link';
 
-const webSourceSchema = z.object({
-  id: z.number().int().positive(),
-  url: z.string().min(1),
-  title: z.string(),
-  excerpt: z.string(),
-});
+interface WebSource {
+  id: number;
+  url: string;
+  title: string;
+  excerpt: string;
+}
 
-export function WebCitations({ sources }: { sources: z.infer<typeof webSourceSchema>[] }) {
+export function WebCitations({ sources }: { sources: WebSource[] }) {
   if (!sources.length) return null;
   return (
     <ul className="knowledge-citations" aria-label="Web sources">

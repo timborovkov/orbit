@@ -1,6 +1,7 @@
 import 'server-only';
 import { and, asc, desc, eq, gte, inArray, isNull, lt, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
+import { z } from 'zod';
 
 import { requireAdmin } from '@/lib/auth';
 import { db } from '@/lib/db';
@@ -45,6 +46,11 @@ export interface SessionLogAction {
   deliveryReason: string | null;
 }
 
+export interface SessionLogSource {
+  title: string;
+  url: string | null;
+}
+
 export interface SessionLogCall {
   position: number;
   tool: string;
@@ -52,6 +58,8 @@ export interface SessionLogCall {
   status: 'pending' | 'started' | 'done';
   result: string | null;
   failed: boolean;
+  /** The documents and pages the result came from. */
+  sources: SessionLogSource[];
   action: SessionLogAction | null;
 }
 
@@ -105,6 +113,29 @@ const parents = alias(agentSessions, 'parent_session');
 function readable(value: unknown) {
   const text = typeof value === 'string' ? value : JSON.stringify(value, null, 2);
   return text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT)}…` : text;
+}
+
+const sourceList = z.array(
+  z.object({
+    title: z.string(),
+    section: z.string().optional(),
+    page: z.number().optional(),
+    url: z.string().optional(),
+  }),
+);
+
+/** Titles come from documents and pages, and only a web address may become a link. */
+function sourcesOf(tool: string, result: unknown): SessionLogSource[] {
+  if (!['search_knowledge', 'web_search', 'web_read'].includes(tool)) return [];
+  const found = sourceList.safeParse(
+    (result as { untrustedResults?: unknown } | null)?.untrustedResults,
+  );
+  if (!found.success) return [];
+  const sources = found.data.map(({ title, section, page, url }) => ({
+    title: [title || url, section, page && `page ${page}`].filter(Boolean).join(' · '),
+    url: url && /^https?:\/\//i.test(url) ? url : null,
+  }));
+  return [...new Map(sources.map((source) => [source.url ?? source.title, source])).values()];
 }
 
 function assistantText(content: unknown) {
@@ -236,6 +267,7 @@ async function readEntries(sessionId: string, page: { from?: number; before?: nu
               status: call.status,
               result: call.status === 'done' ? readable(result ?? null) : null,
               failed: Boolean(result && typeof result === 'object' && 'error' in result),
+              sources: sourcesOf(call.tool, result),
               action: actionOf.get(`session:${sessionId}:${call.seq}:${call.position}`) ?? null,
             };
           }),
