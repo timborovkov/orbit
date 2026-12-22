@@ -21,7 +21,7 @@ export function SettingSwitch({
   fields: Record<string, string>;
   enabled: boolean;
   title: string;
-  description: ReactNode;
+  description?: ReactNode;
   disabled?: boolean;
   children?: ReactNode;
 }) {
@@ -51,9 +51,11 @@ export function SettingSwitch({
     <div className="setting-switch">
       <div>
         <label htmlFor={id}>{title}</label>
-        <p id={`${id}-description`} className="muted">
-          {description}
-        </p>
+        {description && (
+          <p id={`${id}-description`} className="muted">
+            {description}
+          </p>
+        )}
         {children}
       </div>
       <Switch
@@ -61,7 +63,7 @@ export function SettingSwitch({
         checked={shown}
         onCheckedChange={save}
         disabled={disabled || pending || !hydrated}
-        aria-describedby={`${id}-description`}
+        aria-describedby={description ? `${id}-description` : undefined}
       />
     </div>
   );

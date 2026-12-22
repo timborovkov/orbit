@@ -23,7 +23,8 @@ export function AccountMenu({ email, authDisabled }: { email: string; authDisabl
   const [leaving, startTransition] = useTransition();
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger className="account-trigger" aria-label={`Account, ${email}`}>
+      <DropdownMenuTrigger className="account-trigger">
+        <span className="sr-only">Account, </span>
         <span className="account-initial" aria-hidden="true">
           {email.slice(0, 1).toUpperCase()}
         </span>

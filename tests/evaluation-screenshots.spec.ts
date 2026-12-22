@@ -230,18 +230,29 @@ test('a reviewed tag keeps its version when moved before queuing an eval', async
   });
   const path = `/agents/${agent.id}/versions`;
   await page.goto(path + '?right=' + v1.id);
-  await page.getByRole('textbox', { name: 'New tag' }).fill('baseline');
-  await page.getByRole('button', { name: 'Create tag' }).click();
-  await chooseOption(page.getByLabel('From', { exact: true }), { label: 'baseline (v1)' });
-  await chooseOption(page.getByLabel('To', { exact: true }), v2.id);
-  await page.getByRole('button', { name: 'Compare', exact: true }).click();
-  const evalLink = page.getByRole('link', { name: 'Compare these versions on your cases' });
+  const nameVersion = async (version: number) => {
+    await page.getByRole('button', { name: `More for version ${version}` }).click();
+    await page.getByRole('menuitem', { name: 'Give it a name…' }).click();
+    const panel = page.getByRole('dialog', { name: `Name version ${version}` });
+    await panel.getByLabel('Name', { exact: true }).fill('baseline');
+    await panel.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(panel).toBeHidden();
+  };
+  await nameVersion(1);
+  await expect(page.getByRole('main')).toContainText('· baseline');
+  await page.goto(path + '?right=' + v2.id);
+  await chooseOption(page.getByRole('combobox', { name: 'Compared with' }), {
+    label: 'baseline (v1)',
+  });
+  await expect(page).toHaveURL(/baseline/);
+  await page.getByRole('button', { name: 'More for version 2' }).click();
+  const evalLink = page.getByRole('menuitem', { name: 'Compare on your test cases' });
   await expect(evalLink).toHaveAttribute('href', /baseline/);
   await screenshotToArtifacts(page, 'agent-version-comparison.png');
   const reviewed = await evalLink.getAttribute('href');
-  await page.getByText('Move baseline', { exact: true }).click();
-  await page.getByRole('button', { name: 'Move baseline from v1 to v2' }).click();
-  await expect(page.getByRole('button', { name: 'Remove baseline from v2' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await nameVersion(2);
+  await expect(page.getByRole('main')).toContainText('· baseline');
   const unavailable = new URL(reviewed!, page.url());
   unavailable.searchParams.set('left', '11111111-1111-4111-a111-111111111111');
   await page.goto(unavailable.href);

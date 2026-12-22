@@ -223,7 +223,8 @@ export async function persistTemplate(
   return await db().transaction(async (tx) => {
     const rows = await tx
       .update(templates)
-      .set({ config: { ...config, name: '' }, revision: revision + 1 })
+      // What the form does not send, such as a time zone or routines, stays as it is.
+      .set({ config: { ...previous.config, ...config, name: '' }, revision: revision + 1 })
       .where(and(eq(templates.id, id), eq(templates.revision, revision)))
       .returning();
     if (!rows.length) return false;

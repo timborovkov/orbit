@@ -103,6 +103,14 @@ export async function saveSetting(dialog: Locator) {
   await expect(dialog).toBeHidden();
 }
 
+/** Open the editor of one written text of a brief or a template, and return its field. */
+export async function editText(page: Page, label: string) {
+  await page.getByRole('button', { name: `Edit ${label}`, exact: true }).click();
+  const text = page.getByRole('textbox', { name: label, exact: true });
+  await expect(text).toBeEditable();
+  return text;
+}
+
 /** Choose from a shared Select by the option's submitted value, or by its visible label. */
 export async function chooseOption(trigger: Locator, choice: string | { label: string }) {
   const options = trigger.page().getByRole('option');

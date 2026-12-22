@@ -68,38 +68,36 @@ test('Access tab shows environment default and agent override without revealing 
   await feed.click();
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect(feed).not.toBeChecked();
-  await openAgentPlace(page, 'model');
+  await openAgentPlace(page, 'settings');
 
-  await expect(
-    page.getByRole('heading', { name: 'Connected with the shared key', exact: true }),
-  ).toBeVisible();
-  await expect(page.locator('#credential')).not.toContainText('test-only-env-default');
+  const settings = page.getByRole('main');
+  const row = page.getByRole('button', { name: /^AI model and key/ });
+  await expect(row).toContainText('with the shared key');
+  await expect(settings).not.toContainText('test-only-env-default');
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 1000 });
     await capturePage(page, `test-results/access-environment-Light-${width}.png`);
   }
 
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.getByLabel('OpenRouter API key', { exact: true }).fill('test-only-agent-override');
-  await page.getByRole('button', { name: 'Save key', exact: true }).click();
+  const access = await openSetting(settings, 'AI model and key');
+  await expect(access).not.toContainText('test-only-env-default');
+  await expect(access.getByRole('button', { name: 'Remove its key' })).toHaveCount(0);
+  await access.getByLabel('OpenRouter key', { exact: true }).fill('test-only-agent-override');
+  await saveSetting(access);
   await expect(page.getByText('Key saved.', { exact: true })).toBeVisible();
-  await expect(
-    page.getByRole('heading', { name: 'Connected with its own key', exact: true }),
-  ).toBeVisible();
-  await expect(page.locator('#credential')).not.toContainText('test-only-agent-override');
+  await expect(row).toContainText('with its own key');
+  expect(await page.content()).not.toContain('test-only-agent-override');
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 1000 });
     await capturePage(page, `test-results/access-agent-override-Light-${width}.png`);
   }
 
   await page.setViewportSize({ width: 1440, height: 900 });
+  await openSetting(settings, 'AI model and key');
+  await access.getByRole('button', { name: 'Remove its key', exact: true }).click();
   await page.getByRole('button', { name: 'Remove key', exact: true }).click();
-  await expect(
-    page.getByText('Key removed. The agent now uses the shared one.', {
-      exact: true,
-    }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole('heading', { name: 'Connected with the shared key', exact: true }),
-  ).toBeVisible();
+  await expect(page.getByText('Key removed', { exact: true })).toBeVisible();
+  await access.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(row).toContainText('with the shared key');
 });

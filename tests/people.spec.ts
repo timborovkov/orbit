@@ -6,7 +6,7 @@ import postgres from 'postgres';
 
 import { agentLinks } from '../apps/web/src/lib/agent-links';
 import { capturePage } from './screenshot';
-import { chooseOption, chooseTheme } from './workspace-nav';
+import { chooseOption, chooseTheme, saveSetting } from './workspace-nav';
 
 test('the email and X surfaces share a People record and unlink preserves both sources', async ({
   page,
@@ -117,12 +117,14 @@ test('the email and X surfaces share a People record and unlink preserves both s
       agentLinks.email(agent, { thread, message: message.id }),
     );
     await page.goto(agentLinks.memory(agent));
-    const memory = page.locator('.memory-detail');
-    await memory.locator('summary').click();
-    await memory.getByLabel('Company', { exact: true }).fill('Acme Labs');
-    await memory.getByRole('button', { name: 'Save correction' }).click();
-    await expect(memory.locator('summary')).toContainText('Riley works at Acme Labs.');
-    await memory.getByRole('link', { name: 'View person' }).click();
+    const memory = page.getByRole('button', { name: /Riley works at/ });
+    await memory.click();
+    const correction = page.getByRole('dialog', { name: /^About/ });
+    await correction.getByLabel('Company', { exact: true }).fill('Acme Labs');
+    await saveSetting(correction);
+    await expect(memory).toContainText('Riley works at Acme Labs.');
+    await memory.click();
+    await correction.getByRole('link', { name: /in People$/ }).click();
     await expect(privateFacts.getByText('Acme Labs', { exact: true })).toBeVisible();
     await capturePage(page, testInfo.outputPath('person-memory.png'));
     await chooseOption(page.getByLabel('Agent', { exact: true }), secondAgent);

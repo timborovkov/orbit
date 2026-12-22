@@ -18,6 +18,14 @@ import {
 import { requirePrincipalScope } from '@/lib/principal';
 import { enqueueJob } from '@/lib/queue/jobs';
 import { workspaceKnowledgeIndexingConfigured } from '@/lib/runtime/knowledge/provider';
+import { loadFirecrawlConfig } from '@/lib/runtime/research/connection';
+import {
+  firecrawlClient,
+  FirecrawlError,
+  type ResearchPage,
+} from '@/lib/runtime/research/firecrawl';
+import { parseFirecrawlEnv } from '@/lib/runtime/research/settings';
+import { isPublicPage, publicPageUrl } from '@/lib/runtime/research/urls';
 import {
   agents,
   audit,
@@ -145,7 +153,7 @@ function titleFromFilename(filename: string) {
 export async function uploadKnowledgeDocument(
   actor: string,
   scope: KnowledgeScope,
-  file: { name: string; type: string; size: number; bytes: Uint8Array },
+  file: { name: string; type: string; size: number; bytes: Uint8Array; title?: string },
   source?: { citationId: string; title: string },
 ) {
   requirePrincipalScope('admin');
@@ -180,7 +188,7 @@ export async function uploadKnowledgeDocument(
         id: documentId,
         ...scopeIds(scope),
         filename: file.name,
-        title: source?.title || titleFromFilename(file.name),
+        title: source?.title || file.title || titleFromFilename(file.name),
         webCitationId: source?.citationId,
         contentKind: validated.kind,
         mimeType: validated.mimeType,
@@ -219,6 +227,37 @@ export async function uploadKnowledgeDocument(
   }
 
   return { message: 'Document uploaded and queued for processing.', documentId };
+}
+
+export async function addKnowledgePage(actor: string, scope: KnowledgeScope, address: string) {
+  requirePrincipalScope('admin');
+  await requireAdmin();
+  if (!(await scopeExists(scope))) return { error: 'Knowledge library or agent not found.' };
+  const signal = AbortSignal.timeout(20_000);
+  const url = publicPageUrl(address);
+  if (!url) return { error: 'Enter the full address of a public page, starting with https://.' };
+  let page: ResearchPage;
+  try {
+    if (!(await isPublicPage(url, signal))) return { error: 'This page is not public.' };
+    const connection =
+      scope.kind === 'agent' ? await loadFirecrawlConfig(scope.id) : parseFirecrawlEnv(process.env);
+    page = await firecrawlClient(connection).read(url, signal);
+  } catch (error) {
+    return {
+      error:
+        error instanceof FirecrawlError
+          ? error.message
+          : 'The page could not be read. Check the address and try again.',
+    };
+  }
+  const bytes = new TextEncoder().encode(`Source URL: ${page.url}\n\n${page.content ?? ''}`);
+  return uploadKnowledgeDocument(actor, scope, {
+    title: page.title,
+    name: `web-page-${randomUUID()}.md`,
+    type: 'text/markdown',
+    size: bytes.byteLength,
+    bytes,
+  });
 }
 
 export async function replaceKnowledgeDocument(

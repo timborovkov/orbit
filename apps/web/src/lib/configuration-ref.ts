@@ -17,7 +17,7 @@ export function refChoices(
     ),
     ...versions.map((v) => ({
       value: v.id,
-      label: descriptive ? `Version ${v.version} · ${v.name}` : 'v' + v.version,
+      label: descriptive ? `Version ${v.version} · ${v.name}` : `Version ${v.version}`,
     })),
   ];
   const byId = new Map(versions.map((v) => [v.id, v]));
