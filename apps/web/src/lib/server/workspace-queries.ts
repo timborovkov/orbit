@@ -52,6 +52,7 @@ const tregWriteReview = sql<TregWriteReview | null>`(
 const approvalPostSelection = {
   id: sourceEvents.providerEventId,
   provider: sourceEvents.provider,
+  authorId: sourceEvents.authorId,
   authorUsername: sourceEvents.authorUsername,
   authorName: sourceEvents.authorName,
   text: sourceEvents.text,
@@ -72,6 +73,7 @@ function describeApprovalPost(
     id: string;
     provider: string;
     thread: unknown;
+    authorId: string | null;
     authorUsername: string | null;
     authorName: string | null;
     text: string;
@@ -80,6 +82,7 @@ function describeApprovalPost(
   if (!post) return null;
   return {
     channel: channelLabel(post.provider),
+    authorId: post.authorId && `${post.provider}:${post.authorId}`,
     author: post.authorUsername ? `@${post.authorUsername}` : post.authorName,
     text: post.text,
     href: channelItemHref(post.provider, post.id),

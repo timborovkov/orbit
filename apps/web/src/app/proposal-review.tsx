@@ -72,6 +72,7 @@ export function ProposalReview({
                     actionType: proposal.actionType,
                     recipients: proposal.recipients,
                     author: proposal.sourcePost?.author,
+                    authorId: proposal.sourcePost?.authorId,
                     introduces: proposal.introduces,
                   })}
                 </h3>

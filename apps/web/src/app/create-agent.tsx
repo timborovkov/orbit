@@ -26,6 +26,8 @@ const empty = {
   mission: '',
   templateId: 'blank',
   customMission: false,
+  /** Failed attempts. Each one draws the choices anew, with the chosen one as their default. */
+  attempt: 0,
   error: '',
   errors: {} as { name?: string[]; mission?: string[] },
 };
@@ -119,13 +121,20 @@ export function CreateAgent({ templates }: { templates: Template[] }) {
           className="form-dialog-form"
           noValidate
           action={(data) => {
+            // The form resets when this ends, which puts the radio buttons back to the first choice.
+            data.set('templateId', form.templateId);
             const errors: typeof empty.errors = {};
             const name = form.name.trim();
             const mission = form.mission.trim();
             if (!name || name.length > 80) errors.name = ['Invalid name'];
             if (!mission || mission.length > 2000) errors.mission = ['Invalid mission'];
             if (errors.name || errors.mission) {
-              setForm((previous) => ({ ...previous, error: '', errors }));
+              setForm((previous) => ({
+                ...previous,
+                attempt: previous.attempt + 1,
+                error: '',
+                errors,
+              }));
               if (errors.name) nameInput.current?.focus();
               else missionInput.current?.focus();
               return;
@@ -140,13 +149,18 @@ export function CreateAgent({ templates }: { templates: Template[] }) {
                   toast('Created');
                   router.push(`/agents/${result.agentId}`);
                 } else {
-                  setForm((previous) => ({ ...previous, errors: result.errors }));
+                  setForm((previous) => ({
+                    ...previous,
+                    attempt: previous.attempt + 1,
+                    errors: result.errors,
+                  }));
                   if (result.errors.name?.length) nameInput.current?.focus();
                   else missionInput.current?.focus();
                 }
               } catch {
                 setForm((previous) => ({
                   ...previous,
+                  attempt: previous.attempt + 1,
                   error:
                     'Unable to create agent. Your entries are kept. Check your connection and try again.',
                 }));
@@ -156,7 +170,7 @@ export function CreateAgent({ templates }: { templates: Template[] }) {
         >
           <div className="form-dialog-body">
             <FieldGroup className="form-fields">
-              <fieldset className="job-choice">
+              <fieldset key={form.attempt} className="job-choice">
                 <legend>What should it do?</legend>
                 <div>
                   {jobs.map((template) => (

@@ -42,8 +42,10 @@ export function routineValues({
   const interval = postingInterval(state, connection);
   const discovery = discoverySettings(config);
   const following = settings.following ?? followingSettings.parse({});
-  // Before the first choice both are on, so switching the activity on is enough.
+  // Before the first choice both are on, so switching the activity on is enough. Once it is on,
+  // having neither was a decision.
   const either = enabledTools.has('x.follow') || enabledTools.has('x.unfollow');
+  const first = !either && state.choice === 'off';
   const flag = (name: string, on?: boolean): FormValues => (on ? [[name, 'on']] : []);
   return [
     ['agentId', agentId],
@@ -72,8 +74,8 @@ export function routineValues({
     ['preferredEnd', policy?.preferred?.end ?? ''],
     ['quietStart', policy?.quiet?.start ?? ''],
     ['quietEnd', policy?.quiet?.end ?? ''],
-    ...flag('suggestFollows', !either || enabledTools.has('x.follow')),
-    ...flag('suggestUnfollows', !either || enabledTools.has('x.unfollow')),
+    ...flag('suggestFollows', first || enabledTools.has('x.follow')),
+    ...flag('suggestUnfollows', first || enabledTools.has('x.unfollow')),
     ['strategy', following.strategy],
     ['cleanup', following.cleanup],
     ['consider', following.consider.join('\n')],

@@ -121,6 +121,7 @@ test('a week shows what came in, what was left out and what was decided', async 
   await received('Old post', { refused: 'Older than 2 hours.' });
   await received('Before this week', { ago: 8 * 24 * hour });
   await received('@board_fixture hello', { kind: 'mention' });
+  await received('Read in the timeline', { kind: 'feed-post' });
 
   const { weeks } = await getRoutineBoard(agentId, new Date());
   const search = weeks.get('x.discovery')!;
@@ -167,6 +168,15 @@ test('a planned post can be moved and skipped, but not into the past or quiet ho
   await changePlannedPost(actor, agentId, id, { skip: true });
   expect(await jobTime(id)).toEqual({ at: later.getTime() + 24 * hour, status: 'pending' });
 
+  // Skipping into quiet hours goes on to the next free time instead of failing.
+  await sql`UPDATE agent_configurations
+    SET config=jsonb_set(config,'{routines,x.publication,intervalHours}','8') WHERE id=${configurationId}`;
+  const evening = new Date(noon);
+  evening.setUTCHours(17, 30);
+  await changePlannedPost(actor, agentId, id, { move: evening });
+  expect(await changePlannedPost(actor, agentId, id, { skip: true })).toHaveProperty('message');
+  expect((await jobTime(id)).at).toBe(evening.getTime() + 16 * hour);
+
   // A single post has no rhythm to go on with.
   const single = await addJob('x.publication.opportunity', noon, { oneOff: true });
   await changePlannedPost(actor, agentId, single, { skip: true });
@@ -174,7 +184,7 @@ test('a planned post can be moved and skipped, but not into the past or quiet ho
   // Another agent's page cannot reach this plan.
   expect(await changePlannedPost(actor, randomUUID(), id, { skip: true })).toHaveProperty('error');
   const [{ count }] = await sql`SELECT count(*)::int AS count FROM audit WHERE actor=${actor}`;
-  expect(count).toBe(3);
+  expect(count).toBe(5);
 });
 
 test('checking now brings only the asked routine forward, and not while paused', async () => {
@@ -187,6 +197,13 @@ test('checking now brings only the asked routine forward, and not while paused',
   expect((await jobTime(search)).at).toBeLessThanOrEqual(Date.now());
   expect((await jobTime(mentions)).at).toBe(later.getTime());
   expect(await checkRoutineNow(actor, agentId, 'x_dm.inbox')).toHaveProperty('error');
+
+  // The day in this key is booked again when the check ends, so the running job must let go of it.
+  const following = await addJob('x.following.review', later);
+  await sql`UPDATE jobs SET idempotency_key=${'following:' + agentId} WHERE id=${following}`;
+  await checkRoutineNow(actor, agentId, 'x.following');
+  const [job] = await sql`SELECT idempotency_key FROM jobs WHERE id=${following}`;
+  expect(job!.idempotency_key).toBeNull();
 
   await sql`UPDATE agents SET lifecycle='paused' WHERE id=${agentId}`;
   expect(await checkRoutineNow(actor, agentId, 'x.public-replies')).toHaveProperty('error');

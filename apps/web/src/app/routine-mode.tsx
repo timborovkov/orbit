@@ -29,9 +29,11 @@ function useRoutineSave(values: FormValues, title: string) {
       started?.();
       const form = withChanges(values, ['choice']);
       form.set('choice', choice);
+      form.set('chosen', 'on');
       try {
         const result = await saveRoutine(form);
-        toast(result.error ?? `${title}: ${done}`, result.error ? { variant: 'error' } : undefined);
+        if (result.error) toast(result.error, { variant: 'error' });
+        else toast(result.notice ?? `${title}: ${done}`);
       } catch {
         toast('Unable to save. Check your connection and try again.', { variant: 'error' });
       }

@@ -41,12 +41,15 @@ export function requestText({
   actionType,
   recipients,
   author,
+  authorId,
   introduces,
 }: {
   actionType: string;
   recipients: string[];
-  /** Who wrote the post it is about. Reads better than the platform's own id. */
+  /** Who wrote the post that started the work. Reads better than the platform's own id. */
   author?: string | null;
+  /** The recipient that this author is. The agent can also write to somebody else. */
+  authorId?: string | null;
   /** The two people an introduction is between. */
   introduces?: string[] | null;
 }): string {
@@ -57,9 +60,17 @@ export function requestText({
   // The author of the post is only one side of an introduction.
   if (introducing && !introduces && author && known.length < 2)
     return `${action.ask} ${author} to someone`;
-  const people = author && !introducing ? author : names.format(introduces ?? known);
+  const toAuthor =
+    author &&
+    (recipients.length
+      ? recipients.every((recipient) => recipient === authorId)
+      : action.to === 'by' || actionType === 'escalate');
+  const people = toAuthor && !introducing ? author : names.format(introduces ?? known);
   if (!people) {
     if (action.to === '') return `${action.ask} someone`;
+    // The post is shown next to the request, so its author would be taken for the receiver.
+    if (author && action.to && recipients.length)
+      return `${action.ask} ${action.to} someone other than ${author}`;
     return action.ask;
   }
   if (actionType === 'escalate') return `hand ${people} over to a person`;

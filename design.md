@@ -375,9 +375,10 @@ Every routine reads top to bottom in the same order:
 
 1. **How much it may do**, one segmented control: Off, Only read where that makes
    sense, Ask me first, By itself. Choosing saves at once and grants the
-   permission it needs. Working by itself asks for confirmation. Below it, name
-   what is still missing with the action that fixes it, or the rule in Settings
-   that holds it back.
+   permission it needs, and Off takes it back once no other routine uses it.
+   Changing any other setting never grants one. Working by itself asks for
+   confirmation. Below it, name what is still missing with the action that fixes
+   it, or the rule in Settings that holds it back.
 2. **Next**: the coming time with the actions on it. A post can be drafted now,
    moved or skipped; a check can run now. Publishing adds a week with what was
    posted, what is planned, and dashed times that only follow from the rhythm.

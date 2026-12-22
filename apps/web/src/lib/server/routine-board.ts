@@ -118,7 +118,9 @@ async function routineWeeks(agentId: string, since: Date) {
           WHEN '' THEN 'x.discovery'
           WHEN 'publication' THEN 'x.publication'
           WHEN 'following' THEN 'x.following'
-          ELSE 'x.public-replies' END AS routine,
+          WHEN 'mention' THEN 'x.public-replies'
+          WHEN 'own-post-reply' THEN 'x.public-replies'
+          WHEN 'own-post-quote' THEN 'x.public-replies' END AS routine,
         e.id, e.ingested_at AS at, CASE WHEN e.payload->>'kind' IN ('publication', 'following') THEN NULL
           ELSE '@' || e.author_username END AS author,
         CASE WHEN e.payload->>'kind' IN ('publication', 'following') THEN NULL
@@ -170,6 +172,8 @@ async function routineWeeks(agentId: string, since: Date) {
             sql`, `,
           )})
       ) intent ON true
+      -- What it read in its timeline, or reposts of its own posts, belong to no routine here.
+      WHERE item.routine IS NOT NULL
     ), ranked AS (
       SELECT judged.*,
         row_number() OVER (PARTITION BY routine

@@ -75,6 +75,7 @@ const requestFor = (item: ApprovalItem) =>
     actionType: item.actionType,
     recipients: item.recipients,
     author: item.sourcePost?.author,
+    authorId: item.sourcePost?.authorId,
     introduces: item.introduces,
   });
 

@@ -111,6 +111,7 @@ export async function lockConfiguration(tx: Tx, agentId: string) {
       lifecycle: agents.lifecycle,
       pinnedConfigurationId: agents.pinnedConfigurationId,
       draftHold: agents.draftHold,
+      enabledTools: agents.enabledTools,
     })
     .from(agents)
     .where(eq(agents.id, agentId))

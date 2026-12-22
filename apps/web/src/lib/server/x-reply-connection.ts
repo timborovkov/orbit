@@ -10,7 +10,6 @@ import { and, desc, eq, gt, sql } from 'drizzle-orm';
 import { getAdminEmailForSession, requireAdmin } from '@/lib/auth';
 import { db, type Tx } from '@/lib/db';
 import { env } from '@/lib/env';
-import { canAcceptBackgroundWork } from '@/lib/lifecycle';
 import { lockApprovalAgent } from '@/lib/runtime/approval-work';
 import {
   activeRoutineSetting,
@@ -26,7 +25,7 @@ import {
   xTokenValues,
 } from '@/lib/runtime/x/oauth';
 import { identifyXReplyAccount } from '@/lib/runtime/x/reply-provider';
-import { cancelXWork, previewXPublication, scheduleXWork } from '@/lib/runtime/x/work';
+import { cancelXWork, previewXPublication } from '@/lib/runtime/x/work';
 import { agents, audit, configurations, xOAuthAttempts, xReplyCredentials } from '@/lib/schema';
 import { lockConfiguration, saveNextConfiguration } from '@/lib/server/workspace-mutations';
 
@@ -455,7 +454,6 @@ export async function saveXPublicMaterial(
       )
       .returning({ username: xReplyCredentials.username });
     if (!connection) return { error: xConnectionChanged };
-    if (canAcceptBackgroundWork(agent.lifecycle)) await scheduleXWork(tx, agentId, true);
     await tx
       .insert(audit)
       .values({ actor, action: `Updated the public material for @${connection.username}` });

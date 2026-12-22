@@ -35,7 +35,35 @@ const fields = z.object({
   routineId: z.string().max(80),
 });
 
-export async function saveRoutine(form: FormData) {
+function sendingPermission(routineId: string): Record<string, boolean> {
+  if (routineId === X_PUBLISH_ROUTINE) return { [X_POST_ACTION]: true };
+  if (routineId === X_REPLY_ROUTINE || routineId === X_DISCOVERY_ROUTINE)
+    return { [X_REPLY_ACTION]: true };
+  return {};
+}
+
+const suggestions = [
+  ['x.follow', 'suggestFollows'],
+  ['x.unfollow', 'suggestUnfollows'],
+] as const;
+
+function followingPermissions(form: FormData, switchedOn: boolean, on: boolean) {
+  const wanted = suggestions.map(([action, name]) => [action, form.get(name) === 'on'] as const);
+  const none = wanted.every(([, allowed]) => !allowed);
+  // Switched on with neither, it would have nothing to do.
+  if (switchedOn) return Object.fromEntries(wanted.map(([action, is]) => [action, is || none]));
+  const changed = suggestions.filter(
+    ([, name]) => form.has(`${name}Was`) && (form.get(`${name}Was`) === 'on') !== form.has(name),
+  );
+  if (!changed.length) return {};
+  // Before the first choice both only look allowed, so both are settled together.
+  if (!on) return Object.fromEntries(wanted);
+  return Object.fromEntries(changed.map(([action, name]) => [action, form.has(name)]));
+}
+
+export async function saveRoutine(
+  form: FormData,
+): Promise<{ error?: string; message?: string; notice?: string }> {
   await checkOrigin();
   const actor = await requireAdmin();
   const selection = fields.safeParse(Object.fromEntries(form.entries()));
@@ -127,22 +155,18 @@ export async function saveRoutine(form: FormData) {
     if (on && !configuredXQueries(discovery).length)
       return { error: 'Add something to search for first.' };
   }
-  const permissions: Record<string, boolean> =
-    routineId === followingRoutine && on
-      ? {
-          'x.follow': form.get('suggestFollows') === 'on',
-          'x.unfollow': form.get('suggestUnfollows') === 'on',
-        }
-      : choice === 'ask' || choice === 'auto'
-        ? routineId === X_PUBLISH_ROUTINE
-          ? { [X_POST_ACTION]: true }
-          : routineId === X_REPLY_ROUTINE || routineId === X_DISCOVERY_ROUTINE
-            ? { [X_REPLY_ACTION]: true }
-            : {}
+  // Only choosing how it works gives permission. Changing another setting never does.
+  const chosen = form.get('chosen') === 'on';
+  const permissions =
+    routineId === followingRoutine
+      ? followingPermissions(form, chosen && on, on)
+      : chosen && (choice === 'ask' || choice === 'auto')
+        ? sendingPermission(routineId)
         : {};
   const result = await persistRoutineSetting(actor, agentId, version, routineId, input.data, {
     permissions,
     discovery,
+    chosen,
   });
   revalidatePath(`/agents/${agentId}`);
   return result;

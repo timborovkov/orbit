@@ -117,6 +117,8 @@ export function routineState(
           ? 'automatic'
           : 'approval'
         : held ||
+            // Nothing was chosen and nothing is allowed, so allowing it starts with asking.
+            (action === X_REPLY_ACTION && !enabledTools.has(X_REPLY_ACTION)) ||
             (action !== undefined && channelAction(action)?.action.alwaysRequiresApproval === true)
           ? 'approval'
           : 'automatic');

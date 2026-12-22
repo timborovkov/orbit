@@ -7,6 +7,8 @@ export type ApprovalPost = {
   thread?: XThreadContext;
   channel: string;
   author: string | null;
+  /** The author as a stored recipient. */
+  authorId?: string | null;
   href: string | null;
   text: string;
 };

@@ -17,11 +17,26 @@ test('a request reads as what the agent wants to do', () => {
 });
 
 test('a request names the author of a post, never the platform’s own id', () => {
-  expect(requestText({ actionType: 'x.reply', recipients: ['x:42'], author: '@ops_lead' })).toBe(
+  const post = { author: '@ops_lead', authorId: 'x:42' };
+  expect(requestText({ actionType: 'x.reply', recipients: ['x:42'], ...post })).toBe(
     'reply on X to @ops_lead',
   );
+  expect(requestText({ actionType: 'like', recipients: [], ...post })).toBe(
+    'like a post by @ops_lead',
+  );
+  expect(requestText({ actionType: 'x.post', recipients: [], ...post })).toBe('post on X');
   expect(requestText({ actionType: 'x.reply', recipients: ['x:42'] })).toBe('reply on X');
   expect(requestText({ actionType: 'x.follow', recipients: ['x:42'] })).toBe('follow someone');
+});
+
+test('a request names who receives it, even when somebody else wrote the post', () => {
+  const post = { author: '@ops_lead', authorId: 'x:42' };
+  expect(requestText({ actionType: 'email.send', recipients: ['bob@example.test'], ...post })).toBe(
+    'send an email to bob@example.test',
+  );
+  expect(requestText({ actionType: 'x.reply', recipients: ['x:7'], ...post })).toBe(
+    'reply on X to someone other than @ops_lead',
+  );
 });
 
 test('an introduction names both sides, or says the other one is still open', () => {

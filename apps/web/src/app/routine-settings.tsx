@@ -479,6 +479,11 @@ function FollowingRows({ state, values }: RoutineSettingsInput) {
           action={saveRoutine}
           wide
         >
+          <input
+            type="hidden"
+            name={`${permission}Was`}
+            value={field.has(permission) ? 'on' : ''}
+          />
           <div className="check-list">
             <CheckField name={permission} checked={field.has(permission)}>
               {allow}
