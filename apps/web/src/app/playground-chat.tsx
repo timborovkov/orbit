@@ -4,7 +4,7 @@ import { useState } from 'react';
 
 import { useRouter } from 'next/navigation';
 
-import { ChevronDown, Eraser, FlaskConical, ShieldCheck } from 'lucide-react';
+import { Eraser, FlaskConical, ShieldCheck } from 'lucide-react';
 
 import { Moment } from '@/app/moment';
 import { PlaygroundComposer } from '@/app/playground-composer';
@@ -280,16 +280,13 @@ function TryDetails({ agentId, session }: { agentId: string; session: SessionVie
         </div>
       </details>
       <details className="form-disclosure" key={session.id}>
-        <summary>
-          Save as evaluation case
-          <ChevronDown size={14} className="disclosure-chevron" aria-hidden="true" />
-        </summary>
+        <summary>Save as evaluation case</summary>
         <div className="form-disclosure-body">
           <SaveCaseForm
             agentId={agentId}
             sourceKind="session"
             sourceId={session.id}
-            defaultTitle={(opening ?? 'Try').slice(0, 80)}
+            defaultTitle={(opening ?? 'Try').replace(/^From .*:\n/, '').slice(0, 80)}
           />
         </div>
       </details>
