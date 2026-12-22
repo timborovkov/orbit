@@ -336,7 +336,7 @@
 }
 
 /* A page that is one conversation fills the window, with its composer at the bottom. */
-.console-shell:has(.admin-chat-main, .playground-panel) {
+.console-shell:has(.conversation-page) {
   display: flex;
   flex-direction: column;
   height: 100dvh;
@@ -344,8 +344,7 @@
 
   .console-content,
   .workspace-main,
-  .playground-panel,
-  .playground-chat {
+  .conversation-page {
     display: flex;
     flex: 1 0 auto;
     flex-direction: column;
@@ -354,11 +353,6 @@
     width: 100%;
     padding-bottom: max(16px, env(safe-area-inset-bottom));
   }
-}
-.playground-panel {
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface);
 }
 
 @media (hover: hover) and (pointer: fine) {

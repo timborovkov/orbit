@@ -55,6 +55,10 @@ export function parseDiscoveryForm(form: FormData) {
 /** Parse one separately saved part of an agent's configuration. */
 export function parseConfigSection(section: Exclude<ConfigSection, 'discovery'>, form: FormData) {
   if (section === 'brief')
-    return configSectionSchemas.brief.safeParse(Object.fromEntries(form.entries()));
+    return configSectionSchemas.brief.safeParse({
+      ...Object.fromEntries(form.entries()),
+      // Cleared means UTC again. A form without the field leaves the saved one alone.
+      ...(form.get('timeZone') === '' && { timeZone: undefined }),
+    });
   return configSectionSchemas.models.safeParse({ models: modelsInput(form) });
 }

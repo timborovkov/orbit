@@ -1,6 +1,6 @@
 import 'server-only';
 
-import { and, asc, desc, eq, isNotNull, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, or, type SQL, sql } from 'drizzle-orm';
 
 import { requireAdmin } from '@/lib/auth';
 import { db } from '@/lib/db';
@@ -93,100 +93,19 @@ const introducedNames = sql<
   string[] | null
 >`case when ${introductionProposals.id} is not null then json_build_array(${introductionProposals.firstDisclosure}->>'name', ${introductionProposals.secondDisclosure}->>'name') end`;
 
-export async function getApprovalsInbox(filterAgentId?: string, filterRunId?: string) {
-  await requireAdmin();
-  const agentFilter = filterAgentId ? eq(actionIntents.agentId, filterAgentId) : undefined;
-  const runFilter = filterRunId
-    ? or(eq(actionIntents.runId, filterRunId), eq(introductionProposals.runId, filterRunId))
-    : undefined;
-  const [team, items, pending, pendingTotal, controlRows] = await Promise.all([
-    db()
-      .select({ id: agents.id, name: agents.name, lifecycle: agents.lifecycle })
-      .from(agents)
-      .orderBy(asc(agents.name)),
-    db()
-      .select({
-        id: actionIntents.id,
-        agentId: actionIntents.agentId,
-        agentName: agents.name,
-        agentLifecycle: agents.lifecycle,
-        runId: approvalRunId,
-        logEntry: actionLogEntry,
-        introductionId: introductionProposals.id,
-        assignedIntroduction: sql<boolean>`${introductionProposals.secondDisclosure}->>'sourceKind' = 'assignment'`,
-        payload: actionIntents.payload,
-        actionType: actionIntents.actionType,
-        tregWriteReview,
-        richDraft: sql<boolean>`coalesce(${actionIntents.payload}->>'richDraft','false')='true'`,
-        draft: sql<string | null>`${actionIntents.payload}->>'draft'`,
-        subject: sql<string | null>`${actionIntents.payload}->>'subject'`,
-        followingAccount: sql<
-          string | null
-        >`case when ${actionIntents.actionType} in ('x.follow','x.unfollow') then ${actionIntents.payload}->>'username' end`,
-        followingEvidence: sql<
-          string | null
-        >`case when ${actionIntents.actionType} in ('x.follow','x.unfollow') then ${actionIntents.payload}->>'evidence' end`,
-        reason: sql<string | null>`${actionIntents.payload}->>'reason'`,
-        recipients: actionIntents.recipients,
-        introduces: introducedNames,
-        sourcePost: approvalPostSelection,
-        status: actionIntents.reviewStatus,
-        createdAt: actionIntents.createdAt,
-        reviewedBy: actionIntents.reviewedBy,
-        reviewedAt: actionIntents.reviewedAt,
-        reviewExpiresAt: actionIntents.reviewExpiresAt,
-        reviewNote: actionIntents.reviewNote,
-      })
-      .from(actionIntents)
-      .innerJoin(agents, eq(agents.id, actionIntents.agentId))
-      .leftJoin(introductionProposals, eq(introductionProposals.reviewIntentId, actionIntents.id))
-      .leftJoin(sourceEvents, approvalPostJoin)
-      .where(and(isNotNull(actionIntents.reviewStatus), agentFilter, runFilter))
-      .orderBy(sql`(${actionIntents.reviewStatus} = 'pending') DESC`, desc(actionIntents.createdAt))
-      .limit(100),
-    db()
-      .select({ count: sql<number>`count(*)::int` })
-      .from(actionIntents)
-      .leftJoin(introductionProposals, eq(introductionProposals.reviewIntentId, actionIntents.id))
-      .where(and(eq(actionIntents.reviewStatus, 'pending'), agentFilter, runFilter)),
-    getPendingApprovalCount(),
-    db().select({ paused: controls.paused }).from(controls).where(eq(controls.id, 1)).limit(1),
-  ]);
-  const agentStates = Object.fromEntries(team.map((agent) => [agent.id, agent.lifecycle]));
-  return {
-    team: team.map(({ id, name }) => ({ id, name })),
-    items: await Promise.all(
-      items.map(async ({ assignedIntroduction, payload, sourcePost, ...item }) => ({
-        ...item,
-        dmThreadId:
-          item.actionType === 'x_dm.reply' && typeof payload.threadId === 'string'
-            ? payload.threadId
-            : null,
-        sourcePost: item.followingAccount ? null : describeApprovalPost(sourcePost),
-        blockedReason:
-          assignedIntroduction &&
-          item.status === 'pending' &&
-          item.actionType === EMAIL_INTRODUCTION_ACTION
-            ? await emailIntroductionReviewFailure(db(), { ...item, payload })
-            : undefined,
-      })),
-    ),
-    pendingCount: pending[0]?.count ?? 0,
-    totalPendingCount: pendingTotal,
-    globalPaused: controlRows[0]?.paused ?? true,
-    agentStates,
-  };
-}
-
-/** What one agent asked for, waiting requests first. */
-export async function listAgentReviews(id: string) {
-  await requireAdmin();
-  const reviews = await db()
+/** Requests with everything a decision rests on, waiting ones first. */
+async function requests(where: SQL | undefined, limit: number) {
+  const rows = await db()
     .select({
       id: actionIntents.id,
-      dmThreadId: sql<string | null>`${actionIntents.payload}->>'threadId'`,
-      runId: actionIntents.runId,
+      agentId: actionIntents.agentId,
+      agentName: agents.name,
+      agentLifecycle: agents.lifecycle,
+      runId: approvalRunId,
       logEntry: actionLogEntry,
+      introductionId: introductionProposals.id,
+      assignedIntroduction: sql<boolean>`${introductionProposals.secondDisclosure}->>'sourceKind' = 'assignment'`,
+      payload: actionIntents.payload,
       actionType: actionIntents.actionType,
       tregWriteReview,
       richDraft: sql<boolean>`coalesce(${actionIntents.payload}->>'richDraft','false')='true'`,
@@ -205,17 +124,78 @@ export async function listAgentReviews(id: string) {
       status: actionIntents.reviewStatus,
       createdAt: actionIntents.createdAt,
       reviewedBy: actionIntents.reviewedBy,
-      introductionId: introductionProposals.id,
+      reviewedAt: actionIntents.reviewedAt,
+      reviewExpiresAt: actionIntents.reviewExpiresAt,
+      reviewNote: actionIntents.reviewNote,
     })
     .from(actionIntents)
+    .innerJoin(agents, eq(agents.id, actionIntents.agentId))
     .leftJoin(introductionProposals, eq(introductionProposals.reviewIntentId, actionIntents.id))
     .leftJoin(sourceEvents, approvalPostJoin)
-    .where(and(eq(actionIntents.agentId, id), isNotNull(actionIntents.reviewStatus)))
+    .where(and(isNotNull(actionIntents.reviewStatus), where))
     .orderBy(sql`(${actionIntents.reviewStatus} = 'pending') DESC`, desc(actionIntents.createdAt))
-    .limit(50);
-  return reviews.map(({ sourcePost, ...review }) => ({
-    ...review,
-    sourcePost: review.followingAccount ? null : describeApprovalPost(sourcePost),
-  }));
+    .limit(limit);
+  return await Promise.all(
+    rows.map(async ({ assignedIntroduction, payload, sourcePost, ...item }) => ({
+      ...item,
+      dmThreadId:
+        item.actionType === 'x_dm.reply' && typeof payload.threadId === 'string'
+          ? payload.threadId
+          : null,
+      sourcePost: item.followingAccount ? null : describeApprovalPost(sourcePost),
+      blockedReason:
+        assignedIntroduction &&
+        item.status === 'pending' &&
+        item.actionType === EMAIL_INTRODUCTION_ACTION
+          ? await emailIntroductionReviewFailure(db(), { ...item, payload })
+          : undefined,
+    })),
+  );
 }
-export type AgentReview = Awaited<ReturnType<typeof listAgentReviews>>[number];
+export type ApprovalItem = Awaited<ReturnType<typeof requests>>[number];
+
+export async function getApprovalsInbox(filterAgentId?: string, filterRunId?: string) {
+  await requireAdmin();
+  const agentFilter = filterAgentId ? eq(actionIntents.agentId, filterAgentId) : undefined;
+  const runFilter = filterRunId
+    ? or(eq(actionIntents.runId, filterRunId), eq(introductionProposals.runId, filterRunId))
+    : undefined;
+  const [team, items, pending, pendingTotal, controlRows] = await Promise.all([
+    db().select({ id: agents.id, name: agents.name }).from(agents).orderBy(asc(agents.name)),
+    requests(and(agentFilter, runFilter), 100),
+    db()
+      .select({ count: sql<number>`count(*)::int` })
+      .from(actionIntents)
+      .leftJoin(introductionProposals, eq(introductionProposals.reviewIntentId, actionIntents.id))
+      .where(and(eq(actionIntents.reviewStatus, 'pending'), agentFilter, runFilter)),
+    getPendingApprovalCount(),
+    db().select({ paused: controls.paused }).from(controls).where(eq(controls.id, 1)).limit(1),
+  ]);
+  return {
+    team,
+    items,
+    pendingCount: pending[0]?.count ?? 0,
+    totalPendingCount: pendingTotal,
+    globalPaused: controlRows[0]?.paused ?? true,
+  };
+}
+
+/** The requests to decide first: what expires soonest, then what has waited longest. */
+export async function getUrgentRequests(limit: number) {
+  await requireAdmin();
+  const first = db()
+    .select({ id: actionIntents.id })
+    .from(actionIntents)
+    .where(eq(actionIntents.reviewStatus, 'pending'))
+    .orderBy(sql`${actionIntents.reviewExpiresAt} ASC NULLS LAST`, asc(actionIntents.createdAt))
+    .limit(limit);
+  const items = await requests(inArray(actionIntents.id, first), limit);
+  const due = (item: ApprovalItem) => item.reviewExpiresAt?.getTime() ?? Infinity;
+  return items.toSorted((a, b) => due(a) - due(b) || a.createdAt.getTime() - b.createdAt.getTime());
+}
+
+/** What one agent asked for, waiting requests first. */
+export async function listAgentReviews(id: string) {
+  await requireAdmin();
+  return await requests(eq(actionIntents.agentId, id), 50);
+}

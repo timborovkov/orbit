@@ -1,7 +1,7 @@
 import { BookOpen } from 'lucide-react';
 
 import { EmptyState } from '@/components/empty-state';
-import { LibraryHeading } from '@/components/library-table';
+import { LibraryHeading } from '@/components/library-heading';
 import { ListRows } from '@/components/list-row';
 import { ListSearch } from '@/components/list-search';
 import { SkillPanel } from '@/components/skill-panel';

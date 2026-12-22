@@ -26,7 +26,7 @@ test('Try it out keeps a try over a reload and shows what the agent did', async 
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await openNewAgent(page);
   await page.getByLabel(/^Name/).fill('Recovery fixture');
-  await page.getByLabel(/^Mission/).fill('Answer support questions.');
+  await page.getByLabel('What should it do?').fill('Answer support questions.');
   await page.getByRole('button', { name: 'Create agent', exact: true }).click();
   await expect(page).toHaveURL(/\/agents\//);
   await openAgentPlace(page, 'try it out');
@@ -42,8 +42,10 @@ test('Try it out keeps a try over a reload and shows what the agent did', async 
   });
   expect(invalid.status()).toBe(400);
 
-  await page.locator('.playground-options > summary').click();
-  await page.getByLabel('Who it is talking to', { exact: true }).fill('sam@example.com');
+  await page.getByRole('button', { name: 'Change', exact: true }).click();
+  await page.getByLabel('Their name or handle').fill('sam@example.com');
+  await page.getByRole('button', { name: 'Done', exact: true }).click();
+  await expect(page.getByText('From sam@example.com')).toBeVisible();
   await page.getByLabel('Message or post', { exact: true }).fill(input);
   const request = page.waitForRequest(
     (candidate) => candidate.method() === 'POST' && new URL(candidate.url()).pathname === route,
@@ -58,7 +60,7 @@ test('Try it out keeps a try over a reload and shows what the agent did', async 
 
   // Nothing depends on this page staying open.
   await page.reload();
-  await page.getByText('Earlier tries', { exact: true }).click();
+  await page.getByRole('button', { name: 'Earlier tries' }).click();
   await page.getByRole('button', { name: new RegExp(input.replace('?', '\\?')) }).click();
   const transcript = page.getByRole('log');
   await expect(transcript).toContainText(input);
@@ -90,15 +92,20 @@ test('Try it out keeps a try over a reload and shows what the agent did', async 
     transcript.getByText('Here is <b>your</b> deterministic support reply.', { exact: true }),
   ).toBeVisible();
   await expect(transcript.getByRole('list', { name: 'What it did' })).toContainText('Update plan');
-  await page.getByText('Plan and notes', { exact: true }).click();
+  const more = page.getByRole('button', { name: 'More about this try' });
+  await more.click();
+  await page.getByRole('menuitem', { name: 'Plan and notes' }).click();
   await expect(page.getByRole('region', { name: 'Plan' })).toContainText('Explain the reset link.');
-  await page.getByText('Save as evaluation case', { exact: true }).click();
-  await page.getByRole('button', { name: 'Save as a test case', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await more.click();
+  await page.getByRole('menuitem', { name: 'Save as test case' }).click();
   const saved = page.getByRole('dialog', { name: 'Save as a test case' });
   await saved.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(saved).toBeHidden();
   await expect(page.getByText('Saved. You find it in Settings, Test cases.')).toBeVisible();
 
   await page.getByRole('button', { name: 'Start over', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'What might someone ask?' })).toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: 'What might someone ask Recovery fixture?' }),
+  ).toBeVisible();
 });

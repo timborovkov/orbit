@@ -1,13 +1,13 @@
 'use client';
 
-import { useState } from 'react';
+import { useId, useState } from 'react';
 
 import { saveStartingTools } from '@/actions/tool-access';
-import { useHydrated } from '@/app/use-hydrated';
-import { WorkspaceForm } from '@/app/workspace-form';
-import { ChoiceSelect } from '@/components/ui/choice-select';
+import { EditRow } from '@/components/edit-row';
+import { Input } from '@/components/ui/input';
 import type { ToolDefaults } from '@/lib/starting-tools';
 
+/** What a new agent may do from the start. A template adds to the workspace or leaves out. */
 export function StartingTools({
   options,
   initial,
@@ -21,59 +21,96 @@ export function StartingTools({
   template?: string;
   revision: number;
 }) {
-  const hydrated = useHydrated();
-  const [draft, setDraft] = useState(() => ({
-    grant: initial.grant.filter((id) => Object.hasOwn(options, id)),
-    remove: initial.remove.filter((id) => Object.hasOwn(options, id)),
-  }));
-  const removed = new Set(draft.remove),
-    granted = new Set(draft.grant),
-    inherited = new Set(workspaceGrant);
+  const on = Object.entries(options)
+    .filter(([id]) => startsWith(initial, workspaceGrant, id))
+    .map(([, label]) => label);
   return (
-    <WorkspaceForm
+    <EditRow
+      label="Starting abilities"
+      value={
+        on.length
+          ? `${on.slice(0, 3).join(', ')}${on.length > 3 ? ` and ${on.length - 3} more` : ''}`
+          : 'None'
+      }
+      unset={!on.length}
+      description={
+        template
+          ? 'Only for agents created from now on. The rest follows the workspace.'
+          : 'Every template starts from these. Only for agents created from now on.'
+      }
+      size="wide"
       action={saveStartingTools}
-      label="Save starting tools"
-      saveState
-      saveHint="Applies when a new agent is created."
     >
       {template && <input type="hidden" name="template" value={template} />}
       <input type="hidden" name="revision" value={revision} />
+      <ToolChoice options={options} initial={initial} workspaceGrant={workspaceGrant} />
+    </EditRow>
+  );
+}
+
+const startsWith = ({ grant, remove }: ToolDefaults, workspaceGrant: string[], id: string) =>
+  !remove.includes(id) && (grant.includes(id) || workspaceGrant.includes(id));
+
+function ToolChoice({
+  options,
+  initial,
+  workspaceGrant,
+}: {
+  options: Record<string, string>;
+  initial: ToolDefaults;
+  workspaceGrant: string[];
+}) {
+  const id = useId();
+  const [draft, setDraft] = useState(() => ({
+    grant: initial.grant.filter((tool) => Object.hasOwn(options, tool)),
+    remove: initial.remove.filter((tool) => Object.hasOwn(options, tool)),
+  }));
+  const [search, setSearch] = useState('');
+  const visible = Object.entries(options).filter(([, label]) =>
+    label.toLowerCase().includes(search.trim().toLowerCase()),
+  );
+
+  function change(tool: string, wanted: boolean) {
+    const inherited = workspaceGrant.includes(tool);
+    const grant = draft.grant.filter((other) => other !== tool);
+    const remove = draft.remove.filter((other) => other !== tool);
+    if (wanted && !inherited) grant.push(tool);
+    if (!wanted && inherited) remove.push(tool);
+    setDraft({ grant, remove });
+  }
+
+  return (
+    <>
       <input type="hidden" name="defaults" value={JSON.stringify(draft)} />
-      <div className="grid gap-2 sm:grid-cols-2">
-        {Object.entries(options).map(([id, label]) => (
-          <label
-            key={id}
-            className="flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm"
-          >
-            {label}
-            <ChoiceSelect
-              className="w-auto"
-              disabled={!hydrated}
-              value={removed.has(id) ? 'remove' : granted.has(id) ? 'grant' : ''}
-              onValueChange={(value) =>
-                setDraft({
-                  grant: [
-                    ...draft.grant.filter((v) => v !== id),
-                    ...(value === 'grant' ? [id] : []),
-                  ],
-                  remove: [
-                    ...draft.remove.filter((v) => v !== id),
-                    ...(value === 'remove' ? [id] : []),
-                  ],
-                })
-              }
-              options={[
-                {
-                  value: '',
-                  label: template ? 'Inherit · ' + (inherited.has(id) ? 'on' : 'off') : 'Off',
-                },
-                { value: 'grant', label: 'Grant' },
-                ...(template ? [{ value: 'remove', label: 'Exclude' }] : []),
-              ]}
+      <Input
+        type="search"
+        aria-label="Find an ability"
+        placeholder="Find an ability"
+        value={search}
+        onChange={(event) => {
+          setSearch(event.target.value);
+        }}
+        onKeyDown={(event) => {
+          // Enter here looks something up. It must not save the panel.
+          if (event.key === 'Enter') event.preventDefault();
+        }}
+      />
+      <div className="tool-choice">
+        {visible.map(([tool, label]) => (
+          <label key={tool} className="check-field" htmlFor={`${id}-${tool}`}>
+            <input
+              id={`${id}-${tool}`}
+              type="checkbox"
+              checked={startsWith(draft, workspaceGrant, tool)}
+              onChange={(event) => {
+                change(tool, event.target.checked);
+              }}
             />
+            {label}
           </label>
         ))}
+        {!visible.length && <p className="muted">Nothing is called that.</p>}
       </div>
-    </WorkspaceForm>
+    </>
   );
 }

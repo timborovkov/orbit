@@ -1,13 +1,12 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { type ReactNode, useRef, useState } from 'react';
 
 import { useRouter } from 'next/navigation';
 
-import { Eraser, FlaskConical, ShieldCheck } from 'lucide-react';
+import { ArrowUp, Ellipsis } from 'lucide-react';
 
 import { Moment } from '@/app/moment';
-import { PlaygroundComposer } from '@/app/playground-composer';
 import { SaveCaseForm } from '@/app/save-evaluation-case-form';
 import { SessionProgress } from '@/app/session-live';
 import { SessionLog, SessionWork } from '@/app/session-log';
@@ -19,10 +18,22 @@ import {
   ConversationEmptyState,
   ConversationScrollButton,
 } from '@/components/ai-elements/conversation';
+import {
+  PromptInput,
+  PromptInputSubmit,
+  PromptInputTextarea,
+} from '@/components/ai-elements/prompt-input';
 import { Button } from '@/components/ui/button';
 import { ChoiceSelect } from '@/components/ui/choice-select';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
+import { Sheet, SheetClose, SheetContent, SheetTrigger } from '@/components/ui/sheet';
 import type { VersionSummary } from '@/lib/configuration-ref';
 import {
   playgroundEffectiveConfigurationId,
@@ -71,21 +82,22 @@ export function PlaygroundChat({
     versionSelection,
     currentConfigurationId,
   );
-  const [from, setFrom] = useState<'external' | 'administrator'>('external');
-  const [sender, setSender] = useState('');
+  const [writer, setWriter] = useState<Writer>({ from: 'external', sender: '' });
   const [draft, setDraft] = useState('');
   // Kept until a message arrived, so that sending it again cannot deliver it twice.
   const messageId = useRef<string>(undefined);
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
   const ended = session?.status === 'ended';
+  const canWrite = canSimulate && !ended && !sending;
 
   async function onSubmit(input: string) {
     const text = input.trim();
-    if (!text || sending || !canSimulate || ended) return;
+    if (!text || !canWrite) return;
     setError('');
     setSending(true);
-    const name = sender.trim();
+    const { from } = writer;
+    const name = writer.sender.trim();
     messageId.current ??= crypto.randomUUID();
     try {
       const sent = await postMessage(`/api/agents/${agentId}/chat`, {
@@ -113,7 +125,7 @@ export function PlaygroundChat({
   async function show(sessionId: string) {
     setError('');
     await open(sessionId).catch(() =>
-      setError('Could not load this try. Open it again under Earlier tries.'),
+      setError('Could not load this try. Open it again from Earlier tries.'),
     );
   }
 
@@ -136,40 +148,34 @@ export function PlaygroundChat({
   }
 
   return (
-    <div className="playground-chat">
-      <div className="playground-chat-heading">
+    <section id="simulation" className="conversation-page" aria-labelledby="try-heading">
+      <header className="conversation-heading">
+        <h2 id="try-heading">Try it out</h2>
+        <p>Nothing is sent.</p>
         <div>
-          <h2>Try it out</h2>
-          <p className="muted">
-            Write something {agentName} might receive and see what it would do. Nothing is sent.
-          </p>
+          {!session && tries.length > 0 && (
+            <EarlierTries tries={tries} onOpen={(id) => void show(id)} />
+          )}
+          {session && (
+            <>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => void startOver()}
+                disabled={sending}
+              >
+                Start over
+              </Button>
+              <TryMenu key={session.id} agentId={agentId} session={session} />
+            </>
+          )}
         </div>
-        {session && (
-          <Button
-            type="button"
-            variant="ghost"
-            className="playground-clear"
-            onClick={() => void startOver()}
-            disabled={sending}
-          >
-            <Eraser size={16} aria-hidden="true" />
-            Start over
-          </Button>
-        )}
-      </div>
+      </header>
 
-      {!canSimulate && (
-        <div className="run-notice">
-          <ShieldCheck size={18} aria-hidden="true" />
-          <p>{lifecycleBlockMessage(lifecycle)}</p>
-        </div>
-      )}
+      {!canSimulate && <p className="run-notice">{lifecycleBlockMessage(lifecycle)}</p>}
 
-      {!session && tries.length > 0 && (
-        <EarlierTries tries={tries} onOpen={(id) => void show(id)} />
-      )}
-
-      <div className="playground-chat-shell">
+      <div className="conversation-shell">
         <PlaygroundConversation
           session={session}
           lost={lost}
@@ -177,47 +183,107 @@ export function PlaygroundChat({
           canTry={canSimulate}
           onExample={setDraft}
         />
-        <PlaygroundComposer
-          enabled={canSimulate && !ended}
-          sending={sending}
-          draft={draft}
-          onDraftChange={setDraft}
-          error={error}
-          onSubmit={(text) => void onSubmit(text)}
-          onAttachment={() => {
-            setError('Attachments are not supported yet. Paste a post or question as text only.');
-          }}
-        />
-      </div>
-
-      {session && <TryDetails agentId={agentId} session={session} />}
-
-      <details className="form-disclosure playground-options">
-        <summary>Options</summary>
-        <div className="form-disclosure-body form-grid">
-          {!session && (
-            <Field>
-              <FieldLabel htmlFor="run-version">Which brief to try</FieldLabel>
-              <VersionPicker
-                id="run-version"
-                label="Which brief to try"
-                descriptive
-                versions={versions}
-                value={configurationId}
-                onChange={(value) =>
-                  setVersionSelection({ baseId: currentConfigurationId, overrideId: value })
-                }
-              />
-            </Field>
+        <div className="conversation-foot">
+          <PromptInput
+            className="composer"
+            onAttachment={() => {
+              setError('Paste a post or question as text. Files cannot be added.');
+            }}
+            onSubmit={(text) => void onSubmit(text)}
+          >
+            <PromptInputTextarea
+              aria-label="Message or post"
+              placeholder={`Write something ${agentName} might receive`}
+              rows={1}
+              disabled={!canWrite}
+              maxLength={16_000}
+              value={draft}
+              onChange={(event) => {
+                setDraft(event.target.value);
+              }}
+            />
+            <PromptInputSubmit
+              disabled={!canWrite || !draft.trim()}
+              size="icon-sm"
+              className="composer-send"
+            >
+              <ArrowUp aria-hidden="true" />
+            </PromptInputSubmit>
+          </PromptInput>
+          {error && (
+            <p role="alert" className="form-error">
+              {error}
+            </p>
           )}
+          <TryOptions
+            agentName={agentName}
+            writer={writer}
+            onWriter={setWriter}
+            otherVersion={!session && versionSelection.overrideId !== null}
+            version={
+              !session && (
+                <VersionPicker
+                  id="run-version"
+                  label="Which brief to try"
+                  descriptive
+                  versions={versions}
+                  value={configurationId}
+                  onChange={(value) =>
+                    setVersionSelection({ baseId: currentConfigurationId, overrideId: value })
+                  }
+                />
+              )
+            }
+          />
+        </div>
+      </div>
+    </section>
+  );
+}
+
+interface Writer {
+  from: 'external' | 'administrator';
+  /** A name or handle of someone outside. */
+  sender: string;
+}
+
+/** Who writes and to which brief, said in words. Changing it takes a panel. */
+function TryOptions({
+  agentName,
+  writer: { from, sender },
+  onWriter,
+  version,
+  otherVersion,
+}: {
+  agentName: string;
+  writer: Writer;
+  onWriter: (writer: Writer) => void;
+  /** Chooses the brief. A try that has started keeps its own. */
+  version: ReactNode;
+  otherVersion: boolean;
+}) {
+  return (
+    <Sheet>
+      <p className="conversation-topic">
+        From {from === 'administrator' ? 'you' : sender.trim() || 'someone outside'}
+        {otherVersion && ', to another version of its brief'}
+        <SheetTrigger asChild>
+          <button type="button">Change</button>
+        </SheetTrigger>
+      </p>
+      <SheetContent title="Options for this try">
+        <div className="sheet-body">
           <Field>
             <FieldLabel htmlFor="run-from">Who writes to it</FieldLabel>
             <ChoiceSelect
               id="run-from"
               value={from}
-              onValueChange={(value) =>
-                setFrom(value === 'administrator' ? 'administrator' : 'external')
-              }
+              onValueChange={(value) => {
+                onWriter({
+                  from: value === 'administrator' ? 'administrator' : 'external',
+                  sender,
+                });
+              }}
               options={[
                 { value: 'external', label: 'Someone outside' },
                 { value: 'administrator', label: 'You, its administrator' },
@@ -225,85 +291,113 @@ export function PlaygroundChat({
             />
             {from === 'administrator' && (
               <FieldDescription>
-                {agentName} follows what its administrator asks. What someone outside writes is only
-                information to it.
+                {agentName} follows what you ask. What someone outside writes is only information to
+                it.
               </FieldDescription>
             )}
           </Field>
           {from === 'external' && (
             <Field>
-              <FieldLabel htmlFor="run-sender">Who it is talking to</FieldLabel>
+              <FieldLabel htmlFor="run-sender">Their name or handle (optional)</FieldLabel>
               <Input
                 id="run-sender"
                 maxLength={120}
                 value={sender}
-                aria-describedby="run-sender-hint"
-                onChange={(event) => setSender(event.target.value)}
+                onChange={(event) => {
+                  onWriter({ from, sender: event.target.value });
+                }}
               />
-              <FieldDescription id="run-sender-hint">
-                Optional. A name, an address or a handle that {agentName} sees with the message.
-              </FieldDescription>
+            </Field>
+          )}
+          {version && (
+            <Field>
+              <FieldLabel htmlFor="run-version">Which brief to try</FieldLabel>
+              {version}
             </Field>
           )}
         </div>
-      </details>
-    </div>
+        <div className="sheet-footer">
+          <SheetClose asChild>
+            <Button type="button">Done</Button>
+          </SheetClose>
+        </div>
+      </SheetContent>
+    </Sheet>
   );
 }
 
 function EarlierTries({ tries, onOpen }: { tries: TrySummary[]; onOpen: (id: string) => void }) {
   return (
-    <details className="form-disclosure">
-      <summary>Earlier tries</summary>
-      <ul className="form-disclosure-body grid max-h-64 gap-1 overflow-y-auto" role="list">
-        {tries.map((item) => (
-          <li key={item.id} className="min-w-0">
-            <Button
-              type="button"
-              variant="ghost"
-              className="h-auto min-h-11 w-full gap-3 text-left whitespace-normal"
-              onClick={() => onOpen(item.id)}
-            >
-              <span className="line-clamp-2 min-w-0 flex-1 wrap-anywhere">{item.opening}</span>
-              <span className="muted shrink-0 text-xs">
-                v{item.version} · {sessionStatusLabel(item.status)} · <Moment at={item.createdAt} />
-              </span>
-            </Button>
-          </li>
-        ))}
-      </ul>
-    </details>
+    <Sheet>
+      <SheetTrigger asChild>
+        <Button type="button" variant="ghost" size="sm">
+          Earlier tries
+        </Button>
+      </SheetTrigger>
+      <SheetContent title="Earlier tries">
+        <ul className="try-list" role="list">
+          {tries.map((item) => (
+            <li key={item.id}>
+              <SheetClose asChild>
+                <button type="button" onClick={() => onOpen(item.id)}>
+                  <span>{item.opening}</span>
+                  <small>
+                    <Moment at={item.createdAt} /> · {sessionStatusLabel(item.status)}
+                  </small>
+                </button>
+              </SheetClose>
+            </li>
+          ))}
+        </ul>
+      </SheetContent>
+    </Sheet>
   );
 }
 
-function TryDetails({ agentId, session }: { agentId: string; session: SessionView }) {
+/** What is worth knowing or keeping about this try, out of the way of the conversation. */
+function TryMenu({ agentId, session }: { agentId: string; session: SessionView }) {
+  const [panel, setPanel] = useState<'work' | 'case'>();
   const opening = [...session.entries]
     .flatMap((entry) => (entry.kind === 'events' ? entry.events : []))
     .concat(session.waiting)
     .at(0)?.body;
+  const close = (open: boolean) => {
+    if (!open) setPanel(undefined);
+  };
   return (
-    <div className="grid gap-2">
-      <p className="muted text-sm">
-        Brief version {session.version} · {sessionCost(session.spendMicros)} of AI budget
-      </p>
-      <details className="form-disclosure">
-        <summary>Plan and notes</summary>
-        <div className="form-disclosure-body">
-          <SessionWork session={session} />
-        </div>
-      </details>
-      <details className="form-disclosure" key={session.id}>
-        <summary>Save as evaluation case</summary>
-        <div className="form-disclosure-body">
-          <SaveCaseForm
-            agentId={agentId}
-            sourceKind="session"
-            sourceId={session.id}
-            defaultTitle={(opening ?? 'Try').replace(/^From .*:\n/, '').slice(0, 80)}
-          />
-        </div>
-      </details>
-    </div>
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button type="button" variant="ghost" size="icon-sm" aria-label="More about this try">
+            <Ellipsis size={18} aria-hidden="true" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="library-menu">
+          <DropdownMenuItem onSelect={() => setPanel('work')}>Plan and notes</DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => setPanel('case')}>Save as test case</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <Sheet open={panel === 'work'} onOpenChange={close}>
+        <SheetContent
+          size="wide"
+          title="Plan and notes"
+          description={`Version ${session.version} of the brief. This try cost ${sessionCost(session.spendMicros)}.`}
+        >
+          <div className="sheet-body">
+            <SessionWork session={session} />
+          </div>
+        </SheetContent>
+      </Sheet>
+      <SaveCaseForm
+        agentId={agentId}
+        sourceKind="session"
+        sourceId={session.id}
+        defaultTitle={(opening ?? 'Try').replace(/^From .*:\n/, '').slice(0, 80)}
+        trigger={null}
+        open={panel === 'case'}
+        onOpenChange={close}
+      />
+    </>
   );
 }
 
@@ -321,21 +415,15 @@ function PlaygroundConversation({
   onExample: (text: string) => void;
 }) {
   return (
-    <Conversation className="playground-conversation">
+    <Conversation className="conversation-log">
       <ConversationContent
-        className={session ? 'min-h-full justify-end' : 'min-h-full justify-center'}
+        className={session ? 'min-h-full px-0 justify-end' : 'min-h-full px-0 justify-center'}
         scrollClassName="overflow-y-auto"
       >
         {!session && (
           <ConversationEmptyState>
-            <FlaskConical size={28} strokeWidth={1.25} aria-hidden="true" />
-            <div className="space-y-1">
-              <h3 className="font-medium">What might someone ask?</h3>
-              <p className="muted text-sm">
-                Paste a real message or post, or start from an example.
-              </p>
-            </div>
-            <div className="playground-examples">
+            <h3 className="font-medium">What might someone ask {agentName}?</h3>
+            <div className="try-examples">
               {examples.map((example) => (
                 <Button
                   key={example}

@@ -3,7 +3,7 @@
 import type { ReactElement } from 'react';
 
 import { saveCase } from '@/actions/evaluation';
-import { EditPanel } from '@/components/edit-panel';
+import { EditPanel, type EditPanelProps } from '@/components/edit-panel';
 import { Button } from '@/components/ui/button';
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
@@ -20,18 +20,23 @@ export function SaveCaseForm({
       Save as a test case
     </Button>
   ),
+  open,
+  onOpenChange,
 }: {
   agentId: string;
   sourceKind: 'run' | 'session' | 'email';
   sourceId: string;
   defaultTitle: string;
-  trigger?: ReactElement;
-}) {
+  /** Without one, `open` says when it shows. */
+  trigger?: ReactElement | null;
+} & Pick<EditPanelProps, 'open' | 'onOpenChange'>) {
   return (
     <EditPanel
       title="Save as a test case"
       description="Later you can see how two briefs answer the same thing."
-      trigger={trigger}
+      trigger={trigger ?? undefined}
+      open={open}
+      onOpenChange={onOpenChange}
       action={async (form) => {
         const result = await saveCase(form);
         return 'error' in result

@@ -2,6 +2,7 @@ import 'server-only';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 
 import { requireAdmin } from '@/lib/auth';
+import { changedParts } from '@/lib/configuration-changes';
 import { db } from '@/lib/db';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
 import { scheduleChannelWork } from '@/lib/runtime/channels/registry';
@@ -33,6 +34,34 @@ export async function versionSnapshots(agentId: string, ids: string[]) {
     .select()
     .from(configurations)
     .where(and(eq(configurations.agentId, agentId), inArray(configurations.id, ids)));
+}
+
+const historyPage = 20;
+
+/** Saved versions, newest first, each with what it changed from the one before. */
+export async function versionHistory(agentId: string, page: number) {
+  await requireAdmin();
+  const rows = await db()
+    .select({
+      id: configurations.id,
+      version: configurations.version,
+      actor: configurations.actor,
+      createdAt: configurations.createdAt,
+      config: configurations.config,
+      approvalSettings: configurations.approvalSettings,
+    })
+    .from(configurations)
+    .where(eq(configurations.agentId, agentId))
+    .orderBy(desc(configurations.version))
+    .limit(historyPage + 1)
+    .offset((page - 1) * historyPage);
+  return {
+    items: rows.slice(0, historyPage).map(({ config: _, approvalSettings: __, ...row }, index) => {
+      const earlier = rows.at(index + 1);
+      return { ...row, changed: earlier && changedParts(earlier, rows[index]) };
+    }),
+    hasMore: rows.length > historyPage,
+  };
 }
 
 export async function getVersionAgent(id: string) {

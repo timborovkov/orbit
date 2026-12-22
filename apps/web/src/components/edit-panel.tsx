@@ -9,16 +9,7 @@ import {
   useTransition,
 } from 'react';
 
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
+import { DiscardDialog } from '@/components/discard-dialog';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
 import { useToast } from '@/components/ui/toast';
@@ -82,6 +73,8 @@ export function EditPanel({
   const [pending, startTransition] = useTransition();
   const form = useRef<HTMLFormElement>(null);
   const initial = useRef('');
+  // A refresh while the panel is open must not make an outdated entry look current.
+  const saved = useRef(values);
   const { toast } = useToast();
   const open = controlled ?? opened;
 
@@ -106,7 +99,9 @@ export function EditPanel({
     startTransition(async () => {
       setError(undefined);
       try {
-        const result = await action(values ? withChanges(values, owns, entered) : entered);
+        const result = await action(
+          saved.current ? withChanges(saved.current, owns, entered) : entered,
+        );
         if (result.error) {
           setError(result.error);
           return;
@@ -131,6 +126,7 @@ export function EditPanel({
           description={description}
           size={size}
           onOpenAutoFocus={(event) => {
+            saved.current = values;
             if (form.current) initial.current = held(form.current);
             // On a touch screen this would cover the panel with the keyboard.
             const first = matchMedia('(pointer: fine)').matches
@@ -185,25 +181,15 @@ export function EditPanel({
           </form>
         </SheetContent>
       </Sheet>
-      <AlertDialog open={discarding} onOpenChange={setDiscarding}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Discard your changes?</AlertDialogTitle>
-            <AlertDialogDescription>What you changed here was not saved.</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Keep editing</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              onClick={() => {
-                change(false);
-              }}
-            >
-              Discard changes
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <DiscardDialog
+        open={discarding}
+        onKeep={() => {
+          setDiscarding(false);
+        }}
+        onDiscard={() => {
+          change(false);
+        }}
+      />
     </>
   );
 }

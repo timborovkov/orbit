@@ -2,7 +2,7 @@ import { Plug } from 'lucide-react';
 
 import { ConnectedToolPanel } from '@/components/connected-tool-panel';
 import { EmptyState } from '@/components/empty-state';
-import { LibraryHeading } from '@/components/library-table';
+import { LibraryHeading } from '@/components/library-heading';
 import { ListRows } from '@/components/list-row';
 import { ListSearch } from '@/components/list-search';
 import { matchesQuery, searchText, toolWords } from '@/lib/library-display';

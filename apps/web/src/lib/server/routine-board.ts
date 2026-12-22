@@ -294,7 +294,7 @@ export type RoutineBoard = Awaited<ReturnType<typeof getRoutineBoard>>;
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
-/** The next reminders, wake-ups and waiting sends of every agent that is working. */
+/** The next reminders and waiting sends of every agent that is working. */
 export async function getComingUp() {
   await requireAdmin();
   const [rows, delayed] = await Promise.all([
@@ -303,20 +303,14 @@ export async function getComingUp() {
       agent_id: string;
       agent: string;
       lifecycle: string;
-      kind: 'schedule' | 'wake';
       at: string;
-      text: string | null;
+      text: string;
     }>(sql`
-    SELECT coming.*, a.name AS agent, a.lifecycle FROM (
-      SELECT id, agent_id, 'schedule' AS kind, next_at AS at, left(text, 300) AS text
-      FROM agent_schedules
-      UNION ALL
-      SELECT id, agent_id, 'wake', wake_at, left(wake_reason, 300)
-      FROM agent_sessions
-      WHERE kind = 'mission' AND status = 'sleeping' AND wake_at IS NOT NULL
-    ) coming JOIN agents a ON a.id = coming.agent_id
+    SELECT s.id, s.agent_id, s.next_at AS at, left(s.text, 300) AS text,
+      a.name AS agent, a.lifecycle
+    FROM agent_schedules s JOIN agents a ON a.id = s.agent_id
     WHERE a.lifecycle IN ('live', 'shadow')
-    ORDER BY coming.at, coming.id LIMIT 6`),
+    ORDER BY s.next_at, s.id LIMIT 6`),
     delayedDeliveries(),
   ]);
   return [
@@ -326,8 +320,8 @@ export async function getComingUp() {
       agent: row.agent,
       practising: row.lifecycle !== 'live',
       at: new Date(row.at),
-      text: sentence(plainTextSnippet(row.text ?? '', 120)) || 'Looks at its work again',
-      href: agentLinks.today(row.agent_id, row.kind === 'schedule' ? 'reminders' : undefined),
+      text: sentence(plainTextSnippet(row.text, 120)),
+      href: agentLinks.today(row.agent_id, 'reminders'),
     })),
     ...delayed.map(({ id, agent, lifecycle, at, text, agentId, routine }) => ({
       id,

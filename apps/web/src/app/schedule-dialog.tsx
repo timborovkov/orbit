@@ -1,19 +1,13 @@
 'use client';
 
-import { type FormEvent, type ReactNode, useState } from 'react';
+import { type ReactElement, type ReactNode, useState } from 'react';
 
 import { deleteSchedule, saveSchedule } from '@/actions/mission';
 import { useAction } from '@/app/use-action';
 import { useHydrated } from '@/app/use-hydrated';
+import { EditPanel } from '@/components/edit-panel';
 import { Button } from '@/components/ui/button';
 import { ChoiceSelect } from '@/components/ui/choice-select';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-  DialogTrigger,
-} from '@/components/ui/dialog';
 import { Field, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -128,7 +122,16 @@ function WhenFields({ schedule, timeZone }: { schedule?: EditableSchedule; timeZ
   );
 }
 
-/** Adds a reminder, or changes one the administrator wrote. */
+/** Only the browser knows the reader's time zone, so a chosen moment is sent as an instant. */
+function save(form: FormData) {
+  const every = form.get('every');
+  const time = form.get('time');
+  if ((every === 'once' || every === 'hours') && typeof time === 'string' && time)
+    form.set('at', new Date(time).toISOString());
+  return saveSchedule(form);
+}
+
+/** Adds a reminder, or changes or removes one the administrator wrote. */
 export function ScheduleDialog({
   agentId,
   agentName,
@@ -136,6 +139,7 @@ export function ScheduleDialog({
   schedule,
   routineId,
   text = '',
+  trigger,
   children,
 }: {
   agentId: string;
@@ -144,74 +148,60 @@ export function ScheduleDialog({
   schedule?: EditableSchedule;
   routineId?: string;
   text?: string;
+  /** What opens it, where a button is not the right shape. */
+  trigger?: ReactElement;
   /** The label of the button that opens it. */
-  children: ReactNode;
+  children?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const [pending, run] = useAction();
   const hydrated = useHydrated();
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const every = form.get('every');
-    const time = form.get('time');
-    if ((every === 'once' || every === 'hours') && typeof time === 'string' && time)
-      form.set('at', new Date(time).toISOString());
-    run(saveSchedule, form, () => {
-      setOpen(false);
-    });
-  }
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button type="button" variant="outline" size="sm" disabled={!hydrated}>
-          {children}
-        </Button>
-      </DialogTrigger>
-      <DialogContent className="setting-dialog">
-        <DialogTitle>{schedule ? 'Change this reminder' : 'New reminder'}</DialogTitle>
-        <DialogDescription>
-          {agentName} gets it as a message and decides what to do. It gives no extra permissions.
-        </DialogDescription>
-        <form onSubmit={submit}>
-          <fieldset disabled={pending}>
-            <input type="hidden" name="agentId" value={agentId} />
-            {schedule && <input type="hidden" name="scheduleId" value={schedule.id} />}
-            {routineId && <input type="hidden" name="routineId" value={routineId} />}
-            <Field>
-              <FieldLabel htmlFor="schedule-text">What to remind it of</FieldLabel>
-              <Textarea
-                id="schedule-text"
-                name="text"
-                rows={4}
-                maxLength={4000}
-                required
-                defaultValue={schedule?.text ?? text}
-              />
-            </Field>
-            <WhenFields schedule={schedule} timeZone={timeZone} />
-          </fieldset>
-          <div className="setting-dialog-footer">
-            {schedule && (
-              <Button
-                type="button"
-                variant="ghost"
-                disabled={pending}
-                onClick={() => {
-                  run(deleteSchedule, { agentId, scheduleId: schedule.id }, () => {
-                    setOpen(false);
-                  });
-                }}
-              >
-                Delete
-              </Button>
-            )}
-            <Button type="submit" disabled={pending}>
-              {pending ? 'Saving…' : 'Save'}
-            </Button>
-          </div>
-        </form>
-      </DialogContent>
-    </Dialog>
+    <EditPanel
+      title={schedule ? 'Change this reminder' : 'New reminder'}
+      description={`${agentName} gets it as a message from you and decides what to do.`}
+      action={save}
+      open={open}
+      onOpenChange={setOpen}
+      trigger={
+        trigger ?? (
+          <Button type="button" variant="outline" size="sm" disabled={!hydrated}>
+            {children}
+          </Button>
+        )
+      }
+      aside={
+        schedule && (
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={pending}
+            onClick={() => {
+              run(deleteSchedule, { agentId, scheduleId: schedule.id }, () => {
+                setOpen(false);
+              });
+            }}
+          >
+            Remove
+          </Button>
+        )
+      }
+    >
+      <input type="hidden" name="agentId" value={agentId} />
+      {schedule && <input type="hidden" name="scheduleId" value={schedule.id} />}
+      {routineId && <input type="hidden" name="routineId" value={routineId} />}
+      <Field>
+        <FieldLabel htmlFor="schedule-text">What to remind it of</FieldLabel>
+        <Textarea
+          id="schedule-text"
+          name="text"
+          rows={4}
+          maxLength={4000}
+          required
+          defaultValue={schedule?.text ?? text}
+        />
+      </Field>
+      <WhenFields schedule={schedule} timeZone={timeZone} />
+    </EditPanel>
   );
 }

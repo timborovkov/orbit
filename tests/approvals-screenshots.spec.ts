@@ -2,7 +2,7 @@ import { copyFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 
 import AxeBuilder from '@axe-core/playwright';
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Locator, type Page, test } from '@playwright/test';
 import postgres from 'postgres';
 
 import { closeDb } from '@/lib/db';
@@ -124,6 +124,29 @@ async function seedApprovals() {
   return agents[0];
 }
 
+/** Where the agent asked for it, which the card keeps behind its menu. */
+async function originOf(page: Page, card: Locator) {
+  await card.getByRole('button', { name: 'More about this request' }).click();
+  const link = page.getByRole('menuitem', { name: 'See how it got here' });
+  const href = await link.getAttribute('href');
+  await page.keyboard.press('Escape');
+  await expect(link).toBeHidden();
+  return href;
+}
+
+async function goLive(page: Page) {
+  const status = page.getByRole('button', { name: /^Status:/ });
+  await status.click();
+  await page.getByRole('menuitemradio', { name: /^Live/ }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Go live', exact: true }).click();
+  await expect(status).toHaveAccessibleName(/Live/);
+}
+
+async function selectSeveral(page: Page) {
+  await page.getByRole('button', { name: 'More for this list' }).click();
+  await page.getByRole('menuitem', { name: 'Decide several at once' }).click();
+}
+
 async function openAccessApprovals(page: Page) {
   await openAgentPlace(page, 'approval rules');
   await expect(page.getByTestId('approval-settings')).toBeVisible();
@@ -172,7 +195,7 @@ test('John reviews a discovered X reply and sees its fixture delivery in History
     await runDemoSeed({ releaseGlobalPause: false });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(approvalsUrl);
-    const proposal = page.locator('li.approvals-card').filter({ hasText: 'wants to reply on X' });
+    const proposal = page.getByRole('article').filter({ hasText: 'wants to reply on X' });
     await expect(proposal).toHaveCount(1);
     const postLink = { name: /^Their post on X/ };
     const postHref = `https://x.com/i/web/status/${FIXTURE_X_REPLY_POST.id}`;
@@ -180,26 +203,26 @@ test('John reviews a discovered X reply and sees its fixture delivery in History
     await expect(proposal.getByRole('link', postLink)).toHaveAttribute('target', '_blank');
     await expect(proposal.getByText('@ops_lead', { exact: true })).toBeVisible();
     await expect(proposal.getByText(FIXTURE_X_REPLY_POST.text, { exact: true })).toBeVisible();
-    const origin = await proposal
-      .getByRole('link', { name: 'See how it got here' })
-      .getAttribute('href');
+    const origin = await originOf(page, proposal);
     expect(origin).toBeTruthy();
     await proposal.getByRole('button', { name: 'Edit', exact: true }).click();
     const editor = proposal.getByRole('textbox', { name: 'Draft' });
     await editor.fill(draft);
     await expect(editor).toHaveAttribute('maxlength', '280');
     await screenshotToArtifacts(page, 'john-x-shadow-approval.png');
-    await expect(proposal.getByRole('button', { name: 'Save & approve' })).toBeDisabled();
+    await expect(proposal.getByRole('button', { name: 'Approve with edits' })).toBeDisabled();
     await expect(
-      page.getByText('Sending is off for every agent, so nothing can be approved right now.'),
-    ).toBeVisible();
+      page.getByText(
+        'Sending is off. Agents keep working, but nothing goes out or can be approved.',
+      ),
+    ).toHaveCount(1);
 
     // Older discovery proposals used the generic Reply action.
     await sql`UPDATE action_intents SET action_type='reply' WHERE id=${DEMO_INTENTS.johnXReply}`;
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(agentUrl);
     await openAgentPlace(page, 'needs you');
-    const legacyProposal = page.locator(`#proposal-${DEMO_INTENTS.johnXReply}`);
+    const legacyProposal = page.locator(`#request-${DEMO_INTENTS.johnXReply}`);
     await expect(legacyProposal.getByText(/wants to reply to/i)).toBeVisible();
     await expect(legacyProposal.getByRole('link', postLink)).toHaveAttribute('href', postHref);
     await expect(legacyProposal.getByText('@ops_lead', { exact: true })).toBeVisible();
@@ -214,8 +237,7 @@ test('John reviews a discovered X reply and sees its fixture delivery in History
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(agentUrl);
     await openAgentPlace(page, 'settings');
-    await page.getByRole('button', { name: 'Go live', exact: true }).click();
-    await expect(page.locator('#lifecycle .lifecycle-card.is-selected h3')).toHaveText('Live');
+    await goLive(page);
     const replies = await openRoutine(page, 'Reply to mentions and comments');
     await expect(replies.getByRole('radio', { name: 'Off', exact: true })).toBeVisible();
     await openAgentPlace(page, 'x');
@@ -229,11 +251,15 @@ test('John reviews a discovered X reply and sees its fixture delivery in History
     await page.goto(approvalsUrl);
     await proposal.getByRole('button', { name: 'Edit', exact: true }).click();
     await editor.fill(draft);
-    await proposal.getByRole('button', { name: 'Save & approve' }).click();
-    await expect(
-      page.getByTestId('approvals-page').getByText('Approved. It goes out shortly.'),
-    ).toBeVisible();
-    const resolved = page.getByRole('list', { name: 'Resolved approvals' });
+    await proposal.getByRole('button', { name: 'Approve with edits' }).click();
+    await expect(page.getByText('Approved. It goes out shortly.')).toBeVisible();
+    await expect(proposal).toHaveCount(0);
+    await page.getByRole('radio', { name: 'Decided' }).click();
+    const resolved = page
+      .getByRole('list', { name: 'Decisions' })
+      .getByRole('listitem')
+      .filter({ hasText: 'wanted to reply on X' });
+    await resolved.locator('summary').first().click();
     await expect(resolved.getByRole('link', postLink)).toHaveAttribute('href', postHref);
     await expect(resolved.getByText(FIXTURE_X_REPLY_POST.text, { exact: true })).toBeVisible();
     const workerId = 'browser-x-fixture';
@@ -291,7 +317,6 @@ test('Approvals page and agent approval settings screenshots', async ({ page }) 
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/approvals', { waitUntil: 'load' });
     await preparePage(page, theme);
-    await expect(page.getByTestId('approvals-page')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Approvals', exact: true })).toBeVisible();
     await screenshotToArtifacts(page, `approvals-pending-${theme}-desktop-1440x900.png`, {
       fullPage: true,
@@ -303,15 +328,13 @@ test('Approvals page and agent approval settings screenshots', async ({ page }) 
     });
 
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.getByRole('checkbox', { name: 'Select all requests' }).click();
-    await expect(page.getByText(/selected$/)).toBeVisible();
-    // Scroll so the last pending card clears the fixed bulk bar, then shoot the viewport.
-    await page.locator('.approvals-bulk-spacer').scrollIntoViewIfNeeded();
+    await selectSeveral(page);
+    await page.getByRole('checkbox', { name: 'Select all' }).click();
+    await expect(page.getByText('3 selected')).toBeVisible();
     await screenshotToArtifacts(page, `approvals-bulk-${theme}-desktop-1440x900.png`, {
       fullPage: false,
     });
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.locator('.approvals-bulk-spacer').scrollIntoViewIfNeeded();
     await screenshotToArtifacts(page, `approvals-bulk-${theme}-mobile-390x844.png`, {
       fullPage: false,
     });
@@ -407,21 +430,34 @@ test('bulk limits and agent filters clear discarded edits without a hydration er
   await page.clock.setFixedTime(new Date(Date.now() + 3 * 86_400_000));
   await page.goto('/approvals');
   const reply = page.getByRole('listitem').filter({
-    has: page.getByRole('checkbox', { name: 'Select: Approval Screens wants to reply' }),
+    has: page.getByRole('heading', { name: 'Approval Screens wants to reply' }),
   });
+  const bulk = page.getByRole('region', { name: 'Decide several at once' });
+  await selectSeveral(page);
   await reply.getByRole('checkbox').check();
   await reply.getByRole('button', { name: 'Edit', exact: true }).click();
   await reply.getByRole('textbox', { name: 'Draft' }).fill('Unsaved text');
-  await expect(page.getByRole('button', { name: 'Bulk approve' })).toBeDisabled();
+  // A batch cannot carry an edit, so it waits until the edit is finished or given up.
+  await expect(bulk.getByRole('button', { name: 'Reject' })).toBeDisabled();
+  await expect(bulk.getByRole('alert')).toContainText('Finish or cancel your edits first.');
 
-  const filters = page.getByRole('combobox', { name: 'Filter by agent' });
+  const filters = page.getByRole('combobox', { name: 'Agent', exact: true });
   await filters.click();
   await page.getByRole('option', { name: 'Second Agent' }).click();
   await expect(reply).toHaveCount(0);
   await filters.click();
   await page.getByRole('option', { name: 'All agents' }).click();
+  await expect(reply.getByText('First draft')).toBeVisible();
+  await selectSeveral(page);
   await reply.getByRole('checkbox').check();
-  await expect(page.getByRole('button', { name: 'Bulk approve' })).toBeEnabled();
+  await expect(bulk.getByRole('button', { name: 'Reject' })).toBeEnabled();
+  // Nothing can be approved while sending is off.
+  await expect(bulk.getByRole('button', { name: 'Approve' })).toBeDisabled();
+  await sql`UPDATE controls SET paused=false`;
+  await page.reload();
+  await selectSeveral(page);
+  await reply.getByRole('checkbox').check();
+  await expect(bulk.getByRole('button', { name: 'Approve' })).toBeEnabled();
 
   await sql`
     INSERT INTO action_intents(agent_id, action_type, payload, idempotency_key, decision, review_status)
@@ -429,12 +465,11 @@ test('bulk limits and agent filters clear discarded edits without a hydration er
     FROM generate_series(1,51) AS s(n)
   `;
   await page.reload();
-  await page.getByRole('checkbox', { name: 'Select up to 50 requests' }).check();
+  await selectSeveral(page);
+  await page.getByRole('checkbox', { name: 'Select up to 50' }).check();
   await expect(page.getByText('50 selected')).toBeVisible();
-  await page.getByRole('button', { name: 'Bulk reject' }).click();
-  await expect(
-    page.getByTestId('approvals-page').getByText('50 requests rejected.', { exact: true }),
-  ).toBeVisible();
+  await bulk.getByRole('button', { name: 'Reject' }).click();
+  await expect(page.getByText('50 requests rejected.', { exact: true })).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -499,11 +534,9 @@ test('two X accounts expose isolated settings and a practice preview', async ({ 
     expect(results).toMatchObject([{ status: 'waiting for approval' }]);
     const inbox = `/approvals?agent=${DEMO_AGENTS.john}`;
     await page.goto(inbox);
-    const proposal = page.locator('li.approvals-card').filter({ hasText: draft });
+    const proposal = page.getByRole('article').filter({ hasText: draft });
     await expect(proposal.getByRole('button', { name: 'Approve', exact: true })).toBeDisabled();
-    const origin = await proposal
-      .getByRole('link', { name: 'See how it got here' })
-      .getAttribute('href');
+    const origin = await originOf(page, proposal);
     expect(origin).toMatch(/\/activity\?before=\d+#log-\d+$/);
     await proposal.getByRole('button', { name: 'Edit', exact: true }).click();
     await page.getByLabel('Draft', { exact: true }).fill('界'.repeat(141));
@@ -515,8 +548,7 @@ test('two X accounts expose isolated settings and a practice preview', async ({ 
     expect(shadowDelivery).toBeUndefined();
     await completeTry(sql, DEMO_AGENTS.john);
     await page.goto(agentLinks.settings(DEMO_AGENTS.john));
-    await page.getByRole('button', { name: 'Go live', exact: true }).click();
-    await expect(page.locator('#lifecycle .lifecycle-card.is-selected h3')).toHaveText('Live');
+    await goLive(page);
     await sql`UPDATE controls SET paused=false WHERE id=1`;
     await page.goto(inbox);
     await proposal.getByRole('button', { name: 'Approve', exact: true }).click();

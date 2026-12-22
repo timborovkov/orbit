@@ -79,7 +79,15 @@ export const configValues = z.object({
 export const configSchema = z.preprocess(normalizeDiscoveryConfig, configValues);
 /** The settings an administrator edits and saves together. Each saves without touching the others. */
 export const configSections = {
-  brief: ['name', 'role', 'personality', 'mission', 'instructions', 'engagementCriteria'],
+  brief: [
+    'name',
+    'role',
+    'personality',
+    'mission',
+    'instructions',
+    'engagementCriteria',
+    'timeZone',
+  ],
   discovery: ['xSearchQuerySettings', 'xSearchQueries', 'xSearchQuery', 'xDiscoveryPaused'],
   models: ['models'],
 } as const satisfies Record<string, readonly (keyof z.infer<typeof configValues>)[]>;
@@ -93,6 +101,7 @@ export const configSectionSchemas = {
     mission: true,
     instructions: true,
     engagementCriteria: true,
+    timeZone: true,
   }),
   discovery: z.preprocess(
     normalizeDiscoveryConfig,

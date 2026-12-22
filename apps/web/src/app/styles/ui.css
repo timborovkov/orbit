@@ -402,30 +402,6 @@
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-@keyframes knowledge-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-.knowledge-list {
-  list-style: none;
-  margin: 20px 0 0;
-  padding: 0;
-  display: grid;
-  gap: 12px;
-}
-.knowledge-row {
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface);
-  padding: 14px 16px;
-}
-.knowledge-row {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-}
 .knowledge-citations {
   display: grid;
   gap: 8px;
@@ -922,18 +898,6 @@ details[open] > summary > .disclosure-chevron {
   font-family: var(--font-mono);
 }
 
-.email-pagination {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  margin-block: 0.75rem;
-}
-
-.email-draft-review {
-  display: grid;
-  gap: 0.75rem;
-}
-
 .memory-link {
   color: var(--ink);
   text-decoration: underline;
@@ -959,18 +923,6 @@ details[open] > summary > .disclosure-chevron {
 .people-control-row a,
 .person-source-link {
   text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-.term-hint {
-  display: inline;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  cursor: help;
-  text-decoration: underline dotted;
   text-underline-offset: 3px;
 }
 .text-action {
