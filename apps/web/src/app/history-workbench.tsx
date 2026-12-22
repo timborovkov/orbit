@@ -4,14 +4,15 @@ import { useMemo, useRef, useState } from 'react';
 
 import Link from 'next/link';
 
-import { ChevronDown, History } from 'lucide-react';
+import { History } from 'lucide-react';
 
-import { type ActivityEventRow, ActivityTimeline } from '@/app/activity-timeline';
+import { type FollowUpEvent, FollowUpHistory } from '@/app/follow-up-history';
+import { Moment } from '@/app/moment';
 import { ResearchActivity, type WebResearchActivity } from '@/app/research-activity';
 import { RunContent } from '@/app/run-content';
 import { SaveCaseForm } from '@/app/save-evaluation-case-form';
+import { EmptyState } from '@/components/empty-state';
 import { ExternalLink } from '@/components/external-link';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -22,7 +23,6 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { agentLinks } from '@/lib/agent-links';
-import { formatAge, formatUtcTimestamp } from '@/lib/format';
 import { runStatusLabel } from '@/lib/run-status';
 import {
   defaultHistoryFilters,
@@ -39,7 +39,6 @@ import type { AgentRunView } from '@/lib/server/run-queries';
 import type { versionSummaries } from '@/lib/server/version-refs';
 import { plainTextSnippet } from '@/lib/text/plain-snippet';
 
-type WorkspaceHistory = AgentRunView[];
 type WorkspaceVersions = Awaited<ReturnType<typeof versionSummaries>>;
 
 const PAGE_SIZE = 20;
@@ -59,40 +58,20 @@ const statusOptions: { value: HistoryFilterStatus; label: string }[] = [
   ).map((value) => ({ value, label: runStatusLabel(value) })),
 ];
 
-function StatusBadge({ status }: { status: string }) {
-  const label = runStatusLabel(status);
-  if (status === 'completed') {
-    return (
-      <Badge className="border-transparent bg-emerald-600/15 text-emerald-800 dark:bg-emerald-400/15 dark:text-emerald-300">
-        {label}
-      </Badge>
-    );
-  }
-  if (status === 'failed' || status === 'interrupted') {
-    return <Badge variant="destructive">{label}</Badge>;
-  }
-  return <Badge variant={status === 'awaiting_approval' ? 'outline' : 'secondary'}>{label}</Badge>;
-}
-
 export function HistoryWorkbench({
   agentId,
   history,
   versions,
-  activityEvents,
-  publishingActivity,
+  followUps,
   webResearch,
   focusRunId,
-  renderedAt,
 }: {
   agentId: string;
-  history: WorkspaceHistory;
+  history: AgentRunView[];
   versions: WorkspaceVersions;
-  activityEvents: ActivityEventRow[];
-  publishingActivity?: React.ReactNode;
+  followUps: FollowUpEvent[];
   webResearch: WebResearchActivity;
   focusRunId?: string;
-  /** Server render/refresh clock so ages advance on PendingRunRefresh without hydration drift. */
-  renderedAt: string;
 }) {
   const versionFor = (configurationId: string) =>
     versions.find((version) => version.id === configurationId)?.version ?? '—';
@@ -109,8 +88,6 @@ export function HistoryWorkbench({
   );
   const paged = useMemo(() => paginateHistoryRuns(filtered, page, PAGE_SIZE), [filtered, page]);
   const groups = useMemo(() => groupHistoryByDay(paged.items), [paged.items]);
-  // Stable across SSR/hydration; updates whenever the agent page re-renders after refresh.
-  const now = useMemo(() => new Date(renderedAt), [renderedAt]);
 
   function updateFilters(next: HistoryFilters) {
     setFilters(next);
@@ -118,187 +95,176 @@ export function HistoryWorkbench({
   }
 
   return (
-    <div className="history-workbench">
-      <div className="history-primary">
-        <section id="history">
-          <div className="editor-section-heading">
-            <h2>History</h2>
-            <nav className="history-shortcuts" aria-label="Related history">
-              {activityEvents.length > 0 && <a href="#activity-timeline-heading">What it sent</a>}
-              <Link href={agentLinks.versions(agentId)}>Earlier briefs</Link>
-            </nav>
+    <div className="activity-page">
+      <section className="feed" aria-label="Older work">
+        {history.length > 0 && (
+          <RunFilters
+            filters={filters}
+            sources={sources}
+            versions={versions}
+            shown={filtered.length}
+            total={history.length}
+            updateFilters={updateFilters}
+          />
+        )}
+
+        {!history.length && (
+          <div className="group-surface">
+            <EmptyState>No earlier work.</EmptyState>
           </div>
-
-          {history.length > 0 && (
-            <RunFilters
-              filters={filters}
-              sources={sources}
-              versions={versions}
-              shown={filtered.length}
-              total={history.length}
-              updateFilters={updateFilters}
-            />
-          )}
-
-          {!history.length && (
-            <div className="history-empty">
-              <History size={24} aria-hidden="true" />
-              <p>
-                No earlier work.{' '}
-                <Link className="person-source-link" href={agentLinks.activity(agentId)}>
-                  What it did
-                </Link>{' '}
-                shows everything it works on now.
-              </p>
-            </div>
-          )}
-          {history.length > 0 && !filtered.length && (
-            <div className="history-empty">
-              <History size={24} aria-hidden="true" />
-              <p>Nothing matches these filters.</p>
-            </div>
-          )}
-
-          <div className="history-run-list">
-            {groups.map((group) => (
-              <div key={group.dayKey} className="history-day-group">
-                <h3 className="history-day-heading">{group.label}</h3>
-                {group.runs.map((run) => {
-                  const title = plainTextSnippet(run.sourceTitle, 100) || 'Untitled';
-                  const author = run.authorHandle ? plainTextSnippet(run.authorHandle, 40) : null;
-                  return (
-                    <details
-                      key={run.id}
-                      id={`run-${run.id}`}
-                      className="run-detail history-run-row"
-                      open={run.id === focusRunId ? true : undefined}
-                      data-origin={run.origin}
-                      data-channel={run.channel}
-                    >
-                      <summary>
-                        <div className="history-run-summary">
-                          <div className="history-run-line">
-                            <span className="history-run-source">{run.channelName}</span>
-                            {author ? <span className="history-run-author">{author}</span> : null}
-                            <span className="run-title" title={run.sourceTitle}>
-                              {title}
-                            </span>
-                          </div>
-                          <div className="history-run-status">
-                            <StatusBadge status={run.displayStatus} />
-                          </div>
-                          <div className="history-run-meta">
-                            <time
-                              dateTime={run.createdAt.toISOString()}
-                              title={formatUtcTimestamp(run.createdAt)}
-                            >
-                              {formatAge(run.createdAt, now)} ago
-                            </time>
-                            <span className="history-run-version">
-                              v{versionFor(run.configurationId)}
-                            </span>
-                          </div>
-                        </div>
-                        <ChevronDown size={14} className="disclosure-chevron" aria-hidden="true" />
-                      </summary>
-                      {run.replyRestriction && <p className="muted">{run.replyRestriction}</p>}
-                      {(run.personId || run.sourceHref || run.externalSourceHref) && (
-                        <div className="flex flex-wrap gap-x-4 gap-y-1">
-                          {run.personId && (
-                            <Link className="person-source-link" href={`/people/${run.personId}`}>
-                              View {run.channelName} author in People
-                            </Link>
-                          )}
-                          {run.sourceHref && (
-                            <Link className="person-source-link" href={run.sourceHref}>
-                              {run.sourceLinkLabel}
-                            </Link>
-                          )}
-                          {run.externalSourceHref && (
-                            <ExternalLink
-                              className="person-source-link"
-                              href={run.externalSourceHref}
-                            >
-                              View original on {run.channelName}
-                            </ExternalLink>
-                          )}
-                        </div>
-                      )}
-                      <Link
-                        className="person-source-link"
-                        href={agentLinks.chat(agentId, { run: run.id })}
-                      >
-                        Ask the agent about this
-                      </Link>
-                      {run.displayStatus === 'awaiting_approval' && (
-                        <Link
-                          className="person-source-link"
-                          href={`/approvals?agent=${agentId}&run=${run.id}`}
-                        >
-                          Review what it wants to do
-                        </Link>
-                      )}
-                      <RunContent
-                        run={run}
-                        interrupted={run.interrupted}
-                        preferDraftAnswer={run.preferDraftAnswer}
-                        sourceLabel={run.channelName}
-                      />
-                      <ResearchActivity
-                        agentId={agentId}
-                        libraries={webResearch.libraries}
-                        crawls={webResearch.crawls.filter((item) => item.runId === run.id)}
-                        citations={webResearch.citations.filter((item) => item.runId === run.id)}
-                      />
-                      {run.status === 'completed' && (
-                        <SaveCaseForm
-                          agentId={agentId}
-                          sourceKind="run"
-                          sourceId={run.id}
-                          defaultTitle={title.slice(0, 80)}
-                        />
-                      )}
-                    </details>
-                  );
-                })}
-              </div>
-            ))}
+        )}
+        {history.length > 0 && !filtered.length && (
+          <div className="group-surface">
+            <EmptyState>Nothing matches.</EmptyState>
           </div>
+        )}
 
-          {paged.totalPages > 1 ? (
-            <nav className="history-pagination form-actions" aria-label="Run pages">
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={paged.page <= 1}
-                onClick={() => {
-                  setPage((current) => Math.max(1, current - 1));
-                }}
-              >
-                Previous
-              </Button>
-              <span className="field-hint">
-                Page {paged.page} of {paged.totalPages}
-              </span>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={paged.page >= paged.totalPages}
-                onClick={() => {
-                  setPage((current) => Math.min(paged.totalPages, current + 1));
-                }}
-              >
-                Next
-              </Button>
-            </nav>
-          ) : null}
-        </section>
-        {activityEvents.length > 0 && <ActivityTimeline events={activityEvents} />}
-        {publishingActivity}
-      </div>
+        {groups.map((group) => (
+          <section key={group.dayKey} aria-label={group.label}>
+            <h3 className="feed-day">{group.label}</h3>
+            <ul className="group-surface feed-list" role="list">
+              {group.runs.map((run) => (
+                <li key={run.id}>
+                  <PastWork
+                    agentId={agentId}
+                    run={run}
+                    brief={versionFor(run.configurationId)}
+                    webResearch={webResearch}
+                    focused={run.id === focusRunId}
+                  />
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))}
+
+        {paged.totalPages > 1 ? (
+          <nav className="history-pagination" aria-label="Run pages">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={paged.page <= 1}
+              onClick={() => {
+                setPage((current) => Math.max(1, current - 1));
+              }}
+            >
+              Previous
+            </Button>
+            <span className="field-hint">
+              Page {paged.page} of {paged.totalPages}
+            </span>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={paged.page >= paged.totalPages}
+              onClick={() => {
+                setPage((current) => Math.min(paged.totalPages, current + 1));
+              }}
+            >
+              Next
+            </Button>
+          </nav>
+        ) : null}
+      </section>
+      {followUps.length > 0 && <FollowUpHistory events={followUps} />}
     </div>
+  );
+}
+
+/** One piece of work: what it was about and how it ended, with everything it did inside. */
+function PastWork({
+  agentId,
+  run,
+  brief,
+  webResearch,
+  focused,
+}: {
+  agentId: string;
+  run: AgentRunView;
+  brief: number | string;
+  webResearch: WebResearchActivity;
+  focused: boolean;
+}) {
+  const title = plainTextSnippet(run.sourceTitle, 100) || 'Untitled';
+  const author = run.authorHandle ? plainTextSnippet(run.authorHandle, 40) : null;
+  const failed = ['failed', 'interrupted'].includes(run.displayStatus);
+  const tone =
+    run.displayStatus === 'awaiting_approval' ? 'attention' : failed ? 'problem' : 'quiet';
+  return (
+    <details
+      id={`run-${run.id}`}
+      className="feed-item"
+      open={focused ? true : undefined}
+      data-origin={run.origin}
+      data-channel={run.channel}
+    >
+      <summary>
+        <History size={16} aria-hidden="true" />
+        <span className="feed-line">
+          <span className="feed-title">{title}</span>
+          <span className="feed-text">{[run.channelName, author].filter(Boolean).join(' · ')}</span>
+        </span>
+        <span className="state-label" data-tone={tone}>
+          {runStatusLabel(run.displayStatus)}
+        </span>
+        <span className="feed-when">
+          <Moment at={run.createdAt.toISOString()} as="distance" />
+        </span>
+      </summary>
+      <div className="feed-open">
+        {run.replyRestriction && <p className="muted">{run.replyRestriction}</p>}
+        <p className="feed-links">
+          {run.displayStatus === 'awaiting_approval' && (
+            <Link className="person-source-link" href={`/approvals?agent=${agentId}&run=${run.id}`}>
+              Review what it wants to do
+            </Link>
+          )}
+          {run.sourceHref && (
+            <Link className="person-source-link" href={run.sourceHref}>
+              {run.sourceLinkLabel}
+            </Link>
+          )}
+          {run.externalSourceHref && (
+            <ExternalLink className="person-source-link" href={run.externalSourceHref}>
+              View original on {run.channelName}
+            </ExternalLink>
+          )}
+          {run.personId && (
+            <Link className="person-source-link" href={`/people/${run.personId}`}>
+              View {run.channelName} author in People
+            </Link>
+          )}
+          <Link className="person-source-link" href={agentLinks.chat(agentId, { run: run.id })}>
+            Ask the agent about this
+          </Link>
+        </p>
+        <RunContent
+          run={run}
+          interrupted={run.interrupted}
+          preferDraftAnswer={run.preferDraftAnswer}
+          sourceLabel={run.channelName}
+        />
+        <ResearchActivity
+          agentId={agentId}
+          libraries={webResearch.libraries}
+          crawls={webResearch.crawls.filter((item) => item.runId === run.id)}
+          citations={webResearch.citations.filter((item) => item.runId === run.id)}
+        />
+        <p className="muted">Worked with brief {brief}.</p>
+        {run.status === 'completed' && (
+          <div>
+            <SaveCaseForm
+              agentId={agentId}
+              sourceKind="run"
+              sourceId={run.id}
+              defaultTitle={title.slice(0, 80)}
+            />
+          </div>
+        )}
+      </div>
+    </details>
   );
 }
 

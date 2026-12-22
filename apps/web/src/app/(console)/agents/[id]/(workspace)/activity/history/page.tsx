@@ -1,14 +1,12 @@
-import { Suspense } from 'react';
-
 import { z } from 'zod';
 
+import { ActivityHeading } from '@/app/activity-heading';
 import { HistoryWorkbench } from '@/app/history-workbench';
 import { Clock } from '@/app/moment';
 import { OpenTarget } from '@/app/open-target';
 import { PendingRunRefresh } from '@/app/pending-run-refresh';
-import { PublicationActivity } from '@/app/publication-activity';
 import { ACTIVE_CRAWL_STATES, type CrawlStatus } from '@/lib/research';
-import { listActivityEventsForAgent } from '@/lib/server/activity-queries';
+import { listFollowUpEvents } from '@/lib/server/activity-queries';
 import { getWebResearchActivity } from '@/lib/server/research-queries';
 import { listAgentRuns } from '@/lib/server/run-queries';
 import { versionSummaries } from '@/lib/server/version-refs';
@@ -24,10 +22,10 @@ export default async function AgentHistoryPage({
 }) {
   const [{ id }, search] = await Promise.all([params, searchParams]);
   const focusRunId = z.uuid().safeParse(search.run).data;
-  const [history, versions, activityEvents] = await Promise.all([
+  const [history, versions, followUps] = await Promise.all([
     listAgentRuns(id, focusRunId),
     versionSummaries(id),
-    listActivityEventsForAgent(id),
+    listFollowUpEvents(id),
   ]);
   const webResearch = await getWebResearchActivity(
     id,
@@ -36,20 +34,15 @@ export default async function AgentHistoryPage({
   const now = new Date().toISOString();
   return (
     <Clock now={now}>
+      <ActivityHeading agentId={id} title="Older work" />
       <HistoryWorkbench
         key={focusRunId ?? 'history'}
         agentId={id}
         history={history}
         versions={versions}
-        activityEvents={activityEvents}
+        followUps={followUps}
         webResearch={webResearch}
         focusRunId={focusRunId}
-        renderedAt={now}
-        publishingActivity={
-          <Suspense fallback={null}>
-            <PublicationActivity agentId={id} />
-          </Suspense>
-        }
       />
       <PendingRunRefresh
         active={webResearch.crawls.some((crawl) => activeCrawlStates.has(crawl.status))}

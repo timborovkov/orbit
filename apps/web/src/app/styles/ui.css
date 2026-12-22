@@ -1110,18 +1110,6 @@ details[open] > summary > .disclosure-chevron {
   display: grid;
   gap: 16px;
 }
-.history-shortcuts {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 16px;
-}
-.history-shortcuts a {
-  font-size: 0.8125rem;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  color: var(--workspace-accent);
-}
 
 @media (max-width: 600px) {
   .workspace-form-footer:has([data-slot='alert-dialog-trigger']) .save-status {
@@ -1184,16 +1172,8 @@ input[type='checkbox']:not([aria-hidden='true']):disabled {
 }
 
 /* Live browser frames keep the worker viewport's aspect ratio and never overflow phones. */
-.browser-workbench {
-  display: grid;
-  max-width: 54rem;
-  gap: 28px;
-}
-.browser-workbench .editor-section-heading {
-  margin-bottom: 0;
-}
 .browser-notice {
-  margin: 0;
+  margin: 0 0 16px;
   padding: 12px 16px;
   border: 1px solid color-mix(in srgb, var(--workspace-accent) 35%, var(--border));
   border-radius: 8px;

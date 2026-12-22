@@ -5,7 +5,7 @@ import { z } from 'zod';
 
 import { requireAdmin } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { readableEvent } from '@/lib/readable-event';
+import { type ReadableEvent, readableEvent } from '@/lib/readable-event';
 import { type ChatConfigReview, reviewableChatConfig } from '@/lib/runtime/chat-config-proposal';
 import {
   actionIntents,
@@ -26,14 +26,11 @@ import {
  * polling client read the same shape. Texts can come from anyone: render them as text.
  */
 
-export interface SessionLogEvent {
+export interface SessionLogEvent extends ReadableEvent {
   id: string;
   at: string;
   source: SessionEventSource;
   type: string;
-  /** Who wrote it, when the event says so. */
-  from?: string;
-  body: string;
 }
 
 export interface SessionLogAction {
@@ -47,6 +44,8 @@ export interface SessionLogAction {
   review: 'pending' | 'approved' | 'rejected' | null;
   delivery: string | null;
   deliveryReason: string | null;
+  /** The id of the message or post where it went. */
+  deliveredId: string | null;
 }
 
 export interface SessionLogSource {
@@ -168,7 +167,23 @@ async function visibleSession(sessionId: string) {
   return row;
 }
 
-async function readEntries(sessionId: string, page: { from?: number; before?: number }) {
+interface LogPage {
+  /** Only the entries from this number on, for a page that already holds the earlier ones. */
+  from?: number;
+  /** Only the entries before this number, to page back. */
+  before?: number;
+  /** Only what others wrote and what the agent answered. */
+  conversations?: boolean;
+}
+
+const isConversation = sql`(
+  EXISTS (SELECT 1 FROM session_inbox i WHERE i.session_id = ${sessionEntries.sessionId}
+    AND i.delivered_seq = ${sessionEntries.seq}
+    AND (i.source = 'external' OR (i.source = 'administrator' AND i.type = 'message')))
+  OR EXISTS (SELECT 1 FROM session_tool_calls c WHERE c.session_id = ${sessionEntries.sessionId}
+    AND c.seq = ${sessionEntries.seq} AND c.tool IN ('x_reply', 'x_dm_reply', 'reply_to_email')))`;
+
+async function readEntries(sessionId: string, page: LogPage) {
   const rows = await db()
     .select({ entry: sessionEntries, version: configurations.version })
     .from(sessionEntries)
@@ -180,6 +195,7 @@ async function readEntries(sessionId: string, page: { from?: number; before?: nu
         inArray(sessionEntries.kind, ['events', 'assistant']),
         page.from ? gte(sessionEntries.seq, page.from) : undefined,
         page.before ? lt(sessionEntries.seq, page.before) : undefined,
+        page.conversations ? isConversation : undefined,
       ),
     )
     .orderBy(desc(sessionEntries.seq))
@@ -210,6 +226,7 @@ async function readEntries(sessionId: string, page: { from?: number; before?: nu
         review: actionIntents.reviewStatus,
         delivery: outboundActions.status,
         deliveryReason: outboundActions.reason,
+        deliveredId: outboundActions.providerMessageId,
       })
       .from(actionIntents)
       .leftJoin(outboundActions, eq(outboundActions.intentId, actionIntents.id))
@@ -304,13 +321,10 @@ function logEvent(event: typeof sessionInbox.$inferSelect): SessionLogEvent {
   };
 }
 
-/**
- * One session with its newest entries. `from` returns only the entries from that number on, for a
- * page that already holds the earlier ones; `before` pages back.
- */
+/** One session with its newest entries, or one page of them. */
 export async function getSessionView(
   sessionId: string,
-  page: { from?: number; before?: number } = {},
+  page: LogPage = {},
 ): Promise<SessionView | null> {
   const found = await visibleSession(sessionId);
   if (!found) return null;
@@ -357,10 +371,7 @@ export async function getSessionView(
 }
 
 /** The agent's one mission session, or null before it has started. */
-export async function getMissionView(
-  agentId: string,
-  page: { from?: number; before?: number } = {},
-) {
+export async function getMissionView(agentId: string, page: LogPage = {}) {
   await requireAdmin();
   const [mission] = await db()
     .select({ id: agentSessions.id })

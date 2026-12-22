@@ -1,84 +1,70 @@
 'use client';
 
-import { useId, useState, useTransition } from 'react';
+import type { ReactElement } from 'react';
 
 import { saveCase } from '@/actions/evaluation';
-import { Field, FieldError, FieldLabel } from '@/components/ui/field';
+import { EditPanel } from '@/components/edit-panel';
+import { Button } from '@/components/ui/button';
+import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
-import { SubmitButton } from '@/components/ui/submit-button';
+import { Textarea } from '@/components/ui/textarea';
 
-function ReplayFixtures() {
-  return (
-    <details>
-      <summary>Optional replay fixtures</summary>
-      <label className="grid gap-2">
-        Tool responses
-        <textarea
-          name="fixtures"
-          rows={3}
-          maxLength={64000}
-          placeholder={
-            '[{"tool":"treg.people.search","input":{"q":"fixture"},"output":{"untrustedResult":"[]"}}]'
-          }
-        />
-      </label>
-      <p className="muted">
-        Each response matches a tool and its exact input. Saved responses are used for both
-        versions.
-      </p>
-    </details>
-  );
-}
-
-/** Keeps something the agent received as a case, to compare versions on it later. */
+/** Keeps something the agent received as a test case, to try versions on it later. */
 export function SaveCaseForm({
   agentId,
   sourceKind,
   sourceId,
   defaultTitle,
+  trigger = (
+    <Button type="button" size="sm" variant="outline">
+      Save as a test case
+    </Button>
+  ),
 }: {
   agentId: string;
   sourceKind: 'run' | 'session' | 'email';
   sourceId: string;
   defaultTitle: string;
+  trigger?: ReactElement;
 }) {
-  const formId = useId();
-  const [state, setState] = useState<{ error?: string; message?: string }>({});
-  const [pending, startTransition] = useTransition();
   return (
-    <form
-      className="save-evaluation-case"
-      action={(data) => {
-        startTransition(async () => {
-          setState({});
-          const result = await saveCase(data);
-          if ('error' in result && result.error) {
-            setState({ error: result.error });
-            return;
-          }
-          setState({ message: 'Saved as evaluation case.' });
-        });
+    <EditPanel
+      title="Save as a test case"
+      description="Later you can see how two briefs answer the same thing."
+      trigger={trigger}
+      action={async (form) => {
+        const result = await saveCase(form);
+        return 'error' in result
+          ? { error: result.error }
+          : { message: 'Saved. You find it in Settings, Test cases.' };
       }}
     >
       <input type="hidden" name="agentId" value={agentId} />
       <input type="hidden" name="sourceKind" value={sourceKind} />
       <input type="hidden" name="sourceId" value={sourceId} />
-      <Field data-invalid={state.error ? true : undefined}>
-        <FieldLabel htmlFor={`${formId}-title`}>Case title</FieldLabel>
-        <Input
-          id={`${formId}-title`}
-          name="title"
-          defaultValue={defaultTitle}
-          maxLength={200}
-          required
-        />
-        {state.error && <FieldError>{state.error}</FieldError>}
+      <Field>
+        <FieldLabel htmlFor="case-title">Name</FieldLabel>
+        <Input id="case-title" name="title" defaultValue={defaultTitle} maxLength={200} required />
       </Field>
-      <ReplayFixtures />
-      {state.message && <p role="status">{state.message}</p>}
-      <SubmitButton disabled={pending} pendingLabel="Saving…" size="sm" variant="outline">
-        {pending ? 'Saving…' : 'Save as case'}
-      </SubmitButton>
-    </form>
+      <details>
+        <summary>More options</summary>
+        <Field className="mt-3">
+          <FieldLabel htmlFor="case-fixtures">Saved tool answers</FieldLabel>
+          <Textarea
+            id="case-fixtures"
+            name="fixtures"
+            rows={5}
+            maxLength={64000}
+            aria-describedby="case-fixtures-hint"
+            placeholder={
+              '[{"tool":"treg.people.search","input":{"q":"fixture"},"output":{"untrustedResult":"[]"}}]'
+            }
+          />
+          <FieldDescription id="case-fixtures-hint">
+            JSON. Each answer belongs to one tool with exactly this input, and both briefs get it.
+          </FieldDescription>
+        </Field>
+      </details>
+    </EditPanel>
   );
 }

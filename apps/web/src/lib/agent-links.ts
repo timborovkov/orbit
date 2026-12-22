@@ -28,6 +28,10 @@ export const agentLinks = {
     link(`/agents/${encodeURIComponent(id)}`, {}, anchor),
 
   activity: (id: string, query?: { before?: number }) => link(page(id, 'activity'), query),
+  /** The same log, without what was only for the agent itself. */
+  activityConversations: (id: string, query?: { before?: number }) =>
+    link(page(id, 'activity/conversations'), query),
+  sent: (id: string, number?: number) => link(page(id, 'activity/sent'), { page: later(number) }),
   /** The page of the log that holds this entry, with what came right after it. */
   logEntry: (id: string, seq: number) =>
     link(page(id, 'activity'), { before: seq + 8 }, logEntryId(seq)),
