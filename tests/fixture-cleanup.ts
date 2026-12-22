@@ -26,6 +26,7 @@ const optionalTables = [
   'browser_steps',
   'browser_sites',
   'do_not_contact',
+  'agent_schedules',
   'agent_sessions',
   'session_entries',
   'session_inbox',
