@@ -85,7 +85,7 @@ test('lifecycle controls, budgets and run states on desktop and mobile', async (
   await openAccessSection(page, 'Spending limits');
   await expect(page.getByRole('heading', { name: 'Spending limits', exact: true })).toBeVisible();
   await page.getByText('More limits', { exact: false }).click();
-  await page.getByLabel('Steps, at most', { exact: true }).fill('8');
+  await page.getByLabel('Sent per day', { exact: true }).fill('8');
   await page.getByRole('button', { name: 'Save limits', exact: true }).click();
   await expect(page.getByText('Limits saved.', { exact: false })).toBeVisible();
 
