@@ -49,7 +49,7 @@ export async function saveMcpConnection(
   });
   if (!parsed.success) {
     return {
-      error: 'Check the name, URL, transport, tools and header rows.',
+      error: 'Check the name, the address, the tools and the headers.',
     };
   }
   const connectionIdRaw = form.get('connectionId');
@@ -139,7 +139,7 @@ export async function discoverMcpTools(input: {
     return { tools: tools.sort((a, b) => a.name.localeCompare(b.name)) };
   } catch {
     return {
-      error: 'Could not fetch tools from that server. Check the URL, transport and headers.',
+      error: 'The server did not list its tools. Check the address, the key and how it is reached.',
     };
   } finally {
     try {

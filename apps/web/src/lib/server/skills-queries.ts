@@ -1,10 +1,15 @@
 import 'server-only';
 
-import { asc, count, eq } from 'drizzle-orm';
+import { asc, eq, sql } from 'drizzle-orm';
 
 import { requireAdmin } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { agentSkills, skills } from '@/lib/schema';
+import { agents, agentSkills, skills } from '@/lib/schema';
+
+/** The agents joined to a row, by name. */
+export const usingAgents = sql<{ id: string; name: string }[]>`coalesce(
+  json_agg(json_build_object('id', ${agents.id}, 'name', ${agents.name}) ORDER BY ${agents.name})
+    FILTER (WHERE ${agents.id} IS NOT NULL), '[]')`;
 
 export async function listSkills() {
   const email = await requireAdmin();
@@ -19,10 +24,11 @@ export async function listSkills() {
       actor: skills.actor,
       createdAt: skills.createdAt,
       updatedAt: skills.updatedAt,
-      agentCount: count(agentSkills.agentId),
+      agents: usingAgents,
     })
     .from(skills)
     .leftJoin(agentSkills, eq(agentSkills.skillId, skills.id))
+    .leftJoin(agents, eq(agents.id, agentSkills.agentId))
     .groupBy(
       skills.id,
       skills.name,
@@ -40,7 +46,7 @@ export async function listSkills() {
     email,
     items: rows.map((row) => ({
       ...row,
-      agentCount: row.agentCount,
+      agentCount: row.agents.length,
     })),
   };
 }

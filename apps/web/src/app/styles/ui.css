@@ -1189,6 +1189,10 @@ input[type='checkbox']:not([aria-hidden='true']):disabled {
 .state-label[data-tone='ok'] {
   color: var(--ink);
 }
+.state-label[data-tone='problem'] {
+  border-color: var(--danger);
+  color: var(--danger);
+}
 .state-label[data-tone='ok']::before {
   width: 6px;
   height: 6px;
@@ -1437,4 +1441,109 @@ input[type='checkbox']:not([aria-hidden='true']):disabled {
 .routine-links svg {
   align-self: center;
   color: var(--muted);
+}
+
+/* A list of records: name, one line about it and its state */
+.list-search {
+  position: relative;
+  max-width: 24rem;
+  margin-bottom: 20px;
+}
+.list-search > svg {
+  position: absolute;
+  inset-inline-start: 12px;
+  top: 50%;
+  color: var(--muted);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.list-search input {
+  padding-inline-start: 36px;
+}
+.list-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.list-row {
+  display: flex;
+  align-items: center;
+  gap: 4px 16px;
+  width: 100%;
+  min-height: 56px;
+  padding: 11px 16px;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  text-align: start;
+}
+.list-row-text {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.list-row-title {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.list-row-note {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+.list-row-state {
+  flex-shrink: 0;
+  max-width: 45%;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+.list-row-action {
+  flex-shrink: 0;
+}
+:is(a, button).list-row {
+  cursor: pointer;
+}
+:is(a, button).list-row:focus-visible {
+  outline-offset: -2px;
+  border-radius: 9px;
+}
+@media (hover: hover) and (pointer: fine) {
+  :is(a, button).list-row:hover {
+    background: var(--subtle);
+  }
+}
+.list-used-by {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.list-used-by a {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+@media (width <= 600px) {
+  .list-row {
+    flex-wrap: wrap;
+    padding: 12px 14px;
+  }
+  .list-row:is(a, button) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .list-row-note {
+    -webkit-line-clamp: 2;
+  }
+  .list-row-state {
+    grid-row: 2;
+    max-width: none;
+    text-align: start;
+  }
+  .list-row .setting-row-chevron {
+    grid-area: 1 / 2 / span 2;
+  }
 }

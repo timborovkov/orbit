@@ -43,7 +43,8 @@ test('the admin can enable Sarah’s inbox and inspect a draft on mobile', async
     // Email stays out of Conversations until it is set up.
     await page.goto(agentLinks.conversations(agentId));
     await expect(page.getByRole('navigation', { name: 'Agent', exact: true })).toBeVisible();
-    await expect(page.locator('#email')).toHaveCount(0);
+    await expect(page.getByText('No conversations yet')).toBeVisible();
+    await expect(page.getByText('Where people write')).toHaveCount(0);
     await openAgentPlace(page, 'email');
     await page.getByRole('button', { name: 'Create address' }).click();
     const address = page.locator('.channel-page .email-address');
