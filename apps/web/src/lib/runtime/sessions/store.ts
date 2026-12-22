@@ -628,7 +628,7 @@ export async function wakeFromBudget(tx: Tx, agentId: string) {
     // Parents first, the order in which a finishing child locks them.
     .orderBy(asc(agentSessions.createdAt))
     .for('update');
-  for (const session of held) await wake(tx, session);
+  await inOrder(held, (session) => wake(tx, session));
 }
 
 /** Queue open sessions whose job is gone: after a resume, or after a worker let one go. */
