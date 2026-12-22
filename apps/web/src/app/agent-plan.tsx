@@ -9,6 +9,7 @@ import { Moment } from '@/app/moment';
 import { WorkspaceForm } from '@/app/workspace-form';
 import { Field, FieldLabel } from '@/components/ui/field';
 import { Textarea } from '@/components/ui/textarea';
+import { agentLinks } from '@/lib/agent-links';
 import { canAcceptBackgroundWork, type LifecycleState } from '@/lib/lifecycle';
 import type { Mission } from '@/lib/server/mission';
 
@@ -41,7 +42,7 @@ export function AgentPlan({
     <section className="surface agent-plan" aria-labelledby="agent-plan-heading">
       <div className="panel-heading">
         <h2 id="agent-plan-heading">Plan</h2>
-        <Link className="text-action" href={`/agents/${id}?tab=log`}>
+        <Link className="text-action" href={agentLinks.activity(id)}>
           See what it did
           <ArrowRight aria-hidden="true" size={14} />
         </Link>

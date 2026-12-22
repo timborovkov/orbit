@@ -1,6 +1,7 @@
 import Link from 'next/link';
 
-import { memoryEvidenceHref, type MemoryRef } from '@/lib/runtime/memory/types';
+import { agentLinks } from '@/lib/agent-links';
+import type { MemoryRef } from '@/lib/runtime/memory/types';
 
 export function MemoryCitations({
   agentId,
@@ -14,7 +15,7 @@ export function MemoryCitations({
     <ul className="knowledge-citations" aria-label="Memory evidence">
       {references.map((entry, index) => (
         <li key={entry.id}>
-          <Link className="memory-link" href={memoryEvidenceHref(agentId, entry)}>
+          <Link className="memory-link" href={agentLinks.memoryEvidence(agentId, entry)}>
             Memory evidence {index + 1}
           </Link>
         </li>

@@ -4,13 +4,14 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import postgres from 'postgres';
 
+import { agentLinks } from '../apps/web/src/lib/agent-links';
 import { capturePage } from './screenshot';
 import {
   chooseOption,
-  openChannel,
+  chooseTheme,
+  openAgentPlace,
   openRoutine,
   openSetting,
-  openWorkspaceTab,
   saveSetting,
 } from './workspace-nav';
 
@@ -31,7 +32,7 @@ test('the admin can enable Sarah’s inbox and inspect a draft on mobile', async
     const [version] = await sql`INSERT INTO agent_configurations(agent_id,version,config,actor)
       SELECT ${agentId},1,config || '{"name":"Sarah"}'::jsonb,'fixture' FROM templates WHERE id='support' RETURNING id`;
 
-    const url = `/agents/${agentId}?tab=email`;
+    const url = agentLinks.email(agentId);
     await page.goto(url);
     await expect(page).toHaveURL(/\/login/);
     await page.getByLabel(/^Email/).fill('admin@example.com');
@@ -41,9 +42,9 @@ test('the admin can enable Sarah’s inbox and inspect a draft on mobile', async
 
     // Email stays out of the Inbox until it is set up.
     await page.goto(`/agents/${agentId}`);
-    await openWorkspaceTab(page, 'Approvals');
+    await openAgentPlace(page, 'needs you');
     await expect(page.getByRole('tab', { name: /^Email/ })).toHaveCount(0);
-    await openChannel(page, 'Email');
+    await openAgentPlace(page, 'email');
     await expect(page.getByRole('tab', { name: /^Email/ })).toHaveAttribute(
       'aria-selected',
       'true',
@@ -125,7 +126,7 @@ test('the admin can enable Sarah’s inbox and inspect a draft on mobile', async
     await page.reload();
     await expect(pace).toContainText('After 30 seconds');
     await expect(emailRoutine.getByRole('radio', { name: 'Ask me first' })).toBeChecked();
-    await openWorkspaceTab(page, 'Email');
+    await openAgentPlace(page, 'email inbox');
 
     const result = {
       error: null,
@@ -178,7 +179,7 @@ test('the admin can enable Sarah’s inbox and inspect a draft on mobile', async
       ${`email.send:${messageId}`},'needs-approval',${sql.json(['An administrator must review this proposal.'])}
     )`;
 
-    await page.goto(`/agents/${agentId}?run=${run!.id}`);
+    await page.goto(agentLinks.run(agentId, run!.id));
     const opened = page.locator('.run-detail[open]');
     await expect(opened.getByRole('heading', { name: 'Incoming email' })).toBeVisible();
     await expect(opened.locator('.run-input > p')).toHaveText(subject + '\nWhere are my invoices?');
@@ -189,7 +190,7 @@ test('the admin can enable Sarah’s inbox and inspect a draft on mobile', async
     await page.goto(url);
     await page.getByRole('link', { name: new RegExp(subject) }).click();
     await expect(page).toHaveURL(new RegExp(threadId));
-    const inbox = page.getByRole('tabpanel', { name: 'Email' });
+    const inbox = page.locator('#email');
     await expect(inbox.getByText('Waiting for you', { exact: true })).toBeVisible();
     await expect(page.getByLabel('Reply draft')).toBeVisible();
     await expect(inbox.getByText(/sarah-faq.md/)).toBeVisible();
@@ -202,7 +203,7 @@ test('the admin can enable Sarah’s inbox and inspect a draft on mobile', async
     await expect(page.getByRole('button', { name: 'Approve & queue' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Reject' })).toBeVisible();
     for (const mode of ['Light', 'Dark']) {
-      await page.getByRole('radio', { name: mode, exact: true }).check();
+      await chooseTheme(page, mode);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
         390,
       );

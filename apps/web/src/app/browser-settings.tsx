@@ -8,6 +8,7 @@ import { BrowserAccountForm } from '@/app/browser-account-form';
 import { BrowserSiteForm } from '@/app/browser-site-form';
 import { formatBrowserTime } from '@/app/browser-time';
 import { SettingSwitch } from '@/app/setting-switch';
+import { agentLinks } from '@/lib/agent-links';
 import { getBrowserWorkspace } from '@/lib/server/browser-queries';
 
 type AccountStatus = 'unknown' | 'active' | 'needs_login' | 'challenge' | 'failed';
@@ -72,7 +73,7 @@ export async function BrowserSettings({ agentId }: { agentId: string }) {
         <h2 id="browser-settings-heading">Browser</h2>
         <p className="muted">
           The agent has its own browser. Choose where it goes and what it may do there.{' '}
-          <Link className="person-source-link" href={`/agents/${agentId}?tab=browser`}>
+          <Link className="person-source-link" href={agentLinks.browser(agentId)}>
             Watch it work in Activity
           </Link>
         </p>
@@ -81,8 +82,8 @@ export async function BrowserSettings({ agentId }: { agentId: string }) {
       {waiting.length > 0 && (
         <p className="browser-notice" role="status">
           {waiting.join(' and ')} {waiting.length > 1 ? 'are' : 'is'} waiting for a human check.{' '}
-          <Link href={`/agents/${agentId}?tab=browser`}>Take over in Live view</Link> to finish
-          signing in.
+          <Link href={agentLinks.browser(agentId)}>Take over in Live view</Link> to finish signing
+          in.
         </p>
       )}
 

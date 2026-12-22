@@ -1,3 +1,11 @@
+/* One inbox under another, each only while the agent has it */
+.conversation-list > section {
+  scroll-margin-top: 24px;
+}
+.conversation-list > section + section {
+  margin-top: 56px;
+}
+
 .model-call-settings {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
@@ -493,12 +501,6 @@
 }
 
 /* Manual replies keep the conversation beside the writing surface. */
-.workspace-tab-panel > .x-review-workbench {
-  max-width: 76rem;
-  padding: 0;
-  border: 0;
-  background: transparent;
-}
 .x-review-workbench > .editor-section-heading {
   margin-bottom: 20px;
 }

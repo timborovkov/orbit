@@ -2,6 +2,7 @@ import 'server-only';
 
 import { sql } from 'drizzle-orm';
 
+import { agentLinks } from '@/lib/agent-links';
 import { requireAdmin } from '@/lib/auth';
 import { db } from '@/lib/db';
 import type { Outcome } from '@/lib/routine-plan';
@@ -325,7 +326,7 @@ export async function getComingUp() {
       practising: row.lifecycle !== 'live',
       at: new Date(row.at),
       text: sentence(plainTextSnippet(row.text ?? '', 120)) || 'Looks at its work again',
-      href: `/agents/${row.agent_id}?tab=${row.kind === 'schedule' ? 'schedules' : 'overview'}`,
+      href: agentLinks.today(row.agent_id, row.kind === 'schedule' ? 'reminders' : undefined),
     })),
     ...delayed.map(({ id, agent, lifecycle, at, text, agentId, routine }) => ({
       id,
@@ -334,7 +335,7 @@ export async function getComingUp() {
       practising: lifecycle !== 'live',
       at,
       text,
-      href: `/agents/${agentId}?tab=routines&routine=${routine}`,
+      href: agentLinks.ability(agentId, routine),
     })),
   ]
     .toSorted((a, b) => a.at.getTime() - b.at.getTime())

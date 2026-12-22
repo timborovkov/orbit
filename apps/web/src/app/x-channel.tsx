@@ -11,8 +11,8 @@ import { WorkspaceForm } from '@/app/workspace-form';
 import { Button } from '@/components/ui/button';
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
+import { agentLinks } from '@/lib/agent-links';
 import { X_DISCOVERY_ROUTINE, X_REPLY_ROUTINE } from '@/lib/runtime/routines/settings';
-import { xReplyReviewUrl } from '@/lib/runtime/x/manual-reply-input';
 import type { getXReplyConnection } from '@/lib/server/x-reply-connection';
 
 type XAccount = Awaited<ReturnType<typeof getXReplyConnection>>;
@@ -139,7 +139,7 @@ function AccountOptions({
       description={
         <>
           {agentName} only drafts. Each reply waits in{' '}
-          <Link className="person-source-link" href={xReplyReviewUrl(agentId)}>
+          <Link className="person-source-link" href={agentLinks.xReplies(agentId)}>
             X Reply Review
           </Link>{' '}
           for you to post on X.

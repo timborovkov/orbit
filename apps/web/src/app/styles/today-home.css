@@ -1,3 +1,9 @@
+/* Today: what waits and the reminders follow the summary */
+.agent-overview ~ section {
+  margin-top: 48px;
+  scroll-margin-top: 24px;
+}
+
 .playground-submit.button-primary {
   color: #fff;
 }
@@ -223,10 +229,6 @@
   display: grid;
   gap: 24px;
   padding-bottom: 88px;
-}
-
-.approvals-dashboard .page-heading {
-  margin: 0;
 }
 
 .approvals-inbox {
@@ -642,22 +644,8 @@
   display: grid;
   place-items: center;
   border-radius: 11px;
-  color: #593b97;
-  background: #eee7fd;
   font-size: 1rem;
   font-weight: 600;
-}
-.roster-avatar[data-tone='1'] {
-  background: #dbefed;
-  color: #2e6560;
-}
-.roster-avatar[data-tone='2'] {
-  background: #fbe7da;
-  color: #885031;
-}
-.roster-avatar[data-tone='3'] {
-  background: #e0ebfb;
-  color: #3a5881;
 }
 .roster-copy {
   min-width: 0;
@@ -691,8 +679,7 @@
   background: currentColor;
   flex-shrink: 0;
 }
-.panel-body .muted,
-.roster-empty p {
+.panel-body .muted {
   font-size: 0.83rem;
   line-height: 1.6;
 }
@@ -721,18 +708,6 @@
 }
 .audit-feed time {
   font-family: 'IBM Plex Mono', monospace;
-}
-.roster-empty {
-  display: grid;
-  justify-items: center;
-  text-align: center;
-  gap: 7px;
-  padding: 32px 20px;
-  color: var(--muted);
-}
-.roster-empty h3 {
-  color: var(--ink);
-  font-weight: 600;
 }
 .directory-filters {
   display: flex;
@@ -772,14 +747,12 @@
   }
 }
 @media (max-width: 1100px) {
-
   .agent-roster li {
     column-gap: 9px;
     padding-inline: 16px;
   }
 }
 @media (max-width: 600px) {
-
   .panel-heading,
   .panel-body {
     padding: 16px;
@@ -904,21 +877,6 @@
 .overview-facts a {
   text-decoration: underline;
   text-underline-offset: 3px;
-}
-.agent-status-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-}
-.agent-status-actions .workspace-form-footer {
-  border: 0;
-  background: transparent;
-  padding: 0;
-  margin: 0;
-}
-.agent-status-actions .button {
-  white-space: nowrap;
 }
 .agent-overview-grid {
   display: grid;

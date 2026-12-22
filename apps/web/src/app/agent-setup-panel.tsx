@@ -9,15 +9,8 @@ import { setAgentLifecycle } from '@/actions/lifecycle';
 import { AccessCredentialForms } from '@/app/access-credential-forms';
 import { WorkspaceForm } from '@/app/workspace-form';
 import { Button } from '@/components/ui/button';
-import type { AgentSetup, SetupStepId } from '@/lib/agent-setup';
-
-const titles: Record<SetupStepId, string> = {
-  model: 'Connect an AI model',
-  brief: 'Write its brief',
-  channel: 'Choose where it works',
-  try: 'Try it out',
-  live: 'Go live',
-};
+import { agentLinks } from '@/lib/agent-links';
+import { type AgentSetup, type SetupStepId, setupStepTitles } from '@/lib/agent-setup';
 
 /** The way from a new agent to a working one. Only the next step is open. */
 export function AgentSetupPanel({
@@ -36,7 +29,6 @@ export function AgentSetupPanel({
   emailAddress?: string;
   liveBlocker: string | null;
 }) {
-  const base = `/agents/${agentId}`;
   const bodies: Record<SetupStepId, ReactNode> = {
     model: (
       <>
@@ -57,7 +49,7 @@ export function AgentSetupPanel({
           Tell {agentName} what you want achieved and how to go about it. This shapes every reply.
         </p>
         <Button asChild>
-          <Link href={`${base}?tab=configure`}>
+          <Link href={agentLinks.brief(agentId)}>
             Write the brief <ArrowRight size={15} aria-hidden="true" />
           </Link>
         </Button>
@@ -96,7 +88,7 @@ export function AgentSetupPanel({
               <p className="muted">Replies, posts and finds conversations from an X account.</p>
             </div>
             <Button variant="outline" asChild>
-              <Link href={`${base}?tab=x-channel`}>Set up X</Link>
+              <Link href={agentLinks.abilities(agentId, 'x')}>Set up X</Link>
             </Button>
           </li>
           <li>
@@ -105,7 +97,7 @@ export function AgentSetupPanel({
               <p className="muted">Reads and acts on the websites you choose.</p>
             </div>
             <Button variant="outline" asChild>
-              <Link href={`${base}?tab=browser-settings`}>Set up browser</Link>
+              <Link href={agentLinks.abilities(agentId, 'browser')}>Set up browser</Link>
             </Button>
           </li>
         </ul>
@@ -119,7 +111,7 @@ export function AgentSetupPanel({
             : `Give ${agentName} a real example and read what it writes. It needs one finished try on the current brief before it can go live.`}
         </p>
         <Button asChild>
-          <Link href={`${base}?tab=playground`}>
+          <Link href={agentLinks.tryOut(agentId)}>
             Try it out <ArrowRight size={15} aria-hidden="true" />
           </Link>
         </Button>
@@ -159,7 +151,7 @@ export function AgentSetupPanel({
               </span>
               <div className="setup-step">
                 <h3>
-                  {titles[id]}
+                  {setupStepTitles[id]}
                   {done && <span className="sr-only"> (done)</span>}
                 </h3>
                 {id === 'channel' && done && emailAddress && (
@@ -172,21 +164,5 @@ export function AgentSetupPanel({
         })}
       </ol>
     </section>
-  );
-}
-
-/** Keeps the next step in reach while the administrator is elsewhere in the workspace. */
-export function AgentSetupStrip({ agentId, setup }: { agentId: string; setup: AgentSetup }) {
-  if (!setup.next) return null;
-  return (
-    <p className="setup-strip">
-      <span>
-        Setup: {setup.done} of {setup.steps.length} done
-      </span>
-      <Link href={`/agents/${agentId}?tab=overview`}>
-        Next: {titles[setup.next].toLowerCase().replace('ai ', 'AI ')}
-        <ArrowRight size={14} aria-hidden="true" />
-      </Link>
-    </p>
   );
 }

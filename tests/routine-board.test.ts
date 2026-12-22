@@ -12,8 +12,9 @@ const databaseUrl =
 process.env.DATABASE_URL = databaseUrl;
 const sql = postgres(databaseUrl);
 const { getComingUp, getRoutineBoard } = await import('@/lib/server/routine-board');
-const { getAgentDirectory, getAgentWorkspace, getApprovalsInbox } =
-  await import('@/lib/server/workspace-queries');
+const { getAgentDirectory } = await import('@/lib/server/workspace-queries');
+const { getApprovalsInbox, listAgentReviews } = await import('@/lib/server/approval-queries');
+const { getAgentUsage } = await import('@/lib/server/agent-queries');
 const { moveSchedule, persistSchedule } = await import('@/lib/server/mission');
 const { budgetDefaults } = await import('@/lib/budgets');
 
@@ -210,7 +211,7 @@ test('an approval shows the post it answers and the log entry it came from', asy
     expect([entry(mission), entry(task), entry(chat)]).toEqual([12, 4, null]);
     for (const { sourcePost } of items)
       expect(sourcePost).toMatchObject({ author: '@asker', text: 'How much is it?' });
-    expect((await getAgentWorkspace(other))?.reviews.at(0)?.sourcePost?.author).toBe('@asker');
+    expect((await listAgentReviews(other)).at(0)?.sourcePost?.author).toBe('@asker');
 
     const listed = async () => (await getAgentDirectory()).team.find(({ id }) => id === other);
     expect(await listed()).toMatchObject({ problem: null, lastWorkedAt: null });
@@ -221,7 +222,7 @@ test('an approval shows the post it answers and the log entry it came from', asy
       problem: 'The model did not answer.',
       lastWorkedAt: expect.any(Date),
     });
-    expect((await getAgentWorkspace(other))?.usage.activeRuns).toBe(1);
+    expect((await getAgentUsage(other)).usage.activeRuns).toBe(1);
   } finally {
     await sql`DELETE FROM action_intents WHERE agent_id=${other}`;
     await sql`DELETE FROM source_events WHERE agent_id=${other}`;

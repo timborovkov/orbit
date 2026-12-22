@@ -29,9 +29,9 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
+import { agentLinks } from '@/lib/agent-links';
 import { formatUtcTimestamp } from '@/lib/format';
 import {
-  memoryEvidenceHref,
   type MemoryRef,
   type PersonMemoryField,
   personMemoryLabels,
@@ -249,7 +249,7 @@ export function MemoryWorkbench({
   today: string;
   retention: RetentionSettings;
 }) {
-  const href = (pageNumber: number) => `/agents/${agentId}?tab=memory&memoryPage=${pageNumber}`;
+  const href = (pageNumber: number) => agentLinks.memory(agentId, pageNumber);
   return (
     <section className="memory-workbench" aria-labelledby="memory-heading">
       <div className="editor-section-heading">
@@ -293,7 +293,7 @@ export function MemoryWorkbench({
                 <div>
                   <dt>Source</dt>
                   <dd>
-                    <Link href={memoryEvidenceHref(agentId, item)} className="memory-link">
+                    <Link href={agentLinks.memoryEvidence(agentId, item)} className="memory-link">
                       View original source
                     </Link>
                   </dd>

@@ -6,9 +6,10 @@ import { BookOpen, Plus } from 'lucide-react';
 
 import { removeSkill } from '@/actions/skills';
 import { ConfirmDialog } from '@/components/confirm-dialog';
+import { EmptyState } from '@/components/empty-state';
 import { LibraryFilter, useLibraryFilter } from '@/components/library-filter';
 import { LibraryRowMenu } from '@/components/library-row-menu';
-import { LibraryEmpty, LibraryPageHeading, LibraryTable } from '@/components/library-table';
+import { LibraryHeading, LibraryTable } from '@/components/library-table';
 import { type AgentOption, OpenAgentMenu } from '@/components/open-agent-menu';
 import { SkillEditorForm } from '@/components/skill-editor-form';
 import { emptySkillEditor, type SkillEditorState } from '@/components/skill-editor-state';
@@ -71,7 +72,7 @@ export function SkillsLibrary({
 
   return (
     <>
-      <LibraryPageHeading
+      <LibraryHeading
         title="Skills"
         description="Assign reusable instructions to agents. Each agent loads a skill when it needs it."
         action={
@@ -101,13 +102,11 @@ export function SkillsLibrary({
       </div>
 
       {!items.length ? (
-        <LibraryEmpty
-          icon={<BookOpen />}
-          title="No skills yet"
-          description="Create a skill, then assign it in the agent’s Settings."
-        />
+        <EmptyState icon={<BookOpen />} title="No skills yet">
+          Create a skill, then assign it in the agent’s Settings.
+        </EmptyState>
       ) : !visible.length ? (
-        <LibraryEmpty title="No matches" description="Try another search or clear the filters." />
+        <EmptyState title="No matches">Try another search or clear the filters.</EmptyState>
       ) : (
         <>
           <LibraryTable columns={['Skill', 'Agents', 'Updated']}>

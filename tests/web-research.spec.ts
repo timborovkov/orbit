@@ -5,7 +5,7 @@ import postgres from 'postgres';
 
 import { budgetDefaults } from '@/lib/budgets';
 
-import { openAccessSection, openWorkspaceTab } from './workspace-nav';
+import { openAgentPlace } from './workspace-nav';
 
 const sql = postgres('postgres://orbit:orbit_dev@localhost:5432/orbit_test');
 const agentId = randomUUID();
@@ -59,8 +59,7 @@ test('edits independent grants, cancels a pending crawl and imports a cited page
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page).toHaveURL(/\/$/);
   await page.goto('/agents/' + agentId);
-  await openWorkspaceTab(page, 'Settings');
-  await openAccessSection(page, 'Web research');
+  await openAgentPlace(page, 'research');
   for (const name of ['Search the web', 'Read a web page', 'Read a whole site']) {
     const grant = page.getByRole('switch', { name });
     await expect(grant).not.toBeChecked();
@@ -83,9 +82,9 @@ test('edits independent grants, cancels a pending crawl and imports a cited page
   await expect(page.getByText('Agent key removed.', { exact: true })).toBeVisible();
 
   await page.setViewportSize({ width: 390, height: 900 });
-  await openAccessSection(page, 'Web research');
+  await openAgentPlace(page, 'research');
   await expect(page.getByLabel('Sites it may read in full')).toHaveValue(target);
-  await openWorkspaceTab(page, 'History');
+  await openAgentPlace(page, 'history');
   const runSummary = page.locator('#run-' + runId + ' > summary');
   const nextPage = page.getByRole('navigation', { name: 'Run pages' }).getByRole('button', {
     name: 'Next',

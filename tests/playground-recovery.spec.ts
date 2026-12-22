@@ -5,7 +5,7 @@ import postgres from 'postgres';
 
 import { orbitTestWebServer } from '../playwright.config';
 import { truncateWorkspaceFixtures } from './fixture-cleanup';
-import { openWorkspaceTab } from './workspace-nav';
+import { openAgentPlace, openNewAgent } from './workspace-nav';
 
 const sql = postgres(orbitTestWebServer.env.DATABASE_URL);
 
@@ -24,12 +24,12 @@ test('Try it out keeps a try over a reload and shows what the agent did', async 
   await page.getByLabel(/^Email/).fill(orbitTestWebServer.env.ORBIT_ADMIN_EMAIL);
   await page.getByLabel(/^Password/).fill(orbitTestWebServer.env.ORBIT_ADMIN_PASSWORD);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await page.getByRole('button', { name: 'Create agent', exact: true }).click();
+  await openNewAgent(page);
   await page.getByLabel(/^Name/).fill('Recovery fixture');
   await page.getByLabel(/^Mission/).fill('Answer support questions.');
   await page.getByRole('button', { name: 'Create agent', exact: true }).click();
   await expect(page).toHaveURL(/\/agents\//);
-  await openWorkspaceTab(page, 'Try it out');
+  await openAgentPlace(page, 'try it out');
 
   const [configuration] = await sql<{ id: string; agentId: string }[]>`
     SELECT id, agent_id AS "agentId" FROM agent_configurations

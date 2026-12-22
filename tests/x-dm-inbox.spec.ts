@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import postgres from 'postgres';
 
+import { agentLinks } from '../apps/web/src/lib/agent-links';
 import { chooseMode, chooseOption, openRoutine } from './workspace-nav';
 
 const sql = postgres(
@@ -66,7 +67,7 @@ test('X DM model calls are visible in History with a link to the thread', async 
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/agents/' + id + '?run=' + message, { waitUntil: 'domcontentloaded' });
+  await page.goto(agentLinks.run(id, message), { waitUntil: 'domcontentloaded' });
   const dmRun = page.locator(`#run-${message}[data-channel="x_dm"]`);
   await expect(dmRun.locator(':scope > summary')).toBeFocused();
   await dmRun.getByText('Main · Call 1', { exact: true }).click();
@@ -74,15 +75,15 @@ test('X DM model calls are visible in History with a link to the thread', async 
   await expect(dmRun.getByText('4,500 tokens', { exact: true })).toBeVisible();
   await expect(dmRun.getByText('Provider default', { exact: true }).first()).toBeVisible();
   await dmRun.getByRole('link', { name: 'View X DM thread' }).click();
-  await expect(page).toHaveURL(/tab=x-dms/);
+  await expect(page).toHaveURL(/\/conversations\?.*dmThread=/);
   await expect(
-    page.getByRole('tabpanel').getByText('Private browser fixture question', { exact: true }),
+    page.locator('#dms').getByText('Private browser fixture question', { exact: true }),
   ).toBeVisible();
 });
 
 test('authenticated account settings and mobile private thread review', async ({ page }) => {
   test.setTimeout(90000);
-  const settings = '/agents/' + id + '?tab=x-channel';
+  const settings = agentLinks.abilities(id, 'x');
   await page.goto(settings);
   await expect(page).toHaveURL(/login/);
   await page.getByLabel(/^Email/).fill(actor);
@@ -132,7 +133,7 @@ test('authenticated account settings and mobile private thread review', async ({
   await page.keyboard.press('Enter');
   await page.getByRole('link', { name: 'Older messages' }).click();
   await expect(
-    page.getByRole('tabpanel').getByText('Private browser fixture question', { exact: true }),
+    page.locator('#dms').getByText('Private browser fixture question', { exact: true }),
   ).toBeVisible();
   await page.getByLabel('Edit reply').fill('Updated fixture reply');
   await page.getByRole('button', { name: 'Approve and queue' }).click();

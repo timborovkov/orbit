@@ -1,10 +1,10 @@
 'use client';
 
-import { useId, useOptimistic, useState, useTransition } from 'react';
+import { useOptimistic, useState, useTransition } from 'react';
 
 import { saveRoutine } from '@/actions/routines';
-import { type FormValues, withChanges } from '@/app/routine-values';
 import { useHydrated } from '@/app/use-hydrated';
+import { Segment } from '@/components/segment';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -16,6 +16,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { useToast } from '@/components/ui/toast';
+import { type FormValues, withChanges } from '@/lib/form-values';
 import type { ActivityMode } from '@/lib/routine-permissions';
 
 export type ModeOption = { value: ActivityMode; label: string; hint: string };
@@ -53,7 +54,6 @@ export function RoutineMode({
   options: ModeOption[];
   values: FormValues;
 }) {
-  const name = useId();
   const hydrated = useHydrated();
   const [confirming, setConfirming] = useState(false);
   const [pending, save] = useRoutineSave(values, title);
@@ -68,24 +68,17 @@ export function RoutineMode({
 
   return (
     <div className="routine-mode">
-      <fieldset disabled={!hydrated || pending}>
-        <legend className="sr-only">{title}</legend>
-        {options.map((option) => (
-          <label key={option.value}>
-            <input
-              type="radio"
-              name={name}
-              value={option.value}
-              checked={shown === option.value}
-              onChange={() => {
-                if (option.value === 'auto') setConfirming(true);
-                else choose(option);
-              }}
-            />
-            {option.label}
-          </label>
-        ))}
-      </fieldset>
+      <Segment
+        label={title}
+        value={shown}
+        options={options}
+        disabled={!hydrated || pending}
+        onChange={(value) => {
+          const option = options.find((candidate) => candidate.value === value);
+          if (value === 'auto') setConfirming(true);
+          else if (option) choose(option);
+        }}
+      />
       <p className="muted" aria-live="polite">
         {current?.hint}
       </p>

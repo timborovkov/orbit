@@ -1,22 +1,5 @@
 import type { SessionView } from '@/lib/server/session-queries';
 
-export const logEntryId = (seq: number) => `log-${seq}`;
-
-/** Opens the page of an agent's log that holds this entry, with what came right after it. */
-const logEntryQuery = (seq: number) => `?tab=log&logBefore=${seq + 8}#${logEntryId(seq)}`;
-
-/** Where in an agent's Activity to see the work a request came from. */
-export function originQuery({
-  runId,
-  logEntry,
-}: {
-  runId: string | null;
-  logEntry?: number | null;
-}) {
-  if (runId) return `?run=${runId}#run-${runId}`;
-  return logEntry ? logEntryQuery(logEntry) : null;
-}
-
 const statusLabels: Record<SessionView['status'], string> = {
   awake: 'Working on it',
   sleeping: 'Waiting',

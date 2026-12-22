@@ -4,6 +4,7 @@ import { saveTemplate } from '@/actions/workspace';
 import { StartingTools } from '@/app/starting-tools';
 import { TemplateFields } from '@/app/template-fields';
 import { WorkspaceForm } from '@/app/workspace-form';
+import { PageHeading } from '@/components/page-heading';
 import { getModelEditorOptions } from '@/lib/server/model-catalog';
 import { getTemplates } from '@/lib/server/workspace-queries';
 
@@ -15,14 +16,11 @@ export default async function Templates() {
   ]);
   return (
     <main className="workspace-main" id="main" tabIndex={-1}>
-      <div className="page-heading">
-        <div>
-          <h1>Templates</h1>
-          <p className="muted">
-            Defaults for new agents. Existing agents keep their own configuration.
-          </p>
-        </div>
-      </div>
+      <PageHeading
+        title="Agent templates"
+        description="Defaults for new agents. Existing agents keep their own configuration."
+        trail={[{ href: '/settings', label: 'Settings' }]}
+      />
       <div className="template-list">
         {workspace && (
           <details className="template-row">

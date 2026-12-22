@@ -1,6 +1,7 @@
 import Link from 'next/link';
 
 import { ExternalLink } from '@/components/external-link';
+import { agentLinks } from '@/lib/agent-links';
 import type { RoutineSetting } from '@/lib/runtime/routines/settings';
 import { followingSettings } from '@/lib/runtime/x/following/settings';
 import { followingList } from '@/lib/server/following';
@@ -18,7 +19,7 @@ export async function FollowingList({
 }) {
   const { summary, items } = await followingList(agentId, page);
   const { target, cap } = settings.following ?? followingSettings.parse({});
-  const href = (p: number) => '/agents/' + agentId + '?tab=following&followingPage=' + p;
+  const href = (p: number) => agentLinks.following(agentId, p);
   return (
     <section className="access-workbench space-y-4" aria-labelledby="following-heading">
       <div className="editor-section-heading">
@@ -34,7 +35,7 @@ export async function FollowingList({
       <Link
         scroll={false}
         className="person-source-link"
-        href={`/agents/${agentId}?tab=routines&routine=x.following`}
+        href={agentLinks.ability(agentId, 'x.following')}
       >
         Following settings
       </Link>

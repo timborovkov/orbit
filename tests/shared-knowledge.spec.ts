@@ -2,13 +2,13 @@ import { expect, type Page, test } from '@playwright/test';
 import postgres from 'postgres';
 
 import { truncateWorkspaceFixtures } from './fixture-cleanup';
-import { openWorkspaceTab } from './workspace-nav';
+import { openAgentPlace } from './workspace-nav';
 
 const handbook = 'The handbook travel policy requires advance approval.';
 
 async function inspectHandbook(page: Page, agentId: string) {
   await page.goto(`/agents/${agentId}`);
-  await openWorkspaceTab(page, 'Knowledge');
+  await openAgentPlace(page, 'knowledge');
   await page.getByRole('textbox', { name: 'Question' }).fill('handbook travel policy');
   await page.getByRole('button', { name: 'Search', exact: true }).click();
   return page.getByRole('region', { name: 'Check what it finds' });
@@ -98,7 +98,7 @@ test('admins share one indexed handbook and source access follows current grants
       `/agents/${agentId}/knowledge/sources/${sharedRows[0].id}`;
 
     await page.goto(`/agents/${agentIds.Sarah}`);
-    await openWorkspaceTab(page, 'Knowledge');
+    await openAgentPlace(page, 'knowledge');
     const sharedLibraries = page.getByRole('region', { name: 'Shared libraries' });
     await expect(sharedLibraries.getByRole('link', { name: 'Travel handbook' })).toBeVisible();
     await expect(sharedLibraries.getByText('1 of 1 ready')).toBeVisible();

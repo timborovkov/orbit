@@ -1,20 +1,20 @@
 import { type ReactNode, Suspense } from 'react';
 
-import { ConsoleNavHeader } from '@/app/console-nav-header';
-import { WorkspaceHeader } from '@/app/workspace-header';
+import { ConsoleNav, ConsoleNavPlaceholder } from '@/app/console-nav';
 import { env } from '@/lib/env';
 import { getConsoleHeader } from '@/lib/server/workspace-queries';
 
 export const dynamic = 'force-dynamic';
 
-async function PendingHeader() {
-  const { email, pendingApprovalCount } = await getConsoleHeader();
+async function Navigation() {
+  const { email, pendingApprovalCount, agents } = await getConsoleHeader();
   const authDisabled = env().AUTH_DISABLED;
   return (
     <>
-      <ConsoleNavHeader
+      <ConsoleNav
         email={email}
         pendingApprovalCount={pendingApprovalCount}
+        agents={agents}
         authDisabled={authDisabled}
       />
       {authDisabled && (
@@ -29,10 +29,11 @@ async function PendingHeader() {
 export default function ConsoleLayout({ children }: { children: ReactNode }) {
   return (
     <div className="console-shell">
-      <Suspense
-        fallback={<WorkspaceHeader pendingApprovalCount={0} authDisabled={env().AUTH_DISABLED} />}
-      >
-        <PendingHeader />
+      <a className="skip-link" href="#main">
+        Skip to content
+      </a>
+      <Suspense fallback={<ConsoleNavPlaceholder />}>
+        <Navigation />
       </Suspense>
       <div className="console-content">{children}</div>
     </div>

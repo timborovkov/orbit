@@ -5,6 +5,7 @@ import { ChevronDown } from 'lucide-react';
 import { Moment } from '@/app/moment';
 import { Message, MessageContent } from '@/components/ai-elements/message';
 import { ExternalLink } from '@/components/external-link';
+import { logEntryId } from '@/lib/agent-links';
 import type {
   SessionLogAction,
   SessionLogCall,
@@ -14,7 +15,7 @@ import type {
   SessionLogSource,
   SessionView,
 } from '@/lib/server/session-queries';
-import { logEntryId, sessionStatusLabel } from '@/lib/session-display';
+import { sessionStatusLabel } from '@/lib/session-display';
 
 const plain = 'whitespace-pre-wrap wrap-anywhere';
 

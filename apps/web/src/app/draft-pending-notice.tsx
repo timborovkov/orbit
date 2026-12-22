@@ -2,6 +2,8 @@ import Link from 'next/link';
 
 import { FileClock } from 'lucide-react';
 
+import { agentLinks } from '@/lib/agent-links';
+
 export function DraftPendingNotice({
   agentId,
   held,
@@ -20,7 +22,7 @@ export function DraftPendingNotice({
       <p>
         Draft v{draftVersion} from an API client is waiting. The agent still runs v{runningVersion}.
         Your next save here builds on the draft and activates it.{' '}
-        <Link href={`/agents/${agentId}/versions`} prefetch={false}>
+        <Link href={agentLinks.versions(agentId)} prefetch={false}>
           Review in Versions
         </Link>
       </p>

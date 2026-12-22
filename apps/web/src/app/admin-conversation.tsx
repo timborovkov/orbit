@@ -21,6 +21,7 @@ import {
   PromptInputSubmit,
   PromptInputTextarea,
 } from '@/components/ai-elements/prompt-input';
+import { agentLinks } from '@/lib/agent-links';
 import type { SessionLogProposal, SessionView } from '@/lib/server/session-queries';
 
 export function AdminConversation({
@@ -132,10 +133,10 @@ function AdminPrompt({
     <>
       {runId && (
         <div className="flex flex-wrap gap-3">
-          <Link className="person-source-link" href={`/agents/${agentId}?run=${runId}`}>
+          <Link className="person-source-link" href={agentLinks.run(agentId, runId)}>
             Discussing run {runId.slice(0, 8)}
           </Link>
-          <Link className="person-source-link" href={`/agents/${agentId}/chat`}>
+          <Link className="person-source-link" href={agentLinks.chat(agentId)}>
             Remove run
           </Link>
         </div>

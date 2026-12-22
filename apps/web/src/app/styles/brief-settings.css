@@ -1,3 +1,9 @@
+/* Brief and Settings are groups under each other, each with its own anchor */
+.workspace-main > section:is(#knowledge, #skills, #model) {
+  margin-block: 48px;
+  scroll-margin-top: 24px;
+}
+
 .config-sections button {
   -webkit-tap-highlight-color: transparent;
 }
@@ -403,55 +409,6 @@
   font-size: 0.8125rem;
   font-variant-numeric: tabular-nums;
 }
-.access-sections button.is-active {
-  background: var(--surface);
-  color: var(--ink);
-  box-shadow: inset 0 0 0 1px var(--border);
-}
-.lifecycle-cards {
-  display: grid;
-  gap: 12px;
-  margin-top: 20px;
-}
-.lifecycle-card {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px 24px;
-  padding: 16px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg);
-}
-.lifecycle-card.is-selected {
-  background: color-mix(in srgb, var(--focus) 8%, var(--surface));
-  border-color: color-mix(in srgb, var(--focus) 35%, var(--border));
-}
-.lifecycle-card-copy {
-  flex: 1 1 260px;
-  min-width: 0;
-}
-.lifecycle-card-title {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 4px;
-}
-.lifecycle-card .workspace-form {
-  flex: 0 0 auto;
-}
-.lifecycle-card .workspace-form-footer {
-  border: 0;
-  background: transparent;
-  padding: 0;
-  margin: 0;
-  justify-content: flex-start;
-}
-.lifecycle-card .workspace-form-footer .button {
-  min-width: 140px;
-  white-space: nowrap;
-}
 .version-history-row > summary {
   display: flex;
   align-items: center;
@@ -496,14 +453,12 @@
 .config-sections button:focus-visible {
   outline-offset: -2px;
 }
-.config-sections button:active:not([aria-pressed='true']),
-.access-sections button:active:not([aria-pressed='true']):not(.is-active) {
+.config-sections button:active:not([aria-pressed='true']) {
   background: var(--workspace-selection);
   color: var(--workspace-accent, var(--ink));
 }
 @media (hover: hover) and (pointer: fine) {
-  .config-sections button:hover:not([aria-pressed='true']),
-  .access-sections button:hover:not([aria-pressed='true']):not(.is-active) {
+  .config-sections button:hover:not([aria-pressed='true']) {
     background: var(--subtle);
     color: var(--ink);
   }
@@ -528,17 +483,6 @@
   }
 }
 @media (max-width: 600px) {
-  .lifecycle-card {
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .lifecycle-card-copy {
-    flex-basis: auto;
-  }
-  .lifecycle-card .workspace-form,
-  .lifecycle-card .workspace-form-footer .button {
-    width: 100%;
-  }
   .config-editor {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1034,11 +978,6 @@
   margin: 2px 0 12px;
   font-size: 0.875rem;
 }
-
-.lifecycle-card.is-selected {
-  border-color: var(--workspace-accent);
-  background: var(--workspace-selection);
-}
 .knowledge-page > .editor-section-heading p a,
 .knowledge-page .editor-section-heading p a {
   color: var(--workspace-accent);
@@ -1048,4 +987,16 @@
 
 .knowledge-page .access-workbench {
   max-width: none;
+}
+
+.knowledge-workbench {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  gap: 32px;
+  align-items: start;
+}
+@media (max-width: 900px) {
+  .knowledge-workbench {
+    grid-template-columns: 1fr;
+  }
 }

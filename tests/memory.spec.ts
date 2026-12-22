@@ -4,7 +4,8 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import postgres from 'postgres';
 
-import { openWorkspaceTab } from './workspace-nav';
+import { agentLinks } from '../apps/web/src/lib/agent-links';
+import { openAgentPlace } from './workspace-nav';
 
 test('admins can trace, correct, expire and remove an agent memory', async ({ page }) => {
   const sql = postgres('postgres://orbit:orbit_dev@localhost:5432/orbit_test');
@@ -72,7 +73,7 @@ test('admins can trace, correct, expire and remove an agent memory', async ({ pa
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`/agents/${sarah}`);
-    await openWorkspaceTab(page, 'Memory');
+    await openAgentPlace(page, 'memory');
     const row = page.locator('.memory-detail').filter({ hasText: 'SSO requirement' });
     await expect(row.locator('summary')).toContainText(fact);
     await expect(row.locator('summary')).toBeVisible();
@@ -83,7 +84,7 @@ test('admins can trace, correct, expire and remove an agent memory', async ({ pa
     await expect(page.getByText('<em>Please confirm compatibility.</em>')).toBeVisible();
     await expect(page.getByRole('link', { name: 'Open email thread' })).toHaveAttribute(
       'href',
-      `/agents/${sarah}?tab=email&emailThread=${threadId}&emailMessage=${messageId}#message-${messageId}`,
+      agentLinks.email(sarah, { thread: threadId, message: messageId }),
     );
 
     await page.goto(evidence.replace(sarah, john));
@@ -91,23 +92,23 @@ test('admins can trace, correct, expire and remove an agent memory', async ({ pa
       page.getByRole('heading', { name: 'This page could not be found.' }),
     ).toBeVisible();
     await expect(page.getByText(fact)).toHaveCount(0);
-    await page.goto(`/agents/${john}?tab=memory`);
+    await page.goto(agentLinks.memory(john));
     await expect(page.getByText(/No memories yet/)).toBeVisible();
 
     await page.setViewportSize({ width: 390, height: 844 });
     await page.emulateMedia({ colorScheme: 'dark' });
     await page.goto(`/agents/${sarah}`);
     await expect(page.getByRole('combobox', { name: 'Agent workspace section' })).toBeVisible();
-    await openWorkspaceTab(page, 'History');
+    await openAgentPlace(page, 'history');
     await page
-      .getByRole('tabpanel')
+      .getByRole('main')
       .locator('summary', { hasText: 'Does Northstar require SSO?' })
       .click();
     await expect(page.getByRole('link', { name: 'Memory evidence 1' })).toHaveAttribute(
       'href',
       evidence,
     );
-    await openWorkspaceTab(page, 'Memory');
+    await openAgentPlace(page, 'memory');
     await row.locator('summary').click();
     await row.getByLabel('Fact or note').fill(corrected);
     await row.getByLabel('Expires on (UTC)').fill('2000-01-01');

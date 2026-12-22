@@ -61,10 +61,10 @@ export async function getXOAuthCallbackAdmin(state: string) {
   return actor && { actor, binding: hash(JSON.stringify([actor, session])) };
 }
 
-export async function getXReplyConnection(
-  agentId: string,
-  oauthStatus?: 'connected' | 'cancelled' | 'failed',
-) {
+/** How signing in at X ended. */
+type XConnectionResult = 'connected' | 'cancelled' | 'failed';
+
+export async function getXReplyConnection(agentId: string, oauthStatus?: XConnectionResult) {
   await requireAdmin();
   const [[agent], [connection]] = await Promise.all([
     db()
@@ -326,7 +326,7 @@ export async function finishXOAuth(
   binding: string,
   state: string,
   code: string | null,
-) {
+): Promise<{ agentId: string; status: XConnectionResult } | null> {
   const filter = and(
     eq(xOAuthAttempts.stateHash, hash(state)),
     eq(xOAuthAttempts.adminBinding, binding),

@@ -4,13 +4,12 @@ import Link from 'next/link';
 
 import { ArrowRight, CircleCheck } from 'lucide-react';
 
-import { setAgentLifecycle } from '@/actions/lifecycle';
 import { AgentPlan } from '@/app/agent-plan';
-import { type AgentRoutine, problemHref, routineHref } from '@/app/agent-routines';
+import { type AgentRoutine, problemHref } from '@/app/agent-routines';
 import type { BudgetUsageView } from '@/app/budget-settings';
 import { Moment } from '@/app/moment';
 import { RoutineLinks } from '@/app/routine-links';
-import { WorkspaceForm } from '@/app/workspace-form';
+import { agentLinks } from '@/lib/agent-links';
 import { formatCapDollars, formatSpendDollars } from '@/lib/budget-money';
 import type { AgentBudgets } from '@/lib/budgets';
 import { canAcceptBackgroundWork, type LifecycleState } from '@/lib/lifecycle';
@@ -33,25 +32,6 @@ const lifecycleTitle: Record<LifecycleState, string> = {
   stopped: 'is stopped',
 };
 
-const lifecycleMoves: Record<
-  LifecycleState,
-  { to: LifecycleState; label: string; primary?: boolean }[]
-> = {
-  shadow: [
-    { to: 'live', label: 'Go live', primary: true },
-    { to: 'paused', label: 'Pause' },
-  ],
-  live: [
-    { to: 'paused', label: 'Pause' },
-    { to: 'shadow', label: 'Back to practice' },
-  ],
-  paused: [
-    { to: 'live', label: 'Resume live' },
-    { to: 'shadow', label: 'Resume in practice' },
-  ],
-  stopped: [{ to: 'shadow', label: 'Restart in practice' }],
-};
-
 function plural(count: number, one: string, many: string) {
   return `${count} ${count === 1 ? one : many}`;
 }
@@ -66,7 +46,6 @@ interface AttentionItem {
 
 function attentionItems({
   id: agentId,
-  base,
   pendingApprovals,
   keySource,
   xAccount,
@@ -77,7 +56,6 @@ function attentionItems({
   routines,
 }: {
   id: string;
-  base: string;
   pendingApprovals: number;
   keySource: OpenRouterKeySource;
   xAccount: XAccount;
@@ -94,20 +72,20 @@ function attentionItems({
       id: 'approvals',
       text: `${plural(pendingApprovals, 'request is', 'requests are')} waiting for your yes or no`,
       action: 'Review',
-      href: `${base}?tab=approvals`,
+      href: agentLinks.today(agentId, 'needs-you'),
     },
     keySource === 'none' &&
       !settingUp && {
         id: 'model',
         text: 'No AI model is connected, so it cannot work',
         action: 'Connect a model',
-        href: `${base}?tab=access&access=models`,
+        href: agentLinks.settings(agentId, 'model'),
       },
     xAccount.connectionHealth === 'Reconnect required' && {
       id: 'x',
       text: `The X account @${xAccount.connection?.username} needs to be reconnected`,
       action: 'Reconnect',
-      href: `${base}?tab=x-channel`,
+      href: agentLinks.abilities(agentId, 'x'),
     },
     // One missing thing often blocks several activities, and one page fixes them all.
     ...(xAccount.connection?.revokedAt
@@ -127,37 +105,32 @@ function attentionItems({
       id: 'problem',
       text: `Its last step failed and it will try again. ${problem}`,
       action: 'See what it did',
-      href: `${base}?tab=log`,
+      href: agentLinks.activity(agentId),
     },
     recentFailures > 0 && {
       id: 'failures',
       text: `${plural(recentFailures, 'piece of work', 'pieces of work')} failed in the last 24 hours`,
       action: 'See what happened',
-      href: `${base}?tab=history`,
+      href: agentLinks.history(agentId),
     },
     failedKnowledge > 0 && {
       id: 'knowledge',
       text: `${plural(failedKnowledge, 'knowledge document', 'knowledge documents')} could not be processed`,
       action: 'Open knowledge',
-      href: `${base}?tab=knowledge`,
+      href: agentLinks.brief(agentId, 'knowledge'),
     },
   ];
   return items.filter((item): item is AttentionItem => item !== false);
 }
 
 function StatusPanel({
-  id,
   name,
   lifecycle,
   globalPaused,
-  ready,
 }: {
-  id: string;
   name: string;
   lifecycle: LifecycleState;
   globalPaused: boolean;
-  /** Setup is complete, so going live is on offer. */
-  ready: boolean;
 }) {
   return (
     <section className="agent-status surface" aria-labelledby="agent-status-heading">
@@ -171,21 +144,6 @@ function StatusPanel({
             Sending is switched off for every agent. <Link href="/#sending">Turn it back on</Link>
           </p>
         )}
-      </div>
-      <div className="agent-status-actions" role="group" aria-label="Change mode">
-        {lifecycleMoves[lifecycle]
-          .filter((move) => ready || move.to !== 'live')
-          .map((move) => (
-            <WorkspaceForm
-              key={move.to}
-              action={setAgentLifecycle}
-              label={move.label}
-              variant={move.primary ? 'default' : 'outline'}
-            >
-              <input type="hidden" name="agentId" value={id} />
-              <input type="hidden" name="lifecycle" value={move.to} />
-            </WorkspaceForm>
-          ))}
       </div>
     </section>
   );
@@ -230,21 +188,21 @@ interface UpNextItem {
 const firstLine = (text: string) => plainTextSnippet(text, 90);
 
 /** What happens at a known time. When the agent itself wakes is part of its plan. */
-function upNext(id: string, base: string, board: RoutineBoard): UpNextItem[] {
+function upNext(id: string, board: RoutineBoard): UpNextItem[] {
   return [
     ...board.schedules.map((schedule) => ({
       id: schedule.id,
       at: schedule.nextAt,
       text: firstLine(schedule.text),
       detail: schedule.owner === 'administrator' ? 'Your reminder' : 'Its own reminder',
-      href: `${base}?tab=schedules`,
+      href: agentLinks.today(id, 'reminders'),
     })),
     ...board.delayed.map((action) => ({
       id: action.id,
       at: action.at,
       text: action.text,
       detail: 'Written, and waits for its time',
-      href: routineHref(id, action.routine),
+      href: agentLinks.ability(id, action.routine),
     })),
   ]
     .toSorted((a, b) => a.at.getTime() - b.at.getTime())
@@ -284,13 +242,11 @@ function UpNextPanel({ items, working }: { items: UpNextItem[]; working: boolean
 
 function RoutinesPanel({
   id,
-  base,
   version,
   runningVersion,
   routines,
 }: {
   id: string;
-  base: string;
   version: number;
   runningVersion?: number;
   routines: AgentRoutine[];
@@ -301,7 +257,7 @@ function RoutinesPanel({
     <section className="surface" aria-labelledby="agent-routines-heading">
       <div className="panel-heading">
         <h2 id="agent-routines-heading">Routines</h2>
-        <Link className="text-action" href={`${base}?tab=routines`}>
+        <Link className="text-action" href={agentLinks.abilities(id)}>
           Change
           <span className="sr-only"> routines</span>
         </Link>
@@ -328,11 +284,11 @@ function spendLine(micros: bigint, capCents: number | null) {
 }
 
 function UsagePanel({
-  base,
+  id,
   usage,
   budgets,
 }: {
-  base: string;
+  id: string;
   usage: BudgetUsageView;
   budgets: AgentBudgets;
 }) {
@@ -346,7 +302,7 @@ function UsagePanel({
     <section className="surface" aria-labelledby="agent-usage-heading">
       <div className="panel-heading">
         <h2 id="agent-usage-heading">Today</h2>
-        <Link className="text-action" href={`${base}?tab=access&access=budgets`}>
+        <Link className="text-action" href={agentLinks.settings(id, 'spending')}>
           Spending limits
         </Link>
       </div>
@@ -402,10 +358,8 @@ export function AgentOverview({
   board: RoutineBoard;
   failedKnowledge: number;
 }) {
-  const base = `/agents/${id}`;
   const items = attentionItems({
     id,
-    base,
     pendingApprovals,
     keySource,
     xAccount,
@@ -425,32 +379,22 @@ export function AgentOverview({
     );
   return (
     <div className="agent-overview">
-      <StatusPanel
-        id={id}
-        name={name}
-        lifecycle={lifecycle}
-        globalPaused={globalPaused}
-        ready={!setup}
-      />
+      <StatusPanel name={name} lifecycle={lifecycle} globalPaused={globalPaused} />
       {setup}
       <div className="agent-overview-grid">
         <div className="agent-overview-column">
           <AttentionPanel items={items} />
           <AgentPlan id={id} name={name} mission={board.mission} lifecycle={lifecycle} />
-          <UpNextPanel
-            items={upNext(id, base, board)}
-            working={canAcceptBackgroundWork(lifecycle)}
-          />
+          <UpNextPanel items={upNext(id, board)} working={canAcceptBackgroundWork(lifecycle)} />
         </div>
         <div className="agent-overview-column">
           <RoutinesPanel
             id={id}
-            base={base}
             version={version}
             runningVersion={runningVersion}
             routines={routines}
           />
-          <UsagePanel base={base} usage={usage} budgets={budgets} />
+          <UsagePanel id={id} usage={usage} budgets={budgets} />
         </div>
       </div>
     </div>

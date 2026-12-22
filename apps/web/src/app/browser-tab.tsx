@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { BrowserLiveView } from '@/app/browser-live-view';
 import { formatBrowserTime } from '@/app/browser-time';
 import { ExternalLink } from '@/components/external-link';
+import { agentLinks } from '@/lib/agent-links';
 import { getBrowserWorkspace } from '@/lib/server/browser-queries';
 
 const purposeLabels: Record<string, string> = {
@@ -25,7 +26,7 @@ export async function BrowserTab({ agentId }: { agentId: string }) {
     storageReady,
     browsingEnabled,
   } = await getBrowserWorkspace(agentId);
-  const settingsHref = `/agents/${agentId}?tab=browser-settings`;
+  const settingsHref = agentLinks.abilities(agentId, 'browser');
   // An added site can be taken over without an account, so an administrator can sign in by hand.
   const liveSites = [
     ...sites
@@ -141,10 +142,7 @@ export async function BrowserTab({ agentId }: { agentId: string }) {
                     </a>
                   )}
                   {step.runId && (
-                    <Link
-                      className="person-source-link"
-                      href={`/agents/${agentId}?tab=history&run=${step.runId}`}
-                    >
+                    <Link className="person-source-link" href={agentLinks.run(agentId, step.runId)}>
                       Run
                     </Link>
                   )}

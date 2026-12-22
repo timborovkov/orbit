@@ -4,8 +4,9 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import postgres from 'postgres';
 
+import { agentLinks } from '../apps/web/src/lib/agent-links';
 import { capturePage } from './screenshot';
-import { chooseOption } from './workspace-nav';
+import { chooseOption, chooseTheme } from './workspace-nav';
 
 test('the email and X surfaces share a People record and unlink preserves both sources', async ({
   page,
@@ -43,8 +44,8 @@ test('the email and X surfaces share a People record and unlink preserves both s
     await sql`insert into source_events (agent_id, provider, provider_event_id, payload, text, author_id, author_username, run_id)
       values (${agent}, 'x', '301', '{}', 'People fixture X activity', ${author}, 'people_fixture', ${run.id})`;
 
-    const emailUrl = `/agents/${agent}?tab=email&emailThread=${thread}`;
-    const xUrl = `/agents/${agent}?run=${run.id}`;
+    const emailUrl = agentLinks.email(agent, { thread });
+    const xUrl = agentLinks.run(agent, run.id);
     await page.goto(emailUrl);
     await page.getByLabel(/^Email/).fill('admin@example.com');
     await page.getByLabel(/^Password/).fill('test-only-password-123456');
@@ -115,7 +116,7 @@ test('the email and X surfaces share a People record and unlink preserves both s
       'href',
       `${emailUrl}&emailMessage=${message.id}#message-${message.id}`,
     );
-    await page.goto(`/agents/${agent}?tab=memory`);
+    await page.goto(agentLinks.memory(agent));
     const memory = page.locator('.memory-detail');
     await memory.locator('summary').click();
     await memory.getByLabel('Company', { exact: true }).fill('Acme Labs');
@@ -173,7 +174,7 @@ test('the email and X surfaces share a People record and unlink preserves both s
 
     await page.setViewportSize({ width: 390, height: 844 });
     for (const theme of ['Light', 'Dark']) {
-      await page.getByRole('radio', { name: theme, exact: true }).check();
+      await chooseTheme(page, theme);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
         390,
       );

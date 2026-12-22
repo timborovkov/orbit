@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { XReplyPreferences } from '@/app/x-reply-preferences';
 import { XReplyReviewCard } from '@/app/x-reply-review-card';
 import { ExternalLink } from '@/components/external-link';
-import { xReplyReviewUrl } from '@/lib/runtime/x/manual-reply-input';
+import { agentLinks } from '@/lib/agent-links';
 import { xPostId } from '@/lib/runtime/x/reply-input';
 import { getXReplyReviews } from '@/lib/server/manual-x-reply-reviews';
 import { getXReplyPreferences } from '@/lib/server/x-reply-preferences';
@@ -59,8 +59,7 @@ function XReplyReview({
   focusedId?: string;
 }) {
   const { history } = data;
-  const href = xReplyReviewUrl(agentId);
-  const listing = history ? href + '&replyHistory=1' : href;
+  const listing = (page: number) => agentLinks.xReplies(agentId, { history, page });
   return (
     <section
       className="access-workbench x-review-workbench"
@@ -72,16 +71,19 @@ function XReplyReview({
           Choose a conversation, refine the reply, then post it yourself on X.
         </p>
         {!enabled && (
-          <Link href={'/agents/' + agentId + '?tab=x-channel'}>
+          <Link href={agentLinks.abilities(agentId, 'x')}>
             Choose to post replies yourself on the X page
           </Link>
         )}
       </header>
       <nav className="x-review-nav" aria-label="X reply review">
-        <Link href={href} aria-current={history ? undefined : 'page'}>
+        <Link href={agentLinks.xReplies(agentId)} aria-current={history ? undefined : 'page'}>
           Pending <span className="x-review-count">{data.pending}</span>
         </Link>
-        <Link href={href + '&replyHistory=1'} aria-current={history ? 'page' : undefined}>
+        <Link
+          href={agentLinks.xReplies(agentId, { history: true })}
+          aria-current={history ? 'page' : undefined}
+        >
           Review history
         </Link>
       </nav>
@@ -135,15 +137,11 @@ function XReplyReview({
       ))}
       {data.pages > 1 && (
         <nav className="flex flex-wrap gap-3" aria-label="X reply review pages">
-          {data.page > 1 && (
-            <Link href={listing + '&replyPage=' + (data.page - 1)}>Previous page</Link>
-          )}
+          {data.page > 1 && <Link href={listing(data.page - 1)}>Previous page</Link>}
           <span className="muted">
             Page {data.page} of {data.pages}
           </span>
-          {data.page < data.pages && (
-            <Link href={listing + '&replyPage=' + (data.page + 1)}>Next page</Link>
-          )}
+          {data.page < data.pages && <Link href={listing(data.page + 1)}>Next page</Link>}
         </nav>
       )}
     </section>

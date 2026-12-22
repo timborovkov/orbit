@@ -15,6 +15,7 @@ import { routineValues } from '@/app/routine-values';
 import { ScheduleDialog } from '@/app/schedule-dialog';
 import { SettingSwitch } from '@/app/setting-switch';
 import { ExternalLink } from '@/components/external-link';
+import { agentLinks } from '@/lib/agent-links';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
 import { laterTimes, type Outcome, outcomeLabels } from '@/lib/routine-plan';
 import { agentTimeZone } from '@/lib/runtime/agent-clock';
@@ -146,7 +147,7 @@ function Decision({
         {item.author && <strong>{item.author}</strong>}
         <Moment at={item.at.toISOString()} as="distance" />
         {item.runId && (
-          <Link className="text-action" href={`/agents/${agentId}?run=${item.runId}`}>
+          <Link className="text-action" href={agentLinks.run(agentId, item.runId)}>
             Details
             <span className="sr-only"> of {item.author ?? 'this run'}</span>
           </Link>
@@ -183,14 +184,14 @@ function WaitingDrafts({ agentId, drafts }: { agentId: string; drafts: WaitingDr
             Waiting for your yes, written{' '}
             <Moment at={draft.createdAt.toISOString()} as="distance" />
           </span>
-          <Link className="text-action" href={`/agents/${agentId}?tab=approvals`}>
+          <Link className="text-action" href={agentLinks.today(agentId, 'needs-you')}>
             Review <ArrowRight size={14} aria-hidden="true" />
           </Link>
         </li>
       ))}
       {drafts.length > 3 && (
         <li>
-          <Link className="text-action" href={`/agents/${agentId}?tab=approvals`}>
+          <Link className="text-action" href={agentLinks.today(agentId, 'needs-you')}>
             See all {drafts.length} <ArrowRight size={14} aria-hidden="true" />
           </Link>
         </li>
@@ -218,7 +219,7 @@ function postSlots(
       .toReversed()
       .flatMap(({ id, sentAt, runId }) =>
         sentAt
-          ? [slot(sentAt, 'sent', id, runId ? `/agents/${agentId}?run=${runId}` : undefined)]
+          ? [slot(sentAt, 'sent', id, runId ? agentLinks.run(agentId, runId) : undefined)]
           : [],
       ),
     ...schedules.flatMap(({ id, nextAt, cadence }) => [
@@ -267,7 +268,7 @@ function NextPosts({
               ? `It is reminded to post then, and ${state.choice === 'ask' || state.held ? 'asks for your yes' : 'publishes by itself'}. It skips the time if it has nothing worth saying.`
               : 'It chooses its own times. Add a reminder if you want posts at a fixed time.'}{' '}
             {next && (
-              <Link className="person-source-link" href={`/agents/${agentId}?tab=schedules`}>
+              <Link className="person-source-link" href={agentLinks.today(agentId, 'reminders')}>
                 Change the schedule
               </Link>
             )}
@@ -382,7 +383,7 @@ function NextWork({
           {routine.id === EMAIL_REPLY_ROUTINE ? (
             <>
               It reads what people send to <span className="email-address">{emailAddress}</span>.{' '}
-              <Link className="person-source-link" href={`/agents/${agentId}?tab=email`}>
+              <Link className="person-source-link" href={agentLinks.email(agentId)}>
                 Open the inbox
               </Link>
             </>
@@ -470,10 +471,7 @@ function Published({ agentId, board }: { agentId: string; board: RoutineBoard })
                 {post.runId && (
                   <>
                     {' · '}
-                    <Link
-                      className="person-source-link"
-                      href={`/agents/${agentId}?run=${post.runId}`}
-                    >
+                    <Link className="person-source-link" href={agentLinks.run(agentId, post.runId)}>
                       How it was written
                     </Link>
                   </>
@@ -526,7 +524,7 @@ function NextSection({
       {on && !canAcceptBackgroundWork(lifecycle) && (
         <p className="muted">
           {agentName} is {lifecycle}, so nothing happens yet.{' '}
-          <Link className="person-source-link" href={`/agents/${agentId}?tab=overview`}>
+          <Link className="person-source-link" href={agentLinks.today(agentId)}>
             Resume it
           </Link>
         </p>
@@ -618,7 +616,7 @@ function RoutineDetail({
           values={values}
         />
         {routine.id === followingRoutine && (
-          <Link className="person-source-link" href={`/agents/${agentId}?tab=following`}>
+          <Link className="person-source-link" href={agentLinks.following(agentId)}>
             See who it follows
           </Link>
         )}
@@ -705,10 +703,7 @@ function IntroductionsDetail({ agentId, on }: { agentId: string; on: boolean }) 
           description={
             <>
               Once both people agreed. You approve each email.{' '}
-              <Link
-                className="person-source-link"
-                href={`/agents/${agentId}?tab=access&access=consent`}
-              >
+              <Link className="person-source-link" href={agentLinks.abilities(agentId, 'people')}>
                 Who it may introduce
               </Link>
             </>

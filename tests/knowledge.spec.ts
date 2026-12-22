@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import postgres from 'postgres';
 
 import { truncateWorkspaceFixtures } from './fixture-cleanup';
-import { openWorkspaceTab } from './workspace-nav';
+import { openAgentPlace, openNewAgent } from './workspace-nav';
 
 test('an admin can index, inspect and enable an agent’s knowledge library', async ({ page }) => {
   const sql = postgres('postgres://orbit:orbit_dev@localhost:5432/orbit_test');
@@ -18,13 +18,13 @@ test('an admin can index, inspect and enable an agent’s knowledge library', as
   await page.getByLabel(/^Email/).fill('admin@example.com');
   await page.getByLabel(/^Password/).fill('test-only-password-123456');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await page.getByRole('button', { name: 'Create agent', exact: true }).click();
+  await openNewAgent(page);
   await page.getByLabel(/^Name/).fill('Knowledge browser test');
   await page.getByLabel(/^Mission/).fill('Answer questions using the library.');
   await page.getByRole('button', { name: 'Create agent', exact: true }).click();
   await expect(page).toHaveURL(/\/agents\//);
 
-  await openWorkspaceTab(page, 'Knowledge');
+  await openAgentPlace(page, 'knowledge');
   const toggle = page.getByRole('switch', { name: 'Look things up before answering' });
   await expect(toggle).toHaveAttribute('aria-checked', 'false');
   await toggle.click();
@@ -46,8 +46,8 @@ test('an admin can index, inspect and enable an agent’s knowledge library', as
   await expect(inspector.getByText(/December 7/).first()).toBeVisible();
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await openWorkspaceTab(page, 'Try it out');
-  await openWorkspaceTab(page, 'Knowledge');
+  await openAgentPlace(page, 'try it out');
+  await openAgentPlace(page, 'knowledge');
   await expect(toggle).toHaveAttribute('aria-checked', 'true');
   await item.getByRole('button', { name: 'Actions for billing' }).click();
   await page.getByRole('menuitem', { name: 'Delete…' }).click();

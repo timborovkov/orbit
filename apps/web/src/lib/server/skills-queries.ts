@@ -61,3 +61,13 @@ export async function listSkillSummaries() {
 
   return { email, items: rows };
 }
+
+/** The skills an agent may load, in no particular order. */
+export async function listAgentSkillIds(agentId: string) {
+  await requireAdmin();
+  const rows = await db()
+    .select({ skillId: agentSkills.skillId })
+    .from(agentSkills)
+    .where(eq(agentSkills.agentId, agentId));
+  return rows.map((row) => row.skillId);
+}

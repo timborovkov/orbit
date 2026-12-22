@@ -29,5 +29,3 @@ export function xPublishedReplyId(value: string) {
   const match = /^\/(?:[a-z0-9_]+|i\/web)\/status\/([0-9]+)\/?$/i.exec(url.pathname);
   return xPostId.safeParse(match?.[1]).data;
 }
-
-export const xReplyReviewUrl = (agentId: string) => '/agents/' + agentId + '?tab=x-reply-review';

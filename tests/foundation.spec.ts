@@ -5,7 +5,7 @@ import { expect, type Page, test } from '@playwright/test';
 import postgres from 'postgres';
 
 import { truncateWorkspaceFixtures } from './fixture-cleanup';
-import { openWorkspaceTab } from './workspace-nav';
+import { chooseTheme, openNewAgent } from './workspace-nav';
 
 const sql = postgres('postgres://orbit:orbit_dev@localhost:5432/orbit_test');
 const email = 'admin@example.com';
@@ -24,7 +24,7 @@ async function signIn(page: Page) {
   await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
 }
 async function create(page: Page, name: string, mission: string) {
-  await page.getByRole('button', { name: 'Create agent', exact: true }).click();
+  await openNewAgent(page);
   await page.getByLabel(/^Name/).fill(name);
   await page.getByLabel(/^Mission/).fill(mission);
   await page.getByRole('button', { name: 'Create agent', exact: true }).click();
@@ -85,7 +85,8 @@ test('private login, persisted workspace, keyboard dialog, themes and screenshot
   ).toBeVisible();
   await page.screenshot({ path: 'test-results/empty-workspace.png', fullPage: true });
   await accessible(page);
-  const trigger = page.getByRole('button', { name: 'Create agent', exact: true });
+  await page.goto('/agents');
+  const trigger = page.getByRole('button', { name: 'New agent', exact: true });
   await trigger.click();
   const draftName = page.getByLabel(/^Name/);
   await expect(draftName).toBeFocused();
@@ -157,30 +158,25 @@ test('private login, persisted workspace, keyboard dialog, themes and screenshot
   await expect(page.getByRole('button', { name: 'Resume sending' })).toBeVisible();
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Sarah', exact: true })).toBeVisible();
-  await expect(page.getByRole('radio', { name: 'Light', exact: true })).toBeChecked();
-  await page.getByRole('radio', { name: 'Auto', exact: true }).check();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await chooseTheme(page, 'Auto');
   await page.emulateMedia({ colorScheme: 'dark' });
   await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(10, 10, 10)');
   await page.emulateMedia({ colorScheme: 'light' });
   await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(250, 250, 250)');
-  await page.getByRole('radio', { name: 'Auto', exact: true }).focus();
-  await page.keyboard.press('ArrowLeft');
-  await expect(page.getByRole('radio', { name: 'Dark', exact: true })).toBeChecked();
-  await page.keyboard.press('ArrowRight');
-  await expect(page.getByRole('radio', { name: 'Auto', exact: true })).toBeChecked();
+  await page.getByRole('button', { name: /^Account/ }).click();
+  await expect(page.getByRole('menuitemradio', { name: 'Auto', exact: true })).toBeChecked();
+  await page.keyboard.press('Escape');
   await page.reload();
-  await expect(page.getByRole('radio', { name: 'Auto', exact: true })).toBeChecked();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'auto');
   for (const mode of ['dark', 'light']) {
-    await page
-      .getByRole('radio', { name: mode.charAt(0).toUpperCase() + mode.slice(1), exact: true })
-      .check();
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await chooseTheme(page, mode === 'dark' ? 'Dark' : 'Light');
     for (const width of [1440, 1024, 768, 390, 320]) {
       await page.setViewportSize({ width, height: width >= 1024 ? 1000 : 844 });
       await page.evaluate(() => scrollTo(0, 0));
       await noOverflow(page);
       await accessible(page);
-      if (width === 1440)
-        await page.locator('.theme-switch').screenshot({ path: `test-results/theme-${mode}.png` });
       if (width === 1440 || width === 390)
         await page.screenshot({
           path: `test-results/dashboard-${width === 1440 ? 'desktop' : 'mobile'}-${mode}.png`,
@@ -191,28 +187,29 @@ test('private login, persisted workspace, keyboard dialog, themes and screenshot
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
   expect((await page.getByRole('banner').boundingBox())?.y).toBe(0);
-  await page.getByRole('button', { name: 'Workspace navigation' }).click();
-  await expect(page.getByRole('menuitem', { name: 'Home' })).toHaveAttribute(
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  await expect(page.getByRole('dialog').getByRole('link', { name: 'Home' })).toHaveAttribute(
     'aria-current',
     'page',
   );
   await page.keyboard.press('Escape');
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await trigger.click();
+  await openNewAgent(page);
   await accessible(page);
   await page.screenshot({ path: 'test-results/create-agent.png' });
   await page.keyboard.press('Escape');
   const cookie = (await page.context().cookies()).find((c) => c.name === 'orbit-session');
   expect(cookie?.httpOnly).toBe(true);
   expect(cookie?.sameSite).toBe('Strict');
-  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await page.getByRole('button', { name: /^Account/ }).click();
+  await page.getByRole('menuitem', { name: 'Sign out', exact: true }).click();
   await expect(page).toHaveURL(/login/);
   await page.goto('/');
   await expect(page).toHaveURL(/login/);
 });
 test('validation, failed requests and pending feedback preserve entries', async ({ page }) => {
   await signIn(page);
-  await page.getByRole('button', { name: 'Create agent', exact: true }).click();
+  await openNewAgent(page);
   await page.getByLabel(/^Name/).fill('   ');
   await page.getByLabel(/^Mission/).fill('Help customers.');
   await page.getByRole('button', { name: 'Create agent', exact: true }).click();
@@ -231,7 +228,7 @@ test('validation, failed requests and pending feedback preserve entries', async 
       await route.fulfill({ status: 503, body: 'Service unavailable' });
     } else await route.continue();
   });
-  await page.getByRole('button', { name: 'Create agent', exact: true }).click();
+  await openNewAgent(page);
   await expect(page.getByRole('button', { name: 'Creating…' })).toBeDisabled();
   await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeDisabled();
   await page.keyboard.press('Escape');
@@ -282,7 +279,7 @@ test('worst-case content, full missions, text zoom, RTL and touch controls', asy
   await page.evaluate(() => {
     document.documentElement.dir = 'ltr';
   });
-  await page.getByRole('button', { name: 'Create agent', exact: true }).click();
+  await openNewAgent(page);
   await expect(page.getByLabel(/^Name/)).toHaveCSS('font-size', '16px');
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect(page.getByRole('button', { name: 'Create agent', exact: true })).toHaveCSS(
@@ -371,38 +368,37 @@ test('agent directory filters and agent tasks can be reopened by URL', async ({ 
   await create(page, 'Atlas', 'Review incoming reports.');
   await page
     .getByRole('navigation', { name: 'Workspace', exact: true })
-    .getByRole('link', { name: 'Agents', exact: true })
+    .getByRole('link', { name: 'All agents', exact: true })
     .click();
   const search = page.getByRole('searchbox', { name: 'Search agents or missions' });
   await search.pressSequentially('incoming');
   await expect(search).toHaveValue('incoming');
-  await expect(page.getByRole('link', { name: 'Atlas', exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('main').getByRole('link', { name: 'Atlas', exact: true }),
+  ).toBeVisible();
   await page.reload();
   await expect(search).toHaveValue('incoming');
   await search.fill('no matches');
-  await expect(page.getByRole('heading', { name: 'No matching agents' })).toBeVisible();
+  await expect(page.getByText('No agent matches.')).toBeVisible();
   await page.getByRole('button', { name: 'Clear filters' }).click();
-  await page.getByRole('link', { name: 'Atlas', exact: true }).click();
-  const knowledge = page
-    .getByRole('tablist', { name: 'Agent workspace' })
-    .getByRole('tab', { name: 'Knowledge', exact: true });
-  await knowledge.click();
-  await expect(page).toHaveURL(/tab=knowledge/);
+  await page.getByRole('main').getByRole('link', { name: 'Atlas', exact: true }).click();
+  const tab = (name: string) =>
+    page
+      .getByRole('navigation', { name: 'Agent', exact: true })
+      .getByRole('link', { name, exact: true });
+  await tab('Brief').click();
+  await expect(page).toHaveURL(/\/brief$/);
   await page.reload();
-  await expect(knowledge).toHaveAttribute('aria-selected', 'true');
-  await openWorkspaceTab(page, 'History');
+  await expect(tab('Brief')).toHaveAttribute('aria-current', 'page');
+  await tab('Activity').click();
+  await expect(tab('Activity')).toHaveAttribute('aria-current', 'page');
   await page.goBack();
-  await expect(page.getByRole('tab', { name: /^What it did/ })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  );
-  await page.goBack();
-  await expect(knowledge).toHaveAttribute('aria-selected', 'true');
+  await expect(tab('Brief')).toHaveAttribute('aria-current', 'page');
 });
 
 test('a new agent is guided from its model key to a first try', async ({ page }) => {
   await signIn(page);
-  await page.getByRole('button', { name: 'Create agent', exact: true }).click();
+  await openNewAgent(page);
   await page.getByLabel(/^Name/).fill('Billing assistant');
   await page.getByLabel(/^Mission/).fill('Help customers with invoices.');
   await page.getByRole('button', { name: 'Create agent', exact: true }).click();
@@ -430,5 +426,5 @@ test('a new agent is guided from its model key to a first try', async ({ page })
   // Nothing has finished yet, so going live is not on offer.
   await expect(page.getByRole('button', { name: 'Go live' })).toHaveCount(0);
   await step.getByRole('link', { name: 'Try it out' }).click();
-  await expect(page).toHaveURL(/tab=playground$/);
+  await expect(page).toHaveURL(/\/try$/);
 });

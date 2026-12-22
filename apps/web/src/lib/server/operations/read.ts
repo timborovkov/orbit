@@ -5,6 +5,8 @@ import { z } from 'zod';
 import { configurationDiff } from '@/lib/configuration-diff';
 import { lifecycleStates } from '@/lib/lifecycle';
 import { draftAnswerFromResult, type RunResult } from '@/lib/runtime/run-history';
+import { getAgent, getAgentKey, getAgentUsage } from '@/lib/server/agent-queries';
+import { getApprovalsInbox, getPendingApprovalCount } from '@/lib/server/approval-queries';
 import { listDoNotContact } from '@/lib/server/do-not-contact';
 import { getEmailInbox } from '@/lib/server/email-queries';
 import { listKnowledgeDocuments } from '@/lib/server/knowledge-queries';
@@ -17,15 +19,9 @@ import {
   untrusted,
   untrustedText,
 } from '@/lib/server/operations/registry';
-import { versionSnapshots } from '@/lib/server/version-refs';
-import {
-  getAgentDirectory,
-  getAgentRun,
-  getAgentWorkspace,
-  getApprovalsInbox,
-  getGlobalPause,
-  getPendingApprovalCount,
-} from '@/lib/server/workspace-queries';
+import { getAgentRun, listAgentRuns } from '@/lib/server/run-queries';
+import { versionSnapshots, versionSummaries } from '@/lib/server/version-refs';
+import { getAgentDirectory, getGlobalPause } from '@/lib/server/workspace-queries';
 import { getDmInbox } from '@/lib/server/x-dm';
 
 const read = { readOnlyHint: true, destructiveHint: false, idempotentHint: true };
@@ -117,9 +113,9 @@ const knowledgeDocument = z.object({
   processedAt: timestamp.nullable(),
 });
 
-/** The agent's workspace view; a missing agent is a not_found failure. */
-export async function workspace(id: string) {
-  const found = await getAgentWorkspace(id);
+/** An agent with its newest settings; a missing agent is a not_found failure. */
+export async function existingAgent(id: string) {
+  const found = await getAgent(id);
   if (!found) throw new OperationFailure('Agent not found.', 'not_found');
   return found;
 }
@@ -169,11 +165,14 @@ export const readOperations = [
     output: agentView,
     input: z.object({ agentId }),
     async handler({ agentId: id }) {
-      const view = await workspace(id);
-      const { agent, current, versions, usage } = view;
-      const [pinned] = agent.pinnedConfigurationId
-        ? await versionSnapshots(id, [agent.pinnedConfigurationId])
-        : [];
+      const { agent, current, globalPaused } = await existingAgent(id);
+      const [versions, { usage }, { keySource }, pendingApprovals, [pinned]] = await Promise.all([
+        versionSummaries(id),
+        getAgentUsage(id),
+        getAgentKey(id),
+        getPendingApprovalCount(id),
+        agent.pinnedConfigurationId ? versionSnapshots(id, [agent.pinnedConfigurationId]) : [],
+      ]);
       const active = pinned ?? current;
       const config = active.config;
       return {
@@ -219,9 +218,9 @@ export const readOperations = [
           .map(({ id: versionId, version, tags }) => ({ id: versionId, version, tags })),
         budgets: agent.budgets,
         usage,
-        openRouterKeySource: view.keySource,
-        pendingApprovals: await getPendingApprovalCount(id),
-        globalOutboundPaused: view.globalPaused,
+        openRouterKeySource: keySource,
+        pendingApprovals,
+        globalOutboundPaused: globalPaused,
       };
     },
   }),
@@ -254,7 +253,8 @@ export const readOperations = [
       limit: z.number().int().min(1).max(50).default(20).describe('At most 50.'),
     }),
     async handler({ agentId: id, limit }) {
-      const { history } = await workspace(id);
+      await existingAgent(id);
+      const history = await listAgentRuns(id);
       return {
         runs: history.slice(0, limit).map((run) => ({
           id: run.id,

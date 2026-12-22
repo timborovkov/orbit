@@ -4,9 +4,8 @@ import { updateEmailMailbox } from '@/actions/email';
 import type { AgentRoutine } from '@/app/agent-routines';
 import { RoutineLinks } from '@/app/routine-links';
 import { WorkspaceForm } from '@/app/workspace-form';
-import type { getEmailInbox } from '@/lib/server/email-queries';
-
-type Inbox = Awaited<ReturnType<typeof getEmailInbox>>;
+import { agentLinks } from '@/lib/agent-links';
+import type { MailboxView } from '@/lib/server/email-queries';
 
 /** The agent's email address. How it answers is one of its routines. */
 export function EmailChannel({
@@ -18,7 +17,7 @@ export function EmailChannel({
 }: {
   agentId: string;
   agentName: string;
-  mailbox: Inbox['mailbox'];
+  mailbox: MailboxView['mailbox'];
   configured: boolean;
   routines: AgentRoutine[];
 }) {
@@ -39,7 +38,7 @@ export function EmailChannel({
   );
 }
 
-function mailboxStatus(mailbox: Inbox['mailbox'], configured: boolean) {
+function mailboxStatus(mailbox: MailboxView['mailbox'], configured: boolean) {
   if (mailbox?.enabled) return 'Receiving mail.';
   if (!configured)
     return 'Email is not set up for this workspace yet. Whoever runs the server needs to connect Resend.';
@@ -52,7 +51,7 @@ function MailboxPanel({
   configured,
 }: {
   agentId: string;
-  mailbox: Inbox['mailbox'];
+  mailbox: MailboxView['mailbox'];
   configured: boolean;
 }) {
   const enabled = mailbox?.enabled ?? false;
@@ -72,7 +71,7 @@ function MailboxPanel({
             {enabled && (
               <>
                 {' '}
-                <Link className="person-source-link" href={`/agents/${agentId}?tab=email`}>
+                <Link className="person-source-link" href={agentLinks.email(agentId)}>
                   Open the inbox
                 </Link>
               </>

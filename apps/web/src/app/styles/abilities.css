@@ -1,96 +1,15 @@
-.access-sections button {
-  -webkit-tap-highlight-color: transparent;
+/* Each group of abilities has an anchor, for links from what needs attention. */
+.ability-list > section {
+  margin-top: 56px;
+  scroll-margin-top: 24px;
 }
-.access-sections::-webkit-scrollbar {
-  display: none;
-}
+
 .approval-spend-field {
   max-width: 15rem;
 }
 .approval-spend-field [data-slot='input-group-control'] {
   min-width: 0;
   padding-inline-start: 0;
-}
-.access-editor {
-  display: grid;
-  grid-template-columns: 192px minmax(0, 1fr);
-  gap: 0;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  overflow: hidden;
-  background: var(--surface);
-}
-.access-sections-shell {
-  position: relative;
-  min-width: 0;
-  border-inline-end: 1px solid var(--border);
-  background: var(--bg);
-}
-.access-sections {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 12px;
-  background: transparent;
-}
-.access-sections button {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 10px 12px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--muted);
-  font: inherit;
-  font-size: 0.8125rem;
-  font-weight: 500;
-  text-align: start;
-  cursor: pointer;
-}
-.access-sections button[aria-pressed='true'] {
-  background: var(--surface);
-  color: var(--ink);
-  box-shadow: inset 0 0 0 1px var(--border);
-}
-.access-sections-shell::before,
-.access-sections-shell::after {
-  content: '';
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 28px;
-  pointer-events: none;
-  z-index: 1;
-  opacity: 0;
-}
-.access-sections-shell::before {
-  left: 0;
-  background: linear-gradient(to right, var(--bg), transparent);
-}
-.access-sections-shell::after {
-  right: 0;
-  background: linear-gradient(to left, var(--bg), transparent);
-}
-.access-fields-body {
-  min-width: 0;
-  padding: 24px;
-}
-.access-fields-body .access-workbench {
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-.access-fields-body .workspace-form-footer {
-  justify-content: flex-start;
-}
-.access-fields-body .save-status {
-  margin-inline-end: 0;
-  order: 1;
-}
-.access-fields-body .access-card .workspace-form-footer {
-  margin-top: 16px;
 }
 .approval-tool-list {
   margin-top: 12px;
@@ -119,11 +38,6 @@
   margin: 0;
   flex-shrink: 0;
   align-self: center;
-}
-.access-sections-compact {
-  padding: 12px;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg);
 }
 .connection-status {
   display: flex;
@@ -285,46 +199,7 @@
     padding-inline: 6px;
   }
 }
-.access-sections button:focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--focus) 70%, transparent);
-  outline-offset: 2px;
-}
-.access-sections button:focus-visible {
-  outline-offset: -2px;
-}
-@media (max-width: 900px) {
-  .access-editor {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .access-sections-shell {
-    border-inline-end: 0;
-    border-bottom: 1px solid var(--border);
-    overflow: hidden;
-  }
-  .access-sections-shell::before,
-  .access-sections-shell::after {
-    opacity: 1;
-  }
-  .access-sections {
-    flex-direction: row;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    overscroll-behavior-x: contain;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
-    scroll-padding-inline: 12px;
-    gap: 4px;
-  }
-  .access-sections button {
-    flex: 0 0 auto;
-    width: auto;
-    white-space: nowrap;
-  }
-}
 @media (max-width: 600px) {
-  .access-fields-body {
-    padding: 20px 16px;
-  }
   .connection-status {
     align-items: start;
     flex-wrap: wrap;
@@ -405,37 +280,10 @@
   display: grid;
   gap: 24px;
 }
-@media (width > 900px) {
-  .access-sections-compact {
-    display: none;
-  }
-}
-@media (width <= 900px) {
-  .access-sections-shell {
-    display: none;
-  }
-}
-.access-nav-group + .access-nav-group {
-  margin-top: 12px;
-}
-.access-nav-group .task-group-label {
-  padding: 4px 12px;
-}
-.access-nav-group button {
-  width: 100%;
-}
 .form-subheading {
   margin: 24px 0 8px;
   font-size: 0.92rem;
   font-weight: 600;
-}
-.access-sections-shell {
-  background: var(--subtle);
-}
-.access-sections button[aria-pressed='true'] {
-  color: var(--workspace-accent);
-  background: var(--workspace-selection);
-  box-shadow: none;
 }
 .routine-list {
   display: grid;
@@ -497,14 +345,6 @@
   margin: 0 20px 16px;
 }
 
-/* Agent settings share one section list across Configuration, Routines and Access. */
-.access-sections-compact .field-hint {
-  display: block;
-  margin: 0 0 6px;
-}
-.access-fields-body > .routine-list {
-  max-width: 54rem;
-}
 .browser-section-heading p {
   margin: 0;
   font-size: 0.8125rem;
@@ -791,14 +631,6 @@
 .channel-page .editor-section-heading p {
   font-size: 0.9375rem;
 }
-
-.access-fields-body .access-workbench + .access-workbench {
-  margin-top: 28px;
-}
-.access-fields-body .access-workbench + .workspace-form,
-.access-section-panel > * + * {
-  margin-top: 32px;
-}
 .research-access .form-disclosure {
   margin-top: 20px;
 }
@@ -891,52 +723,6 @@
 }
 .routine-mode {
   margin-top: 18px;
-}
-.routine-mode > fieldset {
-  display: inline-flex;
-  max-width: 100%;
-  margin: 0;
-  padding: 3px;
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  background: var(--subtle);
-}
-.routine-mode label {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 36px;
-  padding: 0 16px;
-  border-radius: 6px;
-  color: var(--muted);
-  font-size: 0.875rem;
-  font-weight: 500;
-  text-align: center;
-  cursor: pointer;
-}
-.routine-mode input {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  min-height: 0;
-  margin: 0;
-  opacity: 0;
-  cursor: inherit;
-}
-.routine-mode label:has(input:checked) {
-  background: var(--workspace-accent);
-  color: var(--surface);
-}
-.routine-mode label:has(input[value='off']:checked) {
-  background: var(--surface);
-  color: var(--ink);
-  box-shadow: 0 0 0 1px var(--strong-border);
-}
-.routine-mode label:has(input:focus-visible) {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
 }
 .routine-mode > p {
   margin: 8px 0 0;
@@ -1110,61 +896,10 @@ p.routine-note a {
   margin-inline-start: auto;
 }
 
-/* A routine's settings read as sentences. Only the one being changed opens. */
-.setting-rows {
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface);
-}
-.setting-row {
-  display: grid;
-  grid-template-columns: 11rem minmax(0, 1fr) auto;
-  gap: 4px 20px;
-  align-items: baseline;
-  width: 100%;
-  min-height: 48px;
-  padding: 13px 16px;
-  border: 0;
-  background: none;
-  color: inherit;
-  font-size: 0.875rem;
-  line-height: 1.55;
-  text-align: start;
-  cursor: pointer;
-}
-.setting-row + .setting-row {
-  border-top: 1px solid var(--border);
-}
-.setting-row-label {
-  color: var(--muted);
-}
-.setting-row-value {
-  overflow-wrap: anywhere;
-}
-.setting-row-value[data-unset='true'] {
-  color: var(--muted);
-}
-.setting-row-change {
-  color: var(--workspace-accent);
-  font-weight: 500;
-}
-.setting-row:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
-}
 @media (hover: hover) and (pointer: fine) {
-  .setting-row:hover,
   .routine-browser > nav button:not([aria-current]):hover {
     background: var(--subtle);
   }
-  .setting-row:hover .setting-row-change {
-    text-decoration: underline;
-    text-underline-offset: 3px;
-  }
-}
-.setting-dialog-wide[data-slot='dialog-content'] {
-  max-width: min(44rem, calc(100% - 2rem));
 }
 .writing-area-tall[data-slot='textarea'] {
   min-height: min(20rem, 45dvh);
@@ -1296,24 +1031,8 @@ p.routine-note a {
     display: inline-flex;
     margin: 0 0 12px -10px;
   }
-  .setting-row {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-  .setting-row-value {
-    grid-row: 2;
-    grid-column: 1 / -1;
-  }
 }
 @media (width <= 600px) {
-  .routine-mode > fieldset {
-    display: flex;
-  }
-  .routine-mode label {
-    flex: 1 1 auto;
-    min-height: 44px;
-    padding: 0 6px;
-    font-size: 0.8125rem;
-  }
   .post-week {
     display: block;
   }

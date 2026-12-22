@@ -6,7 +6,8 @@ import { Plus, UserRoundX } from 'lucide-react';
 
 import { addDoNotContactAction, removeDoNotContactAction } from '@/actions/do-not-contact';
 import { ConfirmDialog } from '@/components/confirm-dialog';
-import { LibraryEmpty, LibraryTable } from '@/components/library-table';
+import { EmptyState } from '@/components/empty-state';
+import { LibraryTable } from '@/components/library-table';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -114,15 +115,11 @@ export function DoNotContactSettings({
       )}
 
       {!items.length ? (
-        <LibraryEmpty
-          icon={<UserRoundX />}
-          title={search ? 'No match' : 'Nobody is on the list'}
-          description={
-            search
-              ? 'No entry contains that text. Clear the search to see the newest entries.'
-              : 'Someone who replies “stop” or “unsubscribe” is added here. You can also add people yourself.'
-          }
-        />
+        <EmptyState icon={<UserRoundX />} title={search ? 'No match' : 'Nobody is on the list'}>
+          {search
+            ? 'No entry contains that text. Clear the search to see the newest entries.'
+            : 'Someone who replies “stop” or “unsubscribe” is added here. You can also add people yourself.'}
+        </EmptyState>
       ) : (
         <>
           <LibraryTable columns={['Contact', 'Channel', 'Reason']}>

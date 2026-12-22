@@ -13,12 +13,13 @@ import {
 import { InternalEmailForm } from '@/app/internal-email-form';
 import { WorkspaceForm } from '@/app/workspace-form';
 import { ExternalLink } from '@/components/external-link';
+import { PageHeading } from '@/components/page-heading';
 import { Button } from '@/components/ui/button';
 import { ChoiceSelect } from '@/components/ui/choice-select';
 import { Input } from '@/components/ui/input';
+import { agentLinks } from '@/lib/agent-links';
 import { formatUtcTimestamp } from '@/lib/format';
 import { channelAdapter, channelItemHref, channelLabel } from '@/lib/runtime/channels/registry';
-import { memoryEvidenceHref } from '@/lib/runtime/memory/types';
 import { getPerson, personHref } from '@/lib/server/people-queries';
 
 export const dynamic = 'force-dynamic';
@@ -34,13 +35,12 @@ function sourceHref(source: {
   channel?: string;
   sourceId?: string | null;
 }) {
-  if (source.agentId && source.threadId) {
-    const thread = `/agents/${source.agentId}?tab=email&emailThread=${source.threadId}`;
-    return source.sourceId
-      ? `${thread}&emailMessage=${source.sourceId}#message-${source.sourceId}`
-      : thread;
-  }
-  if (source.agentId && source.runId) return `/agents/${source.agentId}?run=${source.runId}`;
+  if (source.agentId && source.threadId)
+    return agentLinks.email(source.agentId, {
+      thread: source.threadId,
+      message: source.sourceId ?? undefined,
+    });
+  if (source.agentId && source.runId) return agentLinks.run(source.agentId, source.runId);
   return null;
 }
 
@@ -396,7 +396,7 @@ function PersonTimeline({ person, page }: { person: PersonView; page: number }) 
               <li className="people-card" key={memory.id}>
                 <strong>{memory.topic}</strong>
                 <p>{memory.value}</p>
-                <Link href={memoryEvidenceHref(selectedAgent.id, memory)}>
+                <Link href={agentLinks.memoryEvidence(selectedAgent.id, memory)}>
                   View original source
                 </Link>
               </li>
@@ -460,10 +460,7 @@ export default async function PersonPage({
 
   return (
     <main className="workspace-main people-workspace" id="main" tabIndex={-1}>
-      <nav className="agent-breadcrumb" aria-label="Breadcrumb">
-        <Link href="/people">People</Link>
-      </nav>
-      <h1>{person.name}</h1>
+      <PageHeading title={person.name} trail={[{ href: '/people', label: 'People' }]} />
       <nav className="profile-sections" aria-label="Person sections">
         <a href="#person-timeline">Timeline</a>
         {person.selectedAgent ? (

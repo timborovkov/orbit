@@ -9,11 +9,17 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { agentLinks } from '@/lib/agent-links';
 
 export interface AgentOption {
   id: string;
   name: string;
 }
+
+const places = {
+  skills: (id: string) => agentLinks.brief(id, 'skills'),
+  mcp: (id: string) => agentLinks.abilities(id, 'tools'),
+};
 
 export function OpenAgentMenu({
   agents,
@@ -36,7 +42,7 @@ export function OpenAgentMenu({
         <DropdownMenuContent align="start" className="library-menu">
           {agents.map((agent) => (
             <DropdownMenuItem key={agent.id} asChild>
-              <Link href={`/agents/${agent.id}?tab=access&access=${section}`}>{agent.name}</Link>
+              <Link href={places[section](agent.id)}>{agent.name}</Link>
             </DropdownMenuItem>
           ))}
         </DropdownMenuContent>

@@ -4,8 +4,9 @@ import { z } from 'zod';
 
 import { ApprovalsFilter } from '@/app/approvals-filter';
 import { ApprovalsInbox } from '@/app/approvals-inbox';
+import { PageHeading } from '@/components/page-heading';
 import { requireAdmin } from '@/lib/auth';
-import { getApprovalsInbox } from '@/lib/server/workspace-queries';
+import { getApprovalsInbox } from '@/lib/server/approval-queries';
 
 export const dynamic = 'force-dynamic';
 
@@ -35,12 +36,14 @@ export default async function ApprovalsPage({
       className="workspace-main approvals-dashboard"
       data-testid="approvals-page"
     >
-      <div className="page-heading">
-        <h1>Approvals</h1>
-        <span className="runtime-status" aria-live="polite">
-          {pendingCount} waiting
-        </span>
-      </div>
+      <PageHeading
+        title="Approvals"
+        action={
+          <span className="runtime-status" aria-live="polite">
+            {pendingCount} waiting
+          </span>
+        }
+      />
 
       <ApprovalsFilter
         agents={team}

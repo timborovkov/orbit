@@ -21,6 +21,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { agentLinks } from '@/lib/agent-links';
 import { formatAge, formatUtcTimestamp } from '@/lib/format';
 import { runStatusLabel } from '@/lib/run-status';
 import {
@@ -34,11 +35,12 @@ import {
   sortHistoryRunsNewestFirst,
   uniqueHistorySources,
 } from '@/lib/runtime/history-filters';
-import type { getAgentWorkspace } from '@/lib/server/workspace-queries';
+import type { AgentRunView } from '@/lib/server/run-queries';
+import type { versionSummaries } from '@/lib/server/version-refs';
 import { plainTextSnippet } from '@/lib/text/plain-snippet';
 
-type WorkspaceHistory = NonNullable<Awaited<ReturnType<typeof getAgentWorkspace>>>['history'];
-type WorkspaceVersions = NonNullable<Awaited<ReturnType<typeof getAgentWorkspace>>>['versions'];
+type WorkspaceHistory = AgentRunView[];
+type WorkspaceVersions = Awaited<ReturnType<typeof versionSummaries>>;
 
 const PAGE_SIZE = 20;
 
@@ -123,7 +125,7 @@ export function HistoryWorkbench({
             <h2>History</h2>
             <nav className="history-shortcuts" aria-label="Related history">
               {activityEvents.length > 0 && <a href="#activity-timeline-heading">What it sent</a>}
-              <Link href={`/agents/${agentId}/versions`}>Earlier briefs</Link>
+              <Link href={agentLinks.versions(agentId)}>Earlier briefs</Link>
             </nav>
           </div>
 
@@ -143,7 +145,7 @@ export function HistoryWorkbench({
               <History size={24} aria-hidden="true" />
               <p>
                 No earlier work.{' '}
-                <Link className="person-source-link" href={`/agents/${agentId}?tab=log`}>
+                <Link className="person-source-link" href={agentLinks.activity(agentId)}>
                   What it did
                 </Link>{' '}
                 shows everything it works on now.
@@ -224,7 +226,7 @@ export function HistoryWorkbench({
                       )}
                       <Link
                         className="person-source-link"
-                        href={`/agents/${agentId}/chat?run=${run.id}`}
+                        href={agentLinks.chat(agentId, { run: run.id })}
                       >
                         Ask the agent about this
                       </Link>

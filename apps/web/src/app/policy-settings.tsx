@@ -12,10 +12,8 @@ import { FieldGroup } from '@/components/ui/field';
 import type { ConsentScope } from '@/lib/policy/scopes';
 import { peopleGrants } from '@/lib/runtime/introductions/types';
 import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
+import type { listConsents } from '@/lib/server/ability-queries';
 import type { getIntroductionRecipientSettings } from '@/lib/server/introduction-recipient-queries';
-import type { getAgentWorkspace } from '@/lib/server/workspace-queries';
-
-type Workspace = NonNullable<Awaited<ReturnType<typeof getAgentWorkspace>>>;
 
 const actionLabels = {
   introduce: 'Introductions',
@@ -81,7 +79,7 @@ export function ConsentSettings({
   enabledTools,
 }: {
   agentId: string;
-  consents: Workspace['consents'];
+  consents: Awaited<ReturnType<typeof listConsents>>;
   recipientSettings: Awaited<ReturnType<typeof getIntroductionRecipientSettings>>;
   enabledTools: string[];
   consentRequiredTools: ConsentScope[];

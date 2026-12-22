@@ -11,6 +11,7 @@ import {
   EvaluationLists,
 } from '@/app/evaluation-lists';
 import { VersionPicker } from '@/app/version-picker';
+import { PageHeading } from '@/components/page-heading';
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
 import {
   Select,
@@ -104,14 +105,11 @@ export function EvaluationsWorkbench({
 
   return (
     <div className="evaluations-workbench">
-      <div className="library-page-heading">
-        <div>
-          <h1>Evaluations</h1>
-          <p className="muted">
-            Replay a saved case against two versions. Neither version sends live actions.
-          </p>
-        </div>
-      </div>
+      <PageHeading
+        title="Test cases"
+        description="Replay a saved case against two versions. Neither version sends live actions."
+        trail={[{ href: '/settings', label: 'Settings' }]}
+      />
 
       <section className="evaluation-compare-panel" aria-labelledby="start-comparison-heading">
         <div className="editor-section-heading">

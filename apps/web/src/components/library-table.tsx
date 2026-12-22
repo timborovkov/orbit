@@ -30,29 +30,8 @@ export function LibraryTable({
   );
 }
 
-export function LibraryEmpty({
-  icon,
-  title,
-  description,
-}: {
-  icon?: React.ReactNode;
-  title: string;
-  description: React.ReactNode;
-}) {
-  return (
-    <div className="library-empty">
-      {icon ? (
-        <div className="library-empty-icon" aria-hidden="true">
-          {icon}
-        </div>
-      ) : null}
-      <h2>{title}</h2>
-      <p>{description}</p>
-    </div>
-  );
-}
-
-export function LibraryPageHeading({
+/** What this part of the library holds, and its one action. */
+export function LibraryHeading({
   title,
   description,
   action,
@@ -62,11 +41,9 @@ export function LibraryPageHeading({
   action: React.ReactNode;
 }) {
   return (
-    <div className="page-heading library-page-heading">
-      <div>
-        <h1>{title}</h1>
-        <p className="muted">{description}</p>
-      </div>
+    <div className="library-heading">
+      <h2 className="sr-only">{title}</h2>
+      <p>{description}</p>
       {action}
     </div>
   );

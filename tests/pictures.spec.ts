@@ -7,7 +7,7 @@ import postgres from 'postgres';
 import { getPicture } from '@/lib/storage/objects';
 
 import { truncateWorkspaceFixtures } from './fixture-cleanup';
-import { openWorkspaceTab } from './workspace-nav';
+import { chooseTheme, openAgentPlace, openNewAgent } from './workspace-nav';
 
 const sql = postgres('postgres://orbit:orbit_dev@localhost:5432/orbit_test');
 test.afterAll(async () => {
@@ -33,7 +33,7 @@ test('private agent pictures survive RustFS restart, preserve edits and support 
   await page.getByLabel(/^Password/).fill('test-only-password-123456');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   for (const name of ['John', 'Sarah']) {
-    await page.getByRole('button', { name: 'Create agent', exact: true }).click();
+    await openNewAgent(page);
     await page
       .getByRole('radio', {
         name: name === 'John' ? 'Sales and GTM' : 'Customer Support',
@@ -48,7 +48,7 @@ test('private agent pictures survive RustFS restart, preserve edits and support 
   }
   await page.getByRole('link', { name: 'John', exact: true }).click();
   await expect(page).toHaveURL(/\/agents\//);
-  await openWorkspaceTab(page, 'Brief');
+  await openAgentPlace(page, 'brief');
   await expect(page.getByRole('button', { name: 'Upload picture' })).toBeEnabled();
   await page
     .getByLabel('Personality', { exact: true })
@@ -102,7 +102,7 @@ test('private agent pictures survive RustFS restart, preserve edits and support 
   await page.reload();
   await expect(page.getByRole('img', { name: 'John profile picture' })).toHaveCount(2);
   for (const mode of ['Light', 'Dark']) {
-    await page.getByRole('radio', { name: mode, exact: true }).check();
+    await chooseTheme(page, mode);
     for (const width of [1440, 390, 320]) {
       await page.setViewportSize({ width, height: 1000 });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
@@ -135,7 +135,7 @@ test('private agent pictures survive RustFS restart, preserve edits and support 
   await page.goto('/');
   await expect(page.getByRole('img', { name: 'John profile picture' })).toBeVisible();
   await page.getByRole('link', { name: 'John', exact: true }).click();
-  await openWorkspaceTab(page, 'Brief');
+  await openAgentPlace(page, 'brief');
   await page.getByRole('button', { name: 'Remove picture' }).click();
   await expect(page.getByText('Picture removed.', { exact: true })).toBeVisible();
   expect((await page.request.get(picturePath)).status()).toBe(404);

@@ -1,6 +1,9 @@
 import { ApiTokensSettings } from '@/components/api-tokens-settings';
 import { DoNotContactSettings } from '@/components/do-not-contact-settings';
+import { Group } from '@/components/group';
 import { OAuthGrantsSettings } from '@/components/oauth-grants-settings';
+import { PageHeading } from '@/components/page-heading';
+import { SettingRow } from '@/components/setting-row';
 import { listApiTokens } from '@/lib/server/api-tokens';
 import { listDoNotContact } from '@/lib/server/do-not-contact';
 import { listOAuthGrants } from '@/lib/server/oauth/grants';
@@ -21,14 +24,15 @@ export default async function SettingsPage({
   ]);
   return (
     <main className="workspace-main" id="main" tabIndex={-1}>
-      <div className="page-heading">
-        <div>
-          <h1>Settings</h1>
-          <p className="muted">
-            Who agents must leave alone, and access for tools outside the browser.
-          </p>
-        </div>
-      </div>
+      <PageHeading title="Settings" />
+      <Group title="Workspace">
+        <SettingRow label="Agent templates" value="What new agents start with" href="/templates" />
+        <SettingRow
+          label="Test cases"
+          value="Compare two versions of an agent on the same case"
+          href="/evaluations"
+        />
+      </Group>
       <DoNotContactSettings
         search={search}
         total={blocked.total}

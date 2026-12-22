@@ -2,6 +2,14 @@ import type { LifecycleState } from '@/lib/lifecycle';
 
 export type SetupStepId = 'model' | 'brief' | 'channel' | 'try' | 'live';
 
+export const setupStepTitles: Record<SetupStepId, string> = {
+  model: 'Connect an AI model',
+  brief: 'Write its brief',
+  channel: 'Choose where it works',
+  try: 'Try it out',
+  live: 'Go live',
+};
+
 /** What an agent still needs before it can work, in the order an administrator does it. */
 export function agentSetup({
   hasModelKey,

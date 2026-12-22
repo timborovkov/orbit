@@ -148,25 +148,6 @@
     padding-block: 20px 40px;
   }
 }
-.page-heading {
-  display: flex;
-  justify-content: space-between;
-  gap: 24px;
-  align-items: flex-start;
-  margin-block-end: 24px;
-}
-.page-heading p {
-  margin-top: 6px;
-  max-width: 68ch;
-  font-size: 0.8125rem;
-}
-@media (max-width: 600px) {
-  .page-heading {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 12px;
-  }
-}
 .surface {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -184,16 +165,6 @@
   border-radius: 6px;
   color: var(--muted);
   font-size: 0.75rem;
-}
-.empty-icon {
-  display: grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  color: var(--muted);
-  margin: 0 auto 16px;
 }
 .field-hint {
   margin-top: -14px;
@@ -219,9 +190,6 @@
   .brand img {
     width: 30px;
     height: 30px;
-  }
-  .page-heading p {
-    font-size: 0.75rem;
   }
   .avatar {
     width: 26px;
@@ -477,11 +445,6 @@
   max-width: 720px;
   padding: 4px 0;
 }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme='light']):not([data-theme='dark']) .lifecycle-option.selected {
-    background: var(--workspace-selection-dark, #241f35);
-  }
-}
 .access-credential-forms > .workspace-form + .workspace-form {
   margin-top: 16px;
   padding-top: 16px;
@@ -557,9 +520,24 @@ details[open] > summary > .disclosure-chevron {
   transform: rotate(180deg);
 }
 
+/* An agent without a picture keeps its colour everywhere, so it is easy to find again. */
 .agent-picture {
   position: relative;
   overflow: hidden;
+  background: #eee7fd;
+  color: #593b97;
+}
+.agent-picture[data-tone='1'] {
+  background: #dbefed;
+  color: #2e6560;
+}
+.agent-picture[data-tone='2'] {
+  background: #fbe7da;
+  color: #885031;
+}
+.agent-picture[data-tone='3'] {
+  background: #e0ebfb;
+  color: #3a5881;
 }
 .agent-picture img {
   object-fit: cover;
@@ -934,7 +912,6 @@ details[open] > summary > .disclosure-chevron {
 }
 
 @media (max-width: 600px) {
-
   .form-grid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1043,7 +1020,6 @@ details[open] > summary > .disclosure-chevron {
   }
 }
 @media (max-width: 700px) {
-
   #activity {
     order: 1;
   }
@@ -1080,17 +1056,6 @@ details[open] > summary > .disclosure-chevron {
   align-items: center;
   gap: 8px;
   font-weight: 600;
-}
-
-.task-group-label {
-  display: block;
-  padding: 0 9px 4px;
-  color: var(--muted);
-  font:
-    0.65rem/1.5 'IBM Plex Mono',
-    monospace;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
 }
 .access-workbench > .editor-section-heading h2 {
   font-size: 1.18rem;

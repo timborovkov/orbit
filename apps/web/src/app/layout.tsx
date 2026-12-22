@@ -6,6 +6,7 @@ import Script from 'next/script';
 
 import '@/app/globals.css';
 import '@/app/styles/ui.css';
+import '@/app/styles/components.css';
 import '@/app/styles/shell.css';
 import '@/app/styles/today-home.css';
 import '@/app/styles/abilities.css';

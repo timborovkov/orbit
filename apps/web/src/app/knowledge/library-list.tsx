@@ -2,8 +2,9 @@
 
 import Link from 'next/link';
 
+import { EmptyState } from '@/components/empty-state';
 import { LibraryFilter, useLibraryFilter } from '@/components/library-filter';
-import { LibraryEmpty, LibraryTable } from '@/components/library-table';
+import { LibraryTable } from '@/components/library-table';
 
 export function KnowledgeLibraryList({
   items,
@@ -23,7 +24,7 @@ export function KnowledgeLibraryList({
         />
       </div>
       {!visible.length ? (
-        <LibraryEmpty title="No matches" description="Try another search or clear the filters." />
+        <EmptyState title="No matches">Try another search or clear the filters.</EmptyState>
       ) : (
         <>
           <LibraryTable columns={['Library', 'Documents', 'Agents with access']} hasActions={false}>

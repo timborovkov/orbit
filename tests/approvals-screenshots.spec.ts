@@ -17,18 +17,11 @@ import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 import { runDemoSeed } from '@/lib/seed';
 import { DEMO_AGENTS, DEMO_INTENTS } from '@/lib/seed/ids';
 
+import { agentLinks } from '../apps/web/src/lib/agent-links';
 import { completeTry } from './completed-try';
 import { truncateWorkspaceFixtures } from './fixture-cleanup';
 import { act } from './session-harness';
-import {
-  chooseMode,
-  openAccessSection,
-  openChannel,
-  openRoutine,
-  openSetting,
-  openWorkspaceTab,
-  saveSetting,
-} from './workspace-nav';
+import { chooseMode, openAgentPlace, openRoutine, openSetting, saveSetting } from './workspace-nav';
 
 const databaseUrl = 'postgres://orbit:orbit_dev@127.0.0.1:5432/orbit_test';
 const sql = postgres(databaseUrl);
@@ -132,8 +125,7 @@ async function seedApprovals() {
 }
 
 async function openAccessApprovals(page: Page) {
-  await openWorkspaceTab(page, 'Settings');
-  await openAccessSection(page, 'Ask me first');
+  await openAgentPlace(page, 'approval rules');
   await expect(page.getByTestId('approval-settings')).toBeVisible();
 }
 
@@ -147,7 +139,7 @@ test('The searches suggested to an agent can be narrowed and saved', async ({ pa
     else process.env.DATABASE_URL = originalDatabaseUrl;
   }
   // An old bookmark of the discovery settings.
-  await page.goto(`/agents/${DEMO_AGENTS.john}?tab=configure&config=discovery`);
+  await page.goto(agentLinks.ability(DEMO_AGENTS.john, 'x.discovery'));
   const discovery = page.getByRole('article', { name: 'Find conversations to join', exact: true });
   await expect(discovery).toBeVisible();
   await discovery.screenshot({ path: artifactPath('x-discovery-settings.png') });
@@ -206,7 +198,7 @@ test('John reviews a discovered X reply and sees its fixture delivery in History
     await sql`UPDATE action_intents SET action_type='reply' WHERE id=${DEMO_INTENTS.johnXReply}`;
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(agentUrl);
-    await openWorkspaceTab(page, 'Approvals');
+    await openAgentPlace(page, 'needs you');
     const legacyProposal = page.locator(`#proposal-${DEMO_INTENTS.johnXReply}`);
     await expect(legacyProposal.getByText(/wants to reply to/i)).toBeVisible();
     await expect(legacyProposal.getByRole('link', postLink)).toHaveAttribute('href', postHref);
@@ -221,12 +213,12 @@ test('John reviews a discovered X reply and sees its fixture delivery in History
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(agentUrl);
-    await openWorkspaceTab(page, 'Settings');
+    await openAgentPlace(page, 'settings');
     await page.getByRole('button', { name: 'Go live', exact: true }).click();
     await expect(page.locator('#lifecycle .lifecycle-card.is-selected h3')).toHaveText('Live');
     const replies = await openRoutine(page, 'Reply to mentions and comments');
     await expect(replies.getByRole('radio', { name: 'Off', exact: true })).toBeVisible();
-    await openChannel(page, 'X');
+    await openAgentPlace(page, 'x');
     await page.locator('#x-account summary').click();
     await expect(page.getByLabel('X user access token')).toHaveAccessibleDescription(
       'A user token with tweet.read, tweet.write and users.read access.',
@@ -268,7 +260,7 @@ test('John reviews a discovered X reply and sees its fixture delivery in History
     const step = page.locator(new URL(page.url()).hash);
     await expect(step).toBeInViewport();
     await expect(step.getByText('X reply', { exact: true })).toBeVisible();
-    await openWorkspaceTab(page, 'History');
+    await openAgentPlace(page, 'history');
     const activity = page.getByRole('region', { name: 'What it sent' });
     const outcome = activity.getByRole('listitem').filter({ hasText: 'Fixture X reply sent' });
     await expect(outcome.getByText('Reply ID 90001')).toBeVisible();
@@ -367,7 +359,7 @@ test('Approvals page and agent approval settings screenshots', async ({ page }) 
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/approvals', { waitUntil: 'load' });
     await preparePage(page, theme);
-    await expect(page.getByTestId('approvals-empty')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Nothing is waiting for you' })).toBeVisible();
     await screenshotToArtifacts(page, `approvals-empty-${theme}-desktop-1440x900.png`, {
       fullPage: true,
     });
@@ -451,8 +443,8 @@ test('two X accounts expose isolated settings and a practice preview', async ({ 
   process.env.DATABASE_URL = databaseUrl;
   process.env.ORBIT_ENCRYPTION_KEY = 'a'.repeat(64);
   process.env.OPENROUTER_API_KEY = 'fixture-inference';
-  const john = `/agents/${DEMO_AGENTS.john}?tab=x-channel`;
-  const sarah = `/agents/${DEMO_AGENTS.sarah}?tab=x-channel`;
+  const john = agentLinks.abilities(DEMO_AGENTS.john, 'x');
+  const sarah = agentLinks.abilities(DEMO_AGENTS.sarah, 'x');
   try {
     await runDemoSeed();
     await sql`UPDATE x_reply_credentials SET revoked_at=NULL WHERE agent_id IN (${DEMO_AGENTS.john},${DEMO_AGENTS.sarah})`;
@@ -510,7 +502,7 @@ test('two X accounts expose isolated settings and a practice preview', async ({ 
     const origin = await proposal
       .getByRole('link', { name: 'See how it got here' })
       .getAttribute('href');
-    expect(origin).toMatch(/tab=log.*#log-\d+$/);
+    expect(origin).toMatch(/\/activity\?before=\d+#log-\d+$/);
     await proposal.getByRole('button', { name: 'Edit', exact: true }).click();
     await page.getByLabel('Draft', { exact: true }).fill('界'.repeat(141));
     await expect(page.getByText('282 / 280 weighted characters')).toBeVisible();
@@ -520,7 +512,7 @@ test('two X accounts expose isolated settings and a practice preview', async ({ 
       await sql`SELECT id FROM outbound_actions WHERE agent_id=${DEMO_AGENTS.john} AND action_type=${X_POST_ACTION}`;
     expect(shadowDelivery).toBeUndefined();
     await completeTry(sql, DEMO_AGENTS.john);
-    await page.goto(`/agents/${DEMO_AGENTS.john}?tab=access`);
+    await page.goto(agentLinks.settings(DEMO_AGENTS.john));
     await page.getByRole('button', { name: 'Go live', exact: true }).click();
     await expect(page.locator('#lifecycle .lifecycle-card.is-selected h3')).toHaveText('Live');
     await sql`UPDATE controls SET paused=false WHERE id=1`;
@@ -548,7 +540,7 @@ test('two X accounts expose isolated settings and a practice preview', async ({ 
     const entry = page.locator(new URL(origin!, page.url()).hash);
     await expect(entry).toBeInViewport();
     await expect(entry).toContainText(draft);
-    await openWorkspaceTab(page, 'History');
+    await openAgentPlace(page, 'history');
     const delivery = page.getByRole('region', { name: 'What it sent' });
     await expect(delivery.getByText('X post sent', { exact: true })).toBeVisible();
     await expect(delivery.getByText('Post ID 95001', { exact: true })).toBeVisible();
@@ -678,7 +670,7 @@ test('X publishing shows account formats and saves a flexible editorial policy',
   await sql`INSERT INTO x_reply_credentials(agent_id,user_id,username,encrypted_token,oauth_scopes)
     VALUES(${agent.id},'880010','editorial_fixture','unusable',ARRAY['tweet.read','tweet.write','users.read'])
     ON CONFLICT(agent_id) DO UPDATE SET revoked_at=NULL,oauth_scopes=excluded.oauth_scopes`;
-  await page.goto('/agents/' + agent.id + '?tab=routines');
+  await page.goto(agentLinks.abilities(agent.id));
   const form = await openRoutine(page, 'Publish posts');
   await chooseMode(form, 'Ask me first');
   const rhythm = await openSetting(form, 'How often');
@@ -757,7 +749,7 @@ test('paused X reply review opens the right composer, then confirms wording edit
         '555101','fixture-author', ${run!.id})`;
   }
 
-  await page.goto('/agents/' + agentId + '?tab=x-channel');
+  await page.goto(agentLinks.abilities(agentId, 'x'));
   const account = page.locator('#x-account');
   const byHand = account.getByRole('switch', { name: 'I post the replies myself' });
   if (!(await byHand.isVisible())) await account.locator('summary').click();

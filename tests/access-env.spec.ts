@@ -5,10 +5,10 @@ import { truncateWorkspaceFixtures } from './fixture-cleanup';
 import { capturePage } from './screenshot';
 import {
   chooseMode,
-  openAccessSection,
+  openAgentPlace,
+  openNewAgent,
   openRoutine,
   openSetting,
-  openWorkspaceTab,
   saveSetting,
 } from './workspace-nav';
 
@@ -29,7 +29,7 @@ test('Access tab shows environment default and agent override without revealing 
   await page.getByLabel(/^Email/).fill('admin@example.com');
   await page.getByLabel(/^Password/).fill('test-only-password-123456');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await page.getByRole('button', { name: 'Create agent', exact: true }).click();
+  await openNewAgent(page);
   await page.getByRole('radio', { name: 'Something else', exact: true }).check();
   await page.getByLabel(/^Name/).fill('Env Default Agent');
   await page.getByLabel(/^Mission/).fill('Use the server OpenRouter key by default.');
@@ -47,7 +47,7 @@ test('Access tab shows environment default and agent override without revealing 
   await expect(following.getByRole('radio', { name: 'Ask me first' })).toBeChecked();
   await expect(following.getByText('Follow authors of primary research.')).toBeVisible();
   await capturePage(page, 'test-results/x-following-routine.png');
-  await openWorkspaceTab(page, 'Following');
+  await openAgentPlace(page, 'following');
   await expect(page.getByRole('link', { name: 'Following settings' })).toBeVisible();
   await capturePage(page, 'test-results/x-following-list.png');
   await page.getByRole('link', { name: 'Following settings' }).click();
@@ -69,8 +69,7 @@ test('Access tab shows environment default and agent override without revealing 
   await feed.click();
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect(feed).not.toBeChecked();
-  await openWorkspaceTab(page, 'Settings');
-  await openAccessSection(page, 'AI model');
+  await openAgentPlace(page, 'model');
 
   await expect(
     page.getByRole('heading', { name: 'Connected with the shared key', exact: true }),

@@ -6,10 +6,11 @@ import { ArrowRight, ChevronDown, CircleCheck, CirclePause, Play } from 'lucide-
 
 import { setGlobalPause } from '@/actions/controls';
 import { AgentRoster } from '@/app/agent-roster';
-import { CreateAgent } from '@/app/create-agent';
 import { Clock, Moment } from '@/app/moment';
 import { OverviewSkeleton } from '@/app/overview-sections';
+import { PageHeading } from '@/components/page-heading';
 import { SubmitButton } from '@/components/ui/submit-button';
+import { agentLinks } from '@/lib/agent-links';
 import { formatRelativeTime, formatUtcTimestamp } from '@/lib/format';
 import { getComingUp } from '@/lib/server/routine-board';
 import { getOverview } from '@/lib/server/workspace-queries';
@@ -21,9 +22,7 @@ export default async function Home() {
       <Suspense
         fallback={
           <>
-            <div className="page-heading">
-              <h1>Home</h1>
-            </div>
+            <PageHeading title="Home" />
             <OverviewSkeleton />
           </>
         }
@@ -55,7 +54,7 @@ function waitingItems(team: Overview['team']) {
             key: `${id}-problem`,
             text: `${name} ran into a problem and will try again. ${problem}`,
             action: 'See what it did',
-            href: `/agents/${id}?tab=log`,
+            href: agentLinks.activity(id),
           },
         ]
       : []),
@@ -65,7 +64,7 @@ function waitingItems(team: Overview['team']) {
             key: `${id}-failures`,
             text: `${recentFailures} ${recentFailures === 1 ? 'piece' : 'pieces'} of ${name}’s work failed in the last 24 hours`,
             action: 'See what happened',
-            href: `/agents/${id}?tab=history`,
+            href: agentLinks.history(id),
           },
         ]
       : []),
@@ -100,7 +99,7 @@ function SendingControl({ paused }: { paused: boolean }) {
 }
 
 async function OverviewContent({ data }: Awaited<ReturnType<typeof getOverview>>) {
-  const [{ team, events, state, presets }, comingUp] = await Promise.all([data, getComingUp()]);
+  const [{ team, events, state }, comingUp] = await Promise.all([data, getComingUp()]);
   const now = new Date().toISOString();
   const paused = state.at(0)?.paused ?? true;
   const waiting = waitingItems(team);
@@ -108,10 +107,7 @@ async function OverviewContent({ data }: Awaited<ReturnType<typeof getOverview>>
   const sending = <SendingControl paused={paused} />;
   return (
     <>
-      <div className="page-heading">
-        <h1>Home</h1>
-        <CreateAgent templates={presets} />
-      </div>
+      <PageHeading title="Home" />
       <div className="home-layout">
         {paused && team.length > 0 && sending}
         {team.length > 0 && (

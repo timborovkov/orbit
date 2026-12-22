@@ -1,4 +1,3 @@
-import Link from 'next/link';
 import { notFound } from 'next/navigation';
 
 import { z } from 'zod';
@@ -6,6 +5,7 @@ import { z } from 'zod';
 import { KnowledgeDocumentsSection } from '@/app/knowledge-documents-section';
 import { AgentKnowledgeGrant } from '@/app/knowledge/[id]/agent-grant';
 import { PendingRunRefresh } from '@/app/pending-run-refresh';
+import { PageHeading } from '@/components/page-heading';
 import { workspaceKnowledgeIndexingConfigured } from '@/lib/runtime/knowledge/provider';
 import { getKnowledgeLibrary } from '@/lib/server/knowledge-queries';
 import { storageConfigured } from '@/lib/storage/objects';
@@ -24,12 +24,7 @@ export default async function KnowledgeLibraryPage({
   const { library, documents, agentAccess } = detail;
   return (
     <main className="workspace-main" id="main" tabIndex={-1}>
-      <nav className="agent-breadcrumb" aria-label="Breadcrumb">
-        <Link href="/knowledge">Knowledge</Link>
-      </nav>
-      <div className="page-heading library-page-heading">
-        <h1 className="knowledge-library-name">{library.name}</h1>
-      </div>
+      <PageHeading title={library.name} trail={[{ href: '/knowledge', label: 'Knowledge' }]} />
       <PendingRunRefresh
         active={documents.some((doc) => doc.status === 'pending' || doc.status === 'processing')}
       />
