@@ -1239,7 +1239,8 @@ export const xReplyReviews = pgTable(
   {
     id: uuid('id').defaultRandom().primaryKey(),
     agentId: uuid('agent_id').notNull(),
-    runId: uuid('run_id').notNull(),
+    runId: uuid('run_id'),
+    sessionId: uuid('session_id').references(() => agentSessions.id, { onDelete: 'set null' }),
     sourceEventId: uuid('source_event_id').notNull(),
     postId: text('post_id').notNull(),
     originKey: text('origin_key').notNull(),

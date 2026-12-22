@@ -58,7 +58,6 @@ const agentView = z.object({
       models: z.record(z.string(), z.looseObject({ modelId: z.string() })),
       xSearchQueries: z.array(z.string()).optional(),
       xDiscoveryPaused: z.boolean().optional(),
-      xDiscoveryMaxPostsPerPoll: z.number().optional(),
     }),
   }),
   notRunning: z
@@ -202,7 +201,6 @@ export const readOperations = [
             models: modelProfiles(config).defaults,
             xSearchQueries: config.xSearchQueries,
             xDiscoveryPaused: config.xDiscoveryPaused,
-            xDiscoveryMaxPostsPerPoll: config.xDiscoveryMaxPostsPerPoll,
           },
         },
         notRunning:

@@ -9,11 +9,7 @@ import { registerErrorCapture } from '@/lib/observability/errors';
 import { sentryInitOptions } from '@/lib/observability/sentry-runtime';
 import type { JobRecord } from '@/lib/queue/types';
 import { startJobWorker } from '@/lib/queue/worker';
-import {
-  expireStaleApprovals,
-  expireStaleDiscoveryApprovals,
-  reconcileSuspendedApprovals,
-} from '@/lib/runtime/approval-work';
+import { expireStaleApprovals, reconcileSuspendedApprovals } from '@/lib/runtime/approval-work';
 import { handleBrowserLiveRequest, stopAllTakeovers } from '@/lib/runtime/browser/live';
 import { closeBrowser } from '@/lib/runtime/browser/session';
 import { pruneBrowserScreenshots } from '@/lib/runtime/browser/store';
@@ -205,7 +201,6 @@ const worker = startJobWorker({
       scheduleMemoryMaintenance(),
       expireStaleApprovals(),
       pruneBrowserScreenshots(),
-      expireStaleDiscoveryApprovals(),
       reconcileSuspendedApprovals(),
     ]);
   },

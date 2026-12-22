@@ -16,7 +16,7 @@ export async function setManualXReplyReview(actor: string, agentId: string, enab
       // Conversely, channel tools can create an intent without a result action.
       await tx.execute(sql`
         with legacy as (
-          select r.id as run_id, e.id as event_id, e.provider_event_id as post_id,
+          select r.id as run_id, null::uuid as session_id, e.id as event_id, e.provider_event_id as post_id,
             'run:' || r.id || ':' || (a.ordinality - 1) as origin_key,
             coalesce(model.draft, a.value->>'draft') as draft,
             coalesce(model.rationale, a.value->>'reason') as rationale, r.created_at,
@@ -56,16 +56,19 @@ export async function setManualXReplyReview(actor: string, agentId: string, enab
             and o.dispatched_at is null and o.dispatch_attempt is null and o.provider is null
             and (o.status is null or o.status not in ('sending', 'sent'))
         ), intent_drafts as (
-          select i.run_id, e.id as event_id, e.provider_event_id as post_id,
+          select i.run_id, i.session_id, e.id as event_id, e.provider_event_id as post_id,
             'intent:' || i.id as origin_key, i.payload->>'draft' as draft,
             i.payload->>'reason' as rationale, i.created_at, i.id as intent_id
           from action_intents i
-          join simulation_runs r on r.id = i.run_id and r.agent_id = i.agent_id
-            and r.origin in ('discovery','channel')
-          join source_events e on e.run_id = coalesce(i.tool_target_run_id, i.run_id)
-            and e.agent_id = i.agent_id and e.provider = 'x'
+          left join simulation_runs r on r.id = i.run_id and r.agent_id = i.agent_id
+          left join agent_sessions s on s.id = i.session_id and not s.simulated
+          join source_events e on e.agent_id = i.agent_id and e.provider = 'x'
+            and case when i.session_id is null
+              then e.run_id = coalesce(i.tool_target_run_id, i.run_id)
+              else e.provider_event_id = i.payload->>'postId' end
           left join outbound_actions o on o.intent_id = i.id and o.agent_id = i.agent_id
           where i.agent_id = ${agentId} and i.action_type in ('reply', 'x.reply')
+            and (r.origin in ('discovery','channel') or s.id is not null)
             and e.provider_event_id ~ '^[1-9][0-9]{0,18}$'
             and jsonb_typeof(i.payload->'draft') = 'string' and i.payload->>'draft' ~ '[^[:space:]]'
             and (i.review_status is distinct from 'rejected' or i.review_note = 'expired')
@@ -82,8 +85,8 @@ export async function setManualXReplyReview(actor: string, agentId: string, enab
           left join action_intents i on i.id = d.intent_id
         ), imported as (
           insert into x_reply_reviews
-            (agent_id, run_id, source_event_id, post_id, origin_key, original_draft, rationale, created_at, revision)
-          select ${agentId}::uuid, run_id, event_id, post_id, origin_key, original, rationale, created_at,
+            (agent_id, run_id, session_id, source_event_id, post_id, origin_key, original_draft, rationale, created_at, revision)
+          select ${agentId}::uuid, run_id, session_id, event_id, post_id, origin_key, original, rationale, created_at,
             case when edit is null then 0 else 1 end
           from drafts
           on conflict (agent_id, origin_key) do nothing

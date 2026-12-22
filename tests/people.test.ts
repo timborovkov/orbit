@@ -7,7 +7,8 @@ import { budgetDefaults } from '@/lib/budgets';
 import { db } from '@/lib/db';
 import { recipientConsentFailure } from '@/lib/policy/consent';
 import { claimJobs, completeJob } from '@/lib/queue/jobs';
-import { ingestChannelEvent } from '@/lib/runtime/channels/ingest';
+import { lockApprovalAgent } from '@/lib/runtime/approval-work';
+import { admitChannelEvent, ingestChannelEvent } from '@/lib/runtime/channels/ingest';
 import { registerChannel } from '@/lib/runtime/channels/registry';
 import { processEmailReceiveJob } from '@/lib/runtime/email/receive';
 import { EMAIL_RECEIVE_JOB } from '@/lib/runtime/email/settings';
@@ -19,8 +20,9 @@ import {
   searchRunHistory,
 } from '@/lib/runtime/people/history';
 import type { ModelCall } from '@/lib/runtime/simulation';
-import { createFixtureXSearchAdapter } from '@/lib/runtime/x/fixture';
-import { processDiscoveryPoll } from '@/lib/runtime/x/poll';
+import { rememberXPosts } from '@/lib/runtime/x/posts';
+import { X_DISCOVERY_ACTOR } from '@/lib/runtime/x/types';
+import { sourceEvents } from '@/lib/schema';
 import { persistReceivedEmail } from '@/lib/server/email-mutations';
 import { saveAgentMemory } from '@/lib/server/memory-mutations';
 import { selectAgentMemoryEvidence, selectPersonMemories } from '@/lib/server/memory-queries';
@@ -138,18 +140,36 @@ async function observe(
   text: string,
   evaluate = false,
 ) {
-  const adapter = createFixtureXSearchAdapter([
+  const before = await sql`select id from source_events
+    where agent_id = ${agentId} and provider = 'x' and provider_event_id = ${id}`;
+  await rememberXPosts({ agentId, simulated: false, manualReview: false, signal }, [
     {
       id,
       authorId,
       authorUsername: handle,
       text,
       raw: { id, lang: 'en' },
-      lang: 'en',
       createdAt: new Date().toISOString(),
     },
   ]);
-  return processDiscoveryPoll({ payload: { agentId } }, signal, { adapter, evaluate });
+  const inserted = before.length ? 0 : 1;
+  if (!inserted || !evaluate) return { inserted, evaluated: 0 };
+  const evaluated = await db().transaction(async (tx) => {
+    const owner = await lockApprovalAgent(tx, agentId);
+    const source = (await tx.select().from(sourceEvents)).find(
+      (row) => row.agentId === agentId && row.providerEventId === id,
+    );
+    if (!owner || !source) throw new Error('The observed post is missing.');
+    const [version] = await sql<{ id: string }[]>`select id from agent_configurations
+      where agent_id = ${agentId} order by version desc limit 1`;
+    const admitted = await admitChannelEvent(tx, owner, source, {
+      actor: X_DISCOVERY_ACTOR,
+      configurationId: version.id,
+      input: text,
+    });
+    return 'runId' in admitted && admitted.runId ? 1 : 0;
+  });
+  return { inserted, evaluated };
 }
 
 function inference(summary: string, excerpt: string) {
@@ -452,7 +472,7 @@ test('known identities deduplicate repeated activity and keep private context is
         relevant: true,
         priority: 1,
         reason: 'Needs a paper invoice.',
-        actions: [{ type: 'reply', reason: 'Needs a paper invoice.', draft: 'Private draft' }],
+        actions: [{ type: 'x.reply', reason: 'Needs a paper invoice.', draft: 'Private draft' }],
       },
     };
   });

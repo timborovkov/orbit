@@ -6,7 +6,7 @@ import { templateSections as groups } from '@/app/agent-settings-sections';
 import { XSearchFields } from '@/app/discovery-fields';
 import { type ModelEditorOptions, ModelProfilesEditor } from '@/app/model-profiles-editor';
 import { WorkspaceField } from '@/app/workspace-field';
-import { configFields, discoverySettings, type StoredAgentConfig } from '@/lib/runtime/config';
+import { configFields, type StoredAgentConfig } from '@/lib/runtime/config';
 import { modelProfiles } from '@/lib/runtime/model-profiles';
 import { configuredXQueries } from '@/lib/runtime/x/search-query';
 
@@ -45,7 +45,6 @@ export function TemplateFields({
     field?.reportValidity();
   }, [active]);
 
-  const discovery = discoverySettings(config);
   return (
     <div
       className="config-editor"
@@ -110,12 +109,10 @@ export function TemplateFields({
             </div>
             {group.id === 'discovery' ? (
               <XSearchFields
-                key={JSON.stringify([discovery, config.xSearchQuerySettings])}
+                key={JSON.stringify([config.xDiscoveryPaused, configuredXQueries(config)])}
                 prefix={prefix}
                 initialQueries={configuredXQueries(config)}
-                initialPaused={discovery.paused}
-                initialMaxPosts={discovery.maxPosts}
-                initialFilters={discovery.filters}
+                initialPaused={config.xDiscoveryPaused ?? false}
               />
             ) : group.id === 'models' ? (
               <ModelProfilesEditor initial={modelProfiles(config)} options={modelOptions} />

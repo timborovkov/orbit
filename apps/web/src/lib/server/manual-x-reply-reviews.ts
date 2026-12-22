@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { requireAdmin } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { lockApprovalAgent } from '@/lib/runtime/approval-work';
+import { postToMission } from '@/lib/runtime/sessions/store';
 import {
   manualReplyDraft,
   replyRejectionCategory,
@@ -181,6 +182,15 @@ export const reviewXReplyInput = z.discriminatedUnion('operation', [
   fields.extend({ operation: z.literal('dismissed') }),
 ]);
 
+const outcomes = {
+  posted: 'An administrator posted your reply on X.',
+  rejected: 'An administrator rejected your reply.',
+  dismissed: 'An administrator set your reply aside without posting it.',
+};
+const problems = {
+  conversation: 'It was the wrong conversation to join.',
+  wording: 'The wording was not good enough.',
+};
 const staleEdit = 'This draft changed. Review the latest version and try again.';
 const siblingConflict = 'A reply to this post was confirmed. Acknowledge it before continuing.';
 
@@ -285,6 +295,20 @@ export async function reviewXReply(actor: string, input: z.infer<typeof reviewXR
       finalText,
       publishedPostId,
       actor,
+    });
+    await postToMission(tx, agentId, {
+      key: `x.reply-review:${reviewId}`,
+      source: 'administrator',
+      type: 'x reply review',
+      body: JSON.stringify({
+        postId: draft.postId,
+        outcome: outcomes[operation],
+        yourDraft: draft.originalDraft,
+        postedText: finalText && finalText !== draft.originalDraft ? finalText : undefined,
+        publishedPostId: publishedPostId ?? undefined,
+        problem: category ? problems[category] : undefined,
+        note: note ?? undefined,
+      }),
     });
     await tx
       .insert(audit)

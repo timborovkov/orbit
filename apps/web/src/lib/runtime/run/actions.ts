@@ -11,7 +11,8 @@ import { enqueueOutbound } from '@/lib/runtime/outbound/dispatch';
 import { assertOwned } from '@/lib/runtime/run/ownership';
 import type { PreparedRun } from '@/lib/runtime/run/scope';
 import type { SimulateOptions } from '@/lib/runtime/simulation';
-import { manualXReplyMessage, routeManualXReply } from '@/lib/runtime/x/manual-reply-review';
+import { manualXReplyMessage } from '@/lib/runtime/x/manual-reply-input';
+import { routeManualXReply } from '@/lib/runtime/x/manual-reply-review';
 import { loadXReplyTarget, resolveXReplyKey } from '@/lib/runtime/x/reply';
 import { X_REPLY_ACTION, xReplyDraft } from '@/lib/runtime/x/reply-input';
 import { actionIntents, runs } from '@/lib/schema';
@@ -67,7 +68,7 @@ export function createActionHandler(state: PreparedRun): NonNullable<SimulateOpt
     }
     const target =
       xReplyLive && stage === 'main' && actions.length
-        ? await retryableStore(() => loadXReplyTarget(db(), run.agentId, run.id))
+        ? await retryableStore(() => loadXReplyTarget(db(), run.agentId, { runId: run.id }))
         : null;
     return await Promise.all(
       actions.map(async (action, index) => {

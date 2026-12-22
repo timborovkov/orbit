@@ -9,10 +9,9 @@ import { memoryCaptureOrigin } from '@/lib/runtime/memory/types';
 import { configuredRoutine } from '@/lib/runtime/routines/settings';
 import { updateIfOwned } from '@/lib/runtime/run/ownership';
 import type { RunScope } from '@/lib/runtime/run/scope';
-import { discoveryRunBlockReason } from '@/lib/runtime/x/discovery-filters/staleness';
 import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 import { readXThreadContext } from '@/lib/runtime/x/thread-context';
-import { X_DISCOVERY_ACTOR, X_PROVIDER } from '@/lib/runtime/x/types';
+import { X_PROVIDER } from '@/lib/runtime/x/types';
 import { sourceEvents } from '@/lib/schema';
 import { matchingException, type ToolStage } from '@/lib/tool-access';
 
@@ -21,8 +20,7 @@ import { matchingException, type ToolStage } from '@/lib/tool-access';
  * Returns null after recording a terminal outcome for runs that must not proceed.
  */
 export async function loadRunContext(state: RunScope) {
-  const { run, agent, config, executionToken, origin, replay, adapter, profile, checkpointed } =
-    state;
+  const { run, agent, config, executionToken, origin, replay, adapter, profile } = state;
   const basePolicy = await retryableStore(() => loadPolicyContext(run.agentId, run.actor, run.id));
   if (!basePolicy) {
     await retryableStore(() =>
@@ -54,26 +52,6 @@ export async function loadRunContext(state: RunScope) {
             ),
         )
       : [];
-  if (origin === 'discovery' && run.actor === X_DISCOVERY_ACTOR && !sourceEvent?.accountId) {
-    const reason = await retryableStore(() =>
-      db().transaction((tx) => discoveryRunBlockReason(tx, run.agentId, run.id)),
-    );
-    if (reason) {
-      await retryableStore(() =>
-        updateIfOwned(run.id, executionToken, {
-          status: 'interrupted',
-          finishedAt: new Date(),
-          result: {
-            ...checkpointed,
-            steps: checkpointed?.steps ?? [],
-            actions: checkpointed?.actions ?? [],
-            error: reason,
-          },
-        }),
-      );
-      return null;
-    }
-  }
   const publication =
     sourceEvent?.payload.kind === 'publication' && sourceEvent.externalId.startsWith('publication:')
       ? adapter?.publication

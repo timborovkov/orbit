@@ -109,43 +109,24 @@ function baseConfig(
   name: string,
   template: Omit<
     AgentConfig,
-    | 'name'
-    | 'models'
-    | 'mission'
-    | 'xSearchQuery'
-    | 'xSearchQueries'
-    | 'xDiscoveryPaused'
-    | 'xDiscoveryMaxPostsPerPoll'
-    | 'xDiscoveryFilters'
+    'name' | 'models' | 'mission' | 'xSearchQuery' | 'xSearchQueries' | 'xDiscoveryPaused'
   > & {
     mission: string;
     mainModel: string;
     evaluatorModel: string;
     xSearchQuery?: string;
     xSearchQueries?: string[];
-    xDiscoveryPaused?: boolean;
-    xDiscoveryMaxPostsPerPoll?: number;
-    xDiscoveryFilters?: AgentConfig['xDiscoveryFilters'];
   },
 ): StoredAgentConfig {
   const queries =
     template.xSearchQueries ??
     (template.xSearchQuery?.trim() ? [template.xSearchQuery.trim()] : []);
-  const { xDiscoveryFilters: filters, ...rest } = template;
   return {
-    ...rest,
+    ...template,
     name,
     xSearchQueries: queries,
     xSearchQuery: queries[0] ?? '',
-    xDiscoveryPaused: template.xDiscoveryPaused ?? false,
-    xDiscoveryMaxPostsPerPoll: template.xDiscoveryMaxPostsPerPoll ?? 10,
-    xDiscoveryFilters: filters ?? {
-      version: 1,
-      maxPostAgeHours: 2,
-      skipRecentlyEngagedAuthors: false,
-      recentlyEngagedWithinHours: 24,
-      rules: [{ field: 'post.lang', op: 'eq', value: 'en' }],
-    },
+    xDiscoveryPaused: false,
   };
 }
 

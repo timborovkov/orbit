@@ -26,7 +26,6 @@ import { type AgentSetup, agentSetup } from '@/lib/agent-setup';
 import { KNOWLEDGE_SEARCH_TOOL } from '@/lib/knowledge/types';
 import type { LifecycleState } from '@/lib/lifecycle';
 import { channelGrantOptions } from '@/lib/runtime/channels/registry';
-import { discoverySettings } from '@/lib/runtime/config';
 import { isCommitmentTool } from '@/lib/runtime/follow-ups/types';
 import { modelProfiles } from '@/lib/runtime/model-profiles';
 import type { OpenRouterKeySource } from '@/lib/runtime/openrouter-key';
@@ -167,8 +166,7 @@ export function AgentWorkspaceTabs({
     hasChannel:
       mailboxEnabled ||
       Boolean(xAccount.connection && !xAccount.connection.revokedAt) ||
-      (!discoverySettings(current.config).paused &&
-        configuredXQueries(current.config).length > 0) ||
+      (!current.config.xDiscoveryPaused && configuredXQueries(current.config).length > 0) ||
       enabledTools.has('browser.task'),
     liveBlocker,
     lifecycle,

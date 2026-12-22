@@ -1,6 +1,6 @@
 import type { RoutineState } from '@/app/routine-summary';
 import type { channelRoutines } from '@/lib/runtime/channels/registry';
-import { discoverySettings, type StoredAgentConfig } from '@/lib/runtime/config';
+import type { StoredAgentConfig } from '@/lib/runtime/config';
 import { defaultResponseDelaySeconds } from '@/lib/runtime/routines/settings';
 import { followingSettings } from '@/lib/runtime/x/following/settings';
 import { configuredXQueries } from '@/lib/runtime/x/search-query';
@@ -40,7 +40,6 @@ export function routineValues({
   const { settings } = state;
   const policy = settings.editorialPolicy;
   const interval = postingInterval(state, connection);
-  const discovery = discoverySettings(config);
   const following = settings.following ?? followingSettings.parse({});
   // Before the first choice both are on, so switching the activity on is enough. Once it is on,
   // having neither was a decision.
@@ -83,8 +82,6 @@ export function routineValues({
     ['target', String(following.target)],
     ['cap', String(following.cap)],
     ['xSearchQuerySettings', JSON.stringify(configuredXQueries(config))],
-    ['xDiscoveryFilters', JSON.stringify(discovery.filters)],
-    ['xDiscoveryMaxPostsPerPoll', String(discovery.maxPosts)],
   ];
 }
 

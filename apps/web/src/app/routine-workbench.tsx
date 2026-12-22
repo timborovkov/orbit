@@ -6,7 +6,7 @@ import { saveChannelGrant, saveFeedGrant } from '@/actions/policy';
 import { type AgentRoutine, type AgentRoutinesInput, problemHref } from '@/app/agent-routines';
 import { Moment } from '@/app/moment';
 import { type PostSlot, PostWeek } from '@/app/post-week';
-import { ChangePostTime, CheckNow, DraftPost } from '@/app/routine-actions';
+import { ChangePostTime, CheckNow } from '@/app/routine-actions';
 import { RoutineBrowser, type RoutineEntry } from '@/app/routine-browser';
 import { RoutineLine } from '@/app/routine-links';
 import { AllowRoutine, type ModeOption, RoutineMode } from '@/app/routine-mode';
@@ -262,14 +262,12 @@ function NextPosts({
   agentId,
   entry: { state, planned },
   connection,
-  allowed,
   board,
   now,
 }: {
   agentId: string;
   entry: AgentRoutine;
   connection: XAccount['connection'];
-  allowed: boolean;
   board: RoutineBoard;
   now: Date;
 }) {
@@ -300,9 +298,6 @@ function NextPosts({
           </p>
         </div>
         <div className="routine-next-actions">
-          {connection && !connection.revokedAt && allowed && (
-            <DraftPost agentId={agentId} connectionId={connection.connectionId} />
-          )}
           {next && (
             <ChangePostTime
               key={next.at.toISOString()}
@@ -525,7 +520,7 @@ function routineDrafts(
 
 function NextSection({
   entry,
-  input: { agentId, agentName, lifecycle, xAccount, board, emailAddress, enabledTools },
+  input: { agentId, agentName, lifecycle, xAccount, board, emailAddress },
   drafts,
   now,
 }: {
@@ -555,7 +550,6 @@ function NextSection({
             agentId={agentId}
             entry={entry}
             connection={xAccount.connection}
-            allowed={enabledTools.includes(X_POST_ACTION)}
             board={board}
             now={now}
           />

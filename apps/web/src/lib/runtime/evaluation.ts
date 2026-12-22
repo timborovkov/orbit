@@ -146,7 +146,7 @@ async function snapshot(
     let { recipients } = run;
     // Older X discovery runs did not record whom they were about.
     if (!recipients.length && channel === X_PROVIDER) {
-      const target = await loadXReplyTarget(tx, agentId, run.id);
+      const target = await loadXReplyTarget(tx, agentId, { runId: run.id });
       if (target) recipients = [target.recipient];
     }
     return {

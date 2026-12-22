@@ -7,6 +7,7 @@ import { DM_ACTION, dmFooter, dmPeer, dmReady } from '@/lib/runtime/x/dm/input';
 import { inspectDmThread } from '@/lib/runtime/x/dm/preflight';
 import { sendDm } from '@/lib/runtime/x/dm/provider';
 import { getXUserToken } from '@/lib/runtime/x/oauth';
+import { xReader } from '@/lib/runtime/x/reads';
 
 async function target(tx: Tx, intent: ActionIntent) {
   const p = intent.payload;
@@ -66,6 +67,7 @@ export const prepareDmDelivery: ChannelAction['prepareDelivery'] = async (tx, ou
         message.peer_id,
         String(intent.payload.eventId),
         AbortSignal.any([signal, AbortSignal.timeout(8000)]),
+        xReader(intent.agentId, tx),
       );
       if (!check.ok) {
         if (check.optOut) {

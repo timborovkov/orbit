@@ -7,7 +7,6 @@ import {
   type StoredAgentConfig,
 } from '@/lib/runtime/config';
 import { modelIdSchema, modelProfiles } from '@/lib/runtime/model-profiles';
-import { discoveryFiltersSchema } from '@/lib/runtime/x/discovery-filters';
 import { configuredXQueries, xSearchQuerySchema } from '@/lib/runtime/x/search-query';
 
 const change = <K extends string, V extends z.ZodType>(field: K, value: V) =>
@@ -26,9 +25,7 @@ export const chatConfigChanges = z
       change('mainModel', modelIdSchema),
       change('evaluatorModel', modelIdSchema),
       change('xDiscoveryPaused', z.boolean()),
-      change('xDiscoveryMaxPostsPerPoll', fields.xDiscoveryMaxPostsPerPoll.unwrap()),
       change('xSearchQuerySettings', z.array(xSearchQuerySchema).max(10)),
-      change('xDiscoveryFilters', discoveryFiltersSchema),
     ]),
   )
   .max(12)
@@ -44,10 +41,8 @@ const labels = new Map<string, string>([
   ...configFields,
   ['mainModel', 'Main model'],
   ['evaluatorModel', 'Screening model'],
-  ['xSearchQuerySettings', 'X search queries'],
-  ['xDiscoveryPaused', 'Pause X discovery'],
-  ['xDiscoveryMaxPostsPerPoll', 'Maximum posts per poll'],
-  ['xDiscoveryFilters', 'Discovery filters'],
+  ['xSearchQuerySettings', 'Suggested X searches'],
+  ['xDiscoveryPaused', 'Stop suggesting X searches'],
 ]);
 
 function displayValue(value: unknown): string {

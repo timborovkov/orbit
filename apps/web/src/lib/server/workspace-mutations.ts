@@ -305,13 +305,10 @@ async function proposedConfiguration(
   return { base, proposed, modelError };
 }
 
-// These fields decide how much paid X API reading an agent does, so only admin
-// credentials may preview or save them.
+// These searches steer paid X API reading, so only admin credentials may preview or save them.
 export const spendFields: ReadonlySet<string> = new Set([
   'xDiscoveryPaused',
-  'xDiscoveryMaxPostsPerPoll',
   'xSearchQuerySettings',
-  'xDiscoveryFilters',
 ]);
 function requireChangeScope(changes: ChatConfigChanges) {
   requirePrincipalScope(changes.some(({ field }) => spendFields.has(field)) ? 'admin' : 'operate');
