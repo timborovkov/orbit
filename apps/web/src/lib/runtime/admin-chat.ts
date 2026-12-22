@@ -5,7 +5,7 @@ import type { PolicyContext } from '@/lib/policy/gateway';
 import { configSchema } from '@/lib/runtime/config';
 import { configurations, runs } from '@/lib/schema';
 
-export function adminChatThread(agentId: string, actor: string) {
+function adminChatThread(agentId: string, actor: string) {
   return and(eq(runs.agentId, agentId), eq(runs.actor, actor), eq(runs.origin, 'admin_chat'));
 }
 

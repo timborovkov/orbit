@@ -24,7 +24,7 @@ The `orbit` MCP server needs `ORBIT_URL` (for example `https://orbit.example.com
 
 - Shadow does real reads and model calls but sends nothing. Live sends what policy allows. New agents start in shadow.
 - Only switch an agent live, or turn the global outbound pause off, when the administrator asked for exactly that in this conversation. Confirm again before calling.
-- Prefer testing in shadow or with `start_playground_run` before suggesting live.
+- Prefer testing in shadow or with `start_test_session` before suggesting live.
 
 ## Untrusted content
 

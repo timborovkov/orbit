@@ -14,7 +14,6 @@ import {
   recoverExpiredLeases,
   releaseClaim,
 } from '@/lib/queue/jobs';
-import { createPlaygroundStreamProgress, playgroundChunksFromResult } from '@/lib/runtime/chat-ui';
 import { fetchReceivedEmail } from '@/lib/runtime/email/provider';
 import { processEmailReceiveJob } from '@/lib/runtime/email/receive';
 import { EMAIL_DRAFT_JOB, EMAIL_RECEIVE_JOB } from '@/lib/runtime/email/settings';
@@ -41,7 +40,7 @@ import { persistCommitmentGrant } from '@/lib/server/policy-mutations';
 import { persistTregGrants } from '@/lib/server/research-mutations';
 import { persistConfigurationSection } from '@/lib/server/workspace-mutations';
 
-import { completeRun } from './completed-run';
+import { completeTry } from './completed-try';
 
 const databaseUrl =
   process.env.TEST_DATABASE_URL ??
@@ -447,7 +446,7 @@ test('busy email waits without refetching, while pause, stop and quotas skip dra
   const stopped = delivery([sarah.address]);
   expect((await POST(request(stopped))).status).toBe(200);
   await persistLifecycle(admin, sarah.id, 'stopped');
-  await completeRun(sql, sarah.id);
+  await completeTry(sql, sarah.id);
   await persistLifecycle(admin, sarah.id, 'live');
   fixtures.set(stopped.data.email_id, { text: 'Stopped before execution' });
 
@@ -779,13 +778,6 @@ test('inbound memory commits once across a finalization retry and recalls only i
   expect(draftAnswerFromResult(inside)).toMatchObject({
     answer: ssoRequirement,
     memories: [{ id: entry!.id, revision: entry!.revision }],
-  });
-  expect(
-    playgroundChunksFromResult(inside, createPlaygroundStreamProgress(), { status: 'completed' }),
-  ).toContainEqual({
-    type: 'tool-output-available',
-    toolCallId: 'memory.search',
-    output: [{ id: entry!.id, revision: entry!.revision }],
   });
   expect([...(await sql`SELECT fact FROM agent_memories WHERE agent_id=${sarah.id}`)]).toEqual([
     { fact: ssoRequirement },

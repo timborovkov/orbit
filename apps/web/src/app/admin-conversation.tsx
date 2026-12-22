@@ -1,84 +1,91 @@
 'use client';
 
-import { type ReactNode, useMemo, useState } from 'react';
+import { type ReactNode, useState } from 'react';
 
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 
-import { useChat } from '@ai-sdk/react';
-import { DefaultChatTransport } from 'ai';
 import { ArrowUp } from 'lucide-react';
 
-import { PendingRunRefresh } from '@/app/pending-run-refresh';
+import { ChatConfigCard } from '@/app/chat-config-card';
+import { postMessage, SessionProgress, useLiveSession } from '@/app/session-live';
+import { SessionLog } from '@/app/session-log';
 import {
   Conversation,
   ConversationContent,
   ConversationEmptyState,
   ConversationScrollButton,
 } from '@/components/ai-elements/conversation';
-import { Message, MessageContent } from '@/components/ai-elements/message';
 import {
   PromptInput,
   PromptInputSubmit,
   PromptInputTextarea,
 } from '@/components/ai-elements/prompt-input';
-import type { AdminChatMessage } from '@/lib/admin-chat-message';
+import type { SessionLogProposal, SessionView } from '@/lib/server/session-queries';
 
 export function AdminConversation({
   agentId,
   name,
   runId,
-  lastTurn,
-  pending,
+  currentVersion,
+  past,
+  open,
   writable,
   enabled,
-  children,
 }: {
   agentId: string;
   name: string;
   runId?: string;
-  lastTurn: string | null;
-  pending: boolean;
+  currentVersion: number;
+  past: SessionView[];
+  open: SessionView | null;
   writable: boolean;
   enabled: boolean;
-  children: ReactNode;
 }) {
-  const router = useRouter();
+  const live = useLiveSession(agentId, open, enabled);
   const [draft, setDraft] = useState(runId ? 'Why did you make this decision?' : '');
+  const [messageId, setMessageId] = useState(() => crypto.randomUUID());
   const [notice, setNotice] = useState('');
-  const [submittedFrom, setSubmittedFrom] = useState<string | null>();
-  const transport = useMemo(
-    () =>
-      new DefaultChatTransport<AdminChatMessage>({
-        api: `/api/agents/${agentId}/admin-chat`,
-        prepareSendMessagesRequest: ({ body }) => ({ body: body ?? {} }),
-      }),
-    [agentId],
-  );
-  const { messages, sendMessage, status, setMessages, error } = useChat<AdminChatMessage>({
-    transport,
-    onData: (part) => {
-      if (part.type === 'data-reply' && part.data.status === 'queued') setDraft('');
-    },
-    onFinish: () => router.refresh(),
-    onError: () => router.refresh(),
-  });
+  const [sending, setSending] = useState(false);
 
-  const showLive = submittedFrom === lastTurn && !error && messages.length > 0;
-  const busy = pending || status === 'submitted' || status === 'streaming' || showLive;
-  function submit(value: string) {
+  async function submit(value: string) {
     const question = value.trim();
-    if (!question || busy || !enabled) return;
+    if (!question || sending || !enabled) return;
     setNotice('');
-    setSubmittedFrom(lastTurn);
-    setMessages([]);
-    void sendMessage({ text: question }, { body: { question, lastTurn, runId } });
+    setSending(true);
+    const sent = await postMessage(`/api/agents/${agentId}/admin-chat`, {
+      id: messageId,
+      text: runId ? `Run ${runId}\n\n${question}` : question,
+    });
+    if ('error' in sent) {
+      setDraft(question);
+      setNotice(sent.error);
+    } else {
+      setDraft('');
+      setMessageId(crypto.randomUUID());
+      await live
+        .open(sent.sessionId)
+        .catch(() => setNotice('Your message was sent. Reload the page to see the reply.'));
+    }
+    setSending(false);
   }
+
+  const card = (proposal: SessionLogProposal) => (
+    <ChatConfigCard agentId={agentId} currentVersion={currentVersion} proposal={proposal} />
+  );
+  const { session } = live;
   return (
     <div className="playground-chat-shell">
-      <ChatLog empty={!lastTurn && !showLive}>
-        {children}
-        {showLive && <LiveTurn name={name} messages={messages} />}
+      <ChatLog empty={!past.length && !session}>
+        {[...past, ...(session ? [session] : [])].map((part) => (
+          <SessionLog
+            key={part.id}
+            session={part}
+            agentName={name}
+            administrator="You"
+            renderProposal={card}
+          />
+        ))}
+        {session && <SessionProgress session={session} lost={live.lost} />}
       </ChatLog>
       {writable && (
         <div className="admin-chat-composer">
@@ -87,12 +94,11 @@ export function AdminConversation({
             runId={runId}
             draft={draft}
             onDraft={setDraft}
-            submit={submit}
-            disabled={!enabled || busy}
-            notice={error?.message || notice}
+            submit={(text) => void submit(text)}
+            disabled={!enabled || sending}
+            notice={notice}
             onAttachment={() => setNotice('Chat accepts text only.')}
           />
-          <PendingRunRefresh active={pending} />
         </div>
       )}
     </div>
@@ -154,38 +160,6 @@ function AdminPrompt({
           {notice}
         </p>
       )}
-    </>
-  );
-}
-
-function LiveTurn({ messages, name }: { messages: AdminChatMessage[]; name: string }) {
-  const question = messages
-    .find((message) => message.role === 'user')
-    ?.parts.find((part) => part.type === 'text');
-  const reply = messages
-    .find((message) => message.role === 'assistant')
-    ?.parts.find((part) => part.type === 'data-reply')?.data;
-  return (
-    <>
-      <Message from="user">
-        <MessageContent>
-          <strong>You</strong>
-          <p className="whitespace-pre-wrap wrap-anywhere">{question?.text}</p>
-        </MessageContent>
-      </Message>
-      <Message from="assistant">
-        <MessageContent>
-          <strong>{name}</strong>
-          <p className="whitespace-pre-wrap wrap-anywhere">
-            {reply?.text ||
-              (reply?.status === 'queued'
-                ? 'Waiting for the worker…'
-                : reply
-                  ? 'Replying…'
-                  : 'Sending…')}
-          </p>
-        </MessageContent>
-      </Message>
     </>
   );
 }

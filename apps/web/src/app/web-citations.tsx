@@ -27,8 +27,3 @@ export function WebCitations({ sources }: { sources: z.infer<typeof webSourceSch
     </ul>
   );
 }
-
-export function WebToolResult({ output }: { output: unknown }) {
-  const parsed = z.array(webSourceSchema).safeParse(output);
-  return parsed.success ? <WebCitations sources={parsed.data} /> : null;
-}

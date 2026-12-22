@@ -103,14 +103,6 @@ export async function loadReplyFeedback(
   }));
 }
 
-export async function snapshotReplyFeedback(tx: Tx, agentId: string, query: string) {
-  const [evaluator, main] = await Promise.all([
-    loadReplyFeedback(agentId, 'evaluator', query, undefined, tx),
-    loadReplyFeedback(agentId, 'main', query, undefined, tx),
-  ]);
-  return { evaluator: evaluator.map(({ id }) => id), main: main.map(({ id }) => id) };
-}
-
 export async function repeatedReplyFeedback(store: Db | Tx, agentId: string) {
   const eligible = feedbackRows(store, agentId);
   const rows = await store

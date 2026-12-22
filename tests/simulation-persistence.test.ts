@@ -10,7 +10,6 @@ import { executeSimulation, processSimulationJob } from '@/lib/runtime/execute';
 import { openRouterInference } from '@/lib/runtime/openrouter';
 import { encryptCredential } from '@/lib/runtime/secrets';
 import type { ModelCall } from '@/lib/runtime/simulation';
-import { getAdminReplyProgress, reviewChatProposal } from '@/lib/server/admin-chat';
 import { createAgentFromTemplate } from '@/lib/server/agents-mutations';
 
 // Disposable PostgreSQL database only. Inference is deliberately mocked, never a live API call.
@@ -355,107 +354,6 @@ test('optional retrieval falls back to one provider call while keeping recalled 
       await sql`SELECT requests,spend_micros FROM usage_counters WHERE agent_id=${id} AND period='day'`;
     expect(day).toMatchObject({ requests: 2, spend_micros: '4000' });
   }
-});
-
-test('admin chat answers follow-ups with private history and agent-scoped decisions under one request per turn', async () => {
-  const agentId = randomUUID();
-  const actor = `chat-admin-${agentId}`;
-  const turnIds: string[] = [];
-  ids.push(agentId);
-  await sql`INSERT INTO agents(id,name,mission,budgets,enabled_tools) VALUES (${agentId},'Advisor','Help',${sql.json(uncapped)},'["knowledge.search","web.search"]')`;
-  const [version] =
-    await sql`INSERT INTO agent_configurations(agent_id,version,config,actor) SELECT ${agentId},1,config || '{"name":"Advisor"}'::jsonb,${actor} FROM templates WHERE id='support'  RETURNING id`;
-  await sql`INSERT INTO agent_credentials VALUES (${agentId},${encryptCredential(agentId, 'private-test-key')})`;
-  const initial = { steps: [], actions: [], error: null };
-  const [source] =
-    await sql`INSERT INTO simulation_runs(agent_id,configuration_id,input,result,actor,status,expires_at) VALUES
-    (${agentId},${version.id},'customer requested a demo',${sql.json(initial)},'test','completed',now()) RETURNING id`;
-  await sql`INSERT INTO simulation_runs(agent_id,configuration_id,input,origin,result,actor,status,expires_at) VALUES
-    (${agentId},${version.id},'other private conversation','admin_chat',${sql.json(initial)},'other-admin','completed',now())`;
-  let calls = 0;
-  for (const question of [`Explain run ${source.id}`, 'What change would help?']) {
-    const [turn] =
-      await sql`INSERT INTO simulation_runs(agent_id,configuration_id,input,origin,result,actor,expires_at) VALUES
-      (${agentId},${version.id},${question},'admin_chat',${sql.json(initial)},${actor},now()+interval '5 minutes') RETURNING id`;
-    turnIds.push(turn.id);
-    const captured: Parameters<ModelCall>[0][] = [];
-    await processSimulationJob({ runId: turn.id }, () => async (request) => {
-      captured.push(request);
-      await request.onAnswerPreview?.('Adjust');
-      expect(await getAdminReplyProgress(agentId, actor, turn.id)).toEqual({
-        status: 'running',
-        text: 'Adjust',
-      });
-      expect(await getAdminReplyProgress(agentId, 'other-admin', turn.id)).toBeNull();
-      expect(await getAdminReplyProgress(randomUUID(), actor, turn.id)).toBeNull();
-      return {
-        decision: {
-          relevant: true,
-          actions: [],
-          priority: 0,
-          reason: 'Answered',
-          answer: 'Adjust Engagement criteria.',
-          citations: [],
-          configChanges: [{ field: 'engagementCriteria', value: 'Prioritize demo requests.' }],
-        },
-        inputTokens: 10,
-        outputTokens: 5,
-      };
-    });
-    expect(captured).toHaveLength(1);
-    const [request] = captured;
-    expect(request.stage).toBe('main');
-    expect(request.adminChat).toBe(true);
-    if (calls === 0) expect(request.tools).toHaveProperty('web_search');
-    else expect(request.tools).not.toHaveProperty('web_search');
-    expect(request.actionTypes).toEqual([]);
-    expect(request.input).not.toContain('other private conversation');
-    expect(request.input).not.toContain('private-test-key');
-    const context = JSON.parse(request.input).context;
-    expect(context.runs.map((run: { id: string }) => run.id)).toEqual([source.id]);
-    expect(context.conversation).toHaveLength(calls);
-    if (calls === 0)
-      await sql`UPDATE agents SET tool_exceptions='[{"tool":"web.search","flow":"admin_chat"}]' WHERE id=${agentId}`;
-    calls += 1;
-    if (calls === 2) expect(context.conversation[0].answer).toBe('Adjust Engagement criteria.');
-    const [saved] = await sql`SELECT result,status FROM simulation_runs WHERE id=${turn.id}`;
-    expect(saved.status).toBe('completed');
-    expect(saved.result.actions).toEqual([]);
-    expect(saved.result.steps[0].decision.configChanges).toEqual([
-      { field: 'engagementCriteria', value: 'Prioritize demo requests.' },
-    ]);
-    expect(saved.result.steps[0].decision.answer).toBe('Adjust Engagement criteria.');
-  }
-  const [usage] =
-    await sql`SELECT requests FROM usage_counters WHERE agent_id=${agentId} AND period='day'`;
-  expect(usage.requests).toBe(2);
-  expect(await sql`SELECT id FROM action_intents WHERE agent_id=${agentId}`).toHaveLength(0);
-  expect(await sql`SELECT id FROM agent_configurations WHERE agent_id=${agentId}`).toHaveLength(1);
-  expect(await reviewChatProposal('other-admin', agentId, turnIds[0], 'approve')).toHaveProperty(
-    'error',
-  );
-  expect(await reviewChatProposal(actor, agentId, source.id, 'approve')).toHaveProperty('error');
-  const approve = () => reviewChatProposal(actor, agentId, turnIds[0], 'approve');
-  const reviews = await Promise.all([approve(), approve()]);
-  expect(reviews[0]).toEqual(reviews[1]);
-  const versions =
-    await sql`SELECT version,config,actor FROM agent_configurations WHERE agent_id=${agentId} ORDER BY version`;
-  expect(versions).toHaveLength(2);
-  expect(versions[1]).toMatchObject({
-    version: 2,
-    actor,
-    config: { ...versions[0].config, engagementCriteria: 'Prioritize demo requests.' },
-  });
-  const [receipt] =
-    await sql`SELECT result->'configReview' AS receipt FROM simulation_runs WHERE id=${turnIds[0]}`;
-  expect(receipt.receipt).toEqual({ status: 'applied', version: 2 });
-  expect(await reviewChatProposal(actor, agentId, turnIds[1], 'approve')).toHaveProperty('error');
-  await reviewChatProposal(actor, agentId, turnIds[1], 'dismiss');
-  expect(await reviewChatProposal(actor, agentId, turnIds[1], 'approve')).toEqual({
-    message: 'Proposal dismissed.',
-  });
-  expect(await sql`SELECT id FROM agent_configurations WHERE agent_id=${agentId}`).toHaveLength(2);
-  expect(await sql`DELETE FROM audit WHERE actor=${actor} RETURNING id`).toHaveLength(1);
 });
 
 test('admin chat moves a refused stream to another provider under one reservation', async () => {

@@ -39,20 +39,3 @@ export function KnowledgeCitations({
     </ul>
   );
 }
-
-const knowledgeToolOutput = z.object({
-  reason: z.string().optional(),
-  sources: z.array(knowledgeSourceSchema),
-});
-
-export function KnowledgeToolResult({ agentId, output }: { agentId: string; output: unknown }) {
-  const result = knowledgeToolOutput.safeParse(output);
-  if (!result.success) return null;
-  const { sources, reason } = result.data;
-  return (
-    <section className="playground-knowledge-sources" aria-label="Knowledge search">
-      <p className="muted">{sources.length ? 'Knowledge sources' : reason}</p>
-      <KnowledgeCitations agentId={agentId} sources={sources} />
-    </section>
-  );
-}

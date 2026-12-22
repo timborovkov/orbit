@@ -33,6 +33,7 @@ import { listAgentMemories } from '@/lib/server/memory-queries';
 import { getModelEditorOptions } from '@/lib/server/model-catalog';
 import { getWebResearchAccess, getWebResearchActivity } from '@/lib/server/research-queries';
 import { getRoutineBoard, type RoutineBoard } from '@/lib/server/routine-board';
+import { listTries } from '@/lib/server/session-queries';
 import { listSkillSummaries } from '@/lib/server/skills-queries';
 import { getAgentWorkspace, getInboxPresence } from '@/lib/server/workspace-queries';
 import { getDmInbox } from '@/lib/server/x-dm';
@@ -146,7 +147,6 @@ export default async function AgentWorkspace({
     hasAgentCredential,
     keySource,
     history,
-    latestPlaygroundRun,
     current,
     reviews,
     globalPaused,
@@ -173,6 +173,7 @@ export default async function AgentWorkspace({
     dmInbox,
     inboxPresence,
     board,
+    tries,
   ] = await Promise.all([
     listKnowledgeDocuments(id),
     listGrantedKnowledgeLibraries(id),
@@ -202,6 +203,7 @@ export default async function AgentWorkspace({
     ),
     getInboxPresence(id),
     getRoutineBoard(id, now),
+    listTries(id),
   ]);
   const lifecycle = agent.lifecycle;
   const canSimulate = canEnqueueSimulation(lifecycle);
@@ -260,7 +262,7 @@ export default async function AgentWorkspace({
             modelOptions={modelOptions}
             versions={versions}
             history={history}
-            latestPlaygroundRun={latestPlaygroundRun}
+            tries={tries}
             reviews={reviews}
             usage={usage}
             skillIds={skillIds}

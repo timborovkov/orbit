@@ -5,12 +5,10 @@ import { z } from 'zod';
 import { requireScope } from '@/lib/auth';
 import { currentPrincipal, scopeIncludes } from '@/lib/principal';
 import { chatConfigChanges } from '@/lib/runtime/chat-config-proposal';
-import { enqueueSimulation } from '@/lib/runtime/run-admission';
 import { addDoNotContact } from '@/lib/server/do-not-contact';
 import { persistLifecycle } from '@/lib/server/lifecycle-mutations';
 import { defineOperation, OperationFailure, settle } from '@/lib/server/operations/registry';
 import { reviewProposedAction } from '@/lib/server/policy-mutations';
-import { versionSummaries } from '@/lib/server/version-refs';
 import {
   previewConfigurationChange,
   saveConfigurationChange,
@@ -91,40 +89,6 @@ export const operateOperations = [
     input: z.object({ agentId }),
     async handler({ agentId: id }, { actor }) {
       return settle(await persistLifecycle(actor, id, 'shadow', ['paused']));
-    },
-  }),
-  defineOperation({
-    name: 'start_playground_run',
-    title: 'Start a playground simulation',
-    description:
-      'Queue a playground simulation: the agent evaluates the input with mocked tools and never writes externally. It uses model budget. Returns a runId; follow it with get_run. Defaults to the latest configuration version.',
-    scope: 'operate',
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
-    http: { method: 'POST', path: '/agents/{agentId}/playground-runs' },
-    output: z.object({ runId: z.uuid(), version: z.number().int(), message: z.string() }),
-    input: z.object({
-      agentId,
-      input: z.string().trim().min(1).max(16000).describe('A post, message or question to test.'),
-      version: z.number().int().positive().optional().describe('Configuration version to test.'),
-    }),
-    async handler({ agentId: id, input, version }, { actor }) {
-      const versions = await versionSummaries(id);
-      const chosen =
-        version === undefined ? versions.at(0) : versions.find((row) => row.version === version);
-      if (!chosen) throw new OperationFailure('Configuration version not found.', 'not_found');
-      const queued = await enqueueSimulation({
-        actor,
-        agentId: id,
-        configurationId: chosen.id,
-        input,
-      });
-      if ('error' in queued || !queued.runId)
-        throw new OperationFailure(
-          ('notice' in queued && queued.notice) ||
-            ('error' in queued && queued.error) ||
-            'The simulation could not be queued.',
-        );
-      return { runId: queued.runId, version: chosen.version, message: queued.message };
     },
   }),
   defineOperation({

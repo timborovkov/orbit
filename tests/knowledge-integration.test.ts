@@ -9,7 +9,6 @@ import { knowledgeSourceSchema } from '@/app/knowledge-shared';
 import { type AgentBudgets, budgetDefaults } from '@/lib/budgets';
 import { closeDb } from '@/lib/db';
 import { KNOWLEDGE_SEARCH_TOOL } from '@/lib/knowledge/types';
-import { createPlaygroundStreamProgress, playgroundChunksFromResult } from '@/lib/runtime/chat-ui';
 import { processSimulationJob } from '@/lib/runtime/execute';
 import {
   knowledgeEmbeddingModelId,
@@ -352,16 +351,6 @@ test('a queued Playground run answers from a policy-checked source and streams i
       expect(grounded?.answer).toBe(answer);
       expect(grounded?.sources[0]?.id).toBe(1);
       expect(grounded?.sources[0]?.content).toBe(source);
-      const stream = playgroundChunksFromResult(run.result, createPlaygroundStreamProgress(), {
-        status: 'completed',
-      });
-      expect(stream).toContainEqual({ type: 'text-delta', id: 'reply', delta: answer });
-      expect(stream).toContainEqual(
-        expect.objectContaining({
-          type: 'tool-output-available',
-          toolCallId: KNOWLEDGE_SEARCH_TOOL,
-        }),
-      );
       const [policy] =
         await sql`SELECT decision FROM policy_decisions WHERE run_id=${queued.runId} AND action_type=${KNOWLEDGE_SEARCH_TOOL}`;
       expect(policy.decision).toBe('allow');
