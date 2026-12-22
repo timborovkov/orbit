@@ -99,9 +99,10 @@ test('Try it out keeps a try over a reload and shows what the agent did', async 
   await page.keyboard.press('Escape');
   await more.click();
   await page.getByRole('menuitem', { name: 'Save as test case' }).click();
-  await page.getByRole('button', { name: 'Save as case', exact: true }).click();
-  await expect(page.getByText('Saved as evaluation case.')).toBeVisible();
-  await page.keyboard.press('Escape');
+  const saved = page.getByRole('dialog', { name: 'Save as a test case' });
+  await saved.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(saved).toBeHidden();
+  await expect(page.getByText('Saved. You find it in Settings, Test cases.')).toBeVisible();
 
   await page.getByRole('button', { name: 'Start over', exact: true }).click();
   await expect(

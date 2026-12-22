@@ -361,6 +361,9 @@ function TryMenu({ agentId, session }: { agentId: string; session: SessionView }
     .flatMap((entry) => (entry.kind === 'events' ? entry.events : []))
     .concat(session.waiting)
     .at(0)?.body;
+  const close = (open: boolean) => {
+    if (!open) setPanel(undefined);
+  };
   return (
     <>
       <DropdownMenu>
@@ -374,35 +377,26 @@ function TryMenu({ agentId, session }: { agentId: string; session: SessionView }
           <DropdownMenuItem onSelect={() => setPanel('case')}>Save as test case</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      <Sheet
-        open={panel !== undefined}
-        onOpenChange={(open) => {
-          if (!open) setPanel(undefined);
-        }}
-      >
+      <Sheet open={panel === 'work'} onOpenChange={close}>
         <SheetContent
-          size={panel === 'work' ? 'wide' : 'default'}
-          title={panel === 'case' ? 'Save as test case' : 'Plan and notes'}
-          description={
-            panel === 'case'
-              ? 'Compare versions of the brief on it later.'
-              : `Version ${session.version} of the brief. This try cost ${sessionCost(session.spendMicros)}.`
-          }
+          size="wide"
+          title="Plan and notes"
+          description={`Version ${session.version} of the brief. This try cost ${sessionCost(session.spendMicros)}.`}
         >
           <div className="sheet-body">
-            {panel === 'case' ? (
-              <SaveCaseForm
-                agentId={agentId}
-                sourceKind="session"
-                sourceId={session.id}
-                defaultTitle={(opening ?? 'Try').replace(/^From .*:\n/, '').slice(0, 80)}
-              />
-            ) : (
-              <SessionWork session={session} />
-            )}
+            <SessionWork session={session} />
           </div>
         </SheetContent>
       </Sheet>
+      <SaveCaseForm
+        agentId={agentId}
+        sourceKind="session"
+        sourceId={session.id}
+        defaultTitle={(opening ?? 'Try').replace(/^From .*:\n/, '').slice(0, 80)}
+        trigger={null}
+        open={panel === 'case'}
+        onOpenChange={close}
+      />
     </>
   );
 }

@@ -978,17 +978,3 @@ section.conversation-page > * {
     font-size: 1rem;
   }
 }
-
-/* Writing an answer by email, and keeping a case from a conversation */
-.email-draft-editor {
-  min-height: 8rem;
-}
-.email-draft-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-}
-.save-evaluation-case {
-  display: grid;
-  gap: 0.75rem;
-}

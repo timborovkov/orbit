@@ -1,6 +1,6 @@
 import 'server-only';
 
-import { asc, count, eq } from 'drizzle-orm';
+import { asc, eq } from 'drizzle-orm';
 
 import { requireAdmin } from '@/lib/auth';
 import { db } from '@/lib/db';
@@ -11,7 +11,8 @@ import {
   mcpHeadersFromRows,
   sameMcpEndpoint,
 } from '@/lib/runtime/mcp';
-import { agentMcpConnections, mcpConnections, type McpTransport } from '@/lib/schema';
+import { agentMcpConnections, agents, mcpConnections, type McpTransport } from '@/lib/schema';
+import { usingAgents } from '@/lib/server/skills-queries';
 
 /**
  * Headers for admin Fetch tools: draft rows win; otherwise reuse stored ciphertext
@@ -60,10 +61,11 @@ export async function listMcpConnections() {
       encryptedHeaders: mcpConnections.encryptedHeaders,
       actor: mcpConnections.actor,
       updatedAt: mcpConnections.updatedAt,
-      agentCount: count(agentMcpConnections.agentId),
+      agents: usingAgents,
     })
     .from(mcpConnections)
     .leftJoin(agentMcpConnections, eq(agentMcpConnections.connectionId, mcpConnections.id))
+    .leftJoin(agents, eq(agents.id, agentMcpConnections.agentId))
     .groupBy(
       mcpConnections.id,
       mcpConnections.name,
@@ -87,7 +89,8 @@ export async function listMcpConnections() {
       hasHeaders: Boolean(row.encryptedHeaders),
       updatedAt: row.updatedAt,
       actor: row.actor,
-      agentCount: row.agentCount,
+      agents: row.agents,
+      agentCount: row.agents.length,
     })),
   };
 }

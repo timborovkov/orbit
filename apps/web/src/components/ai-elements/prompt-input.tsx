@@ -88,23 +88,6 @@ export function PromptInputTextarea({
   );
 }
 
-export function PromptInputFooter({
-  className,
-  ...props
-}: Omit<ComponentProps<typeof InputGroupAddon>, 'align'>) {
-  return (
-    <InputGroupAddon
-      align="block-end"
-      className={cn('justify-between gap-1', className)}
-      {...props}
-    />
-  );
-}
-
-export function PromptInputTools({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn('flex items-center gap-1', className)} {...props} />;
-}
-
 export function PromptInputSubmit(props: ComponentProps<typeof InputGroupButton>) {
   return <InputGroupButton aria-label="Submit" type="submit" variant="default" {...props} />;
 }

@@ -12,7 +12,7 @@ import { encryptCredential, encryptSecret } from '@/lib/runtime/secrets';
 import { runSession } from '@/lib/runtime/sessions/engine';
 import { createSession, ensureMission, postEvent } from '@/lib/runtime/sessions/store';
 import { processXMentions } from '@/lib/runtime/x/mentions';
-import { xReplySecretSubject } from '@/lib/runtime/x/reply';
+import { xReplySecretSubject } from '@/lib/runtime/x/oauth';
 import { X_MENTIONS_JOB } from '@/lib/runtime/x/types';
 import { persistLifecycle } from '@/lib/server/lifecycle-mutations';
 import { recordConsent } from '@/lib/server/policy-mutations';

@@ -5,7 +5,6 @@ import { ChevronDown } from 'lucide-react';
 import { Moment } from '@/app/moment';
 import { Message, MessageContent } from '@/components/ai-elements/message';
 import { ExternalLink } from '@/components/external-link';
-import { logEntryId } from '@/lib/agent-links';
 import type {
   SessionLogAction,
   SessionLogCall,
@@ -29,37 +28,25 @@ export function SessionLog({
   session,
   agentName,
   administrator = 'Administrator',
-  linked = false,
   renderProposal,
 }: {
   session: Pick<SessionView, 'entries' | 'waiting' | 'preview'>;
   agentName: string;
   /** How to call whoever writes as the administrator. */
   administrator?: string;
-  /** Lets a link point at one entry. Only one log on a page can. */
-  linked?: boolean;
   renderProposal?: (proposal: SessionLogProposal) => ReactNode;
 }) {
   return (
     <>
-      {session.entries.map((entry) => {
-        const content = (
-          <LogEntry
-            key={entry.seq}
-            entry={entry}
-            agentName={agentName}
-            administrator={administrator}
-            renderProposal={renderProposal}
-          />
-        );
-        return linked ? (
-          <div key={entry.seq} id={logEntryId(entry.seq)} className="mission-log-entry">
-            {content}
-          </div>
-        ) : (
-          content
-        );
-      })}
+      {session.entries.map((entry) => (
+        <LogEntry
+          key={entry.seq}
+          entry={entry}
+          agentName={agentName}
+          administrator={administrator}
+          renderProposal={renderProposal}
+        />
+      ))}
       {session.waiting.map((event) => (
         <LogEvent key={event.id} event={event} administrator={administrator} />
       ))}
@@ -144,6 +131,8 @@ function LogEvent({ event, administrator }: { event: SessionLogEvent; administra
             <Moment at={event.at} />
           </span>
         </p>
+        {event.warning && <p className="muted text-xs">{event.warning}</p>}
+        {event.subject && <p className="font-medium wrap-anywhere">{event.subject}</p>}
         <p className={plain}>{event.body}</p>
       </MessageContent>
     </Message>

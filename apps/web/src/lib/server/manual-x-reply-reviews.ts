@@ -1,6 +1,6 @@
 import 'server-only';
 
-import { and, desc, eq, isNotNull, isNull, ne, sql } from 'drizzle-orm';
+import { and, desc, eq, ne, sql } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { requireAdmin } from '@/lib/auth';
@@ -22,7 +22,6 @@ import {
   xReplyReviews,
 } from '@/lib/schema';
 
-const pageSize = 12;
 const scope = (agentId: string) => eq(xReplyReviews.agentId, agentId);
 const outcomeJoin = and(
   eq(xReplyReviewOutcomes.reviewId, xReplyReviews.id),
@@ -33,56 +32,11 @@ const latestEdit = sql<string | null>`(
   order by revision desc limit 1
 )`;
 
-export async function getXReplyReviews(
-  agentId: string,
-  history: boolean,
-  requestedPage: number,
-  exampleId?: string,
-) {
+/** The post that asked for this reply, with every reply Orbit holds for it, newest first. */
+export async function getXReplyConversation(agentId: string, reviewId: string) {
   await requireAdmin();
   const store = db();
-  const [focused] = exampleId
-    ? await store
-        .select({ postId: xReplyReviews.postId, outcome: xReplyReviewOutcomes.status })
-        .from(xReplyReviews)
-        .leftJoin(xReplyReviewOutcomes, outcomeJoin)
-        .where(and(scope(agentId), eq(xReplyReviews.id, exampleId)))
-    : [];
-  history = focused ? focused.outcome !== null : history;
-  const visible = and(
-    scope(agentId),
-    history ? isNotNull(xReplyReviewOutcomes.reviewId) : isNull(xReplyReviewOutcomes.reviewId),
-  );
-  const [counts] = await store
-    .select({
-      posts: sql<number>`count(distinct ${xReplyReviews.postId}) filter (
-      where ${history ? isNotNull(xReplyReviewOutcomes.reviewId) : isNull(xReplyReviewOutcomes.reviewId)}
-    )::int`,
-      pending: sql<number>`count(*) filter (where ${xReplyReviewOutcomes.reviewId} is null)::int`,
-    })
-    .from(xReplyReviews)
-    .leftJoin(xReplyReviewOutcomes, outcomeJoin)
-    .where(scope(agentId));
-  const pages = Math.max(1, Math.ceil(counts.posts / pageSize));
-  const page = Math.min(requestedPage, pages);
-  const selected = store
-    .select({
-      postId: xReplyReviews.postId,
-      newest: sql<Date>`max(${xReplyReviews.createdAt})`.as('newest'),
-    })
-    .from(xReplyReviews)
-    .leftJoin(xReplyReviewOutcomes, outcomeJoin)
-    .where(visible)
-    .groupBy(xReplyReviews.postId)
-    .orderBy(
-      ...(focused ? [desc(sql`${xReplyReviews.postId} = ${focused.postId}`)] : []),
-      desc(sql`max(${xReplyReviews.createdAt})`),
-      desc(xReplyReviews.postId),
-    )
-    .limit(pageSize)
-    .offset((page - 1) * pageSize)
-    .as('review_page');
-  const rows = await store
+  const drafts = await store
     .select({
       id: xReplyReviews.id,
       runId: xReplyReviews.runId,
@@ -93,6 +47,7 @@ export async function getXReplyReviews(
       authorId: sourceEvents.authorId,
       authorName: sourceEvents.authorName,
       authorUsername: sourceEvents.authorUsername,
+      createdAt: xReplyReviews.createdAt,
       original: xReplyReviews.originalDraft,
       rationale: xReplyReviews.rationale,
       edited: latestEdit,
@@ -108,7 +63,6 @@ export async function getXReplyReviews(
     )`,
     })
     .from(xReplyReviews)
-    .innerJoin(selected, eq(selected.postId, xReplyReviews.postId))
     .innerJoin(
       sourceEvents,
       and(
@@ -117,34 +71,37 @@ export async function getXReplyReviews(
       ),
     )
     .leftJoin(xReplyReviewOutcomes, outcomeJoin)
-    .where(visible)
-    .orderBy(
-      ...(focused ? [desc(sql`${selected.postId} = ${focused.postId}`)] : []),
-      desc(selected.newest),
-      desc(selected.postId),
-      desc(xReplyReviews.createdAt),
-      desc(xReplyReviews.id),
-    );
-  const groups = Map.groupBy(rows, (row) => row.postId);
+    .where(
+      and(
+        scope(agentId),
+        eq(
+          xReplyReviews.postId,
+          store
+            .select({ postId: xReplyReviews.postId })
+            .from(xReplyReviews)
+            .where(and(scope(agentId), eq(xReplyReviews.id, reviewId))),
+        ),
+      ),
+    )
+    .orderBy(desc(xReplyReviews.createdAt), desc(xReplyReviews.id));
+  const first = drafts.at(0);
+  if (!first) return null;
   return {
-    history,
-    pending: counts.pending,
-    page,
-    pages,
-    groups: [...groups.values()].map((drafts) => {
-      const first = drafts[0];
-      return {
-        postId: first.postId,
-        threadId: xPostId.safeParse(first.threadId).data ?? first.postId,
-        source: first.source,
-        author: first.authorUsername
-          ? '@' + first.authorUsername
-          : (first.authorName ?? first.authorId),
-        drafts,
-      };
-    }),
+    postId: first.postId,
+    threadId: xPostId.safeParse(first.threadId).data ?? first.postId,
+    source: first.source,
+    author: first.authorUsername
+      ? '@' + first.authorUsername
+      : (first.authorName ?? first.authorId ?? 'Someone on X'),
+    contact: first.authorUsername
+      ? '@' + first.authorUsername
+      : first.authorId
+        ? `x:${first.authorId}`
+        : undefined,
+    drafts,
   };
 }
+export type XReplyConversation = NonNullable<Awaited<ReturnType<typeof getXReplyConversation>>>;
 
 const optionalPostId = z
   .string()

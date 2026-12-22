@@ -4,11 +4,7 @@
       "entry": ["site/main.js", "site/analytics.js"]
     },
     "apps/web": {
-      "entry": [
-        "public/theme.js",
-        "src/components/ui/**/*.{ts,tsx}",
-        "src/components/ai-elements/**/*.{ts,tsx}"
-      ]
+      "entry": ["public/theme.js"]
     },
     "apps/worker": {
       "entry": ["src/instrument.ts"]

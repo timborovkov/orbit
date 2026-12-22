@@ -1,6 +1,6 @@
 import 'server-only';
 
-import { count, desc, eq, ilike, or, sql } from 'drizzle-orm';
+import { count, desc, eq, ilike, inArray, or, sql } from 'drizzle-orm';
 
 import { requireScope } from '@/lib/auth';
 import { db } from '@/lib/db';
@@ -68,6 +68,28 @@ export async function listDoNotContact(search = '') {
     entries: rows.map((row) => ({ ...row, ...contactLabel(row.recipient, byId) })),
     total: total?.count ?? 0,
   };
+}
+
+export async function countDoNotContact() {
+  await requireScope('read');
+  const [total] = await db().select({ count: count() }).from(doNotContact);
+  return total?.count ?? 0;
+}
+
+/** Whether any of these names one person is known by is on the list. */
+export async function isDoNotContact(contacts: readonly string[]) {
+  await requireScope('read');
+  const recipients = contacts.flatMap((contact) => {
+    const parsed = parseDoNotContact(contact);
+    return 'recipient' in parsed ? [parsed.recipient] : [];
+  });
+  if (!recipients.length) return false;
+  const listed = await db()
+    .select({ recipient: doNotContact.recipient })
+    .from(doNotContact)
+    .where(inArray(doNotContact.recipient, recipients))
+    .limit(1);
+  return listed.length > 0;
 }
 
 export async function addDoNotContact(actor: string, input: { contact: string; reason: string }) {

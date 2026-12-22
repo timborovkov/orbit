@@ -14,7 +14,6 @@ import { EMAIL_SEND_JOB } from '@/lib/runtime/outbound/types';
 
 import { agentLinks } from '../apps/web/src/lib/agent-links';
 import { truncateWorkspaceFixtures } from './fixture-cleanup';
-import { openAgentPlace } from './workspace-nav';
 
 const databaseUrl = 'postgres://orbit:orbit_dev@127.0.0.1:5432/orbit_test';
 const sql = postgres(databaseUrl);
@@ -121,13 +120,15 @@ async function seedLiveAgentWithDraft() {
   return { agentId, threadId, intentId };
 }
 
+/** The agent's side of the opened conversation. */
+const answer = (page: Page) => page.getByRole('article', { name: /^Answer from / });
+
 test('review, approve, reject, and send outcome at desktop and mobile', async ({ page }) => {
   process.env.DATABASE_URL = databaseUrl;
   const pending = await seedLiveAgentWithDraft();
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(agentLinks.email(pending.agentId, { thread: pending.threadId }));
-  await openAgentPlace(page, 'email inbox');
-  await expect(page.getByRole('button', { name: 'Approve & queue' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Approve', exact: true })).toBeVisible();
   await screenshotToArtifacts(page, 'email-reply-review-desktop-1440.png', { fullPage: true });
 
   await page.setViewportSize({ width: 390, height: 844 });
@@ -138,7 +139,7 @@ test('review, approve, reject, and send outcome at desktop and mobile', async ({
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(agentLinks.email(rejected.agentId, { thread: rejected.threadId }));
   await page.getByRole('button', { name: 'Reject' }).click();
-  await expect(page.getByRole('region', { name: 'Send outcome' })).toContainText('Rejected');
+  await expect(answer(page).getByText('Rejected', { exact: true })).toBeVisible();
   await screenshotToArtifacts(page, 'email-reply-rejected-desktop-1440.png', { fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   await screenshotToArtifacts(page, 'email-reply-rejected-mobile-390.png', { fullPage: true });
@@ -148,13 +149,13 @@ test('review, approve, reject, and send outcome at desktop and mobile', async ({
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(agentLinks.email(approved.agentId, { thread: approved.threadId }));
   const editedBody = 'Edited approved reply for screenshots.';
-  const draft = page.getByLabel('Reply draft');
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  const draft = page.getByLabel('Edit the answer');
   await draft.fill(editedBody);
   await expect(draft).toHaveValue(editedBody);
-  await page.getByRole('button', { name: 'Approve & queue' }).click();
-  await expect(page.getByRole('region', { name: 'Send outcome' })).toContainText('Queued');
-  const emailPanel = page.locator('#email');
-  await expect(emailPanel.locator('.email-draft .preserve-text')).toHaveText(editedBody);
+  await page.getByRole('button', { name: 'Approve with edits' }).click();
+  await expect(answer(page).getByText('Queued', { exact: true })).toBeVisible();
+  await expect(answer(page).getByText(editedBody, { exact: true })).toBeVisible();
   await screenshotToArtifacts(page, 'email-reply-queued-desktop-1440.png', { fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   await screenshotToArtifacts(page, 'email-reply-queued-mobile-390.png', { fullPage: true });
@@ -171,11 +172,8 @@ test('review, approve, reject, and send outcome at desktop and mobile', async ({
   expect(transport.calls.map(({ text }) => text)).toEqual([editedBody]);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.reload();
-  await openAgentPlace(page, 'email inbox');
-  await expect(page.getByRole('region', { name: 'Send outcome' })).toContainText('Sent');
-  await expect(page.locator('#email').locator('.email-draft .preserve-text')).toHaveText(
-    editedBody,
-  );
+  await expect(answer(page).getByText('Sent', { exact: true })).toBeVisible();
+  await expect(answer(page).getByText(editedBody, { exact: true })).toBeVisible();
   await screenshotToArtifacts(page, 'email-reply-sent-desktop-1440.png', { fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   await screenshotToArtifacts(page, 'email-reply-sent-mobile-390.png', { fullPage: true });

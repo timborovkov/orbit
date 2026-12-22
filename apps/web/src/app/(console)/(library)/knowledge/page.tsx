@@ -5,7 +5,7 @@ import { NewKnowledgeLibrary } from '@/app/new-knowledge-library';
 import { PendingRunRefresh } from '@/app/pending-run-refresh';
 import { EmptyState } from '@/components/empty-state';
 import { Group } from '@/components/group';
-import { LibraryHeading } from '@/components/library-table';
+import { LibraryHeading } from '@/components/library-heading';
 import { SettingRow } from '@/components/setting-row';
 import { Input } from '@/components/ui/input';
 import {

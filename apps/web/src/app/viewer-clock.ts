@@ -28,7 +28,7 @@ export function useTimeZone() {
 }
 
 /** A calendar day in one timezone, for telling today from tomorrow. */
-function dayKey(at: number, timeZone: string) {
+export function dayKey(at: number, timeZone: string) {
   return new Intl.DateTimeFormat('sv-SE', { timeZone }).format(at);
 }
 

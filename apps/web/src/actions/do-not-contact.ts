@@ -20,7 +20,7 @@ export async function addDoNotContactAction(form: FormData): Promise<{ error?: s
     return { error: parsed.error.issues[0]?.message ?? 'Check the contact and reason.' };
   const result = await addDoNotContact(actor, parsed.data);
   if ('error' in result) return result;
-  revalidatePath('/settings');
+  revalidatePath('/settings', 'layout');
   return {};
 }
 
@@ -28,5 +28,5 @@ export async function removeDoNotContactAction(form: FormData): Promise<void> {
   await checkOrigin();
   const actor = await requireAdmin();
   await removeDoNotContact(actor, z.string().min(1).max(320).parse(form.get('recipient')));
-  revalidatePath('/settings');
+  revalidatePath('/settings', 'layout');
 }

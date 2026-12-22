@@ -12,7 +12,7 @@ const purposeLabels: Record<string, string> = {
   task: 'Browsing',
   submit: 'Carrying out an approved action',
   login: 'Signing in',
-  takeover: 'Administrator takeover',
+  takeover: 'Taken over by a person',
 };
 
 export function BrowserLiveView({
@@ -76,7 +76,7 @@ export function BrowserLiveView({
   if (status === null)
     return (
       <p className="muted" role="status">
-        Live view is unavailable. The web service needs the worker’s private address.
+        Live view is not available right now.
       </p>
     );
 

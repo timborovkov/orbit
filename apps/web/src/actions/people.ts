@@ -1,7 +1,6 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { redirect } from 'next/navigation';
 
 import { z } from 'zod';
 
@@ -91,9 +90,7 @@ export async function linkFounderEmail(form: FormData) {
     })
     .safeParse(Object.fromEntries(form));
   if (!input.success) return { error: 'Enter a valid email address and a reason for linking.' };
-  const result = refreshPeople(await linkIntroductionFounderEmail(actor, input.data));
-  if (result.error) return result;
-  redirect(`/people/introductions/${input.data.introductionId}`);
+  return refreshPeople(await linkIntroductionFounderEmail(actor, input.data));
 }
 
 export async function linkPersonIdentity(form: FormData) {

@@ -36,11 +36,6 @@ export async function getConsoleHeader() {
   return { email, pendingApprovalCount, agents: team };
 }
 
-export async function listAgentOptions() {
-  await requireAdmin();
-  return db().select({ id: agents.id, name: agents.name }).from(agents).orderBy(asc(agents.name));
-}
-
 /** Every agent with what it is doing, what waits on the administrator, and the templates. */
 export async function getAgentDirectory() {
   await requireAdmin();

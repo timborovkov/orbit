@@ -16,7 +16,6 @@ import '@/app/styles/activity-conversations.css';
 import '@/app/styles/login.css';
 
 import { ToastProvider } from '@/components/ui/toast';
-import { TooltipProvider } from '@/components/ui/tooltip';
 
 export const viewport: Viewport = {
   width: 'device-width',
@@ -39,9 +38,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
         <Script src="/theme.js" strategy="beforeInteractive" />
       </head>
       <body>
-        <TooltipProvider>
-          <ToastProvider>{children}</ToastProvider>
-        </TooltipProvider>
+        <ToastProvider>{children}</ToastProvider>
       </body>
     </html>
   );

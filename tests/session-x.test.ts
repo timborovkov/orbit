@@ -16,8 +16,9 @@ import { xReader, XReadLimitError } from '@/lib/runtime/x/reads';
 import { xReplyKey } from '@/lib/runtime/x/reply-input';
 import { X_FOLLOWING_JOB, X_MENTIONS_JOB, X_OWN_REPLIES_JOB } from '@/lib/runtime/x/types';
 import { agents, agentSessions } from '@/lib/schema';
+import { listConversations } from '@/lib/server/conversation-queries';
 import { setManualXReplyReview } from '@/lib/server/manual-x-reply-cutover';
-import { getXReplyReviews, reviewXReply } from '@/lib/server/manual-x-reply-reviews';
+import { getXReplyConversation, reviewXReply } from '@/lib/server/manual-x-reply-reviews';
 import { reviewProposedAction } from '@/lib/server/policy-mutations';
 
 import {
@@ -52,10 +53,19 @@ beforeAll(start);
 beforeEach(resetXApi);
 afterAll(finish);
 
+/** The posts whose reply waits in Conversations, with the replies themselves. */
 const reviews = (agent: Agent) =>
-  runAsPrincipal({ actor: admin, scope: 'operate', credentialId: 'session-x' }, () =>
-    getXReplyReviews(agent.id, false, 1),
-  );
+  runAsPrincipal({ actor: admin, scope: 'operate', credentialId: 'session-x' }, async () => {
+    const { items } = await listConversations(agent.id);
+    const waiting = items.filter(({ kind, state }) => kind === 'x' && state === 'waiting');
+    const groups = (
+      await Promise.all(waiting.map(({ id }) => getXReplyConversation(agent.id, id)))
+    ).flatMap((group) => group ?? []);
+    return {
+      groups,
+      pending: groups.flatMap(({ drafts }) => drafts).filter(({ outcome }) => !outcome).length,
+    };
+  });
 
 test('a search returns new posts once, remembers them and counts what X billed', async () => {
   const agent = await seed({

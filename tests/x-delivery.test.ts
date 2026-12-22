@@ -13,10 +13,9 @@ import { publishingHistory } from '@/lib/runtime/routines/history';
 import { processPublicationMetrics, PUBLICATION_METRICS_JOB } from '@/lib/runtime/routines/metrics';
 import { encryptSecret } from '@/lib/runtime/secrets';
 import { processXMentions } from '@/lib/runtime/x/mentions';
-import { getXUserToken } from '@/lib/runtime/x/oauth';
+import { getXUserToken, xReplySecretSubject } from '@/lib/runtime/x/oauth';
 import { processXOwnReplies } from '@/lib/runtime/x/own-replies';
 import { X_POST_ACTION } from '@/lib/runtime/x/publication-input';
-import { xReplySecretSubject } from '@/lib/runtime/x/reply';
 import {
   legacyXReplyKey,
   X_ENGAGE_GRANT,

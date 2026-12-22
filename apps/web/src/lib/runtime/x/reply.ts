@@ -100,8 +100,6 @@ export async function loadXReplyTarget(
   };
 }
 
-export { xReplySecretSubject } from '@/lib/runtime/x/oauth';
-
 /** The caller holds the agent lock shared with policy and account changes. */
 async function resolveXReplyKey(tx: Tx, agentId: string, userId: string | null, postId: string) {
   const legacyKey = legacyXReplyKey(agentId, postId);

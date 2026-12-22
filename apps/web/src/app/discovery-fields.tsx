@@ -25,7 +25,7 @@ export function XSearchFields({
   prefix,
 }: {
   initialQueries: XSearchQuery[];
-  /** Templates hold the switch here. An agent has it on its Routines page. */
+  /** Templates hold the switch here. An agent has it on its Abilities page. */
   initialPaused?: boolean;
   prefix: string;
 }) {
