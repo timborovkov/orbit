@@ -368,9 +368,10 @@ test('X sign-in binds to the administrator session and a token refresh is never 
   let refresh: () => unknown = () => {
     throw new Error('Unexpected refresh');
   };
+  // Its own account: the demo seed connects the ones in the fixture, and an account belongs to one agent.
+  const account = { id: newId(), username: 'orbit_signin' };
   xApi.answer = (url, body) => {
-    if (url.pathname === '/2/users/me')
-      return { data: xAccountsFixture.accounts['fixture-token-compass'] };
+    if (url.pathname === '/2/users/me') return { data: account };
     if (url.pathname === '/2/oauth2/token') {
       if (!String(body).includes('grant_type=authorization_code')) return refresh();
       expect(String(body)).toContain('code_verifier=fixture-pkce-verifier');
@@ -610,8 +611,7 @@ test('metrics of a published post are recorded once a refused refresh recovers',
       },
     };
   };
-  const history = async (id: string) =>
-    (await publishingHistory(id, { sentOnly: true, limit: 2 })).actions;
+  const history = async (id: string) => await publishingHistory(id, 2);
   await expect(processPublicationMetrics(job, signal)).rejects.toThrow(
     RetryableInfrastructureError,
   );
