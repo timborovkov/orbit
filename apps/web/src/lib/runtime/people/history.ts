@@ -94,31 +94,36 @@ export async function listPersonInteractions(personId: string, page: number, age
   };
 }
 
+/** What an agent wrote down for itself about someone, with the words it came from. */
+export async function listPersonNotes(agentId: string, personId: string, page = 1) {
+  return db().execute<{
+    id: string;
+    sourceId: string;
+    summary: string;
+    excerpt: string;
+    createdAt: Date | string;
+    threadId: string | null;
+    runId: string | null;
+    postId: string | null;
+    channel: string;
+  }>(sql`
+    select note.id, note.summary, note.excerpt, note.created_at as "createdAt",
+      coalesce(email.id, post.id) as "sourceId", email.thread_id as "threadId", post.run_id as "runId", post.provider_event_id as "postId",
+      identity.channel
+    from person_relationship_notes note
+    left join email_messages email on email.id = note.email_message_id and email.agent_id = note.agent_id
+    left join source_events post on post.id = note.source_event_id and post.agent_id = note.agent_id
+    join person_identities identity on identity.id = coalesce(email.person_identity_id, post.person_identity_id)
+    where note.agent_id = ${agentId} and identity.person_id = ${personId}
+    order by note.created_at desc, note.id desc
+    limit ${interactionsPerPage} offset ${(page - 1) * interactionsPerPage}
+  `);
+}
+
 export async function getPersonContextForAgent(agentId: string, personId: string, page = 1) {
   const [history, notes] = await Promise.all([
     listPersonInteractions(personId, page, agentId),
-    db().execute<{
-      id: string;
-      sourceId: string;
-      summary: string;
-      excerpt: string;
-      createdAt: Date | string;
-      threadId: string | null;
-      runId: string | null;
-      postId: string | null;
-      channel: string;
-    }>(sql`
-      select note.id, note.summary, note.excerpt, note.created_at as "createdAt",
-        coalesce(email.id, post.id) as "sourceId", email.thread_id as "threadId", post.run_id as "runId", post.provider_event_id as "postId",
-        identity.channel
-      from person_relationship_notes note
-      left join email_messages email on email.id = note.email_message_id and email.agent_id = note.agent_id
-      left join source_events post on post.id = note.source_event_id and post.agent_id = note.agent_id
-      join person_identities identity on identity.id = coalesce(email.person_identity_id, post.person_identity_id)
-      where note.agent_id = ${agentId} and identity.person_id = ${personId}
-      order by note.created_at desc, note.id desc
-      limit ${interactionsPerPage} offset ${(page - 1) * interactionsPerPage}
-    `),
+    listPersonNotes(agentId, personId, page),
   ]);
   return { ...history, notes };
 }

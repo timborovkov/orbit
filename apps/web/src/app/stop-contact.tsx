@@ -7,11 +7,11 @@ import { Field, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 
 /** Puts who the agent writes with on the do-not-contact list, from where they are read. */
-export function StopContact({ contact }: { contact: string }) {
+export function StopContact({ contact, name = contact }: { contact: string; name?: string }) {
   return (
     <EditPanel
       title="Stop contact"
-      description={`No agent writes to ${contact} any more, and answers still waiting are not sent.`}
+      description={`No agent writes to ${name} any more, and answers still waiting are not sent.`}
       saveLabel="Stop contact"
       trigger={
         <Button type="button" variant="outline" size="sm">
@@ -20,7 +20,7 @@ export function StopContact({ contact }: { contact: string }) {
       }
       action={async (form) => {
         const result = await addDoNotContactAction(form);
-        return result.error ? result : { message: `${contact} is not contacted any more.` };
+        return result.error ? result : { message: `${name} is not contacted any more.` };
       }}
     >
       <input type="hidden" name="contact" value={contact} />

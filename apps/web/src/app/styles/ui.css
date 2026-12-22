@@ -1547,3 +1547,9 @@ input[type='checkbox']:not([aria-hidden='true']):disabled {
     grid-area: 1 / 2 / span 2;
   }
 }
+
+.list-pages {
+  display: flex;
+  gap: 8px;
+  margin-top: 16px;
+}

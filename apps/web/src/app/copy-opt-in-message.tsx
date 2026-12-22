@@ -19,7 +19,7 @@ export function CopyOptInMessage({ message }: { message: string }) {
   return (
     <div className="space-y-2">
       <blockquote className="approvals-preview select-text">{message}</blockquote>
-      <div className="people-control-row">
+      <div className="people-copy">
         <Button type="button" variant="outline" onClick={copy}>
           Copy private opt-in message
         </Button>

@@ -4,6 +4,7 @@ import { type ComponentProps, type ReactNode, useState } from 'react';
 
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { Button } from '@/components/ui/button';
+import { useToast } from '@/components/ui/toast';
 
 /** A button for something that cannot be taken back: it asks first. */
 export function ConfirmButton({
@@ -22,11 +23,12 @@ export function ConfirmButton({
   description: ReactNode;
   confirmLabel: string;
   pendingLabel: string;
-  action: (form: FormData) => Promise<unknown>;
+  action: (form: FormData) => Promise<{ error?: string } | void>;
   /** What the action needs to know. */
   fields: Record<string, string>;
 } & Pick<ComponentProps<typeof Button>, 'variant' | 'aria-label'>) {
   const [open, setOpen] = useState(false);
+  const { toast } = useToast();
   return (
     <>
       <Button
@@ -49,7 +51,12 @@ export function ConfirmButton({
         onConfirm={async () => {
           const form = new FormData();
           for (const [name, value] of Object.entries(fields)) form.set(name, value);
-          await action(form);
+          try {
+            const result = await action(form);
+            if (result?.error) toast(result.error, { variant: 'error' });
+          } catch {
+            toast('That did not work. Check your connection and try again.', { variant: 'error' });
+          }
         }}
         onClose={() => {
           setOpen(false);

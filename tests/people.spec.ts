@@ -6,7 +6,7 @@ import postgres from 'postgres';
 
 import { agentLinks } from '../apps/web/src/lib/agent-links';
 import { capturePage } from './screenshot';
-import { chooseOption, chooseTheme } from './workspace-nav';
+import { chooseTheme } from './workspace-nav';
 
 test('the email and X surfaces share a People record and unlink preserves both sources', async ({
   page,
@@ -58,14 +58,18 @@ test('the email and X surfaces share a People record and unlink preserves both s
     await expect(page.getByRole('heading', { name: 'People', exact: true })).toBeVisible();
     const providerPost = 'https://x.com/i/web/status/301';
     await page.context().route(providerPost, (route) => route.fulfill({ body: 'Original X post' }));
-    const directoryPost = page.getByRole('link', { name: /^People fixture X activity/ });
-    const [sourceTab] = await Promise.all([page.waitForEvent('popup'), directoryPost.click()]);
+    await page.getByRole('link', { name: /People fixture X activity/ }).click();
+    const [sourceTab] = await Promise.all([
+      page.waitForEvent('popup'),
+      page.getByRole('link', { name: /^View original on X/ }).click(),
+    ]);
     await expect(sourceTab).toHaveURL(providerPost);
-    await expect(page).toHaveURL(/\/people$/);
+    await expect(page).toHaveURL(/\/people\/[0-9a-f-]+$/);
     await sourceTab.close();
     await page.goto(emailUrl);
-    const senderLink = page.getByRole('link', { name: 'View sender in People' });
-    const emailPerson = await senderLink.getAttribute('href');
+    const senderLink = page.getByRole('link', { name: 'View in People' });
+    // From a conversation the person opens as that agent knows them.
+    const emailPerson = (await senderLink.getAttribute('href'))?.split('?')[0];
     expect(emailPerson).toMatch(/^\/people\//);
     await page.goto(emailPerson!);
     await expect(page.getByRole('heading', { name: sender })).toBeVisible();
@@ -79,9 +83,11 @@ test('the email and X surfaces share a People record and unlink preserves both s
     const originalPost = { name: /^View original on X/ };
     await expect(sourceRun.getByRole('link', originalPost)).toHaveAttribute('href', providerPost);
     await expect(sourceRun.getByRole('link', originalPost)).toHaveAttribute('target', '_blank');
-    await sourceRun.getByLabel('Case title').fill('X lead case');
-    await sourceRun.getByRole('button', { name: 'Save as case' }).click();
-    await expect(sourceRun.getByRole('status')).toContainText('Saved as evaluation case.');
+    await sourceRun.getByRole('button', { name: 'Save as a test case' }).click();
+    const savePanel = page.getByRole('dialog');
+    await savePanel.getByLabel('Name', { exact: true }).fill('X lead case');
+    await savePanel.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(savePanel).toBeHidden();
     await capturePage(page, testInfo.outputPath('x-history.png'));
     await page.goto(`/evaluations?agent=${agent}`);
     const savedCase = page.getByRole('row').filter({ hasText: 'X lead case' });
@@ -91,27 +97,29 @@ test('the email and X surfaces share a People record and unlink preserves both s
     await page.goto(xUrl);
     // Use the verified href for setup so a workspace refresh cannot race the navigation.
     await page.goto(xPerson!);
-    await page.getByRole('link', { name: 'Link to another person' }).click();
+    await page.getByRole('button', { name: 'Actions for @people_fixture' }).click();
+    await page.getByRole('menuitem', { name: 'Same as someone else' }).click();
+    await expect(page.getByText('Choose who this is the same person as.')).toBeVisible();
     await page.getByRole('searchbox', { name: 'Search people' }).fill(sender);
-    await page.getByRole('button', { name: 'Search' }).click();
+    await page.getByRole('searchbox', { name: 'Search people' }).press('Enter');
     await page.getByRole('link', { name: new RegExp(sender) }).click();
-    await page.getByLabel('Reason for linking').fill('Reviewed both source records.');
-    await page.getByRole('button', { name: 'Link identity', exact: true }).click();
-    const timeline = page.getByRole('region', { name: 'Timeline' });
+    await page.getByRole('button', { name: 'Same person', exact: true }).click();
+    await page.getByLabel('How do you know?').fill('Reviewed both source records.');
+    await page.getByRole('button', { name: 'Same person', exact: true }).last().click();
+    const timeline = page.getByRole('region', { name: 'Conversations' });
     await expect(timeline.getByText('People fixture email')).toBeVisible();
     await expect(timeline.getByText('People fixture X activity')).toBeVisible();
     await expect(timeline.getByRole('link', originalPost)).toHaveAttribute('href', providerPost);
     await expect(timeline.getByRole('link', originalPost)).toHaveAttribute('target', '_blank');
+    await page.getByText('How the accounts came together', { exact: true }).click();
     await expect(page.getByRole('link', { name: 'Email evidence', exact: true })).toBeVisible();
     await expect(page.getByRole('link', { name: 'X evidence', exact: true })).toBeVisible();
     await capturePage(page, testInfo.outputPath('cross-channel-people.png'));
-    await expect(page.getByRole('heading', { name: 'Private relationship notes' })).toHaveCount(0);
-    await chooseOption(page.getByLabel('Agent', { exact: true }), agent);
-    await page.getByRole('button', { name: 'Set agent' }).click();
-    await expect(page.getByText('The sender has an account question.')).toBeVisible();
-    const privateFacts = page.getByRole('region', { name: 'Private memory facts' });
-    await expect(privateFacts.getByText('Acme', { exact: true })).toBeVisible();
-    await privateFacts.getByRole('link', { name: 'View original source' }).click();
+    // What an agent knows stands under its own name.
+    const privateFacts = page.getByRole('region', { name: 'What People browser fixture knows' });
+    await expect(privateFacts.getByText('The sender has an account question.')).toBeVisible();
+    await expect(privateFacts.getByText('Company Acme', { exact: true })).toBeVisible();
+    await privateFacts.getByRole('link', { name: 'Where from' }).first().click();
     await expect(page.getByRole('link', { name: 'Open email thread' })).toHaveAttribute(
       'href',
       agentLinks.email(agent, { thread, message: message.id }),
@@ -123,20 +131,22 @@ test('the email and X surfaces share a People record and unlink preserves both s
     await memory.getByRole('button', { name: 'Save correction' }).click();
     await expect(memory.locator('summary')).toContainText('Riley works at Acme Labs.');
     await memory.getByRole('link', { name: 'View person' }).click();
-    await expect(privateFacts.getByText('Acme Labs', { exact: true })).toBeVisible();
+    await expect(privateFacts.getByText('Company Acme Labs', { exact: true })).toBeVisible();
     await capturePage(page, testInfo.outputPath('person-memory.png'));
-    await chooseOption(page.getByLabel('Agent', { exact: true }), secondAgent);
-    await page.getByRole('button', { name: 'Set agent' }).click();
+    await page.goto(`${emailPerson}?agent=${secondAgent}`);
     await expect(page.getByText('The sender has an account question.')).toHaveCount(0);
     await expect(timeline.getByText('People fixture email')).toHaveCount(0);
     await expect(privateFacts).toHaveCount(0);
-    await chooseOption(page.getByLabel('Agent', { exact: true }), agent);
-    await page.getByRole('button', { name: 'Set agent' }).click();
+    await page.goto(`${emailPerson}?agent=${agent}`);
     await sql`insert into email_messages (agent_id, thread_id, resend_email_id, event, received_at, sender, subject, body)
       select ${agent}, ${thread}, gen_random_uuid(), '{}', original.received_at + n * interval '1 microsecond',
         ${sender}, 'Newer email ' || n, 'Follow-up'
       from email_messages original cross join generate_series(1, 50) n where original.id = ${message.id}`;
-    await page.getByRole('link', { name: 'Open supporting interaction' }).click();
+    await page
+      .getByRole('region', { name: 'What People browser fixture knows' })
+      .getByRole('link', { name: 'Where from' })
+      .last()
+      .click();
     await expect(page).toHaveURL(new RegExp(`emailMessage=${message.id}`));
     await expect(page.locator(`#message-${message.id}`)).toContainText('Account question');
     await expect(page.getByRole('link', { name: 'Newer messages' })).toBeVisible();
@@ -146,20 +156,33 @@ test('the email and X surfaces share a People record and unlink preserves both s
     await expect(authorLink).toHaveAttribute('href', emailPerson!);
     await page.goto(emailPerson!);
     await expect(page.getByRole('heading', { name: sender })).toBeVisible();
-    await page.locator('summary').filter({ hasText: 'Add a phone number' }).click();
-    const phone = page.getByLabel('Phone number in international format');
+    const addContact = page.getByRole('dialog', { name: 'Add a way to reach them' });
+    const openContact = async (kind: string) => {
+      await page.getByRole('button', { name: 'Add', exact: true }).click();
+      await addContact.getByRole('combobox', { name: 'What' }).click();
+      await page.getByRole('option', { name: kind }).click();
+    };
+    await openContact('Phone number');
+    const phone = addContact.getByLabel(/^Phone number/);
     await phone.fill('02079460000');
-    await page.getByRole('button', { name: 'Add phone number', exact: true }).click();
-    await expect(page.locator('.workspace-form .form-error')).toContainText('international format');
+    await addContact.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(addContact.getByRole('alert')).toContainText('international format');
     await expect(phone).toHaveValue('02079460000');
     await phone.fill('+442079460000');
-    await page.getByRole('button', { name: 'Add phone number', exact: true }).click();
-    await expect(page.getByText('Phone · SMS and voice')).toBeVisible();
-    await page.locator('summary').filter({ hasText: 'Add an Instagram account' }).click();
-    await page.getByLabel('Instagram handle').fill('fixture_person');
-    await page.getByLabel('Instagram account ID (optional)').fill(`ig-${agent}`);
-    await page.getByRole('button', { name: 'Add Instagram account', exact: true }).click();
-    await expect(page.getByText('@fixture_person')).toBeVisible();
+    await addContact.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(addContact).toBeHidden();
+    const reach = page.getByRole('region', { name: 'How to reach them' });
+    await expect(reach.getByText('+442079460000')).toBeVisible();
+    await openContact('Instagram account');
+    await addContact.getByLabel(/^Instagram handle/).fill('fixture_person');
+    await addContact.getByText('More options', { exact: true }).click();
+    await addContact.getByLabel('Instagram account ID').fill(`ig-${agent}`);
+    await addContact.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(addContact).toBeHidden();
+    await expect(reach.getByText('@fixture_person')).toBeVisible();
+    await reach.getByRole('button', { name: 'Remove +442079460000' }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Remove' }).click();
+    await expect(reach.getByText('+442079460000')).toHaveCount(0);
     await sql`insert into source_events (agent_id, provider, provider_event_id, payload, text, author_id, author_username)
       values (${agent}, 'x', '302', '{}', 'People fixture later X activity', ${author}, 'people_renamed')
       on conflict do nothing`;
@@ -184,22 +207,28 @@ test('the email and X surfaces share a People record and unlink preserves both s
         .analyze();
       expect(audit.violations).toEqual([]);
     }
-    const unlink = page.locator('summary').filter({ hasText: 'Unlink identity' });
-    await unlink.focus();
+    const actions = page.getByRole('button', { name: 'Actions for @people_renamed' });
+    await actions.focus();
     await page.keyboard.press('Enter');
-    await page.getByLabel('Reason for unlinking').fill('The account belongs to someone else.');
-    await page.getByRole('button', { name: 'Unlink identity', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Not the same person' }).press('Enter');
+    await expect(page.getByRole('dialog', { name: 'Not the same person' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(actions).toBeFocused();
+    await page.keyboard.press('Enter');
+    await page.getByRole('menuitem', { name: 'Not the same person' }).press('Enter');
+    await page.getByLabel('How do you know?').fill('The account belongs to someone else.');
+    await page.getByRole('button', { name: 'Separate', exact: true }).click();
     await expect(timeline.getByText('People fixture X activity')).toHaveCount(0);
     await expect(timeline.getByText('People fixture email')).toBeVisible();
     await page.goto(`${xPerson}?agent=${agent}`);
     await expect(privateFacts).toHaveCount(0);
     await page.goto(`${emailPerson}?agent=${agent}`);
-    await expect(privateFacts.getByText('Acme Labs', { exact: true })).toBeVisible();
+    await expect(privateFacts.getByText('Company Acme Labs', { exact: true })).toBeVisible();
     await page.goto(xUrl);
     await expect(authorLink).toHaveAttribute('href', xPerson!);
     await expect(page.locator(`#run-${run.id} > summary`)).toContainText('Fixture X evaluation');
     await page.goto(emailUrl);
-    await expect(senderLink.first()).toHaveAttribute('href', emailPerson!);
+    await expect(senderLink.first()).toHaveAttribute('href', `${emailPerson}?agent=${agent}`);
     await expect(page.getByRole('heading', { name: 'People fixture email' })).toBeVisible();
   } finally {
     await sql`delete from evaluation_cases where agent_id = ${agent}`;
