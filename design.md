@@ -855,7 +855,9 @@ developer advocate or a connector who introduces people. Say "persona" on this p
 "agent", which is too generic. The console keeps its own terms.
 
 Lead with the example personas Nora, Maya, John and Sarah. Each has a drawn portrait in
-`site/assets/personas/`, a profile and a real conversation. Portraits are flat illustrations,
+`site/assets/personas/`, a profile and a real conversation. Show where personas work with named icons (X, Reddit, email, any website) in the opening
+and on each profile, because the browser and tools are what let them go anywhere.
+Portraits are flat illustrations,
 never photos of people who don't exist, because the page also says Orbit doesn't disguise
 automation.
 

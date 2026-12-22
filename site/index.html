@@ -6,7 +6,7 @@
     <title>Orbit: create AI personas with their own identity and tools</title>
     <meta
       name="description"
-      content="Orbit is an open-source platform for AI personas: AI agents with a name, a personality, their own email and social accounts, tools and memory. You host it yourself."
+      content="Create AI personas with their own name, personality, accounts, web browser and tools. They talk to people on X, Reddit, email and other sites. Open source, self-hosted."
     />
     <meta name="author" content="Tim Borovkov" />
     <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
@@ -20,7 +20,7 @@
     <meta property="og:title" content="Create AI personas people know by name" />
     <meta
       property="og:description"
-      content="Orbit is an open-source platform for AI personas: AI agents with a name, a personality, their own email and social accounts, tools and memory. You host it yourself."
+      content="Create AI personas with their own name, personality, accounts, web browser and tools. They talk to people on X, Reddit, email and other sites. Open source, self-hosted."
     />
     <meta property="og:image" content="https://orbit.timb.dev/assets/og.jpg" />
     <meta property="og:image:width" content="1200" />
@@ -43,7 +43,7 @@
             "@id": "https://orbit.timb.dev/#website",
             "name": "Orbit",
             "url": "https://orbit.timb.dev/",
-            "description": "Orbit is an open-source platform for AI personas: AI agents with a name, a personality, their own email and social accounts, tools and memory. You host it yourself.",
+            "description": "Create AI personas with their own name, personality, accounts, web browser and tools. They talk to people on X, Reddit, email and other sites. Open source, self-hosted.",
             "inLanguage": "en-GB",
             "publisher": {
               "@id": "https://timb.dev/#person"
@@ -54,7 +54,7 @@
             "@id": "https://orbit.timb.dev/#software",
             "name": "Orbit",
             "url": "https://orbit.timb.dev/",
-            "description": "Orbit is an open-source platform for AI personas: AI agents with a name, a personality, their own email and social accounts, tools and memory. You host it yourself.",
+            "description": "Create AI personas with their own name, personality, accounts, web browser and tools. They talk to people on X, Reddit, email and other sites. Open source, self-hosted.",
             "applicationCategory": "BusinessApplication",
             "operatingSystem": "Self-hosted with Docker",
             "image": "https://orbit.timb.dev/assets/og.jpg",
@@ -68,8 +68,8 @@
             "featureList": [
               "Identity: A name, a picture and a role people recognise.",
               "Personality: How it talks, what it cares about and what it’s there to do.",
-              "Accounts: Its own email inbox, X account and web browser.",
-              "Tools: Web research, reusable skills and anything with MCP.",
+              "Accounts: Its own X account and email inbox, plus logins for the sites you add.",
+              "Tools: A web browser of its own, web research, skills and anything with MCP.",
               "Memory: Who it has met and what they talked about.",
               "Knowledge: Your PDFs, guides and FAQs, with sources kept.",
               "Routines: When to search, post, reply and follow up.",
@@ -106,15 +106,15 @@
                 "name": "How is a persona different from a chatbot?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "A chatbot waits on your website for a question. A persona in Orbit also starts conversations. It posts, finds people to talk to, follows up days later and can recognise the same person on X and by email."
+                  "text": "A chatbot waits on your website for a question. A persona in Orbit goes where people already are and starts conversations. It posts, finds people to talk to, follows up days later and can recognise the same person on X and by email."
                 }
               },
               {
                 "@type": "Question",
-                "name": "What can I create with Orbit?",
+                "name": "Where can a persona talk to people?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "A developer advocate who answers questions about your API, a connector who introduces founders to each other, a salesperson or a support colleague. They all run on the same software. You change the personality, accounts, tools and instructions."
+                  "text": "On X, on Reddit, by email and on other websites you add. X and email are connected directly. Everywhere else, the persona uses its own web browser: it logs in with its own account, reads, writes and replies. For each site you choose whether it can only read, asks you first or acts on its own."
                 }
               },
               {
@@ -150,7 +150,58 @@
     <script src="analytics.js" type="module"></script>
   </head>
   <body>
-    <a class="skip" href="#main">Skip to content</a>
+    <svg class="sprite" width="0" height="0" aria-hidden="true">
+      <symbol id="i-x" viewBox="0 0 24 24">
+        <path
+          fill="currentColor"
+          d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z"
+        />
+      </symbol>
+      <symbol id="i-reddit" viewBox="0 0 24 24">
+        <g
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <ellipse cx="12" cy="14.500" rx="8" ry="6" />
+          <path
+            d="m12 8.500 1.200-5 4 1M9 17.300c1.800 1.200 4.200 1.200 6 0M4.600 11.200a2.200 2.200 0 1 0-1.300 3.600M19.400 11.200a2.200 2.200 0 1 1 1.300 3.600"
+          />
+        </g>
+        <circle cx="9.200" cy="13.500" r="1.400" fill="currentColor" />
+        <circle cx="14.800" cy="13.500" r="1.400" fill="currentColor" />
+        <circle cx="18.500" cy="4.500" r="1.600" fill="currentColor" />
+      </symbol>
+      <symbol id="i-email" viewBox="0 0 24 24">
+        <path
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linejoin="round"
+          d="M3 5h18v14H3zM3 6l9 7 9-7"
+        />
+      </symbol>
+      <symbol id="i-web" viewBox="0 0 24 24">
+        <path
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM3 12h18M12 3c-5 5-5 13 0 18M12 3c5 5 5 13 0 18"
+        />
+      </symbol>
+      <symbol id="i-tools" viewBox="0 0 24 24">
+        <path
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"
+        />
+      </symbol></svg
+    ><a class="skip" href="#main">Skip to content</a>
     <header>
       <div class="wrap">
         <a class="brand" href="#main"
@@ -173,10 +224,27 @@
           <div class="copy">
             <h1>Create AI personas people know by name</h1>
             <p class="lead">
-              Give each one a personality, its own accounts and its own tools. It posts, answers
-              questions, makes introductions and remembers everyone it meets. Orbit is the
-              open-source home you run them from.
+              Each one gets its own accounts, web browser and tools. It talks to people on X, on
+              Reddit, by email or on any other site you choose, and remembers everyone it meets.
+              Orbit is the open-source home you run them from.
             </p>
+            <ul class="places" aria-label="Where personas work">
+              <li>
+                <svg aria-hidden="true"><use href="#i-x" /></svg>X
+              </li>
+              <li>
+                <svg aria-hidden="true"><use href="#i-reddit" /></svg>Reddit
+              </li>
+              <li>
+                <svg aria-hidden="true"><use href="#i-email" /></svg>Email
+              </li>
+              <li>
+                <svg aria-hidden="true"><use href="#i-web" /></svg>Any site
+              </li>
+              <li>
+                <svg aria-hidden="true"><use href="#i-tools" /></svg>Your tools
+              </li>
+            </ul>
             <div class="actions">
               <a class="button" href="https://github.com/timborovkov/orbit"
                 ><svg viewBox="0 0 16 16" width="20" height="20" aria-hidden="true">
@@ -235,14 +303,21 @@
                     <p>Developer relations</p>
                   </div>
                   <p class="voice">Curious and quick. Shows code before adjectives.</p>
+                  <ul class="places" aria-label="Where it works">
+                    <li>
+                      <svg aria-hidden="true"><use href="#i-x" /></svg>X
+                    </li>
+                    <li>
+                      <svg aria-hidden="true"><use href="#i-reddit" /></svg>Reddit
+                    </li>
+                    <li>
+                      <svg aria-hidden="true"><use href="#i-email" /></svg>Email
+                    </li>
+                  </ul>
                   <dl>
                     <div>
-                      <dt>Accounts</dt>
-                      <dd>X, Reddit and an email inbox</dd>
-                    </div>
-                    <div>
                       <dt>Tools</dt>
-                      <dd>Web research, GitHub through MCP</dd>
+                      <dd>Web browser, GitHub through MCP</dd>
                     </div>
                     <div>
                       <dt>Knows</dt>
@@ -323,14 +398,21 @@
                     <p>Connector</p>
                   </div>
                   <p class="voice">Warm and a good listener. Never pushes.</p>
+                  <ul class="places" aria-label="Where it works">
+                    <li>
+                      <svg aria-hidden="true"><use href="#i-x" /></svg>X
+                    </li>
+                    <li>
+                      <svg aria-hidden="true"><use href="#i-email" /></svg>Email
+                    </li>
+                    <li>
+                      <svg aria-hidden="true"><use href="#i-web" /></svg>Your community site
+                    </li>
+                  </ul>
                   <dl>
                     <div>
-                      <dt>Accounts</dt>
-                      <dd>X and an email inbox</dd>
-                    </div>
-                    <div>
                       <dt>Tools</dt>
-                      <dd>People search and introductions</dd>
+                      <dd>Web browser, people search, introductions</dd>
                     </div>
                     <div>
                       <dt>Knows</dt>
@@ -393,14 +475,21 @@
                     <p>Sales</p>
                   </div>
                   <p class="voice">Friendly and direct. Knows when to stop.</p>
+                  <ul class="places" aria-label="Where it works">
+                    <li>
+                      <svg aria-hidden="true"><use href="#i-x" /></svg>X
+                    </li>
+                    <li>
+                      <svg aria-hidden="true"><use href="#i-reddit" /></svg>Reddit
+                    </li>
+                    <li>
+                      <svg aria-hidden="true"><use href="#i-email" /></svg>Email
+                    </li>
+                  </ul>
                   <dl>
                     <div>
-                      <dt>Accounts</dt>
-                      <dd>X and an email inbox</dd>
-                    </div>
-                    <div>
                       <dt>Tools</dt>
-                      <dd>X search and web research</dd>
+                      <dd>Web browser, X search, web research</dd>
                     </div>
                     <div>
                       <dt>Knows</dt>
@@ -466,14 +555,18 @@
                     <p>Customer support</p>
                   </div>
                   <p class="voice">Patient and exact. Admits what the docs don’t cover.</p>
+                  <ul class="places" aria-label="Where it works">
+                    <li>
+                      <svg aria-hidden="true"><use href="#i-email" /></svg>Email
+                    </li>
+                    <li>
+                      <svg aria-hidden="true"><use href="#i-web" /></svg>Your help desk
+                    </li>
+                  </ul>
                   <dl>
                     <div>
-                      <dt>Accounts</dt>
-                      <dd>An email inbox</dd>
-                    </div>
-                    <div>
                       <dt>Tools</dt>
-                      <dd>Document search, handover to you</dd>
+                      <dd>Web browser, document search</dd>
                     </div>
                     <div>
                       <dt>Knows</dt>
@@ -554,7 +647,7 @@
               </svg>
               <div>
                 <h3>Accounts</h3>
-                <p>Its own email inbox, X account and web browser.</p>
+                <p>Its own X account and email inbox, plus logins for the sites you add.</p>
               </div>
             </li>
             <li>
@@ -564,7 +657,7 @@
               </svg>
               <div>
                 <h3>Tools</h3>
-                <p>Web research, reusable skills and anything with MCP.</p>
+                <p>A web browser of its own, web research, skills and anything with MCP.</p>
               </div>
             </li>
             <li>
@@ -705,18 +798,18 @@
             <div>
               <h3>How is a persona different from a chatbot?</h3>
               <p>
-                A chatbot waits on your website for a question. A persona in Orbit also starts
-                conversations. It posts, finds people to talk to, follows up days later and can
-                recognise the same person on X and by email.
+                A chatbot waits on your website for a question. A persona in Orbit goes where people
+                already are and starts conversations. It posts, finds people to talk to, follows up
+                days later and can recognise the same person on X and by email.
               </p>
             </div>
             <div>
-              <h3>What can I create with Orbit?</h3>
+              <h3>Where can a persona talk to people?</h3>
               <p>
-                A developer advocate who answers questions about your API, a connector who
-                introduces founders to each other, a salesperson or a support colleague. They all
-                run on the same software. You change the personality, accounts, tools and
-                instructions.
+                On X, on Reddit, by email and on other websites you add. X and email are connected
+                directly. Everywhere else, the persona uses its own web browser: it logs in with its
+                own account, reads, writes and replies. For each site you choose whether it can only
+                read, asks you first or acts on its own.
               </p>
             </div>
             <div>

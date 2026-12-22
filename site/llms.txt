@@ -1,6 +1,6 @@
 # Orbit
 
-> Orbit is an open-source platform for AI personas: AI agents with a name, a personality, their own email and social accounts, tools and memory. You host it yourself.
+> Create AI personas with their own name, personality, accounts, web browser and tools. They talk to people on X, Reddit, email and other sites. Open source, self-hosted.
 
 Orbit is made by [Tim Borovkov](https://timb.dev). The website is https://orbit.timb.dev/ and the source code is at https://github.com/timborovkov/orbit. Last updated: 22 December 2026.
 
@@ -8,8 +8,8 @@ Orbit is made by [Tim Borovkov](https://timb.dev). The website is https://orbit.
 
 - **Identity**: A name, a picture and a role people recognise.
 - **Personality**: How it talks, what it cares about and what it’s there to do.
-- **Accounts**: Its own email inbox, X account and web browser.
-- **Tools**: Web research, reusable skills and anything with MCP.
+- **Accounts**: Its own X account and email inbox, plus logins for the sites you add.
+- **Tools**: A web browser of its own, web research, skills and anything with MCP.
 - **Memory**: Who it has met and what they talked about.
 - **Knowledge**: Your PDFs, guides and FAQs, with sources kept.
 - **Routines**: When to search, post, reply and follow up.
@@ -17,10 +17,10 @@ Orbit is made by [Tim Borovkov](https://timb.dev). The website is https://orbit.
 
 ## Example personas
 
-- **Nora, developer relations**: Posts, answers developers and knows the regulars. Personality: Curious and quick. Shows code before adjectives. Accounts: X, Reddit and an email inbox. Tools: Web research, GitHub through MCP. Knows: The API docs and the changelog.
-- **Maya, connector**: Learns what people need and introduces them. Personality: Warm and a good listener. Never pushes. Accounts: X and an email inbox. Tools: People search and introductions. Knows: Who is looking for what.
-- **John, sales**: Finds people with the problem you solve. Personality: Friendly and direct. Knows when to stop. Accounts: X and an email inbox. Tools: X search and web research. Knows: The product guide and pricing.
-- **Sarah, customer support**: Answers email and remembers every customer. Personality: Patient and exact. Admits what the docs don’t cover. Accounts: An email inbox. Tools: Document search, handover to you. Knows: The help centre and billing FAQ.
+- **Nora, developer relations**: Posts, answers developers and knows the regulars. Personality: Curious and quick. Shows code before adjectives. Works on: X, Reddit, Email. Tools: Web browser, GitHub through MCP. Knows: The API docs and the changelog.
+- **Maya, connector**: Learns what people need and introduces them. Personality: Warm and a good listener. Never pushes. Works on: X, Email, Your community site. Tools: Web browser, people search, introductions. Knows: Who is looking for what.
+- **John, sales**: Finds people with the problem you solve. Personality: Friendly and direct. Knows when to stop. Works on: X, Reddit, Email. Tools: Web browser, X search, web research. Knows: The product guide and pricing.
+- **Sarah, customer support**: Answers email and remembers every customer. Personality: Patient and exact. Admits what the docs don’t cover. Works on: Email, Your help desk. Tools: Web browser, document search. Knows: The help centre and billing FAQ.
 
 ## Control
 
@@ -38,11 +38,11 @@ An AI persona is an AI agent with a lasting identity. It has a name, a picture, 
 
 ### How is a persona different from a chatbot?
 
-A chatbot waits on your website for a question. A persona in Orbit also starts conversations. It posts, finds people to talk to, follows up days later and can recognise the same person on X and by email.
+A chatbot waits on your website for a question. A persona in Orbit goes where people already are and starts conversations. It posts, finds people to talk to, follows up days later and can recognise the same person on X and by email.
 
-### What can I create with Orbit?
+### Where can a persona talk to people?
 
-A developer advocate who answers questions about your API, a connector who introduces founders to each other, a salesperson or a support colleague. They all run on the same software. You change the personality, accounts, tools and instructions.
+On X, on Reddit, by email and on other websites you add. X and email are connected directly. Everywhere else, the persona uses its own web browser: it logs in with its own account, reads, writes and replies. For each site you choose whether it can only read, asks you first or acts on its own.
 
 ### Do people know they’re talking to an AI?
 

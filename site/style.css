@@ -359,7 +359,7 @@ section + section {
   margin: 0;
 }
 
-.stories li {
+.stories ol li {
   position: relative;
   display: grid;
   grid-template-columns: 36px 1fr;
@@ -370,7 +370,7 @@ section + section {
   text-wrap: pretty;
 }
 
-.stories li + li {
+.stories ol li + li {
   margin-top: 24px;
 }
 
@@ -422,8 +422,44 @@ section + section {
   margin: 0;
 }
 
+/* Where a persona works. */
+.sprite {
+  position: absolute;
+}
+
+.places {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.places li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 11px;
+  border-radius: 8px;
+  background: var(--raised);
+  font-size: 1rem;
+  font-weight: 500;
+}
+
+.places svg {
+  flex: none;
+  width: 17px;
+  height: 17px;
+}
+
+.hero .places {
+  margin-top: 20px;
+}
+
+.profile .places {
+  grid-column: 1 / -1;
+}
+
 /* The line that ties one conversation together. */
-.stories li:not(:last-child)::before {
+.stories ol li:not(:last-child)::before {
   content: '';
   position: absolute;
   top: 42px;
@@ -458,11 +494,11 @@ section + section {
   background: var(--tint);
 }
 
-.stories li.did:not(:last-child)::before {
+.stories ol li.did:not(:last-child)::before {
   top: 24px;
 }
 
-.stories li:has(+ .did)::before {
+.stories ol li:has(+ .did)::before {
   bottom: -26px;
 }
 
@@ -778,7 +814,7 @@ footer a {
   }
 
   .profile dl {
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: 1fr 1fr;
     gap: 20px;
   }
 
