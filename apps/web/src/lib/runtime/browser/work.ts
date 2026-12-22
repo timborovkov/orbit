@@ -22,7 +22,7 @@ import {
 } from '@/lib/runtime/browser/store';
 import { configSchema } from '@/lib/runtime/config';
 import { resolveBrowserModelProfile } from '@/lib/runtime/model-profiles';
-import { openRouterInference, settleRateLimit } from '@/lib/runtime/openrouter';
+import { openRouterInference, settleRejection } from '@/lib/runtime/openrouter';
 import { resolveOpenRouterApiKey } from '@/lib/runtime/openrouter-key';
 import { configurations, credentials, sourceEvents } from '@/lib/schema';
 
@@ -260,7 +260,7 @@ export async function performBrowserWork(options: {
       published: session.published,
     };
   } catch (error) {
-    await settleRateLimit(error, (micros, extra) => {
+    await settleRejection(error, (micros, extra) => {
       budget.add(micros, extra);
       return Promise.resolve();
     }).catch(() => undefined);
