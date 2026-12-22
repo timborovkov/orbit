@@ -24,6 +24,7 @@ const agents = [
   { name: 'Maya', job: 'introductions', color: '213,185,255', phase: 3.4, speed: 0.2, size: 8 },
   { name: 'John', job: 'sales', color: '178,250,255', phase: 0.35, speed: 0.145, size: 9 },
   { name: 'Sarah', job: 'support', color: '169,192,255', phase: 1.75, speed: 0.11, size: 9 },
+  { name: 'Nora', job: 'social', color: '243,166,255', phase: 5.5, speed: 0.17, size: 8 },
 ].map((agent) => ({ ...agent, angle: agent.phase, link: null, rest: 1, working: 0 }));
 
 // What the page is showing. The interface writes this and the scene reads it.
@@ -40,16 +41,16 @@ export const stage = {
 };
 
 const needs = [
-  ['Needs a designer', 'Asking about pricing', 'Can’t log in'],
-  ['Wants to meet founders', 'Comparing tools', 'Invoice question'],
-  ['Looking for a co-founder', 'Needs a quote', 'How do I export?'],
+  ['Needs a designer', 'Asking about pricing', 'Can’t log in', 'Has a question'],
+  ['Wants to meet founders', 'Comparing tools', 'Invoice question', 'Mentioned you'],
+  ['Looking for a co-founder', 'Needs a quote', 'How do I export?', 'Loves the update'],
 ];
 // Golden-angle spread, so people surround the planet evenly without a visible grid.
-const people = Array.from({ length: 27 }, (_, i) => ({
+const people = Array.from({ length: 28 }, (_, i) => ({
   angle: i * 2.39996 + 0.4,
   reach: 0.66 + 0.62 * ((i * 0.618) % 1),
-  need: needs[Math.floor(i / 3) % 3][i % 3],
-  agent: i % 3,
+  need: needs[Math.floor(i / 4) % 3][i % 4],
+  agent: i % 4,
   met: 0,
   x: 0,
   y: 0,
@@ -145,7 +146,7 @@ function onEllipse(shot, a, angle, k = shot.k) {
   return { x: shot.cx + x * c - y * s, y: shot.cy + x * s + y * c, front: Math.sin(angle) > 0 };
 }
 
-const orbitSize = (shot, i) => shot.radius * (1 + shot.spread * [0.5, 1.02, 1.6][i]);
+const orbitSize = (shot, i) => shot.radius * (1 + shot.spread * [0.45, 1.24, 1.6, 0.85][i]);
 const near = (p, i) => ease(clamp(1 - Math.abs(p - i) * 1.5));
 
 function anchorPoint(name) {
@@ -302,6 +303,8 @@ function updateLinks(dt, points, active) {
       }
       return;
     }
+    // Phones only have room for one conversation at a time.
+    if (narrow && agents.some((other) => other.link)) return;
     agent.rest -= dt;
     if (agent.rest > 0 || !active || points[i].hidden) return;
     let best = null;
@@ -394,7 +397,8 @@ function drawArc(weight) {
 function drawBeam(from, weight) {
   const page = document.querySelector('#stories article.on li.on .sheet');
   if (!page || weight < 0.3) return;
-  const box = page.getBoundingClientRect();
+  const target = page.matches('.chat') ? page.firstElementChild : page;
+  const box = target.getBoundingClientRect();
   const { color } = agents[stage.job];
   const top = from.y + from.size;
   const beam = ctx.createLinearGradient(0, top, 0, box.top + 20);
@@ -693,9 +697,9 @@ function draw(dt, real) {
   const ringAlpha = arrive * view.rings;
   if (ringAlpha > 0.01) {
     const paints = agents.map((_, i) => orbitPaint(view, i, ringAlpha, i === 1 ? 1 - core : 1));
-    for (let i = 0; i < 3; i++) drawOrbit(view, i, false, paints[i]);
+    for (let i = 0; i < agents.length; i++) drawOrbit(view, i, false, paints[i]);
     cutDisc(view);
-    for (let i = 0; i < 3; i++) drawOrbit(view, i, true, paints[i]);
+    for (let i = 0; i < agents.length; i++) drawOrbit(view, i, true, paints[i]);
   } else cutDisc(view);
 
   if (view.people > 0.02) {

@@ -851,12 +851,12 @@ the People directory kept the directory in its original tab.
 The public page in `site/` explains Orbit to people who have never used it. It is plain
 HTML, CSS and JavaScript with no build step, and it is always dark. It answers four
 questions in order: what an agent can do, where you run agents, what goes into one, and
-how much freedom it gets. Lead with worked examples such as John, Sarah and Maya rather
+how much freedom it gets. Lead with worked examples such as John, Nora, Sarah and Maya rather
 than feature lists.
 
 One scene stays behind the page: the planet is the business, satellites are agents and
 peach figures are people. Scrolling moves the camera, and each section borrows an agent to
-show its point. Keep violet, cyan and blue for agents and peach for people only, so the two
+show its point. Keep lilac, orchid, cyan and blue for agents and peach for people only, so the two
 never blur together. Motion must explain something: a step in a story, a part joining an
 agent, or a message being stopped, held or sent.
 

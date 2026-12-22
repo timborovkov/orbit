@@ -19,6 +19,7 @@
   --lilac: #d5b9ff;
   --cyan: #b2faff;
   --blue: #a9c0ff;
+  --orchid: #f3a6ff;
   --person: #ffc9ae;
   --surface: #17123a;
   --gutter: clamp(20px, 5vw, 88px);
@@ -495,6 +496,32 @@ section {
   transform: rotate(-45deg);
 }
 
+/* A private conversation: the person on the left, the agent answering on the right. */
+.sheet.chat {
+  display: grid;
+  gap: 10px;
+  padding: 0;
+}
+
+.chat p {
+  width: fit-content;
+  max-width: 82%;
+  padding: 14px 22px 16px;
+  border-radius: 22px;
+}
+
+.chat .person {
+  border-bottom-left-radius: 4px;
+  background: var(--person);
+  color: #2b1206;
+}
+
+.chat .agent {
+  justify-self: end;
+  border-bottom-right-radius: 4px;
+  background: var(--tint, var(--lilac));
+}
+
 .stamp {
   position: absolute;
   right: 18px;
@@ -549,12 +576,16 @@ section {
       thud 0.3s 1.25s;
   }
 
-  .stories .on .pair {
+  .stories .on :is(.pair, .chat) {
     animation: none;
   }
 
-  .stories .on .pair p:first-child {
+  .stories .on :is(.pair, .chat) p:first-child {
     animation: from-left 0.8s var(--spring) backwards;
+  }
+
+  .stories .on .chat p:last-child {
+    animation: from-right 0.8s 0.9s var(--spring) backwards;
   }
 
   .stories .on .pair p:last-child {
@@ -1124,10 +1155,10 @@ section {
     flex-direction: column;
     gap: 7px;
     flex: 1;
-    padding: 10px 2px;
+    padding: 10px 6px;
     border-radius: 16px;
     font-size: 0.9375rem;
-    white-space: nowrap;
+    line-height: 1.2;
   }
 
   .arc {

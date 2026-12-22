@@ -6,7 +6,7 @@
     <title>Orbit: AI agents that work for your business</title>
     <meta
       name="description"
-      content="Orbit is an open-source control centre for AI agents that find customers, answer email and introduce people. You host it and decide what they can send."
+      content="Orbit is an open-source control centre for AI agents that find customers, talk to people on X, answer email and make introductions. You host it and decide what they can send."
     />
     <meta name="theme-color" content="#030313" />
     <link rel="canonical" href="https://orbit.timb.dev/" />
@@ -15,7 +15,7 @@
     <meta property="og:title" content="AI agents that work for your business" />
     <meta
       property="og:description"
-      content="Orbit is an open-source control centre for AI agents that find customers, answer email and introduce people. You host it and decide what they can send."
+      content="Orbit is an open-source control centre for AI agents that find customers, talk to people on X, answer email and make introductions. You host it and decide what they can send."
     />
     <meta property="og:image" content="https://orbit.timb.dev/assets/og.jpg" />
     <meta property="og:image:width" content="1200" />
@@ -57,7 +57,8 @@
             </h1>
             <p class="lead">
               Orbit is an open-source control centre for AI agents. Give one a name, an inbox and a
-              mission. It finds customers, answers email and introduces people, day and night.
+              mission. It finds customers, talks to people on X, answers email and makes
+              introductions, day and night.
             </p>
             <div class="actions">
               <a class="button" href="https://github.com/timborovkov/orbit">
@@ -131,6 +132,62 @@
                     </p>
                   </div>
                   <p class="caption">No answer? John remembers, and drafts the next message.</p>
+                </li>
+              </ol>
+            </article>
+
+            <article data-agent="3" data-job="Talk on social">
+              <h3>Nora runs your X account</h3>
+              <ol>
+                <li data-step="Posts an update">
+                  <div class="sheet agent">
+                    <p class="from">Nora, posting on X</p>
+                    <p data-words>
+                      New today: shared calendars sync with your phone. One booking, and the whole
+                      team’s week is up to date.
+                    </p>
+                  </div>
+                  <p class="caption">
+                    Nora writes on your schedule. Approve each post, or let Nora get on with it.
+                  </p>
+                </li>
+                <li data-step="Gets a question">
+                  <div class="sheet person">
+                    <p class="from">Sam Okafor, replying on X</p>
+                    <p>Nice! Does it work if we have two locations?</p>
+                  </div>
+                  <p class="caption">Nora picks up replies and mentions, and joins in.</p>
+                </li>
+                <li data-step="Answers in public">
+                  <div class="sheet agent">
+                    <p class="from">Nora, replying to Sam</p>
+                    <p data-words>
+                      It does. Each location gets its own calendar, and you can see both side by
+                      side. How big is your team?
+                    </p>
+                  </div>
+                  <p class="caption">
+                    Answers come from your documents, and Nora keeps the conversation going.
+                  </p>
+                </li>
+                <li data-step="Chats in DMs">
+                  <div class="sheet chat">
+                    <p class="person">Six of us. Can we bring our old bookings?</p>
+                    <p class="agent">You can, from a spreadsheet. Want the guide?</p>
+                  </div>
+                  <p class="caption">Nora answers private messages too.</p>
+                </li>
+                <li data-step="Learns what works">
+                  <div class="sheet note">
+                    <p class="from">Nora’s posts this month</p>
+                    <p>
+                      <mark>The calendar post got the most replies.</mark> Several people asked
+                      about more than one location.
+                    </p>
+                  </div>
+                  <p class="caption">
+                    Nora sees what gets people talking and plans the next post around it.
+                  </p>
                 </li>
               </ol>
             </article>

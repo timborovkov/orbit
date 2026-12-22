@@ -34,7 +34,7 @@ document.fonts.load("500 1em 'Mona Sans'").finally(() => {
 /* Stories ----------------------------------------------------------------- */
 
 const STEP_SECONDS = 4.2;
-const TINTS = ['var(--lilac)', 'var(--cyan)', 'var(--blue)'];
+const TINTS = ['var(--lilac)', 'var(--cyan)', 'var(--blue)', 'var(--orchid)'];
 const stories = [...document.querySelectorAll('#stories article')].map((el) => ({
   el,
   agent: Number(el.dataset.agent),
