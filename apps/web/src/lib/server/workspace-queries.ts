@@ -513,7 +513,7 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
     countPendingApprovals(),
     db()
       .select({
-        count: sql<number>`(count(*) filter (where ${inArray(runs.status, ['queued', 'running', 'awaiting_approval'])})
+        count: sql<number>`(count(*) filter (where ${inArray(runs.status, ['queued', 'running'])})
           + (select count(*) from agent_sessions s where s.agent_id = ${id} and s.status = 'awake'))::int`,
         recentFailures: sql<number>`count(*) filter (where ${recentFailure(new Date(Date.now() - 86_400_000))})::int`,
       })

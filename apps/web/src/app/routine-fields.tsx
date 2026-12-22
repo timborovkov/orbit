@@ -113,7 +113,7 @@ export function TimeRange({
   const id = useId();
   return (
     <fieldset className="time-range">
-      <legend>{legend}</legend>
+      <legend className="sr-only">{legend}</legend>
       <p className="muted">{hint}</p>
       <div className="field-pair">
         {(

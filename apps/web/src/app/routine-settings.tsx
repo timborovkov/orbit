@@ -232,6 +232,7 @@ function PublishingRows({ agentId, state, config, connection, values }: RoutineS
       <RoutineSetting
         label="How often"
         value={rhythmText(limits, policy)}
+        unset={!policy && !limits.maxPostsPerDay}
         hint="It aims for the number a week. The other two are limits it cannot pass."
         values={values}
         owns={[

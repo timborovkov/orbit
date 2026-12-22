@@ -1535,6 +1535,7 @@ fieldset[aria-disabled='true'] textarea {
   margin-top: 16px;
 }
 .knowledge-inspector-query [data-slot='input-group-addon'] {
+  margin-inline-end: 0;
   padding-block: 3px;
   padding-inline-end: 4px;
 }

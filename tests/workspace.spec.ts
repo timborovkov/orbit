@@ -67,8 +67,8 @@ test('template copies, independent versions, encrypted keys and durable manual r
   await expect(browsing).toBeEnabled();
   await browsing.click();
   await expect(browsing).not.toBeChecked();
-  const discovery = await openRoutine(page, 'Find conversations to join');
-  const pace = await openSetting(discovery, 'How fast it answers');
+  const mentions = await openRoutine(page, 'Reply to mentions and comments');
+  const pace = await openSetting(mentions, 'How fast it answers');
   await chooseOption(pace.getByRole('combobox'), 'custom');
   const cap = pace.getByLabel('Seconds to wait');
   await cap.fill('86401');
@@ -77,6 +77,7 @@ test('template copies, independent versions, encrypted keys and durable manual r
   await pace.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(pace).toBeHidden();
   // Working alone is confirmed first, and backing out changes nothing.
+  const discovery = await openRoutine(page, 'Find conversations to join');
   await discovery.getByRole('radio', { name: 'By itself' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click();
   await expect(discovery.getByRole('radio', { name: 'By itself' })).not.toBeChecked();
