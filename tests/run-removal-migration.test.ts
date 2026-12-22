@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url';
 import postgres from 'postgres';
 
 import { budgetDefaults } from '@/lib/budgets';
+import { reviewableChatConfig } from '@/lib/runtime/chat-config-proposal';
 import { configSchema } from '@/lib/runtime/config';
 
 import { migrateDatabase } from '../scripts/migrate';
@@ -118,6 +119,25 @@ async function delivery(agent: Seeded, runId: string, superseded: boolean) {
 }
 const deliveries: Record<'outdated' | 'due', { intentId: string; jobId: string }> = {} as never;
 let pendingIntent = '';
+const direct: Record<string, string> = {};
+
+/** A direct message as its evaluation left it, with the job that was evaluating it. */
+async function directMessage(label: string, agent: Seeded, status: string, jobStatus: string) {
+  const [person] = await sql`INSERT INTO people DEFAULT VALUES RETURNING id`;
+  const [identity] =
+    await sql`INSERT INTO person_identities(person_id,home_person_id,channel,identity_key)
+    VALUES(${person.id},${person.id},'x',${randomUUID()}) RETURNING id`;
+  const [thread] = await sql`
+    INSERT INTO x_dm_threads(agent_id,account_id,conversation_id,peer_id,identity_id,last_message_at)
+    VALUES(${agent.id},'1',${randomUUID()},'2',${identity.id},now()) RETURNING id`;
+  const [message] = await sql`
+    INSERT INTO x_dm_messages(thread_id,agent_id,account_id,connection_id,event_id,sender_id,body,occurred_at,status,draft)
+    VALUES(${thread.id},${agent.id},'1',${randomUUID()},${randomUUID()},'2','Hello?',now(),${status},
+      ${status === 'Evaluated' ? 'A saved draft.' : null}) RETURNING id`;
+  direct[label] = message.id as string;
+  await sql`INSERT INTO jobs(type,payload,status,idempotency_key)
+    VALUES('x_dm.evaluate',${sql.json({ agentId: agent.id })},${jobStatus},${`x_dm.evaluate:${message.id}`})`;
+}
 
 beforeAll(async () => {
   await admin.unsafe(`CREATE DATABASE ${name}`);
@@ -147,6 +167,32 @@ beforeAll(async () => {
   const sending = await run(agent, 'completed');
   deliveries.outdated = await delivery(agent, sending, true);
   deliveries.due = await delivery(agent, sending, false);
+
+  await directMessage('queued', agent, 'Queued for evaluation', 'pending');
+  await directMessage('draft saved', agent, 'Evaluated', 'claimed');
+  await directMessage('given up', agent, 'Evaluated', 'dead');
+
+  // A suggestion that also names settings this release removes.
+  await sql`
+    INSERT INTO simulation_runs(agent_id,configuration_id,origin,input,status,result,actor,expires_at)
+    VALUES(${agent.id},${agent.versionId},'admin_chat','Read less.','completed',${sql.json({
+      steps: [
+        {
+          stage: 'main',
+          decision: {
+            answer: 'Try this.',
+            configChanges: [
+              { field: 'xDiscoveryMaxPostsPerPoll', value: 10 },
+              { field: 'instructions', value: 'Be brief.' },
+              { field: 'xDiscoveryFilters', value: {} },
+              { field: 'evaluatorModel', value: 'a/cheap' },
+            ],
+          },
+        },
+      ],
+      actions: [],
+      error: null,
+    })},'ada@example.test',now())`;
 
   // Tools that were granted and blocked at the same time.
   const connection = `crm-${name.slice(-8)}`;
@@ -231,7 +277,27 @@ test('open runs end as interrupted, no agent changes state and nothing starts', 
   const open = await sql`SELECT id FROM jobs WHERE status IN ('pending','claimed')`;
   expect(open.map(({ id }) => id as string)).toEqual([deliveries.due.jobId]);
   expect(await sql`SELECT 1 FROM jobs`).toHaveLength(jobsBefore);
-  expect(await sql`SELECT 1 FROM agent_sessions`).toHaveLength(0);
+  expect(await sql`SELECT 1 FROM agent_sessions WHERE status <> 'ended'`).toHaveLength(0);
+});
+
+test('a direct message whose reply was not decided yet goes back to be delivered', async () => {
+  const message = async (label: string) =>
+    (await sql`SELECT status, draft FROM x_dm_messages WHERE id=${direct[label]}`)[0];
+  expect(await message('queued')).toEqual({ status: 'received', draft: null });
+  expect(await message('draft saved')).toEqual({ status: 'received', draft: 'A saved draft.' });
+  expect((await message('given up')).status).toBe('History');
+});
+
+test('a suggestion keeps what can still be changed', async () => {
+  const [proposal] = await sql`SELECT p.changes, c.config FROM configuration_proposals p
+    JOIN agent_configurations c ON c.id=p.base_configuration_id
+    JOIN agent_sessions s ON s.id=p.session_id WHERE s.actor='ada@example.test'`;
+  expect(proposal.changes).toEqual([
+    { field: 'instructions', value: 'Be brief.' },
+    { field: 'readingModel', value: 'a/cheap' },
+  ]);
+  const base = configSchema.parse({ ...proposal.config, name: 'Fixture' });
+  expect(reviewableChatConfig(base, proposal.changes)?.config.instructions).toBe('Be brief.');
 });
 
 test('a post nobody answered goes back to be delivered, and only that one', async () => {

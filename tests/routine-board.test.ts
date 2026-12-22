@@ -173,6 +173,39 @@ test('what the mission read and decided counts for the routine it belongs to', a
   });
 });
 
+test('a busy week still loads', async () => {
+  const busy = randomUUID();
+  await sql`INSERT INTO agents(id,name,mission,lifecycle,budgets)
+    VALUES(${busy},'Busy','Fixture','live',${sql.json(budgetDefaults)})`;
+  try {
+    const [version] = await sql`INSERT INTO agent_configurations(agent_id,version,config,actor)
+      SELECT ${busy},1,config,${actor} FROM agent_configurations WHERE id=${configurationId} RETURNING id`;
+    const [mission] =
+      await sql`INSERT INTO agent_sessions(agent_id,configuration_id,kind,simulated,status,objective,actor)
+      VALUES(${busy},${version!.id},'mission',false,'sleeping','Fixture',${actor}) RETURNING id`;
+    await sql`INSERT INTO source_events(agent_id,provider,provider_event_id,payload,text,ingested_at)
+      SELECT ${busy},'x',${busy} || ':' || n,'{"kind":"mention"}','Hello',now() FROM generate_series(1,5000) n`;
+    await sql`INSERT INTO action_intents(agent_id,session_id,action_type,payload,recipients,idempotency_key,decision,review_status)
+      SELECT ${busy},${mission!.id},'x.reply',jsonb_build_object('postId',${busy} || ':' || n,'draft','Hi.'),
+        '[]',${busy} || ':' || n,'needs-approval','pending' FROM generate_series(1,4000) n`;
+    await sql`ANALYZE source_events, action_intents`;
+    const started = performance.now();
+    const { weeks } = await getRoutineBoard(busy, new Date());
+    expect(weeks.get('x.public-replies')).toMatchObject({ found: 5000, chosen: 4000 });
+    // Comparing every post with every action took more than ten seconds.
+    expect(performance.now() - started).toBeLessThan(5000);
+  } finally {
+    for (const table of [
+      'source_events',
+      'action_intents',
+      'agent_sessions',
+      'agent_configurations',
+    ])
+      await sql`DELETE FROM ${sql(table)} WHERE agent_id=${busy}`;
+    await sql`DELETE FROM agents WHERE id=${busy}`;
+  }
+}, 60_000);
+
 test('a reminder can be moved and skipped, and comes up on Home', async () => {
   const noon = new Date(Date.now() + 48 * hour);
   noon.setUTCHours(12, 0, 0, 0);
