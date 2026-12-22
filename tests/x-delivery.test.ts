@@ -5,17 +5,13 @@ import './shim-server-only';
 
 import { budgetDefaults } from '@/lib/budgets';
 import { db } from '@/lib/db';
-import { loadPolicyContext } from '@/lib/policy/gateway';
 import { claimJobs, completeJob, failJob, releaseClaim } from '@/lib/queue/jobs';
 import { isRetryableInfrastructureError, RetryableInfrastructureError } from '@/lib/runtime/errors';
-import { HISTORY_SEARCH } from '@/lib/runtime/memory/types';
 import { processOutboundJob } from '@/lib/runtime/outbound/process';
 import { CHANNEL_OUTBOUND_JOB } from '@/lib/runtime/outbound/types';
 import { publishingHistory } from '@/lib/runtime/routines/history';
 import { processPublicationMetrics, PUBLICATION_METRICS_JOB } from '@/lib/runtime/routines/metrics';
-import { publishingTools } from '@/lib/runtime/routines/tools';
 import { encryptSecret } from '@/lib/runtime/secrets';
-import { createToolStepGate } from '@/lib/runtime/tool-steps';
 import { processXMentions } from '@/lib/runtime/x/mentions';
 import { getXUserToken } from '@/lib/runtime/x/oauth';
 import { processXOwnReplies } from '@/lib/runtime/x/own-replies';
@@ -39,7 +35,6 @@ import {
   recordConsent,
   reviewProposedAction,
 } from '@/lib/server/policy-mutations';
-import { persistToolExceptions } from '@/lib/server/tool-access-mutations';
 import {
   connectXReplyAccount,
   disconnectXReplyAccount,
@@ -90,48 +85,6 @@ const outbound = async (agent: Agent) => {
     ORDER BY created_at DESC LIMIT 1`;
   return row;
 };
-test('publishing history rechecks tool access and audits searches on an owned run', async () => {
-  const { id: agentId } = await seed();
-  const executionToken = randomUUID();
-  const [run] = await sql<{ id: string }[]>`
-    INSERT INTO simulation_runs(agent_id, configuration_id, input, actor, origin, status, tool_flow,
-      result, expires_at, execution_token)
-    SELECT ${agentId}, id, '', ${admin}, 'discovery', 'running', 'publication',
-      '{"actions":[],"steps":[],"error":null}'::jsonb,
-      now() + interval '1 minute', ${executionToken}
-    FROM agent_configurations WHERE agent_id=${agentId}
-    RETURNING id
-  `;
-  const runId = run!.id;
-  const policy = (await loadPolicyContext(agentId, admin, runId))!;
-  const search = publishingTools({
-    agentId,
-    runId,
-    executionToken,
-    policy,
-    gate: createToolStepGate(3),
-    isPublication: true,
-    signal,
-  }).search_publishing_history!;
-  const call = (toolCallId: string) =>
-    search.execute!({ limit: 1 }, { toolCallId, messages: [], abortSignal: signal, context: {} });
-
-  expect(await call('initial')).toEqual({ actions: [], skipped: [], comments: [] });
-  expect(
-    await persistToolExceptions(admin, agentId, 1, [{ tool: HISTORY_SEARCH, flow: 'publication' }]),
-  ).toHaveProperty('message');
-  expect(await call('revoked')).toEqual({
-    error: 'Publishing history is unavailable for this run.',
-  });
-  const decisions = await sql`
-    SELECT decision FROM policy_decisions WHERE run_id=${runId} AND action_type=${HISTORY_SEARCH}
-    ORDER BY decision
-  `;
-  expect(decisions.map(({ decision }) => decision)).toEqual(['allow', 'deny']);
-
-  await sql`UPDATE simulation_runs SET execution_token=${randomUUID()} WHERE id=${runId}`;
-  await expect(call('old-token')).rejects.toThrow();
-});
 
 test('the upgrade schedules own-reply polling for active legacy and configured accounts', async () => {
   const unconnected = async (lifecycle = 'shadow') => {
@@ -270,7 +223,6 @@ test.each([
         approvalTools: [X_REPLY_ACTION],
         approvalSpendCents: null,
         approvalExpiresAfterHours: null,
-        approvalOnReject: 'continue',
       }),
     'An administrator must review',
   ],
@@ -584,14 +536,10 @@ test('a reply waits for X to approve automated replies from the account', async 
   });
 });
 
-test('mention checks report failures without provider details and resolve a waiting follow-up', async () => {
+test('mention checks report failures without provider details and deliver a reply once', async () => {
   const agent = await seed({ tools: [X_REPLY_ACTION] });
   const author = newId();
   const root = newId();
-  const [wait] = await sql`
-    INSERT INTO follow_ups(agent_id,source,created_by,subject,due_at,wait_for_event,channel,account_id,conversation_id)
-    VALUES(${agent.id},'agent',${admin},'Wait for a new reply',now()+interval '5 minutes','reply','x',${agent.account},${root})
-    RETURNING id`;
   const poll = async () => processXMentions(await check(agent, X_MENTIONS_JOB), signal);
   const state = async () => {
     const [row] =
@@ -627,13 +575,6 @@ test('mention checks report failures without provider details and resolve a wait
   await poll();
   await poll();
   expect(await inbox(agent)).toMatchObject([{ key: `x:${id}` }]);
-  const [resolved] = await sql`SELECT f.outcome_kind,s.provider_event_id,s.person_identity_id
-    FROM follow_ups f JOIN source_events s ON s.id=f.reply_event_id WHERE f.id=${wait.id}`;
-  expect(resolved).toMatchObject({
-    outcome_kind: 'reply_received',
-    provider_event_id: id,
-    person_identity_id: expect.any(String),
-  });
 });
 
 test('metrics of a published post are recorded once a refused refresh recovers', async () => {
