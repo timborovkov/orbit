@@ -1,24 +1,34 @@
 import Link from 'next/link';
 
+import { comparisonStatusLabel } from '@/app/evaluation-lists';
 import { PendingRunRefresh } from '@/app/pending-run-refresh';
 import { RunContent } from '@/app/run-content';
+import { sessionCost, SessionLog, sessionStatusLabel, SessionWork } from '@/app/session-log';
 import { ExternalLink } from '@/components/external-link';
 import { formatUtcTimestamp } from '@/lib/format';
 import type { getEvaluationComparison } from '@/lib/server/evaluation-queries';
 
 type Detail = NonNullable<Awaited<ReturnType<typeof getEvaluationComparison>>>;
 
+function sideStatus({ run, session }: Detail['left']) {
+  if (session) return sessionStatusLabel(session.status);
+  return run ? comparisonStatusLabel(run.status) : 'Waiting to start';
+}
+
 function SideColumn({
   label,
   side,
+  agentName,
   preferDraftAnswer,
   sourceLabel,
 }: {
   label: string;
   side: Detail['left'];
+  agentName: string;
   preferDraftAnswer: boolean;
   sourceLabel: string;
 }) {
+  const { run, session } = side;
   return (
     <section className="evaluation-side" aria-label={label}>
       <header className="evaluation-side-heading">
@@ -27,24 +37,32 @@ function SideColumn({
           {side.version !== null ? ` · v${side.version}` : ''}
         </h2>
         <p className="muted">{side.configName || 'Configuration snapshot'}</p>
-        {side.run ? (
-          <span className="state-label" role="status">
-            {side.run.status}
-          </span>
-        ) : (
-          <span className="state-label">Waiting</span>
-        )}
+        <span className="state-label" role="status">
+          {sideStatus(side)}
+        </span>
       </header>
-      {side.run ? (
+      {session && (
+        <>
+          <p className="muted text-sm">AI spend {sessionCost(session.spendMicros)}</p>
+          {session.lastError && <p className="form-error">{session.lastError}</p>}
+          <div className="grid min-w-0 gap-5">
+            <SessionLog session={session} agentName={agentName} />
+          </div>
+          <details className="evaluation-input">
+            <summary>Plan and notes</summary>
+            <SessionWork session={session} />
+          </details>
+        </>
+      )}
+      {run && (
         <RunContent
-          run={side.run}
-          interrupted={side.run.status === 'interrupted'}
+          run={run}
+          interrupted={run.status === 'interrupted'}
           preferDraftAnswer={preferDraftAnswer}
           sourceLabel={sourceLabel}
         />
-      ) : (
-        <p className="muted">Replay has not produced a run for this side yet.</p>
       )}
+      {!run && !session && <p className="muted">This version has not produced anything.</p>}
     </section>
   );
 }
@@ -69,19 +87,20 @@ export function EvaluationComparisonView({ detail }: { detail: Detail }) {
           </p>
         </div>
         <span className="state-label" role="status">
-          {detail.comparison.status}
+          {comparisonStatusLabel(detail.comparison.status)}
         </span>
       </div>
       <section className="evaluation-shared-input" aria-label="Shared case input">
         <h2>Shared input</h2>
-        <p className="preserve-text">{detail.comparison.caseInput}</p>
+        {detail.comparison.caseEvents.map((event, index) => (
+          <p key={index} className="preserve-text">
+            {event.body}
+          </p>
+        ))}
         {detail.externalSourceHref && (
           <ExternalLink className="person-source-link" href={detail.externalSourceHref}>
             View original on {sourceLabel}
           </ExternalLink>
-        )}
-        {detail.comparison.caseRecipients.length > 0 && (
-          <p className="muted">Recipients: {detail.comparison.caseRecipients.join(', ')}</p>
         )}
       </section>
       {detail.comparison.error && (
@@ -93,12 +112,14 @@ export function EvaluationComparisonView({ detail }: { detail: Detail }) {
         <SideColumn
           label="Configuration A"
           side={detail.left}
+          agentName={detail.comparison.agentName}
           preferDraftAnswer={preferDraftAnswer}
           sourceLabel={sourceLabel}
         />
         <SideColumn
           label="Configuration B"
           side={detail.right}
+          agentName={detail.comparison.agentName}
           preferDraftAnswer={preferDraftAnswer}
           sourceLabel={sourceLabel}
         />

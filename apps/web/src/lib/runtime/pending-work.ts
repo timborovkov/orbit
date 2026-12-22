@@ -3,6 +3,11 @@ import type { JobRecord } from '@/lib/queue/types';
 import type { JobHandler } from '@/lib/queue/worker';
 import { WEB_CRAWL_JOB } from '@/lib/research';
 import {
+  continueEvaluation,
+  failEvaluationsForStop,
+  reconcileEvaluations,
+} from '@/lib/runtime/evaluation';
+import {
   finalizeFailedFollowUpJob,
   FOLLOW_UP_JOB_TYPE,
   processFollowUpJob,
@@ -49,14 +54,23 @@ export interface PendingWorkDefinition {
 export const pendingWork: readonly PendingWorkDefinition[] = [
   {
     type: SESSION_JOB_TYPE,
-    handle: (job, signal) => runSession(job, signal),
+    async handle(job, signal) {
+      await runSession(job, signal, { preview: true });
+      if (typeof job.payload.sessionId === 'string')
+        await continueEvaluation(job.payload.sessionId);
+    },
     async onDeadLetter(job) {
       if (typeof job.payload.sessionId === 'string')
         await abandonSession(job.payload.sessionId, job.id);
     },
-    reconcile: reconcileSessions,
+    async reconcile() {
+      await reconcileSessions();
+      await reconcileEvaluations();
+    },
     async finalizeLifecycle(tx, { agentId, lifecycle }) {
-      if (lifecycle === 'stopped') await endSessionsForStop(tx, agentId);
+      if (lifecycle !== 'stopped') return;
+      await endSessionsForStop(tx, agentId);
+      await failEvaluationsForStop(tx, agentId);
     },
   },
   {

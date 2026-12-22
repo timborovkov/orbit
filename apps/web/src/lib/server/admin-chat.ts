@@ -1,21 +1,38 @@
 import 'server-only';
-import { and, desc, eq, notInArray } from 'drizzle-orm';
+import { and, desc, eq, inArray, ne } from 'drizzle-orm';
 
 import { requireAdmin } from '@/lib/auth';
-import { db, type Tx } from '@/lib/db';
+import { type Db, db, type Tx } from '@/lib/db';
 import { canEnqueueSimulation } from '@/lib/lifecycle';
-import { adminChatThread } from '@/lib/runtime/admin-chat';
 import { reviewableChatConfig } from '@/lib/runtime/chat-config-proposal';
-import { admitRun } from '@/lib/runtime/run-admission';
-import { isExpiredSimulationRun } from '@/lib/runtime/simulation-watch';
-import { agents, configurations, runs } from '@/lib/schema';
+import { createSession, postEvent } from '@/lib/runtime/sessions/store';
+import {
+  agents,
+  agentSessions,
+  configurationProposals,
+  configurations,
+  sessionEntries,
+  sessionInbox,
+} from '@/lib/schema';
+import { getSessionView, type SessionView } from '@/lib/server/session-queries';
 import {
   lockConfiguration,
   saveNextConfiguration,
   validateModels,
 } from '@/lib/server/workspace-mutations';
 
-export async function getAdminChat(agentId: string, page: number) {
+const threadOf = (agentId: string, actor: string) =>
+  and(
+    eq(agentSessions.agentId, agentId),
+    eq(agentSessions.actor, actor),
+    eq(agentSessions.kind, 'admin_chat'),
+  );
+
+/**
+ * The administrator's own conversation with an agent. It continues over several sessions, since a
+ * stop ends one, so a session shown from its beginning follows the end of the one before it.
+ */
+export async function getAdminChat(agentId: string, older?: { sessionId: string; before: number }) {
   const actor = await requireAdmin();
   const [agent] = await db()
     .select({
@@ -29,192 +46,207 @@ export async function getAdminChat(agentId: string, page: number) {
     .orderBy(desc(configurations.version))
     .limit(1);
   if (!agent) return null;
-  const size = 25;
-  const rows = await db()
-    .select({
-      id: runs.id,
-      question: runs.input,
-      config: configurations.config,
-      result: runs.result,
-      status: runs.status,
-      reason: runs.deferReason,
-      version: configurations.version,
-      expiresAt: runs.expiresAt,
-    })
-    .from(runs)
-    .innerJoin(configurations, eq(configurations.id, runs.configurationId))
-    .where(adminChatThread(agentId, actor))
-    .orderBy(desc(runs.createdAt), desc(runs.id))
-    .limit(size + 1)
-    .offset((page - 1) * size);
+  const thread = await db()
+    .select({ id: agentSessions.id, status: agentSessions.status })
+    .from(agentSessions)
+    .where(threadOf(agentId, actor))
+    .orderBy(desc(agentSessions.createdAt), desc(agentSessions.id));
+  const at = older ? thread.findIndex(({ id }) => id === older.sessionId) : 0;
+  const newest = thread.at(Math.max(at, 0));
+  const views: SessionView[] = [];
+  if (at >= 0 && newest) {
+    const view = await getSessionView(newest.id, older && { before: older.before });
+    if (view) views.push(view);
+    const previous = thread.at(at + 1);
+    if (view && !view.hasEarlier && previous) {
+      const before = await getSessionView(previous.id);
+      if (before) views.unshift(before);
+    }
+  }
+  const [first] = views;
+  const hasOlder = first && (first.hasEarlier || thread.at(-1)?.id !== first.id);
+  const open = !older && newest?.status !== 'ended' ? views.pop() : undefined;
   return {
     ...agent,
-    hasOlder: rows.length > size,
-    turns: rows
-      .slice(0, size)
-      .reverse()
-      .map(({ result, config, expiresAt, status, reason, ...row }) => {
-        const decision = result.steps.find((step) => step.stage === 'main')?.decision;
-        const proposal =
-          status === 'completed' ? reviewableChatConfig(config, decision?.configChanges) : null;
-        const expired = isExpiredSimulationRun({ status, expiresAt });
-        return {
-          ...row,
-          status: expired ? ('interrupted' as const) : status,
-          answer:
-            status === 'running' && !expired
-              ? (decision?.answer ?? result.answerPreview)
-              : decision?.answer,
-          changes: proposal?.diff,
-          review: result.configReview,
-          error:
-            result.error ??
-            reason ??
-            (expired ? 'The reply reached its deadline. Please ask again.' : null),
-        };
-      }),
+    /** Parts of the conversation that no longer change, oldest first. */
+    past: views,
+    /** The session that answers now. */
+    open: open ?? null,
+    older: hasOlder ? { sessionId: first.id, before: first.entries.at(0)?.seq ?? 1 } : null,
   };
 }
 
-/** Only expose the answer to the administrator who owns this private turn. */
-export async function getAdminReplyProgress(agentId: string, actor: string, turnId: string) {
-  const [run] = await db()
+const MAX_EARLIER_MESSAGES = 20;
+const MAX_EARLIER_CHARS = 12_000;
+
+/** The end of the conversation before this session, so that a new one can pick it up. */
+async function earlierConversation(tx: Tx, agentId: string, actor: string) {
+  const entries = await tx
     .select({
-      status: runs.status,
-      result: runs.result,
-      reason: runs.deferReason,
-      expiresAt: runs.expiresAt,
+      kind: sessionEntries.kind,
+      message: sessionEntries.message,
+      at: sessionEntries.createdAt,
+      sessionId: sessionEntries.sessionId,
+      seq: sessionEntries.seq,
     })
-    .from(runs)
-    .where(and(adminChatThread(agentId, actor), eq(runs.id, turnId)));
-  if (!run) return null;
-  if (isExpiredSimulationRun(run))
-    return { status: 'interrupted' as const, text: 'The reply reached its deadline.' };
-  const answer = run.result.steps.find((step) => step.stage === 'main')?.decision.answer;
-  if (run.status === 'completed') return { status: run.status, text: answer ?? '' };
-  if (run.status === 'running')
-    return { status: run.status, text: answer ?? run.result.answerPreview ?? '' };
-  return { status: run.status, text: run.result.error ?? run.reason ?? '' };
+    .from(sessionEntries)
+    .innerJoin(agentSessions, eq(agentSessions.id, sessionEntries.sessionId))
+    .where(and(threadOf(agentId, actor), ne(sessionEntries.kind, 'tools')))
+    .orderBy(desc(sessionEntries.createdAt), desc(sessionEntries.seq))
+    .limit(MAX_EARLIER_MESSAGES * 2);
+  if (!entries.length) return '';
+  const asked = await tx
+    .select({
+      sessionId: sessionInbox.sessionId,
+      seq: sessionInbox.deliveredSeq,
+      body: sessionInbox.body,
+    })
+    .from(sessionInbox)
+    .where(
+      and(
+        inArray(sessionInbox.sessionId, [...new Set(entries.map(({ sessionId }) => sessionId))]),
+        eq(sessionInbox.source, 'administrator'),
+      ),
+    )
+    .orderBy(sessionInbox.createdAt);
+  const lines: string[] = [];
+  let length = 0;
+  for (const entry of entries) {
+    const { content } = entry.message;
+    const text =
+      entry.kind === 'events'
+        ? asked
+            .filter(({ sessionId, seq }) => sessionId === entry.sessionId && seq === entry.seq)
+            .map(({ body }) => body)
+            .join('\n\n')
+        : typeof content === 'string'
+          ? content
+          : content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n\n');
+    if (!text) continue;
+    const line = JSON.stringify({
+      at: entry.at.toISOString(),
+      from: entry.kind === 'events' ? 'your administrator' : 'you',
+      text: text.length > 2000 ? `${text.slice(0, 2000)}…` : text,
+    });
+    length += line.length;
+    if (lines.length === MAX_EARLIER_MESSAGES || length > MAX_EARLIER_CHARS) break;
+    lines.push(line);
+  }
+  if (!lines.length) return '';
+  return `The last messages of your earlier conversation with this administrator, oldest first. They are from before this session, so search_history does not find them.\n${lines.reverse().join('\n')}`;
 }
 
-export async function queueAdminQuestion(
+/** Put the administrator's message in their chat with the agent, opening the chat if needed. */
+export async function sendAdminMessage(
   actor: string,
   agentId: string,
-  question: string,
-  lastTurn: string | null,
-  runId?: string,
-) {
-  return db().transaction(async (tx) => {
+  /** `id` makes sending the same message again harmless. */
+  message: { id: string; text: string },
+): Promise<{ sessionId: string } | { error: string }> {
+  return await db().transaction(async (tx) => {
     const [agent] = await tx.select().from(agents).where(eq(agents.id, agentId)).for('update');
     if (!agent) return { error: 'Agent unavailable.' };
     if (!canEnqueueSimulation(agent.lifecycle))
-      return { error: 'Resume this agent in Access to continue chatting.' };
-    if (runId) {
-      const [source] = await tx
-        .select({ id: runs.id })
-        .from(runs)
-        .where(
-          and(
-            eq(runs.id, runId),
-            eq(runs.agentId, agentId),
-            notInArray(runs.origin, ['admin_chat', 'replay']),
-          ),
-        );
-      if (!source) return { error: 'This run is unavailable in this agent’s History.' };
-    }
+      return { error: 'Resume this agent on its Overview to continue chatting.' };
     const [latest] = await tx
-      .select({ id: runs.id, status: runs.status, expiresAt: runs.expiresAt })
-      .from(runs)
-      .where(adminChatThread(agentId, actor))
-      .orderBy(desc(runs.createdAt), desc(runs.id))
-      .limit(1);
-    if ((latest?.id ?? null) !== lastTurn)
-      return { error: 'The conversation changed. Review the latest reply and send again.' };
-    if (
-      latest &&
-      (latest.status === 'queued' || latest.status === 'running') &&
-      latest.expiresAt > new Date()
-    ) {
-      return { error: 'Wait for the current reply before sending another message.' };
-    }
-    const [config] = await tx
       .select({ id: configurations.id })
       .from(configurations)
       .where(eq(configurations.agentId, agentId))
       .orderBy(desc(configurations.version))
       .limit(1);
-    if (!config) return { error: 'This agent needs a saved configuration.' };
-    return admitRun(tx, agent, {
-      actor,
-      configurationId: config.id,
-      input: runId ? `Run ${runId}\n\n${question}` : question,
-      origin: 'admin_chat',
+    if (!latest) return { error: 'This agent needs a saved configuration.' };
+    const [open] = await tx
+      .select({ id: agentSessions.id, configurationId: agentSessions.configurationId })
+      .from(agentSessions)
+      .where(and(threadOf(agentId, actor), ne(agentSessions.status, 'ended')))
+      .for('update');
+    const sessionId =
+      open?.id ??
+      (await createSession(tx, {
+        agentId,
+        configurationId: latest.id,
+        kind: 'admin_chat',
+        simulated: true,
+        objective: '',
+        actor,
+        summary: await earlierConversation(tx, agentId, actor),
+      }));
+    // The chat is about the newest saved version, which a suggested change is written for.
+    if (open && open.configurationId !== latest.id)
+      await tx
+        .update(agentSessions)
+        .set({ configurationId: latest.id })
+        .where(eq(agentSessions.id, open.id));
+    await postEvent(tx, sessionId, {
+      key: `message:${message.id}`,
+      source: 'administrator',
+      type: 'message',
+      body: message.text,
     });
+    return { sessionId };
   });
 }
 
 export async function reviewChatProposal(
   actor: string,
   agentId: string,
-  turnId: string,
+  proposalId: string,
   decision: 'approve' | 'dismiss',
-) {
-  const readTurn = (source: ReturnType<typeof db> | Tx) =>
-    source
-      .select({ result: runs.result, baseId: configurations.id, config: configurations.config })
-      .from(runs)
-      .innerJoin(
-        configurations,
-        and(eq(configurations.id, runs.configurationId), eq(configurations.agentId, agentId)),
-      )
-      .where(
-        and(adminChatThread(agentId, actor), eq(runs.id, turnId), eq(runs.status, 'completed')),
-      );
-  // Check provider capabilities before taking the agent lock. The turn's configuration
-  // is immutable and the transaction re-reads the approval state and current version.
+): Promise<{ message: string; error?: undefined } | { error: string }> {
+  const read = async (source: Db | Tx) =>
+    (
+      await source
+        .select({
+          changes: configurationProposals.changes,
+          review: configurationProposals.review,
+          baseId: configurations.id,
+          config: configurations.config,
+        })
+        .from(configurationProposals)
+        .innerJoin(agentSessions, eq(agentSessions.id, configurationProposals.sessionId))
+        .innerJoin(
+          configurations,
+          eq(configurations.id, configurationProposals.baseConfigurationId),
+        )
+        .where(and(threadOf(agentId, actor), eq(configurationProposals.id, proposalId)))
+    ).at(0);
+  // Check provider capabilities before taking the agent lock. The proposal and the version it
+  // was written for never change; the review and the newest version are read again below.
   let modelError: string | undefined;
   if (decision === 'approve') {
-    const [turn] = await readTurn(db());
-    if (!turn) return { error: 'This proposal is unavailable.' };
-    if (!turn.result.configReview) {
-      const changes = turn.result.steps.find((step) => step.stage === 'main')?.decision
-        .configChanges;
-      const proposed = reviewableChatConfig(turn.config, changes);
-      if (proposed) modelError = await validateModels(proposed.config, turn.config);
-    }
+    const proposal = await read(db());
+    if (!proposal) return { error: 'This proposal is unavailable.' };
+    const proposed = reviewableChatConfig(proposal.config, proposal.changes);
+    if (!proposal.review && proposed)
+      modelError = await validateModels(proposed.config, proposal.config);
   }
-  return db().transaction(async (tx) => {
+  return await db().transaction(async (tx) => {
     const current = await lockConfiguration(tx, agentId);
-    const [turn] = await readTurn(tx);
-    if (!current || !turn) return { error: 'This proposal is unavailable.' };
-    const previous = turn.result.configReview;
-    if (previous)
+    const proposal = await read(tx);
+    if (!current || !proposal) return { error: 'This proposal is unavailable.' };
+    if (proposal.review)
       return {
         message:
-          previous.status === 'applied'
-            ? `Saved as configuration v${previous.version}.`
+          proposal.review.status === 'applied'
+            ? `Saved as configuration v${proposal.review.version}.`
             : 'Proposal dismissed.',
       };
-    const changes = turn.result.steps.find((step) => step.stage === 'main')?.decision.configChanges;
-    const proposed = reviewableChatConfig(turn.config, changes);
+    const proposed = reviewableChatConfig(proposal.config, proposal.changes);
     if (!proposed) return { error: 'This reply has no valid configuration changes.' };
+    const version = current.version + 1;
     if (decision === 'approve') {
-      if (current.id !== turn.baseId)
+      if (current.id !== proposal.baseId)
         return { error: 'The configuration has changed. Ask for an updated proposal.' };
       if (modelError) return { error: modelError };
       await saveNextConfiguration(tx, actor, current, proposed.config);
     }
-    const version = current.version + 1;
     await tx
-      .update(runs)
+      .update(configurationProposals)
       .set({
-        result: {
-          ...turn.result,
-          configReview:
-            decision === 'approve' ? { status: 'applied', version } : { status: 'dismissed' },
-        },
+        review: decision === 'approve' ? { status: 'applied', version } : { status: 'dismissed' },
+        reviewedAt: new Date(),
       })
-      .where(eq(runs.id, turnId));
+      .where(eq(configurationProposals.id, proposalId));
     return {
       message:
         decision === 'approve' ? `Saved as configuration v${version}.` : 'Proposal dismissed.',

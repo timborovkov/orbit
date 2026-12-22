@@ -1,4 +1,5 @@
 import { and, eq, inArray, sql } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 
 import { notifyApprovalPending } from '@/lib/approvals/notify';
 import { actionNeedsApproval, mergeApprovalTools } from '@/lib/approvals/rules';
@@ -51,6 +52,7 @@ import {
   policyDecisions,
   runMemoryEvidence,
   runs,
+  type SessionKind,
   skills,
   usageCounters,
 } from '@/lib/schema';
@@ -63,6 +65,8 @@ import {
   type ToolStage,
 } from '@/lib/tool-access';
 import { isTregCapability, isTregOperation } from '@/lib/treg';
+
+const parentSessions = alias(agentSessions, 'parent_session');
 
 export type PolicyDecision = 'allow' | 'deny' | 'needs-approval' | 'suppressed';
 
@@ -172,11 +176,13 @@ export async function loadPolicyContext(
         await store
           .select({
             id: agentSessions.id,
-            kind: agentSessions.kind,
+            // A delegated task is bound by whatever its parent is for.
+            kind: sql<SessionKind>`coalesce(${parentSessions.kind}, ${agentSessions.kind})`,
             simulated: agentSessions.simulated,
             memorySnapshot: agentSessions.memorySnapshot,
           })
           .from(agentSessions)
+          .leftJoin(parentSessions, eq(parentSessions.id, agentSessions.parentId))
           .where(and(eq(agentSessions.id, options.sessionId), eq(agentSessions.agentId, agentId)))
       ).at(0)
     : undefined;
@@ -227,8 +233,10 @@ export async function loadPolicyContext(
     toolContext: {
       replay: runRow?.origin === 'replay',
       introductionWork: runRow?.introductionWork,
-      flow: runRow?.flow ?? defaultToolFlow(session?.simulated ? 'playground' : runRow?.origin),
-      channel: runRow && (channelForRun(runRow)?.id ?? runRow.origin),
+      flow: runRow?.flow ?? defaultToolFlow(session ? sessionToolFlow(session) : runRow?.origin),
+      channel: runRow
+        ? (channelForRun(runRow)?.id ?? runRow.origin)
+        : session && sessionToolFlow(session),
     },
     approvalTools: mergeApprovalTools(approval.approvalTools, global?.approvalTools),
     approvalSpendCents: approval.approvalSpendCents,
@@ -254,6 +262,16 @@ export async function loadPolicyContext(
       activeRuns,
     },
   };
+}
+
+/** The flow an administrator's tool exceptions name for this session. */
+function sessionToolFlow({
+  kind,
+  simulated,
+}: Pick<NonNullable<PolicyContext['session']>, 'kind' | 'simulated'>) {
+  if (kind === 'admin_chat') return kind;
+  if (kind === 'evaluation') return 'replay';
+  return simulated ? 'playground' : undefined;
 }
 
 /** Whether a live run or session is asking, rather than an administrator or a detached check. */

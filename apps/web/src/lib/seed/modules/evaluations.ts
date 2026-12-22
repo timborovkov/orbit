@@ -1,4 +1,5 @@
-import { evaluationCases, evaluationComparisons, runs } from '@/lib/schema';
+import { evaluationCases, evaluationComparisons } from '@/lib/schema';
+import { seedConversation } from '@/lib/seed/conversation';
 import {
   DEMO_ACTOR,
   DEMO_AGENTS,
@@ -6,7 +7,7 @@ import {
   DEMO_EMAIL,
   DEMO_EVAL_CASES,
   DEMO_EVAL_COMPARISONS,
-  DEMO_EVAL_REPLAY_RUNS,
+  DEMO_EVAL_SESSIONS,
   DEMO_RUNS,
 } from '@/lib/seed/ids';
 import type { SeedModule } from '@/lib/seed/types';
@@ -21,6 +22,9 @@ export const DEMO_SARAH_EMAIL_CASE_INPUT = JSON.stringify({
   previousMessages: [],
 });
 
+const LEAD_POST =
+  'Looking for a CRM that helps founders follow up without sounding robotic. Any recommendations?';
+
 export const evaluationsModule: SeedModule = {
   name: 'evaluations',
   async apply({ tx, now }) {
@@ -33,9 +37,7 @@ export const evaluationsModule: SeedModule = {
           title: 'Demo: inbound lead post',
           sourceKind: 'playground',
           sourceRunId: DEMO_RUNS.johnSucceeded,
-          input:
-            'Looking for a CRM that helps founders follow up without sounding robotic. Any recommendations?',
-          recipients: [],
+          events: [{ source: 'external', type: 'test.event', body: LEAD_POST }],
           actor: DEMO_ACTOR,
           createdAt: now,
         },
@@ -45,95 +47,42 @@ export const evaluationsModule: SeedModule = {
           title: 'Demo: invoice email',
           sourceKind: 'email',
           sourceEmailMessageId: DEMO_EMAIL.messageId,
-          input: DEMO_SARAH_EMAIL_CASE_INPUT,
-          recipients: [],
+          events: [{ source: 'external', type: 'email.event', body: DEMO_SARAH_EMAIL_CASE_INPUT }],
           actor: DEMO_ACTOR,
           createdAt: now,
         },
       ])
       .onConflictDoNothing();
 
-    await tx
-      .insert(runs)
-      .values([
+    for (const [id, configurationId, answer] of [
+      [
+        DEMO_EVAL_SESSIONS.johnLeft,
+        DEMO_CONFIGS.johnV1,
+        'Happy to share how Orbit helps founders stay personal at scale.',
+      ],
+      [
+        DEMO_EVAL_SESSIONS.johnRight,
+        DEMO_CONFIGS.johnV2,
+        'Orbit keeps follow-ups human. I can walk you through a short demo.',
+      ],
+    ])
+      await seedConversation(
+        tx,
         {
-          id: DEMO_EVAL_REPLAY_RUNS.johnLeft,
+          id,
           agentId: DEMO_AGENTS.john,
-          configurationId: DEMO_CONFIGS.johnV1,
-          origin: 'replay',
-          input:
-            'Looking for a CRM that helps founders follow up without sounding robotic. Any recommendations?',
-          status: 'completed',
+          configurationId,
+          kind: 'evaluation',
+          status: 'ended',
+          objective: '',
           actor: DEMO_ACTOR,
-          expiresAt: now,
-          finishedAt: now,
-          result: {
-            error: null,
-            actions: [
-              {
-                type: 'reply',
-                draft: 'Happy to share how Orbit helps founders stay personal at scale.',
-                reason: 'Relevant sales opportunity',
-                policy: 'suppressed',
-                effect: 'Replay execution suppresses all external writes.',
-              },
-            ],
-            steps: [
-              {
-                stage: 'main',
-                model: 'demo/fixture',
-                inputTokens: 12,
-                outputTokens: 24,
-                decision: {
-                  relevant: true,
-                  priority: 0.8,
-                  reason: 'Sales-relevant inbound',
-                  actions: [{ type: 'reply', reason: 'Offer help', draft: '…' }],
-                },
-              },
-            ],
-          },
+          spendMicros: 1800,
+          createdAt: now,
+          endedAt: now,
         },
-        {
-          id: DEMO_EVAL_REPLAY_RUNS.johnRight,
-          agentId: DEMO_AGENTS.john,
-          configurationId: DEMO_CONFIGS.johnV2,
-          origin: 'replay',
-          input:
-            'Looking for a CRM that helps founders follow up without sounding robotic. Any recommendations?',
-          status: 'completed',
-          actor: DEMO_ACTOR,
-          expiresAt: now,
-          finishedAt: now,
-          result: {
-            error: null,
-            actions: [
-              {
-                type: 'reply',
-                draft: 'Orbit keeps follow-ups human — I can walk you through a short demo.',
-                reason: 'Stronger CTA in v2',
-                policy: 'suppressed',
-                effect: 'Replay execution suppresses all external writes.',
-              },
-            ],
-            steps: [
-              {
-                stage: 'main',
-                model: 'demo/fixture',
-                inputTokens: 12,
-                outputTokens: 28,
-                decision: {
-                  relevant: true,
-                  priority: 0.85,
-                  reason: 'Sales-relevant inbound',
-                  actions: [{ type: 'reply', reason: 'Offer demo', draft: '…' }],
-                },
-              },
-            ],
-          },
-        },
-      ])
-      .onConflictDoNothing();
+        { key: 'case:0', source: 'external', type: 'test.event', body: LEAD_POST },
+        answer,
+      );
 
     await tx
       .insert(evaluationComparisons)
@@ -143,8 +92,8 @@ export const evaluationsModule: SeedModule = {
         caseId: DEMO_EVAL_CASES.johnPlayground,
         leftConfigurationId: DEMO_CONFIGS.johnV1,
         rightConfigurationId: DEMO_CONFIGS.johnV2,
-        leftRunId: DEMO_EVAL_REPLAY_RUNS.johnLeft,
-        rightRunId: DEMO_EVAL_REPLAY_RUNS.johnRight,
+        leftSessionId: DEMO_EVAL_SESSIONS.johnLeft,
+        rightSessionId: DEMO_EVAL_SESSIONS.johnRight,
         status: 'completed',
         actor: DEMO_ACTOR,
         createdAt: now,

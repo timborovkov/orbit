@@ -28,6 +28,14 @@ export interface EvaluationComparisonRow {
   error: string | null;
 }
 
+const statusLabels: Record<string, string> = {
+  queued: 'Waiting to start',
+  running: 'Working on it',
+  completed: 'Done',
+  failed: 'Failed',
+};
+export const comparisonStatusLabel = (status: string) => statusLabels[status] ?? 'Stopped early';
+
 function CaseSource({ sourceLabel, externalSourceHref }: EvaluationCaseRow) {
   return externalSourceHref ? (
     <ExternalLink className="person-source-link" href={externalSourceHref}>
@@ -50,13 +58,13 @@ export function EvaluationLists({
       <section aria-labelledby="cases-heading">
         <div className="editor-section-heading">
           <h2 id="cases-heading">Saved cases</h2>
-          <p className="muted">Reusable inputs from saved runs and inbound messages.</p>
+          <p className="muted">Things the agent received, saved to compare versions on.</p>
         </div>
         {cases.length === 0 && (
           <LibraryEmpty
             icon={<FlaskConical />}
             title="No cases yet"
-            description="Save a run or inbound message from the agent workspace."
+            description="Save a try or an inbound message from the agent’s pages."
           />
         )}
         {cases.length > 0 && (
@@ -163,7 +171,7 @@ export function EvaluationLists({
                       </td>
                       <td>{row.agentName}</td>
                       <td>
-                        <span className="state-label">{row.status}</span>
+                        <span className="state-label">{comparisonStatusLabel(row.status)}</span>
                       </td>
                       <td>
                         <time dateTime={row.createdAt}>
@@ -184,7 +192,8 @@ export function EvaluationLists({
                     </div>
                     {row.error && <div className="library-secondary">{row.error}</div>}
                     <div className="library-meta">
-                      {row.agentName} · <span className="state-label">{row.status}</span> ·{' '}
+                      {row.agentName} ·{' '}
+                      <span className="state-label">{comparisonStatusLabel(row.status)}</span> ·{' '}
                       <time dateTime={row.createdAt}>
                         {formatUtcTimestamp(new Date(row.createdAt))}
                       </time>

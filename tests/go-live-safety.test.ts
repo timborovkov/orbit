@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 
 import postgres from 'postgres';
 
-import { completeRun } from './completed-run';
+import { completeTry } from './completed-try';
 import './shim-server-only';
 
 import { db } from '@/lib/db';
@@ -17,7 +17,7 @@ import { routineActionPolicy } from '@/lib/runtime/routines/responses';
 import { X_DISCOVERY_ROUTINE } from '@/lib/runtime/routines/settings';
 import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 import { addDoNotContact, removeDoNotContact } from '@/lib/server/do-not-contact';
-import { persistLifecycle } from '@/lib/server/lifecycle-mutations';
+import { liveBlocker, persistLifecycle } from '@/lib/server/lifecycle-mutations';
 import { persistMcpConnection } from '@/lib/server/mcp-mutations';
 import { persistRoutineSetting } from '@/lib/server/routine-mutations';
 import { persistConfigurationSection } from '@/lib/server/workspace-mutations';
@@ -76,20 +76,24 @@ const audits = async () =>
     ({ action }) => action,
   );
 
-test('an agent goes live only once the version it would run has finished a run', async () => {
+test('an agent goes live only once the version it would run has been tried to the end', async () => {
   const id = await agent();
-  const refused = { error: expect.stringContaining('has not completed a run') };
+  const refused = { error: expect.stringContaining('has not been checked') };
   expect(await persistLifecycle(actor, id, 'live')).toEqual(refused);
-  const checked = await completeRun(sql, id);
-  await sql`update simulation_runs set status = 'failed' where id = ${checked}`;
+  const checked = await completeTry(sql, id);
+  // A try that stopped in the middle of a step shows nothing, whatever its status.
+  await sql`insert into session_tool_calls (session_id, seq, position, call_id, tool, input, status)
+    values (${checked}, 1, 0, 'call_0', 'web_read', '{}', 'done')`;
   expect(await persistLifecycle(actor, id, 'live')).toEqual(refused);
-  await sql`update simulation_runs set status = 'completed' where id = ${checked}`;
+  // Choosing to wait is an end.
+  await sql`update session_tool_calls set tool = 'sleep' where session_id = ${checked}`;
+  expect(await liveBlocker(db(), id)).toBeNull();
 
   // A newer version starts unchecked.
   await sql`insert into agent_configurations (agent_id, version, config, actor)
     select agent_id, 2, config, actor from agent_configurations where agent_id = ${id}`;
   expect(await persistLifecycle(actor, id, 'live')).toEqual(refused);
-  await completeRun(sql, id);
+  await completeTry(sql, id);
   expect(await persistLifecycle(actor, id, 'live')).toHaveProperty('message');
   const [row] = await sql`select lifecycle from agents where id = ${id}`;
   expect(row.lifecycle).toBe('live');

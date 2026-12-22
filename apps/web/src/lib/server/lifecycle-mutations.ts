@@ -1,6 +1,6 @@
 import 'server-only';
 
-import { and, desc, eq, inArray, isNull, or } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 
 import { type AgentBudgets, budgetDefaults, budgetsSchema, parseBudgets } from '@/lib/budgets';
 import { type Db, db, type Tx } from '@/lib/db';
@@ -18,34 +18,43 @@ import { scheduleChannelWork } from '@/lib/runtime/channels/registry';
 import { configSchema } from '@/lib/runtime/config';
 import {
   agents,
+  agentSessions,
   type ApprovalSettings,
   audit,
   configurations,
   evaluationComparisons,
-  runs,
+  sessionEntries,
+  sessionToolCalls,
 } from '@/lib/schema';
 import { releaseDraftHold } from '@/lib/server/workspace-mutations';
 
 /**
- * Why the agent may not go live yet: the version it would run has never finished a run, or its
- * newest evaluation failed. Playground, evaluation and shadow runs all count as a check.
+ * Why the agent may not go live yet: the version it would run has never been tried to the end, or
+ * its newest evaluation failed.
  */
 export async function liveBlocker(tx: Tx | Db, agentId: string) {
   const configurationId = await activeConfigurationId(tx, agentId);
   if (!configurationId) return 'Write the brief before going live.';
   const [checked] = await tx
-    .select({ id: runs.id })
-    .from(runs)
+    .select({ id: agentSessions.id })
+    .from(agentSessions)
+    .innerJoin(sessionEntries, eq(sessionEntries.sessionId, agentSessions.id))
     .where(
       and(
-        eq(runs.agentId, agentId),
-        eq(runs.configurationId, configurationId),
-        eq(runs.status, 'completed'),
+        eq(agentSessions.agentId, agentId),
+        eq(agentSessions.configurationId, configurationId),
+        inArray(agentSessions.kind, ['playground', 'evaluation']),
+        eq(sessionEntries.kind, 'assistant'),
+        // The agent came to an end by itself: it answered, or chose to wait.
+        sql`NOT EXISTS (SELECT 1 FROM ${sessionToolCalls}
+          WHERE ${sessionToolCalls.sessionId} = ${sessionEntries.sessionId}
+            AND ${sessionToolCalls.seq} = ${sessionEntries.seq}
+            AND (${sessionToolCalls.tool} <> 'sleep' OR ${sessionToolCalls.status} <> 'done'))`,
       ),
     )
     .limit(1);
   if (!checked)
-    return 'This version has not completed a run yet. Try it out or run an evaluation, then go live.';
+    return 'This version has not been checked yet. Try it out or run an evaluation, then go live.';
   const [evaluated] = await tx
     .select({ status: evaluationComparisons.status })
     .from(evaluationComparisons)

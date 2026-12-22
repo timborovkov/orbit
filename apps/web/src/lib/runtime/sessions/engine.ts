@@ -29,6 +29,7 @@ import {
   recordStep,
   recordSummary,
   releaseSession,
+  savePreview,
   SessionLostError,
   sleepSession,
   storable,
@@ -63,6 +64,8 @@ export interface EngineOptions {
   loadTools?: (context: ToolContext) => Promise<Toolbox>;
   fetchImpl?: typeof fetch;
   turnSteps?: number;
+  /** Save answers as they are written, in sessions that an administrator is watching. */
+  preview?: boolean;
 }
 
 /** Run one job's worth of a session: think, act, see the result, and repeat. */
@@ -160,6 +163,10 @@ async function takeSteps({
       system: systemPrompt(session, config),
       messages: buildMessages(session, entries, agentClock(agentTimeZone(config))),
       tools,
+      onPreview:
+        options.preview && (session.kind === 'admin_chat' || session.kind === 'playground')
+          ? (text) => savePreview(sessionId, token, text)
+          : undefined,
       onContextLength: (length) => (old = entriesToCompact(entries, length)).length > 0,
     });
     if (!reply) {
@@ -304,6 +311,8 @@ async function perform(
       ...action,
       readOnly: tool.effect === 'read',
       idempotencyKey: key,
+      // Marks what the agent did, as opposed to what it looked at.
+      callKey: tool.effect === 'write' ? key : undefined,
       executionToken: token,
     });
     if (verdict.decision !== 'allow') return refusal(verdict);
@@ -449,7 +458,9 @@ async function stopAfterError(id: string, token: string, error: unknown) {
     return;
   }
   if (error instanceof MissingOpenRouterCredentialError) {
-    await closeSession(id, { error: error.message }, token);
+    const missing =
+      'No OpenRouter credential available. Save a key for this agent under Settings, or set OPENROUTER_API_KEY on the server.';
+    await closeSession(id, { error: missing }, token);
     return;
   }
   // Anything else is ours or the database's: the queue retries the job with its own backoff.

@@ -1,8 +1,6 @@
 import Link from 'next/link';
 
-import { z } from 'zod';
-
-import { MEMORY_LIMIT, memoryEvidenceHref, type MemoryRef } from '@/lib/runtime/memory/types';
+import { memoryEvidenceHref, type MemoryRef } from '@/lib/runtime/memory/types';
 
 export function MemoryCitations({
   agentId,
@@ -23,11 +21,4 @@ export function MemoryCitations({
       ))}
     </ul>
   );
-}
-
-const memoryReferences = z.array(z.object({ id: z.uuid(), revision: z.uuid() })).max(MEMORY_LIMIT);
-
-export function MemoryToolResult({ agentId, output }: { agentId: string; output: unknown }) {
-  const parsed = memoryReferences.safeParse(output);
-  return parsed.success ? <MemoryCitations agentId={agentId} references={parsed.data} /> : null;
 }

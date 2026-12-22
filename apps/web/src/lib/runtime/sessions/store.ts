@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import type { ModelMessage } from 'ai';
-import { and, asc, eq, gte, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, isNull, or, sql } from 'drizzle-orm';
 
 import { db, type Tx } from '@/lib/db';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
@@ -106,6 +106,7 @@ export async function createSession(
     | 'actor'
     | 'parentId'
     | 'parentCall'
+    | 'summary'
     | 'memorySnapshot'
   >,
 ) {
@@ -267,9 +268,13 @@ export async function appendEntry(
   message: ModelMessage,
 ) {
   const seq = session.nextSeq;
-  await tx
-    .insert(sessionEntries)
-    .values({ sessionId: session.id, seq, kind, message: storable(message) });
+  await tx.insert(sessionEntries).values({
+    sessionId: session.id,
+    seq,
+    kind,
+    message: storable(message),
+    configurationId: session.configurationId,
+  });
   await change(tx, session.id, { nextSeq: seq + 1 });
   return seq;
 }
@@ -335,6 +340,7 @@ export async function recordStep(
     await change(tx, id, {
       failures: 0,
       lastError: null,
+      preview: '',
       spendMicros: session.spendMicros + step.costMicros,
     });
     if (!step.message) return;
@@ -419,6 +425,7 @@ export async function sleepSession(
       jobId: options.at ? await enqueue(tx, session, options.at) : null,
       lastError: options.error ?? null,
       failures: options.failures ?? 0,
+      preview: '',
     });
     return true;
   });
@@ -431,11 +438,19 @@ export async function yieldSession(id: string, token: string) {
   );
 }
 
+/** Show whoever is watching what the model has written so far. */
+export async function savePreview(id: string, token: string, text: string) {
+  await db()
+    .update(agentSessions)
+    .set({ preview: storable(text.slice(0, 16_000)) })
+    .where(and(eq(agentSessions.id, id), eq(agentSessions.executionToken, token)));
+}
+
 /** Let go without a new job. `reconcileSessions` continues it when the agent is active. */
 export async function releaseSession(id: string, token: string) {
   await db()
     .update(agentSessions)
-    .set({ executionToken: null, updatedAt: new Date() })
+    .set({ executionToken: null, preview: '', updatedAt: new Date() })
     .where(and(eq(agentSessions.id, id), eq(agentSessions.executionToken, token)));
 }
 
@@ -473,7 +488,13 @@ export async function closeSession(
       });
       return;
     }
-    const ended = { endedAt: new Date(), executionToken: null, wakeAt: null, jobId: null };
+    const ended = {
+      endedAt: new Date(),
+      executionToken: null,
+      wakeAt: null,
+      jobId: null,
+      preview: '',
+    };
     const failed = 'error' in outcome;
     await change(tx, id, {
       ...ended,
@@ -497,6 +518,32 @@ export async function closeSession(
         body: `Task: ${session.objective}\n\n${failed ? `Failed: ${outcome.error}` : `Report: ${outcome.report}`}`,
       });
   });
+}
+
+/** End a session and its tasks, whoever holds them. */
+export async function endSession(tx: Tx, id: string) {
+  await tx
+    .select({ id: agentSessions.id })
+    .from(agentSessions)
+    .where(eq(agentSessions.id, id))
+    .for('update');
+  await tx
+    .update(agentSessions)
+    .set({
+      status: 'ended',
+      endedAt: new Date(),
+      executionToken: null,
+      wakeAt: null,
+      jobId: null,
+      preview: '',
+      updatedAt: new Date(),
+    })
+    .where(
+      and(
+        or(eq(agentSessions.id, id), eq(agentSessions.parentId, id)),
+        inArray(agentSessions.status, ['awake', 'sleeping']),
+      ),
+    );
 }
 
 /** The queue gave up on the job that was running this session. */
@@ -570,6 +617,7 @@ export async function endSessionsForStop(tx: Tx, agentId: string) {
       executionToken: null,
       wakeAt: null,
       jobId: null,
+      preview: '',
       lastError: 'The agent was stopped.',
     });
 }
