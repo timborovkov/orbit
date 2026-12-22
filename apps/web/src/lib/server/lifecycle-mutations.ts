@@ -3,7 +3,7 @@ import 'server-only';
 import { and, desc, eq, inArray, isNull, or } from 'drizzle-orm';
 
 import { type AgentBudgets, budgetDefaults, budgetsSchema, parseBudgets } from '@/lib/budgets';
-import { db, type Tx } from '@/lib/db';
+import { type Db, db, type Tx } from '@/lib/db';
 import {
   canAcceptBackgroundWork,
   lifecycleLabels,
@@ -30,9 +30,9 @@ import { releaseDraftHold } from '@/lib/server/workspace-mutations';
  * Why the agent may not go live yet: the version it would run has never finished a run, or its
  * newest evaluation failed. Playground, evaluation and shadow runs all count as a check.
  */
-async function liveBlocker(tx: Tx, agentId: string) {
+export async function liveBlocker(tx: Tx | Db, agentId: string) {
   const configurationId = await activeConfigurationId(tx, agentId);
-  if (!configurationId) return 'Save a configuration before going live.';
+  if (!configurationId) return 'Write the brief before going live.';
   const [checked] = await tx
     .select({ id: runs.id })
     .from(runs)
@@ -45,7 +45,7 @@ async function liveBlocker(tx: Tx, agentId: string) {
     )
     .limit(1);
   if (!checked)
-    return 'This version has not completed a run yet. Test it in the Playground or an evaluation, then go live.';
+    return 'This version has not completed a run yet. Try it out or run an evaluation, then go live.';
   const [evaluated] = await tx
     .select({ status: evaluationComparisons.status })
     .from(evaluationComparisons)
@@ -94,7 +94,7 @@ export async function persistLifecycle(
       };
     }
     if (agent.lifecycle === parsed.data) {
-      return { message: `Lifecycle already ${lifecycleLabels[parsed.data].toLowerCase()}.` };
+      return { message: `Already in ${lifecycleLabels[parsed.data].toLowerCase()} mode.` };
     }
 
     if (parsed.data === 'live') {
@@ -138,8 +138,8 @@ export async function persistLifecycle(
     return {
       message:
         parsed.data === 'live'
-          ? 'Live lifecycle saved. Channel actions can dispatch when policy allows.'
-          : `Lifecycle set to ${lifecycleLabels[parsed.data].toLowerCase()}.`,
+          ? `${agent.name} is live.`
+          : `${agent.name} is now in ${lifecycleLabels[parsed.data].toLowerCase()} mode.`,
     };
   });
 }
@@ -172,7 +172,7 @@ export async function persistBudgets(
     },
   );
   if ('error' in result) return result;
-  return { message: 'Budgets saved.', budgets: result.budgets };
+  return { message: 'Limits saved.', budgets: result.budgets };
 }
 
 export async function persistApprovalTools(

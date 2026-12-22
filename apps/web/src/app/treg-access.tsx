@@ -1,9 +1,5 @@
 'use client';
 
-import Link from 'next/link';
-
-import { Building2, Globe, MailCheck, Network, Search, Users } from 'lucide-react';
-
 import { saveTregAccess, saveTregCredential } from '@/actions/research';
 import { saveTregCaps } from '@/actions/treg-catalog';
 import { AccessCredentialForms } from '@/app/access-credential-forms';
@@ -16,9 +12,9 @@ import type { assignedCatalog, recentTregActivity } from '@/lib/server/treg-cata
 import { isTregOperation, type TregKeySource, tregOperations } from '@/lib/treg';
 
 const keyLabels = {
-  agent: 'Agent key',
-  environment: 'Environment default',
-  missing: 'Treg API key required',
+  agent: 'Connected with its own key.',
+  environment: 'Connected with the shared key. Add one here to bill this agent separately.',
+  missing: 'Not connected. These lookups need a key from your Treg account.',
 };
 
 export function TregAccess({
@@ -38,39 +34,20 @@ export function TregAccess({
   enabledTools: string[];
   keySource: TregKeySource;
 }) {
-  const icons: Record<string, typeof Search> = {
-    'treg.web.search': Globe,
-    'treg.google.serp.organic': Search,
-    'treg.people.search': Users,
-    'treg.companies.enrich': Building2,
-    'treg.people.email.verify': MailCheck,
-  };
   const grants = new Set(enabledTools.filter(isTregOperation));
   return (
     <div className="research-access">
       <section aria-labelledby="treg-tools">
         <div className="editor-section-heading">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 id="treg-tools">
-              <Network className="mr-2 inline size-5 text-primary" />
-              Treg tools
-            </h2>
-            <div className="flex flex-wrap items-center gap-2">
-              <a className="text-sm underline" href="#treg-key">
-                {keyLabels[keySource]}
-              </a>
-              <span className="state-label">{grants.size + catalogGrants.length} granted</span>
-            </div>
-          </div>
+          <h2 id="treg-tools">Company and people data</h2>
           <p className="muted">
-            Suggested lookups use your Treg balance. Each grant applies across all flows unless you
-            add a tool exception.
+            Paid lookups from Treg. Each one the agent uses is charged to your Treg balance.
           </p>
         </div>
         <WorkspaceForm
           key={JSON.stringify([agentId, [...grants]])}
           action={saveTregAccess}
-          label="Save Treg access"
+          label="Save lookups"
           saveState
         >
           <input type="hidden" name="revision" value={revision} />
@@ -82,13 +59,7 @@ export function TregAccess({
                 orientation="horizontal"
                 className="research-tool-row items-center justify-between gap-4"
               >
-                <FieldLabel htmlFor={id}>
-                  {(() => {
-                    const Icon = icons[id] ?? Search;
-                    return <Icon className="size-4 text-muted-foreground" aria-hidden="true" />;
-                  })()}
-                  {label}
-                </FieldLabel>
+                <FieldLabel htmlFor={id}>{label}</FieldLabel>
                 <Switch
                   id={id}
                   name="tools"
@@ -100,13 +71,21 @@ export function TregAccess({
           </div>
         </WorkspaceForm>
       </section>
-      <TregCatalog agentId={agentId} revision={revision} grants={catalogGrants} />
+      <details className="form-disclosure" open={catalogGrants.length > 0}>
+        <summary>
+          More lookups from Treg
+          {catalogGrants.length > 0 && (
+            <span className="muted"> · {catalogGrants.length} added</span>
+          )}
+        </summary>
+        <div className="form-disclosure-body">
+          <TregCatalog agentId={agentId} revision={revision} grants={catalogGrants} />
+        </div>
+      </details>
       <section aria-labelledby="treg-caps">
         <div className="editor-section-heading">
-          <h2 id="treg-caps">Treg spending limits</h2>
-          <p className="muted">
-            Use whole US cents. An empty limit allows uncapped spending for that period.
-          </p>
+          <h2 id="treg-caps">Limit for these lookups</h2>
+          <p className="muted">In US cents. Leave it empty for no limit.</p>
         </div>
         <WorkspaceForm action={saveTregCaps} label="Save spending limits" saveState>
           <input type="hidden" name="agentId" value={agentId} />
@@ -114,14 +93,14 @@ export function TregAccess({
           <div className="grid gap-3 sm:grid-cols-2">
             {(['day', 'month'] as const).map((period) => (
               <label key={period} className="grid gap-1 text-sm">
-                {period === 'day' ? 'Daily cap' : 'Monthly cap'} (¢)
+                {period === 'day' ? 'Per day' : 'Per month'} (¢)
                 <Input
                   type="number"
                   min={0}
                   step={1}
                   name={period}
                   defaultValue={caps[period] ?? ''}
-                  placeholder="Unlimited"
+                  placeholder="No limit"
                 />
               </label>
             ))}
@@ -130,7 +109,7 @@ export function TregAccess({
       </section>
       {activity.length > 0 && (
         <section className="space-y-2">
-          <h2>Recent Treg calls</h2>
+          <h2>Recent lookups</h2>
           {activity.map((call) => (
             <details className="rounded-md border p-3 text-sm" key={call.id}>
               <summary className="flex flex-wrap justify-between gap-2">
@@ -138,7 +117,7 @@ export function TregAccess({
                 <span>
                   {call.status} ·{' '}
                   {call.charged === null
-                    ? 'Pending charge'
+                    ? 'Cost not confirmed yet'
                     : '$' + (call.charged / 1_000_000).toFixed(6)}
                 </span>
               </summary>
@@ -154,15 +133,9 @@ export function TregAccess({
           ))}
         </section>
       )}
-      <Link
-        className="text-sm underline"
-        href={'/agents/' + agentId + '?tab=access&access=availability'}
-      >
-        Configure flow exceptions
-      </Link>
       <section aria-labelledby="treg-key">
         <div className="editor-section-heading">
-          <h2 id="treg-key">Treg API key</h2>
+          <h2 id="treg-key">Treg account</h2>
           <p className="muted">{keyLabels[keySource]}</p>
         </div>
         <AccessCredentialForms
@@ -170,7 +143,7 @@ export function TregAccess({
           hasAgentCredential={keySource === 'agent'}
           credentialAction={saveTregCredential}
           placeholder="Enter a Treg team key for this agent"
-          credentialLabel="Treg agent API key"
+          credentialLabel="Treg API key"
         />
       </section>
     </div>

@@ -1,22 +1,25 @@
 import { z } from 'zod';
 
-export const stageLabels = { evaluator: 'Evaluator', main: 'Drafting and planning' } as const;
+export const stageLabels = {
+  evaluator: 'Deciding whether to act',
+  main: 'Writing and acting',
+} as const;
 export const channelLabels = {
   admin_chat: 'Admin chat',
   email: 'Email',
-  x: 'Public X',
-  x_dm: 'Private X DM',
-  playground: 'Playground',
+  x: 'X',
+  x_dm: 'X direct messages',
+  playground: 'Tries',
   replay: 'Evaluation replay',
 } as const;
 export const flowLabels = {
   admin_chat: 'Admin chat',
   introductions: 'Introductions',
   replies: 'Replies',
-  discovery: 'Discovery',
+  discovery: 'Finding conversations',
   publication: 'Original posts',
   follow_up: 'Follow-ups',
-  playground: 'Playground',
+  playground: 'Tries',
   replay: 'Evaluation replay',
 } as const;
 
@@ -50,7 +53,7 @@ export const toolExceptionSchema = z
   })
   .refine(
     (rule) => Boolean(rule.stage || rule.channel || rule.flow),
-    'Select a stage, channel or flow.',
+    'Choose where the tool should be blocked.',
   );
 export type ToolException = z.infer<typeof toolExceptionSchema>;
 

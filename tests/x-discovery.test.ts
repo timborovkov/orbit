@@ -57,7 +57,7 @@ import {
   X_PUBLICATION_JOB,
   type XSearchRequest,
 } from '@/lib/runtime/x/types';
-import { processXMentions, processXPublication } from '@/lib/runtime/x/work';
+import { processXMentions, processXPublication, scheduleXWork } from '@/lib/runtime/x/work';
 import { createAgentFromTemplate } from '@/lib/server/agents-mutations';
 import { persistGlobalPause } from '@/lib/server/controls-mutations';
 import { previewDiscoveryQuery } from '@/lib/server/discovery-preview';
@@ -75,14 +75,14 @@ import {
 } from '@/lib/server/policy-mutations';
 import { persistTregGrants } from '@/lib/server/research-mutations';
 import { persistToolExceptions } from '@/lib/server/tool-access-mutations';
-import { persistConfiguration } from '@/lib/server/workspace-mutations';
+import { persistConfigurationSection } from '@/lib/server/workspace-mutations';
 import {
   connectXReplyAccount,
   disconnectXReplyAccount,
   finishXOAuth,
   queueXPublicationPreview,
   recordXReplyApproval,
-  saveXPublishingSettings,
+  saveXPublicMaterial,
 } from '@/lib/server/x-reply-connection';
 
 import { completeRun } from './completed-run';
@@ -1910,13 +1910,16 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
           { tool: HISTORY_SEARCH, stage: 'evaluator', flow: 'publication' },
         ]),
       ).toHaveProperty('message');
+      await sql`UPDATE x_reply_credentials SET mentions_enabled=true,post_automatic=${automatic},
+        post_interval_hours=6 WHERE agent_id=${agentId}`;
+      await db().transaction((tx) => scheduleXWork(tx, agentId, true));
       expect(
-        await saveXPublishingSettings(admin, agentId, connection!.connection_id, {
-          mentionsEnabled: true,
-          postAutomatic: automatic,
-          postIntervalHours: 6,
-          postPublicMaterial: 'Public changelogs describe shipped changes.',
-        }),
+        await saveXPublicMaterial(
+          admin,
+          agentId,
+          connection!.connection_id,
+          'Public changelogs describe shipped changes.',
+        ),
       ).toHaveProperty('message');
       return connection!.connection_id as string;
     };
@@ -2020,6 +2023,8 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
     await persistChannelGrant(admin, lantern, X_REPLY_ACTION, true);
     await sql`UPDATE agent_configurations SET config=jsonb_set(jsonb_set(config,'{routines,x.public-replies,monitorEngagement}','true'),'{routines,x.public-replies,inspectPublicMedia}','true')
       WHERE agent_id=${lantern}`;
+    // Connecting an account ignores routine settings saved before it.
+    await sql`UPDATE x_reply_credentials SET routine_min_version=1 WHERE agent_id=${lantern}`;
     const ownReplies = await take(X_OWN_REPLIES_JOB, lantern);
     const unavailableSearch = (status: number, headers?: HeadersInit) =>
       createLiveXSearchAdapter(
@@ -2284,7 +2289,7 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
     });
     expect(await dispatch(compass, reply!.id)).toMatchObject({
       status: 'blocked',
-      reason: expect.stringContaining('prior written X approval'),
+      reason: expect.stringContaining('X approved AI replies'),
     });
 
     const duplicate = await opportunity(compass);
@@ -2332,12 +2337,7 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
     await persistGlobalPause(admin, false);
 
     const withdrawn = await opportunity(compass, 'Summarize each release in one sentence.');
-    await saveXPublishingSettings(admin, compass, compassConnection, {
-      mentionsEnabled: true,
-      postAutomatic: true,
-      postIntervalHours: 6,
-      postPublicMaterial: '',
-    });
+    await saveXPublicMaterial(admin, compass, compassConnection, '');
     expect(await dispatch(compass, withdrawn.id)).toMatchObject({
       status: 'blocked',
       reason: expect.stringContaining('public material changed'),
@@ -2403,12 +2403,12 @@ test('dedicated X accounts isolate scheduled posts, review, refresh, and mention
       expect.stringContaining('publishing instructions changed'),
     );
     await sql`DELETE FROM agent_configurations WHERE id=${newGuidance!.id}`;
-    await saveXPublishingSettings(admin, lantern, lanternConnection, {
-      mentionsEnabled: true,
-      postAutomatic: false,
-      postIntervalHours: 6,
-      postPublicMaterial: 'New guidance for public changelogs.',
-    });
+    await saveXPublicMaterial(
+      admin,
+      lantern,
+      lanternConnection,
+      'New guidance for public changelogs.',
+    );
     expect(await reviewProposedAction(admin, lantern, needsReview.id, 'approved')).toHaveProperty(
       'error',
       expect.stringContaining('public material changed'),
@@ -2503,9 +2503,11 @@ test('editing queries mid-window restarts from the last completed cursor', async
   const poll = () =>
     processDiscoveryPoll({ payload: { agentId } }, signal, { adapter, evaluate: false });
   expect(await poll()).toMatchObject({ inserted: 1, sinceId: null });
-  const [version] = await sql`SELECT config FROM agent_configurations WHERE agent_id=${agentId}`;
-  const config = configSchema.parse({ ...version!.config, xSearchQueries: ['audit', 'timeline'] });
-  expect(await persistConfiguration(admin, agentId, 1, config)).toBe(true);
+  expect(
+    await persistConfigurationSection(admin, agentId, 1, 'discovery', {
+      xSearchQueries: ['audit', 'timeline'],
+    }),
+  ).toEqual({ version: 2 });
   expect(await poll()).toMatchObject({ inserted: 1, sinceId: null });
   const events =
     await sql`SELECT provider_event_id FROM source_events WHERE agent_id=${agentId} ORDER BY provider_event_id`;

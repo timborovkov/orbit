@@ -28,12 +28,12 @@ export function discoveryCostHint(options: {
   paused: boolean;
 }): string {
   if (options.paused) {
-    return 'Polling is paused. No X search requests until you resume.';
+    return 'Searching is off, so it costs nothing.';
   }
   if (options.queryCount <= 0) {
-    return 'Add a query and turn polling on to start searching X.';
+    return 'Add a search and turn this on to start looking.';
   }
   const requests = estimateDiscoverySearchRequests({ queryCount: options.queryCount });
-  const queryLabel = options.queryCount === 1 ? '1 query' : `${options.queryCount} queries`;
-  return `Each poll searches with up to ${requests} X search request${requests === 1 ? '' : 's'} (${queryLabel}, cap ${clampDiscoveryMaxPosts(options.maxPostsPerPoll)} posts). Each matched reply can add two context requests. Full agent runs still count against the daily request quota.`;
+  const posts = clampDiscoveryMaxPosts(options.maxPostsPerPoll);
+  return `Each time uses ${requests} X ${requests === 1 ? 'search' : 'searches'} and reads up to ${posts} ${posts === 1 ? 'post' : 'posts'}. Reading and answering them counts towards the daily limits.`;
 }

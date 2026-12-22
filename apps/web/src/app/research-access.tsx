@@ -22,25 +22,25 @@ const researchTools = [
   {
     id: WEB_SEARCH,
     label: 'Search the web',
-    description: 'Find ranked sources and excerpts with Firecrawl search.',
+    description: 'Finds pages about a topic.',
   },
   {
     id: WEB_READ,
     label: 'Read a web page',
-    description: 'Read one public page and save a citation to the run.',
+    description: 'Opens a public page and keeps the link as its source.',
   },
   {
     id: WEB_CRAWL,
-    label: 'Crawl a site',
-    description: 'Read multiple pages within an approved scope and track progress in Activity.',
+    label: 'Read a whole site',
+    description: 'Follows links and reads many pages, only on the sites you list.',
   },
 ] as const;
 
 const connectionLabels: Record<ResearchKeySource, string> = {
-  agent: 'Agent key',
-  environment: 'Environment default',
-  keyless: 'Custom endpoint without a configured key',
-  missing: 'Firecrawl API key required',
+  agent: 'Connected with its own key.',
+  environment: 'Connected with the shared key. Add one here to bill this agent separately.',
+  keyless: 'Connected to your own Firecrawl server without a key.',
+  missing: 'Not connected. Web research needs a key from your Firecrawl account.',
 };
 
 type ResearchGrants = {
@@ -61,12 +61,9 @@ function ResearchGrantSettings({ agentId, tools, scopes, seeds }: ResearchGrants
     <section aria-labelledby="research-access-heading">
       <div className="editor-section-heading">
         <h2 id="research-access-heading">Web research</h2>
-        <p className="muted">
-          Enable the tools this agent may use, then add seed queries and preferred sources so runs
-          know what to search for.
-        </p>
+        <p className="muted">Lets the agent look things up on the public web while it works.</p>
       </div>
-      <WorkspaceForm action={saveWebResearchAccess} label="Save web research access" saveState>
+      <WorkspaceForm action={saveWebResearchAccess} label="Save web research" saveState>
         <input type="hidden" name="agentId" value={agentId} />
         {(Object.keys(enabled) as WebTool[]).map((id) =>
           enabled[id] ? <input key={`tool-${id}`} type="hidden" name="tools" value={id} /> : null,
@@ -95,56 +92,58 @@ function ResearchGrantSettings({ agentId, tools, scopes, seeds }: ResearchGrants
           ))}
         </div>
 
-        <div className="research-seeds">
-          <div className="editor-section-heading">
-            <h3>Seed queries</h3>
-            <p className="muted">
-              Starting search phrases the agent should prefer when researching. Shown as guidance in
-              tool prompts — not executed automatically.
-            </p>
-          </div>
-          <SeedListEditor
-            key={`queries-${seeds.queries.join('\u0001')}`}
-            name="seedQuery"
-            label="Seed query"
-            initialValues={seeds.queries}
-            placeholder="e.g. AI agent observability best practices"
-            maxLength={500}
-          />
-        </div>
-
-        <div className="research-seeds">
-          <div className="editor-section-heading">
-            <h3>Preferred sources</h3>
-            <p className="muted">
-              Sites or pages to prefer as starting points for reads and crawls.
-            </p>
-          </div>
-          <SeedListEditor
-            key={`sources-${seeds.sources.join('\u0001')}`}
-            name="seedSource"
-            label="Preferred source"
-            initialValues={seeds.sources}
-            placeholder="https://example.com/docs"
-            maxLength={2048}
-          />
-        </div>
-
-        <Field>
-          <FieldLabel htmlFor="web-crawl-scopes">Approved crawl sites or paths</FieldLabel>
+        <Field hidden={!enabled[WEB_CRAWL]}>
+          <FieldLabel htmlFor="web-crawl-scopes">Sites it may read in full</FieldLabel>
           <Textarea
             id="web-crawl-scopes"
             name="scopes"
             rows={4}
             maxLength={10_000}
             defaultValue={scopes.join('\n')}
+            placeholder="https://example.com/docs"
             aria-describedby="web-crawl-help"
           />
           <FieldDescription id="web-crawl-help">
-            Enter one public URL per line, or enter * on its own line to approve any public site for
-            this agent.
+            One address per line. A single * allows any public site.
           </FieldDescription>
         </Field>
+
+        <details className="form-disclosure" open={seeds.queries.length + seeds.sources.length > 0}>
+          <summary>Where to look first</summary>
+          <div className="form-disclosure-body">
+            <div className="research-seeds">
+              <div className="editor-section-heading">
+                <h3>Searches to start from</h3>
+                <p className="muted">
+                  Suggestions for the agent. It still decides what to search for.
+                </p>
+              </div>
+              <SeedListEditor
+                key={`queries-${seeds.queries.join('\u0001')}`}
+                name="seedQuery"
+                label="Search phrase"
+                initialValues={seeds.queries}
+                placeholder="e.g. AI agent observability best practices"
+                maxLength={500}
+              />
+            </div>
+
+            <div className="research-seeds">
+              <div className="editor-section-heading">
+                <h3>Sites to prefer</h3>
+                <p className="muted">Pages it should try before the rest of the web.</p>
+              </div>
+              <SeedListEditor
+                key={`sources-${seeds.sources.join('\u0001')}`}
+                name="seedSource"
+                label="Site or page"
+                initialValues={seeds.sources}
+                placeholder="https://example.com/docs"
+                maxLength={2048}
+              />
+            </div>
+          </div>
+        </details>
       </WorkspaceForm>
     </section>
   );
@@ -170,7 +169,7 @@ export function ResearchAccess({
           hasAgentCredential={keySource === 'agent'}
           credentialAction={saveFirecrawlCredential}
           placeholder="Enter a Firecrawl key for this agent"
-          credentialLabel="Firecrawl agent API key"
+          credentialLabel="Firecrawl API key"
         />
       </section>
     </div>

@@ -4,7 +4,6 @@ import { useState } from 'react';
 
 import { saveAgentBudgets } from '@/actions/lifecycle';
 import { WorkspaceForm } from '@/app/workspace-form';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Field, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -33,62 +32,53 @@ function usageLine(
   switch (field) {
     case 'dailySpendCents':
       return budgets.dailySpendCents === null
-        ? `Counted ${formatSpendDollars(usage.day.spendMicros)} today · no cap`
-        : `Counted ${formatSpendDollars(usage.day.spendMicros)} / ${formatCapDollars(budgets.dailySpendCents)} today`;
+        ? `${formatSpendDollars(usage.day.spendMicros)} spent today`
+        : `${formatSpendDollars(usage.day.spendMicros)} spent of ${formatCapDollars(budgets.dailySpendCents)} today`;
     case 'monthlySpendCents':
       return budgets.monthlySpendCents === null
-        ? `Counted ${formatSpendDollars(usage.month.spendMicros)} this month · no cap`
-        : `Counted ${formatSpendDollars(usage.month.spendMicros)} / ${formatCapDollars(budgets.monthlySpendCents)} this month`;
+        ? `${formatSpendDollars(usage.month.spendMicros)} spent this month`
+        : `${formatSpendDollars(usage.month.spendMicros)} spent of ${formatCapDollars(budgets.monthlySpendCents)} this month`;
     case 'dailyRequests':
-      return `Used ${usage.day.requests} / ${budgets.dailyRequests} today`;
+      return `${usage.day.requests} used of ${budgets.dailyRequests} today`;
     case 'monthlyRequests':
-      return `Used ${usage.month.requests} / ${budgets.monthlyRequests} this month`;
+      return `${usage.month.requests} used of ${budgets.monthlyRequests} this month`;
     case 'dailyOutboundActions':
-      return `Used ${usage.day.outboundActions} / ${budgets.dailyOutboundActions} today`;
+      return `${usage.day.outboundActions} used of ${budgets.dailyOutboundActions} today`;
     case 'monthlyOutboundActions':
-      return `Used ${usage.month.outboundActions} / ${budgets.monthlyOutboundActions} this month`;
+      return `${usage.month.outboundActions} used of ${budgets.monthlyOutboundActions} this month`;
     case 'dailyXReads':
-      return `Used ${usage.day.xReads} / ${budgets.dailyXReads} today`;
+      return `${usage.day.xReads} used of ${budgets.dailyXReads} today`;
     case 'maxConcurrentRuns':
-      return `Active now ${usage.activeRuns} / ${budgets.maxConcurrentRuns}`;
+      return `${usage.activeRuns} now, of ${budgets.maxConcurrentRuns}`;
     default:
       return null;
   }
 }
 
-const groups = [
-  {
-    id: 'spend',
-    title: 'Spend caps',
-    description:
-      'Totals include reported model costs and reservations for calls awaiting a confirmed cost. Budget periods use UTC.',
-    keys: ['dailySpendCents', 'monthlySpendCents'] as const,
-  },
+const moreLimits = [
   {
     id: 'requests',
-    title: 'Model calls',
-    description: 'Set how many times the agent can call its evaluator and main models.',
-    keys: ['dailyRequests', 'monthlyRequests'] as const,
+    title: 'Thinking',
+    description: 'How often it may use its AI model.',
+    keys: ['dailyRequests', 'monthlyRequests'],
   },
   {
     id: 'outbound',
-    title: 'Outbound actions',
-    description: 'Limit actions the agent can take outside Orbit, such as sending a reply.',
-    keys: ['dailyOutboundActions', 'monthlyOutboundActions'] as const,
+    title: 'Sending',
+    description: 'How many messages, posts and other actions may leave Orbit.',
+    keys: ['dailyOutboundActions', 'monthlyOutboundActions'],
   },
   {
     id: 'x-reads',
-    title: 'X discovery reads',
-    description:
-      'X bills every post, author and media item it returns. Discovery stops searching for the rest of the UTC day at this cap.',
-    keys: ['dailyXReads'] as const,
+    title: 'Searching X',
+    description: 'X charges for every post it returns. Searching stops for the day at this number.',
+    keys: ['dailyXReads'],
   },
   {
     id: 'run',
-    title: 'Run limits',
-    description:
-      'Queued runs and runs waiting for approval count towards the simultaneous run limit.',
-    keys: ['maxConcurrentRuns', 'maxToolStepsPerRun', 'runDeadlineSeconds'] as const,
+    title: 'Each piece of work',
+    description: 'Stops one conversation or task from taking over. Work waiting for you counts.',
+    keys: ['maxConcurrentRuns', 'maxToolStepsPerRun', 'runDeadlineSeconds'],
   },
 ] as const;
 
@@ -96,16 +86,16 @@ const fieldMeta: Record<
   (typeof budgetFields)[number]['key'],
   { shortLabel: string; suffix?: string; min: number }
 > = {
-  dailySpendCents: { shortLabel: 'Daily spend', suffix: '$', min: 0 },
-  monthlySpendCents: { shortLabel: 'Monthly spend', suffix: '$', min: 0 },
-  dailyRequests: { shortLabel: 'Daily requests', min: 0 },
-  monthlyRequests: { shortLabel: 'Monthly requests', min: 0 },
-  dailyOutboundActions: { shortLabel: 'Daily outbound', min: 0 },
-  monthlyOutboundActions: { shortLabel: 'Monthly outbound', min: 0 },
-  maxConcurrentRuns: { shortLabel: 'Simultaneous runs', min: 1 },
-  maxToolStepsPerRun: { shortLabel: 'Tool steps per run', min: 1 },
-  runDeadlineSeconds: { shortLabel: 'Time per run', suffix: 'sec', min: 30 },
-  dailyXReads: { shortLabel: 'Daily X reads', min: 0 },
+  dailySpendCents: { shortLabel: 'Per day', suffix: '$', min: 0 },
+  monthlySpendCents: { shortLabel: 'Per month', suffix: '$', min: 0 },
+  dailyRequests: { shortLabel: 'AI calls per day', min: 0 },
+  monthlyRequests: { shortLabel: 'AI calls per month', min: 0 },
+  dailyOutboundActions: { shortLabel: 'Sent per day', min: 0 },
+  monthlyOutboundActions: { shortLabel: 'Sent per month', min: 0 },
+  maxConcurrentRuns: { shortLabel: 'At the same time', min: 1 },
+  maxToolStepsPerRun: { shortLabel: 'Steps, at most', min: 1 },
+  runDeadlineSeconds: { shortLabel: 'Seconds, at most', min: 30 },
+  dailyXReads: { shortLabel: 'Posts read per day', min: 0 },
 };
 
 function BudgetUsage({ id, text }: { id?: string; text: string | null }) {
@@ -139,7 +129,7 @@ function SpendCapField({
           {meta.shortLabel}
         </FieldLabel>
         <div className="budget-unlimited gap-2">
-          <Label htmlFor={`${inputId}-unlimited`}>No cap</Label>
+          <Label htmlFor={`${inputId}-unlimited`}>No limit</Label>
           <Switch
             id={`${inputId}-unlimited`}
             checked={unlimited}
@@ -209,21 +199,6 @@ function QuotaField({
   );
 }
 
-function BudgetFieldControl({
-  fieldKey,
-  budgets,
-  usage,
-}: {
-  fieldKey: (typeof budgetFields)[number]['key'];
-  budgets: AgentBudgets;
-  usage: BudgetUsageView;
-}) {
-  if (fieldKey === 'dailySpendCents' || fieldKey === 'monthlySpendCents') {
-    return <SpendCapField fieldKey={fieldKey} budgets={budgets} usage={usage} />;
-  }
-  return <QuotaField fieldKey={fieldKey} budgets={budgets} usage={usage} />;
-}
-
 export function BudgetSettings({
   agentId,
   budgets,
@@ -236,34 +211,35 @@ export function BudgetSettings({
   return (
     <section id="budgets" className="access-workbench">
       <div className="editor-section-heading">
-        <h2>Budgets</h2>
+        <h2>Spending limits</h2>
         <p className="muted">
-          Spend caps are independent and need verified OpenRouter pricing. Model call limits always
-          apply.
+          At a limit the agent stops until the next day or month, counted in UTC. Costs that are not
+          confirmed yet are included.
         </p>
       </div>
-      <WorkspaceForm
-        action={saveAgentBudgets}
-        label="Save budgets"
-        saveState
-        saveHint="These limits apply to this agent."
-      >
+      <WorkspaceForm action={saveAgentBudgets} label="Save limits" saveState>
         <input type="hidden" name="agentId" value={agentId} />
-        <div className="budget-groups">
-          {groups.map((group) => (
-            <Card key={group.id} className="budget-card shadow-none">
-              <CardHeader className="pb-3">
-                <CardTitle className="text-base">{group.title}</CardTitle>
-                <CardDescription>{group.description}</CardDescription>
-              </CardHeader>
-              <CardContent className="budget-card-grid">
-                {group.keys.map((key) => (
-                  <BudgetFieldControl key={key} fieldKey={key} budgets={budgets} usage={usage} />
-                ))}
-              </CardContent>
-            </Card>
+        <div className="budget-spend">
+          {(['dailySpendCents', 'monthlySpendCents'] as const).map((key) => (
+            <SpendCapField key={key} fieldKey={key} budgets={budgets} usage={usage} />
           ))}
         </div>
+        <details className="form-disclosure">
+          <summary>More limits: AI calls, sending, X searches</summary>
+          <div className="form-disclosure-body budget-groups">
+            {moreLimits.map((group) => (
+              <section key={group.id} aria-labelledby={`budget-${group.id}-title`}>
+                <h3 id={`budget-${group.id}-title`}>{group.title}</h3>
+                <p className="muted">{group.description}</p>
+                <div className="budget-card-grid">
+                  {group.keys.map((key) => (
+                    <QuotaField key={key} fieldKey={key} budgets={budgets} usage={usage} />
+                  ))}
+                </div>
+              </section>
+            ))}
+          </div>
+        </details>
       </WorkspaceForm>
     </section>
   );

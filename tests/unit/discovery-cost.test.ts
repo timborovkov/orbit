@@ -21,9 +21,9 @@ test('estimateDiscoverySearchRequests is one page per query', () => {
 
 test('discoveryCostHint describes pause and live polling', () => {
   expect(discoveryCostHint({ queryCount: 1, maxPostsPerPoll: 10, paused: true })).toContain(
-    'Polling is paused',
+    'Searching is off',
   );
   expect(discoveryCostHint({ queryCount: 2, maxPostsPerPoll: 10, paused: false })).toContain(
-    '2 queries',
+    '2 X searches',
   );
 });

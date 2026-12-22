@@ -68,10 +68,10 @@ function ComposerNotices({
       {runId && (stoppedWatching || streamError) ? (
         <div className="playground-watch-notice">
           {stoppedWatching ? (
-            <span role="status">Stopped watching. Inference may continue.</span>
+            <span role="status">You stopped watching. It may still finish.</span>
           ) : null}
           <Link href={`?run=${runId}`} scroll={false} prefetch={false}>
-            Open run in History
+            Open it in History
           </Link>
         </div>
       ) : null}
@@ -121,8 +121,8 @@ export function PlaygroundComposer({
         }}
       >
         <PromptInputTextarea
-          aria-label="Post or question"
-          placeholder="Paste a post or question…"
+          aria-label="Message or post"
+          placeholder="Write or paste a message…"
           disabled={!canSimulate || busy}
           maxLength={16000}
           value={draft}
@@ -136,8 +136,8 @@ export function PlaygroundComposer({
             <p className="simulation-note">
               <ShieldCheck size={15} aria-hidden="true" />
               <span>
-                Nothing is posted or sent. Model usage can incur charges. Save your configuration
-                before testing.
+                Nothing is sent. Each try uses a little of the agent’s AI budget and its last saved
+                brief.
               </span>
             </p>
           </PromptInputTools>

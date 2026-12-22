@@ -12,6 +12,7 @@ import { ApprovalDraftField } from '@/app/approval-draft-field';
 import { type ApprovalPost, ApprovalSourcePost } from '@/app/approval-source-post';
 import { FollowingProposal } from '@/app/following-proposal';
 import { PublicationPreview } from '@/app/publication-preview';
+import { SendingOffNotice } from '@/app/sending-off-notice';
 import { TregWritePreview } from '@/app/treg-write-preview';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -27,32 +28,20 @@ import {
 import { Input } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
-import { approvalBlockReason, clarifyApprovalError } from '@/lib/approvals/block-reason';
+import {
+  approvalBlockReason,
+  clarifyApprovalError,
+  sendingOff,
+} from '@/lib/approvals/block-reason';
+import { hasMessage, requestText } from '@/lib/approvals/request-text';
 import { approvalReviewLimit } from '@/lib/approvals/rules';
 import { formatAge, formatUtcTimestamp } from '@/lib/format';
 import { INTRODUCTION_REVIEW } from '@/lib/runtime/introductions/types';
 import { EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
 import { dmReviewHref } from '@/lib/runtime/x/dm/input';
 import { parsePublication, X_POST_ACTION } from '@/lib/runtime/x/publication-input';
-import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 import type { TregWriteReview } from '@/lib/treg';
 import { cn } from '@/lib/utils';
-
-const actionLabels = {
-  'x_dm.reply': 'X DM reply',
-  reply: 'Reply',
-  [X_REPLY_ACTION]: 'X reply',
-  [X_POST_ACTION]: 'X post',
-  like: 'Like',
-  repost: 'Repost',
-  follow: 'Follow',
-  bookmark: 'Bookmark',
-  introduce: 'Introduce',
-  escalate: 'Escalate',
-  'email.send': 'Email reply',
-  [INTRODUCTION_REVIEW]: 'Introduction draft',
-  [EMAIL_INTRODUCTION_ACTION]: 'Email introduction',
-} as Record<string, string>;
 
 export interface ApprovalItem {
   richDraft?: boolean;
@@ -65,6 +54,7 @@ export interface ApprovalItem {
   actionType: string;
   runId: string | null;
   introductionId: string | null;
+  introduces: string[] | null;
   recipients: string[];
   sourcePost: ApprovalPost | null;
   draft: string | null;
@@ -80,21 +70,30 @@ export interface ApprovalItem {
   reviewNote: string | null;
 }
 
+const requestFor = (item: ApprovalItem) =>
+  requestText({
+    actionType: item.actionType,
+    recipients: item.recipients,
+    author: item.sourcePost?.author,
+    authorId: item.sourcePost?.authorId,
+    introduces: item.introduces,
+  });
+
 function statusBadge(status: ApprovalItem['status']) {
   if (status === 'approved') {
     return (
       <Badge className="border-transparent bg-emerald-600/15 text-emerald-800 dark:bg-emerald-400/15 dark:text-emerald-300">
-        approved
+        Approved
       </Badge>
     );
   }
   if (status === 'rejected') {
-    return <Badge variant="destructive">rejected</Badge>;
+    return <Badge variant="destructive">Rejected</Badge>;
   }
   if (status === 'expired') {
-    return <Badge variant="secondary">expired</Badge>;
+    return <Badge variant="secondary">Expired</Badge>;
   }
-  return <Badge variant="outline">Pending</Badge>;
+  return <Badge variant="outline">Waiting</Badge>;
 }
 
 function AgeWithTooltip({ value, renderedAt }: { value: Date | string; renderedAt: string }) {
@@ -113,15 +112,13 @@ function AgeWithTooltip({ value, renderedAt }: { value: Date | string; renderedA
 }
 
 function ProposalContext({ item }: { item: ApprovalItem }) {
-  if (!item.recipients.length && !item.runId && !item.introductionId) return null;
+  if (!item.runId && !item.introductionId) return null;
   return (
     <div className="approvals-proposal-context">
-      {item.introductionId ? (
+      {item.introductionId && (
         <Link href={`/people/introductions/${item.introductionId}`}>
-          View disclosure and consent
+          What each person agreed to
         </Link>
-      ) : (
-        item.recipients.length > 0 && <span>Recipients {item.recipients.join(' · ')}</span>
       )}
       {item.actionType === EMAIL_INTRODUCTION_ACTION && (
         <>
@@ -131,7 +128,7 @@ function ProposalContext({ item }: { item: ApprovalItem }) {
       )}
       {item.runId && (
         <Link href={`/agents/${item.agentId}?run=${item.runId}#run-${item.runId}`}>
-          View originating run
+          See how it got here
         </Link>
       )}
     </div>
@@ -161,7 +158,6 @@ function PendingDraftBlock({
   onSaveApprove: () => void;
   onStartEdit: () => void;
 }) {
-  if (['x.follow', 'x.unfollow'].includes(item.actionType)) return null;
   if (item.tregWriteReview) return <TregWritePreview review={item.tregWriteReview} />;
   if (editing) {
     const isPost = item.actionType === X_POST_ACTION;
@@ -202,7 +198,7 @@ function PendingDraftBlock({
         <PublicationPreview draft={item.draft} />
       ) : (
         <blockquote className="approvals-preview">
-          {(item.draft ?? '').trim() || 'No draft text.'}
+          {(item.draft ?? '').trim() || 'Nothing written yet.'}
         </blockquote>
       )}
       {item.actionType !== INTRODUCTION_REVIEW && item.actionType !== EMAIL_INTRODUCTION_ACTION && (
@@ -228,6 +224,7 @@ function PendingCard({
   renderedAt,
   pendingUi,
   approveBlockedReason,
+  blockedForAll,
   onToggle,
   onEditingChange,
   onReview,
@@ -238,6 +235,8 @@ function PendingCard({
   renderedAt: string;
   pendingUi: boolean;
   approveBlockedReason: string | null;
+  /** The page already says above the list why nothing can be approved. */
+  blockedForAll: boolean;
   onToggle: (checked: boolean) => void;
   onEditingChange: (editing: boolean) => void;
   onReview: (decision: 'approved' | 'rejected', draft?: string) => void;
@@ -246,7 +245,7 @@ function PendingCard({
   const selectId = useId();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(item.draft ?? '');
-  const label = actionLabels[item.actionType] ?? item.actionType;
+  const request = requestFor(item);
   const setEditingState = (next: boolean) => {
     setEditing(next);
     onEditingChange(next);
@@ -262,17 +261,15 @@ function PendingCard({
           onCheckedChange={(value) => {
             onToggle(value === true);
           }}
-          aria-label={`Select ${label} for ${item.agentName}`}
+          aria-label={`Select: ${item.agentName} wants to ${request}`}
         />
       </div>
       <div className="approvals-card-body">
         <div className="approvals-card-top">
           <div className="approvals-row-meta">
-            <Badge variant="secondary">{label}</Badge>
-            {statusBadge('pending')}
-            <Link href={`/agents/${item.agentId}`} className="approvals-agent-link">
-              {item.agentName}
-            </Link>
+            <h3 className="approvals-request">
+              <Link href={`/agents/${item.agentId}`}>{item.agentName}</Link> wants to {request}
+            </h3>
             <AgeWithTooltip value={item.createdAt} renderedAt={renderedAt} />
           </div>
           <div className="approvals-card-actions">
@@ -303,38 +300,40 @@ function PendingCard({
             </Button>
           </div>
         </div>
-        <ProposalContext item={item} />
+        {item.reason && <p className="approvals-reason">{item.reason}</p>}
         <FollowingProposal
           account={item.followingAccount}
           evidence={item.followingEvidence}
           recipients={item.recipients}
         />
         <ApprovalSourcePost post={item.sourcePost} />
-        {approveBlockedReason ? (
-          <p role="status" className="form-error">
+        {hasMessage(item.actionType, item.draft) && (
+          <PendingDraftBlock
+            item={item}
+            draftId={draftId}
+            editing={editing}
+            draft={draft}
+            pendingUi={pendingUi}
+            approveBlockedReason={approveBlockedReason}
+            onCancel={() => {
+              setEditingState(false);
+              setDraft(item.draft ?? '');
+            }}
+            onChangeDraft={setDraft}
+            onSaveApprove={() => {
+              onReview('approved', draft);
+            }}
+            onStartEdit={() => {
+              setEditingState(true);
+            }}
+          />
+        )}
+        {approveBlockedReason && !blockedForAll && (
+          <p role="status" className="approvals-blocked">
             {approveBlockedReason}
           </p>
-        ) : null}
-        {item.reason && <p className="approvals-reason">{item.reason}</p>}
-        <PendingDraftBlock
-          item={item}
-          draftId={draftId}
-          editing={editing}
-          draft={draft}
-          pendingUi={pendingUi}
-          approveBlockedReason={approveBlockedReason}
-          onCancel={() => {
-            setEditingState(false);
-            setDraft(item.draft ?? '');
-          }}
-          onChangeDraft={setDraft}
-          onSaveApprove={() => {
-            onReview('approved', draft);
-          }}
-          onStartEdit={() => {
-            setEditingState(true);
-          }}
-        />
+        )}
+        <ProposalContext item={item} />
       </div>
     </li>
   );
@@ -345,17 +344,17 @@ function HistoryCard({ item, renderedAt }: { item: ApprovalItem; renderedAt: str
     <li className="approvals-card approvals-history-card">
       <div className="approvals-card-body">
         <div className="approvals-history-primary">
-          <Badge variant="secondary">{actionLabels[item.actionType] ?? item.actionType}</Badge>
+          <h3 className="approvals-request">
+            <Link href={`/agents/${item.agentId}`}>{item.agentName}</Link> wanted to{' '}
+            {requestFor(item)}
+          </h3>
           {statusBadge(item.reviewNote === 'expired' ? 'expired' : item.status)}
-          <Link href={`/agents/${item.agentId}`} className="approvals-agent-link">
-            {item.agentName}
-          </Link>
         </div>
         <div className="approvals-history-secondary">
           <AgeWithTooltip value={item.createdAt} renderedAt={renderedAt} />
           {item.reviewedBy ? (
             <span className="approvals-reviewed-by">
-              Reviewed by {item.reviewedBy}
+              Decided by {item.reviewedBy}
               {item.reviewedAt ? (
                 <>
                   {' · '}
@@ -490,7 +489,7 @@ function PendingList({
             disabled={pendingUi}
             aria-label={selectionLabel}
           />
-          <h2 id="pending-approvals-title">Pending</h2>
+          <h2 id="pending-approvals-title">Waiting for you</h2>
           <span className="count">{pending.length}</span>
         </div>
       </div>
@@ -500,7 +499,7 @@ function PendingList({
             return (
               <li key={item.id} className="approvals-card">
                 <Link href={dmReviewHref(item.agentId, item.dmThreadId, item.id)}>
-                  Review private X DM reply for {item.agentName}
+                  {item.agentName} wants to answer a private message on X
                 </Link>
               </li>
             );
@@ -514,6 +513,7 @@ function PendingList({
               renderedAt={renderedAt}
               pendingUi={pendingUi}
               approveBlockedReason={blockFor(item)}
+              blockedForAll={blockFor(item) === sendingOff}
               onToggle={(checked) => {
                 onToggle(key, checked);
               }}
@@ -542,7 +542,7 @@ function ResolvedList({ resolved, renderedAt }: { resolved: ApprovalItem[]; rend
     if (outcome !== 'all' && status !== outcome) return false;
     const text = [
       item.agentName,
-      actionLabels[item.actionType],
+      requestFor(item),
       item.actionType,
       item.subject,
       item.reviewedBy,
@@ -557,7 +557,7 @@ function ResolvedList({ resolved, renderedAt }: { resolved: ApprovalItem[]; rend
     <section className="surface" aria-labelledby="approval-history-title">
       <div className="section-heading">
         <div className="section-label">
-          <h2 id="approval-history-title">History</h2>
+          <h2 id="approval-history-title">Earlier decisions</h2>
           <span className="count" aria-live="polite">
             {matches.length} of {resolved.length}
           </span>
@@ -568,7 +568,7 @@ function ResolvedList({ resolved, renderedAt }: { resolved: ApprovalItem[]; rend
           type="search"
           ref={searchRef}
           aria-label="Search decisions"
-          placeholder="Search agent, action or reviewer"
+          placeholder="Search by agent, person or action"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
@@ -661,14 +661,14 @@ export function ApprovalsInbox({
   const allSelected = selectionLimit > 0 && visibleSelected.size === selectionLimit;
   const selectionLabel =
     pendingKeys.length > approvalReviewLimit
-      ? `Select up to ${approvalReviewLimit} pending approvals`
-      : 'Select all pending approvals';
+      ? `Select up to ${approvalReviewLimit} requests`
+      : 'Select all requests';
   const someSelected = pendingKeys.some((key) => visibleSelected.has(key));
   const selectedHasUnsavedEdits = [...visibleSelected].some((key) => visibleEditing.has(key));
 
   const runBulk = (decision: 'approved' | 'rejected') => {
     if (visibleSelected.size === 0) {
-      setMessage('Select at least one proposal.');
+      setMessage('Select at least one request.');
       return;
     }
     if ([...visibleSelected].some((key) => visibleEditing.has(key))) {
@@ -740,6 +740,7 @@ export function ApprovalsInbox({
           </p>
         ) : null}
 
+        {globalPaused && pending.length > 0 && <SendingOffNotice />}
         {pending.length > 0 ? (
           <PendingList
             pending={pending}
@@ -779,8 +780,10 @@ export function ApprovalsInbox({
               <EmptyMedia variant="icon">
                 <Inbox aria-hidden="true" />
               </EmptyMedia>
-              <EmptyTitle>No pending approvals</EmptyTitle>
-              <EmptyDescription>Nothing waiting for review.</EmptyDescription>
+              <EmptyTitle>Nothing is waiting for you</EmptyTitle>
+              <EmptyDescription>
+                When an agent needs your yes before it acts, the request appears here.
+              </EmptyDescription>
             </EmptyHeader>
           </Empty>
         )}

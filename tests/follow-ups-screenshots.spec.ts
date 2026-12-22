@@ -11,7 +11,7 @@ import { runDemoSeed } from '@/lib/seed';
 import { DEMO_AGENTS, DEMO_EMAIL } from '@/lib/seed/ids';
 
 import { truncateWorkspaceFixtures } from './fixture-cleanup';
-import { openWorkspaceTab } from './workspace-nav';
+import { openAccessSection, openWorkspaceTab } from './workspace-nav';
 
 const databaseUrl = 'postgres://orbit:orbit_dev@127.0.0.1:5432/orbit_test';
 const sql = postgres(databaseUrl);
@@ -55,7 +55,7 @@ test.beforeEach(async ({ page }) => {
   await page.getByLabel(/^Email/).fill('admin@example.com');
   await page.getByLabel(/^Password/).fill('test-only-password-123456');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
 });
 
 test.afterAll(async () => {
@@ -75,10 +75,8 @@ async function createAgent(page: Page, name: string) {
   await page.getByRole('button', { name: 'Create agent', exact: true }).click();
   await page.getByLabel(/^Name/).fill(name);
   await page.getByLabel(/^Mission/).fill('Follow-up screenshot mission.');
-  await page.getByRole('button', { name: 'Create shadow agent' }).click();
+  await page.getByRole('button', { name: 'Create agent', exact: true }).click();
   await expect(page).toHaveURL(/\/agents\//);
-  await page.getByRole('link', { name: 'Skip onboarding' }).click();
-  await expect(page).not.toHaveURL(/onboarding=/);
   await expect(page.getByRole('heading', { name, exact: true })).toBeVisible({ timeout: 15000 });
   const tabs = page.getByRole('tablist', { name: 'Agent workspace' });
   const section = page.getByRole('combobox', { name: 'Agent workspace section', exact: true });
@@ -191,12 +189,15 @@ test('Sarah’s commitment grants and saved reply are visible from the workspace
   await sql`UPDATE email_messages SET body = body || ' Reference ' || repeat('a', 180)
     WHERE id=${DEMO_EMAIL.messageId}`;
   await page.goto(`/agents/${DEMO_AGENTS.sarah}`);
-  await openWorkspaceTab(page, 'Access');
-  await page.getByRole('button', { name: 'Commitments', exact: true }).click();
-  await expect(page.getByText('Wait for reply · Disabled', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Enable wait for reply', exact: true }).click();
-  await expect(page.getByText('Wait for reply · Enabled', { exact: true })).toBeVisible();
-  await expect(page.getByText('Schedule follow-up · Disabled', { exact: true })).toBeVisible();
+  await openWorkspaceTab(page, 'Settings');
+  await openAccessSection(page, 'Follow-ups');
+  const [scheduled, waiting] = [
+    page.getByRole('switch', { name: 'Schedule follow-up' }),
+    page.getByRole('switch', { name: 'Wait for reply' }),
+  ];
+  await waiting.click();
+  await expect(waiting).toBeChecked();
+  await expect(scheduled).not.toBeChecked();
   await openWorkspaceTab(page, 'History');
   const reply = page.locator('.activity-timeline li', { hasText: 'Reply received' });
   await expect(reply).toContainText('Where can I find my invoices?');

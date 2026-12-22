@@ -14,6 +14,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { workspaceLocation } from '@/lib/agent-location';
 
 interface WorkspaceTabItem {
   /** Tasks that share an area appear together as that area's views. */
@@ -40,7 +41,14 @@ function nextIndex(event: KeyboardEvent, index: number, length: number) {
   return undefined;
 }
 
-export function WorkspaceTabs({ items }: { items: WorkspaceTabItem[] }) {
+export function WorkspaceTabs({
+  items,
+  notice,
+}: {
+  items: WorkspaceTabItem[];
+  /** Shown above every view except the first. */
+  notice?: React.ReactNode;
+}) {
   const prefix = useId();
   const hydrated = useHydrated();
   // Such an area has no row of views: one task, or panels that list their own sections.
@@ -51,13 +59,8 @@ export function WorkspaceTabs({ items }: { items: WorkspaceTabItem[] }) {
   const lastViewed = useRef<Record<string, string>>({});
   const search = useSearchParams();
   const historyRunId = search.get('run');
-  const requestedTab = search.get('tab');
-  const selected = historyRunId
-    ? 'history'
-    : (items.find((item) => item.id === requestedTab)?.id ??
-      // Configuration section links predate the area navigation and carry no task.
-      (search.has('config') ? items.find((item) => item.id === 'configure')?.id : undefined) ??
-      items[0]?.id);
+  const requestedTab = workspaceLocation(search).tab;
+  const selected = items.find((item) => item.id === requestedTab)?.id ?? items[0]?.id;
 
   const listed = items.filter((item) => !item.unlisted || item.id === selected);
   const areas = [...new Set(listed.map((item) => item.area))].map((label) => ({
@@ -73,7 +76,7 @@ export function WorkspaceTabs({ items }: { items: WorkspaceTabItem[] }) {
     const url = new URL(window.location.href);
     // Email and memory paging describe the server-loaded records in the mounted panels.
     // Keep them when switching tasks so a reload restores those same records.
-    url.searchParams.delete('run');
+    for (const key of ['run', 'config', 'access', 'xConnection']) url.searchParams.delete(key);
     url.hash = '';
     url.searchParams.set('tab', id);
     openedHistoryRun.current = null;
@@ -93,13 +96,31 @@ export function WorkspaceTabs({ items }: { items: WorkspaceTabItem[] }) {
   }, [selectedAreaLabel, selected]);
 
   useEffect(() => {
-    if (selected !== 'routines') return;
-    const field = document.getElementById(window.location.hash.slice(1));
-    const routine = field?.closest<HTMLDetailsElement>('.routine-card details');
-    if (!routine || !field) return;
-    routine.open = true;
-    field.scrollIntoView({ block: 'center' });
-    field.focus({ preventScroll: true });
+    const url = new URL(window.location.href);
+    // Only the browser knows the fragment, which old links used to name a setting.
+    const { tab, routine } = workspaceLocation(url.searchParams, url.hash);
+    const moved = tab !== selected || routine !== workspaceLocation(url.searchParams).routine;
+    if (tab && moved && items.some((item) => item.id === tab)) {
+      url.searchParams.set('tab', tab);
+      if (routine) {
+        url.searchParams.set('routine', routine);
+        url.hash = '';
+      }
+      window.history.replaceState(null, '', url);
+      return;
+    }
+    const target = url.hash && document.getElementById(url.hash.slice(1));
+    if (!target || !target.closest('.channel-page')) return;
+    const disclosure = target.closest('details');
+    if (disclosure) disclosure.open = true;
+    // A setting of an activity that is off stays hidden, so land on the activity instead.
+    const landing = target.checkVisibility()
+      ? target
+      : (disclosure?.querySelector('summary') ?? target);
+    landing.scrollIntoView({ block: 'start' });
+    landing.focus({ preventScroll: true });
+    // Items change on every refresh. Only a new view should move the page.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected]);
 
   useEffect(() => {
@@ -229,6 +250,7 @@ export function WorkspaceTabs({ items }: { items: WorkspaceTabItem[] }) {
         )}
       </div>
 
+      {selected !== items[0]?.id && notice}
       {items.map((item) => {
         const area = areas.find((candidate) => candidate.label === item.area);
         const labelledBy =

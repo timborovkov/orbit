@@ -75,6 +75,7 @@ export const getBrowserWorkspace = cache(async (agentId: string) => {
   const siteLabel = (site: string) => (isBrowserSite(site) ? browserSites[site].label : site);
   return {
     browsingEnabled: Boolean(agent?.enabledTools.includes('browser.task')),
+    actingEnabled: Boolean(agent?.enabledTools.includes('browser.submit')),
     sites: browserSiteIds.map((site) => {
       const account = accounts.find((entry) => entry.site === site);
       return {

@@ -96,7 +96,7 @@ export async function persistTregGrants(
       action:
         'Updated Treg grants for agent ' + agentId + ' (' + (grants.join(', ') || 'none') + ')',
     });
-    return { message: 'Treg access saved.' };
+    return { message: 'Lookups saved.' };
   });
 }
 

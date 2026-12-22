@@ -37,25 +37,27 @@ const groups = [
   {
     name: 'Workspace',
     links: [
-      { href: '/', label: 'Overview', icon: LayoutDashboard },
+      { href: '/', label: 'Home', icon: LayoutDashboard },
       { href: '/agents', label: 'Agents', icon: Bot },
       { href: '/approvals', label: 'Approvals', icon: CircleCheck },
       { href: '/people', label: 'People', icon: UsersRound },
-      { href: '/evaluations', label: 'Evaluations', icon: FlaskConical },
     ],
   },
   {
-    name: 'Library',
+    name: 'Shared by your agents',
     links: [
-      { href: '/templates', label: 'Templates', icon: Files },
       { href: '/knowledge', label: 'Knowledge', icon: BookOpen },
       { href: '/skills', label: 'Skills', icon: Blocks },
-      { href: '/mcp', label: 'MCP connections', icon: Plug },
+      { href: '/mcp', label: 'Connected tools', icon: Plug },
     ],
   },
   {
-    name: 'System',
-    links: [{ href: '/settings', label: 'Settings', icon: Settings }],
+    name: 'Setup',
+    links: [
+      { href: '/templates', label: 'Templates', icon: Files },
+      { href: '/evaluations', label: 'Evaluations', icon: FlaskConical },
+      { href: '/settings', label: 'Settings', icon: Settings },
+    ],
   },
 ] as const;
 
@@ -133,7 +135,7 @@ export function WorkspaceHeader({
           {active && (
             <>
               <ChevronRight size={13} aria-hidden="true" />
-              <strong>{active.label}</strong>
+              <Link href={active.href}>{active.label}</Link>
             </>
           )}
         </div>

@@ -17,13 +17,23 @@ export type AgentSummary = {
   lastRun: string | null;
 };
 
-export function AgentRoster({ agents }: { agents: AgentSummary[] }) {
+export function AgentRoster({
+  agents,
+  signals = true,
+}: {
+  agents: AgentSummary[];
+  /** Say on each row what waits on the administrator, where nothing else on the page does. */
+  signals?: boolean;
+}) {
   if (!agents.length)
     return (
       <div className="roster-empty">
         <Bot size={26} aria-hidden="true" />
         <h3>No agents yet</h3>
-        <p>Create an agent to define its mission. New agents start in Shadow mode.</p>
+        <p>
+          Create one and tell it what you want done. It practises first, so nothing goes out until
+          you say so.
+        </p>
       </div>
     );
   return (
@@ -44,19 +54,17 @@ export function AgentRoster({ agents }: { agents: AgentSummary[] }) {
             </h3>
             <p>{agent.mission}</p>
             <div className="roster-signals">
-              {agent.pendingApprovals > 0 && (
+              {signals && agent.pendingApprovals > 0 && (
                 <Link href={`/agents/${agent.id}?tab=approvals`} data-tone="attention">
-                  {agent.pendingApprovals} {agent.pendingApprovals === 1 ? 'approval' : 'approvals'}{' '}
-                  waiting
+                  {agent.pendingApprovals} waiting for you
                 </Link>
               )}
-              {agent.recentFailures > 0 && (
+              {signals && agent.recentFailures > 0 && (
                 <Link href={`/agents/${agent.id}?tab=history`} data-tone="danger">
-                  {agent.recentFailures} failed {agent.recentFailures === 1 ? 'run' : 'runs'} in the
-                  last 24 hours
+                  {agent.recentFailures} failed in the last 24 hours
                 </Link>
               )}
-              <span>{agent.lastRun ? `Last run ${agent.lastRun}` : 'No runs yet'}</span>
+              <span>{agent.lastRun ? `Last worked ${agent.lastRun}` : 'Has not worked yet'}</span>
             </div>
           </div>
           <span className="lifecycle-pill" data-state={agent.lifecycle}>

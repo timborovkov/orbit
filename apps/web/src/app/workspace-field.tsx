@@ -27,6 +27,8 @@ export function WorkspaceField({
   patternHint,
   type,
   description,
+  placeholder,
+  className,
   error,
 }: {
   id: string;
@@ -41,6 +43,8 @@ export function WorkspaceField({
   patternHint?: string;
   type?: 'email';
   description?: string;
+  placeholder?: string;
+  className?: string;
   error?: string;
 }) {
   const hydrated = useHydrated();
@@ -56,6 +60,7 @@ export function WorkspaceField({
     value,
     required,
     maxLength,
+    placeholder,
     readOnly: !hydrated,
     'aria-invalid': Boolean(fieldError) || undefined,
     'aria-describedby': describedBy,
@@ -65,7 +70,7 @@ export function WorkspaceField({
     },
   };
   return (
-    <Field data-invalid={fieldError ? true : undefined}>
+    <Field className={className} data-invalid={fieldError ? true : undefined}>
       <FieldLabel htmlFor={id}>
         {label}
         {required && (
@@ -86,6 +91,7 @@ export function WorkspaceField({
           readOnly={!hydrated}
           required={required}
           maxLength={maxLength}
+          placeholder={placeholder}
           aria-invalid={props['aria-invalid']}
           aria-describedby={describedBy}
         />
@@ -138,7 +144,9 @@ export function WorkspaceSelect({
           aria-invalid={Boolean(error) || undefined}
           aria-describedby={describedBy}
         >
-          <SelectValue placeholder="Choose an option" />
+          <SelectValue placeholder="Choose an option">
+            {options.find((option) => option.value === value)?.label}
+          </SelectValue>
         </SelectTrigger>
         <SelectContent>
           {options.map((option) => (

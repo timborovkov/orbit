@@ -72,8 +72,8 @@ function XReplyReview({
           Choose a conversation, refine the reply, then post it yourself on X.
         </p>
         {!enabled && (
-          <Link href={'/agents/' + agentId + '?tab=access&access=approvals#x-account'}>
-            Enable manual X reply review in X account settings
+          <Link href={'/agents/' + agentId + '?tab=x-channel'}>
+            Choose to post replies yourself on the X page
           </Link>
         )}
       </header>
