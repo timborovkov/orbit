@@ -206,16 +206,16 @@ test('template copies, independent versions, encrypted keys and durable manual r
   await openWorkspaceTab(page, 'Settings');
   await openAccessSection(page, 'AI model');
   const models = page.getByRole('region', { name: 'Which model it uses', exact: true });
-  const evaluator = models
+  const reading = models
     .locator('details.model-profile-row')
-    .filter({ has: page.getByText('Screening', { exact: true }) });
+    .filter({ has: page.getByText('Delegated reading', { exact: true }) });
   const main = models
     .locator('details.model-profile-row')
     .filter({ has: page.getByText('Main', { exact: true }) });
   await expect(models.locator('details.model-profile-row')).toHaveCount(3);
-  await evaluator.locator(':scope > summary').press('Enter');
+  await reading.locator(':scope > summary').press('Enter');
   await main.locator(':scope > summary').press('Enter');
-  await expect(evaluator.getByLabel('Model ID', { exact: true })).toHaveValue(
+  await expect(reading.getByLabel('Model ID', { exact: true })).toHaveValue(
     'deepseek/deepseek-v4.1-flash-1017',
   );
   await expect(main.getByLabel('Model ID', { exact: true })).toHaveValue(
@@ -223,35 +223,27 @@ test('template copies, independent versions, encrypted keys and durable manual r
   );
 
   await page.setViewportSize({ width: 390, height: 900 });
-  const addOverride = models.getByRole('button', { name: 'Add override' });
-  await addOverride.press('Enter');
-  await expect(addOverride).toHaveAttribute('aria-expanded', 'true');
-  await chooseOption(models.getByRole('combobox', { name: 'Channel', exact: true }), 'x_dm');
-  await models.getByRole('combobox', { name: 'Stage', exact: true }).click();
-  await expect(page.getByRole('option')).toHaveText(['Choose stage', 'Main']);
-  await page.keyboard.press('Escape');
-  await chooseOption(models.getByRole('combobox', { name: 'Channel', exact: true }), 'email');
-  await chooseOption(models.getByRole('combobox', { name: 'Stage', exact: true }), 'main');
-  await models.getByRole('button', { name: 'Add', exact: true }).press('Enter');
-  const emailMain = models
+  const browser = models
     .locator('details.model-profile-row')
-    .filter({ has: page.getByText('Email · Main', { exact: true }) });
-  await expect(emailMain.locator(':scope > summary')).toBeFocused();
-  await emailMain.getByLabel('Total output cap (tokens)').fill('8000');
+    .filter({ has: page.getByText('Browser', { exact: true }) });
+  await expect(browser.locator(':scope > summary')).toContainText('Uses the Main model');
+  await browser.locator(':scope > summary').press('Enter');
+  await browser.getByRole('button', { name: 'Choose a browser model' }).press('Enter');
+  await browser.getByLabel('Total output cap (tokens)').fill('8000');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect((await new AxeBuilder({ page }).include('.model-editor').analyze()).violations).toEqual(
     [],
   );
   await openAccessSection(page, 'Spending limits');
   await openAccessSection(page, 'AI model');
-  await expect(emailMain.getByLabel('Total output cap (tokens)')).toHaveValue('8000');
+  await expect(browser.getByLabel('Total output cap (tokens)')).toHaveValue('8000');
   await page.getByRole('button', { name: 'Save models', exact: true }).click();
   await expect(page.getByText('Version 3', { exact: true })).toBeVisible();
   await page.reload();
-  await expect(emailMain.locator(':scope > summary')).toContainText('8,000 tokens');
-  await emailMain.locator(':scope > summary').click();
-  await emailMain.getByRole('button', { name: /^Remove override/ }).click();
-  await expect(models.locator('details.model-profile-row')).toHaveCount(3);
+  await expect(browser.locator(':scope > summary')).toContainText('8,000 tokens');
+  await browser.locator(':scope > summary').click();
+  await browser.getByRole('button', { name: 'Use the Main model' }).click();
+  await expect(browser.locator(':scope > summary')).toContainText('Uses the Main model');
   await page.getByRole('button', { name: 'Save models', exact: true }).click();
   await expect(page.getByText('Version 4', { exact: true })).toBeVisible();
   await openWorkspaceTab(page, 'Brief');
