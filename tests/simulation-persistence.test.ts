@@ -7,6 +7,7 @@ import './shim-server-only';
 
 import { budgetDefaults } from '@/lib/budgets';
 import { executeSimulation, processSimulationJob } from '@/lib/runtime/execute';
+import { openRouterInference } from '@/lib/runtime/openrouter';
 import { encryptCredential } from '@/lib/runtime/secrets';
 import type { ModelCall } from '@/lib/runtime/simulation';
 import { getAdminReplyProgress, reviewChatProposal } from '@/lib/server/admin-chat';
@@ -455,4 +456,84 @@ test('admin chat answers follow-ups with private history and agent-scoped decisi
   });
   expect(await sql`SELECT id FROM agent_configurations WHERE agent_id=${agentId}`).toHaveLength(2);
   expect(await sql`DELETE FROM audit WHERE actor=${actor} RETURNING id`).toHaveLength(1);
+});
+
+test('admin chat moves a refused stream to another provider under one reservation', async () => {
+  const decision = {
+    relevant: true,
+    priority: 0,
+    reason: 'Answered',
+    actions: [],
+    answer: 'Reply ready.',
+    citations: [],
+    tregCitations: [],
+    webCitations: [],
+    configChanges: [],
+  };
+  const endpoint = (tag: string, price: string) => ({
+    tag,
+    context_length: 100_000,
+    max_completion_tokens: 10_000,
+    supported_parameters: ['max_tokens', 'structured_outputs', 'tools'],
+    pricing: { prompt: price, completion: price },
+  });
+  const cases = [
+    // The second provider costs more, so the held reservation has to be topped up.
+    { refusing: ['cheap'], spendCents: 500, tried: ['cheap/prime', 'dear/us'], spend: '700' },
+    { refusing: ['cheap', 'dear'], spendCents: 500, tried: ['cheap/prime', 'dear/us'], spend: '0' },
+    // The dearer provider does not fit under the cap.
+    { refusing: ['cheap'], spendCents: 15, tried: ['cheap/prime'], spend: '0' },
+  ];
+  for (const { refusing, spendCents, tried, spend } of cases) {
+    const agentId = randomUUID();
+    ids.push(agentId);
+    const budgets = { ...uncapped, dailySpendCents: spendCents };
+    await sql`INSERT INTO agents(id,name,mission,budgets,enabled_tools) VALUES (${agentId},'Advisor','Help',${sql.json(budgets)},'[]')`;
+    const [version] =
+      await sql`INSERT INTO agent_configurations(agent_id,version,config,actor) SELECT ${agentId},1,config || '{"name":"Advisor"}'::jsonb,'test' FROM templates WHERE id='support' RETURNING id`;
+    await sql`INSERT INTO agent_credentials VALUES (${agentId},${encryptCredential(agentId, 'private-test-key')})`;
+    const [turn] =
+      await sql`INSERT INTO simulation_runs(agent_id,configuration_id,input,origin,result,actor,expires_at) VALUES
+      (${agentId},${version!.id},'Reply ready','admin_chat',${sql.json({ steps: [], actions: [], error: null })},'test',now()+interval '5 minutes') RETURNING id`;
+    const pinned: string[] = [];
+    const transport = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/endpoints'))
+        return Response.json({
+          data: {
+            endpoints: [endpoint('cheap/prime', '0.000001'), endpoint('dear/us', '0.000002')],
+          },
+        });
+      const [tag] = JSON.parse(String(init?.body)).provider.only;
+      pinned.push(tag);
+      const chunk = refusing.includes(tag.split('/')[0])
+        ? { choices: [], error: { code: 400, message: 'private provider text' } }
+        : {
+            choices: [
+              { index: 0, delta: { content: JSON.stringify(decision) }, finish_reason: 'stop' },
+            ],
+            usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15, cost: 0.0007 },
+          };
+      return new Response(
+        `data: ${JSON.stringify({ id: 'fixture', model: 'fixture', ...chunk })}\n\ndata: [DONE]\n\n`,
+        { headers: { 'content-type': 'text/event-stream' } },
+      );
+    }) as typeof fetch;
+    await processSimulationJob({ runId: turn!.id }, (key) => openRouterInference(key, transport));
+    expect(pinned).toEqual(tried);
+    const answered = spend !== '0';
+    const [run] = await sql`SELECT status,result FROM simulation_runs WHERE id=${turn!.id}`;
+    expect(run!.status).toBe(answered ? 'completed' : 'failed');
+    expect(run!.result.error).toBe(
+      answered ? null : 'OpenRouter main: request rejected (HTTP 400).',
+    );
+    if (answered) {
+      expect(run!.result.steps[0].decision.answer).toBe('Reply ready.');
+      expect(run!.result.providerDispatches).toEqual({ main: 1 });
+      expect(run!.result.modelCalls).toHaveLength(1);
+    }
+    expect(JSON.stringify(run!.result)).not.toContain('private provider text');
+    const [usage] =
+      await sql`SELECT requests,spend_micros FROM usage_counters WHERE agent_id=${agentId} AND period='day'`;
+    expect(usage).toMatchObject({ requests: answered ? 1 : 0, spend_micros: spend });
+  }
 });

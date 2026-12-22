@@ -4,12 +4,12 @@ export const modelStages = ['evaluator', 'main'] as const;
 export type ModelStage = (typeof modelStages)[number];
 export const modelStageLabels = { evaluator: 'Incoming evaluator', main: 'Main' };
 export const defaultOutputTokens = 3000;
+// Admin chat sends this as a structured-output schema. Some providers (Relace) reject a string that
+// has both a pattern and separate length bounds, so the pattern carries the length.
 export const modelIdSchema = z
   .string()
   .trim()
-  .min(1)
-  .max(160)
-  .regex(/^[\w./:@+~-]+$/);
+  .regex(/^[\w./:@+~-]{1,160}$/);
 export const reasoningEfforts = ['max', 'xhigh', 'high', 'medium', 'low', 'minimal'] as const;
 const reasoningSchema = z.discriminatedUnion('mode', [
   z.object({ mode: z.literal('effort'), effort: z.enum(reasoningEfforts) }),

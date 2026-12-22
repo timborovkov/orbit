@@ -11,12 +11,17 @@ import {
   retryableStore,
 } from '@/lib/runtime/errors';
 import type { ModelCallRecord } from '@/lib/runtime/model-profiles';
-import { RateLimitedInference, settleRateLimit } from '@/lib/runtime/openrouter';
+import { RateLimitedInference, RejectedInference, settleRejection } from '@/lib/runtime/openrouter';
 import { resolveOpenRouterApiKey } from '@/lib/runtime/openrouter-key';
-import { assertOwned, markStageDispatchedIfOwned } from '@/lib/runtime/run/ownership';
+import { upstreamProvider } from '@/lib/runtime/openrouter-routing';
+import {
+  assertOwned,
+  clearRejectedDispatchIfOwned,
+  markStageDispatchedIfOwned,
+} from '@/lib/runtime/run/ownership';
 import type { PreparedRun } from '@/lib/runtime/run/scope';
 import { type ModelCall } from '@/lib/runtime/simulation';
-import type { SimulateOptions } from '@/lib/runtime/simulation';
+import type { SimulateOptions, SimulationResult } from '@/lib/runtime/simulation';
 import { reportFailure } from '@/lib/runtime/telemetry';
 import { modelToolStage } from '@/lib/runtime/tool-context';
 import { credentials, runs } from '@/lib/schema';
@@ -49,6 +54,9 @@ export function lazyModelCall(agentId: string, inference: (key: string) => Model
   return call;
 }
 
+/** Refusals one run may collect before it fails, so a request nobody accepts cannot try them all. */
+const maxRejectedProviders = 3;
+
 /**
  * Quote, reserve, dispatch and settle each paid model stage. The quote and
  * reservation from `prepare` are consumed by the following `callModel`.
@@ -75,6 +83,66 @@ export function createModelGate(state: PreparedRun) {
     reservedMicros?: bigint;
   };
   let quote: Awaited<ReturnType<NonNullable<typeof call.quote>>> | undefined;
+  let progress: SimulationResult | undefined;
+  const rejectedProviders = new Set<string>();
+  const quoteRequest = async (request: Parameters<ModelCall>[0]) =>
+    hasSpendCap(budgets) || request.images?.length
+      ? await call.quote?.(request.model, request.signal, {
+          throttledProviders: [
+            ...limitedProviders.filter((provider) => !rejectedProviders.has(provider)),
+            ...rejectedProviders,
+          ],
+          requireTools: Boolean(request.tools && Object.keys(request.tools).length),
+          plannerLoop: request.plannerLoop,
+          imageCount: request.images?.length,
+          profile: request.profile,
+        })
+      : undefined;
+  const reserve = async (request: Parameters<ModelCall>[0], next: typeof quote) => {
+    const stage = request.stage === 'main' ? 'main' : 'evaluator';
+    const hasTools = Boolean(request.tools && Object.keys(request.tools).length);
+    // Match openRouterInference stopWhen: structured output + room for tool steps.
+    const providerCalls = hasTools ? (request.maxToolSteps ?? budgets.maxToolStepsPerRun) + 1 : 1;
+    const upperBound = next ? next.upperBoundMicros * providerCalls : undefined;
+    const reserved = await reserveRequestQuota(run.agentId, upperBound, {
+      runId: run.id,
+      token: executionToken,
+      signal: request.signal,
+      stage,
+      providerCalls,
+    });
+    quote = next;
+    settle = reserved;
+    if (reserved.reservation && progress) {
+      const others = progress.quotaReservations?.filter((entry) => entry.stage !== stage) ?? [];
+      progress.quotaReservations = [...others, reserved.reservation];
+    }
+  };
+  /**
+   * The pinned endpoint refused the first generation, so nothing was billed and no tool ran.
+   * Move the existing reservation to another provider. False leaves the rejection to the caller.
+   */
+  const switchProvider = async (request: Parameters<ModelCall>[0], stage: 'evaluator' | 'main') => {
+    if (!quote) return false;
+    rejectedProviders.add(upstreamProvider(quote.endpoint));
+    if (rejectedProviders.size >= maxRejectedProviders) return false;
+    const next = await quoteRequest(request);
+    if (!next || rejectedProviders.has(upstreamProvider(next.endpoint))) return false;
+    if (request.signal.aborted) throw new BudgetError('cancelled');
+    if (
+      !(await retryableStore(() => clearRejectedDispatchIfOwned(run.id, executionToken, stage)))
+    ) {
+      throw new BudgetError('cancelled');
+    }
+    try {
+      await reserve(request, next);
+    } catch (error) {
+      // The remaining providers do not fit the budget. Report the rejection and release the hold.
+      if (isBudgetError(error) && error.kind !== 'cancelled') return false;
+      throw error;
+    }
+    return true;
+  };
   const callModel: ModelCall = async (request) => {
     const stage = request.stage === 'main' ? 'main' : 'evaluator';
     const dispatch = { recorded: false };
@@ -84,63 +152,74 @@ export function createModelGate(state: PreparedRun) {
       stage,
       profile: request.profile,
     };
-    const response = await modelToolStage
-      .run(stage, () =>
-        telemetry.callModel(call, {
-          ...request,
-          quote,
-          onAnswerPreview: adminChat
-            ? async (answer) => {
-                // A lost preview must not fail or redispatch a paid generation.
-                try {
-                  await db()
-                    .update(runs)
-                    .set({
-                      result: sql`jsonb_set(${runs.result}, '{answerPreview}', to_jsonb(${answer}::text))`,
-                    })
-                    .where(
-                      and(
-                        eq(runs.id, run.id),
-                        eq(runs.status, 'running'),
-                        eq(runs.executionToken, executionToken),
-                      ),
-                    );
-                } catch {
-                  // The final result uses the normal durable checkpoint and settlement path.
+    const dispatchModel = (): ReturnType<ModelCall> =>
+      modelToolStage
+        .run(stage, () =>
+          telemetry.callModel(call, {
+            ...request,
+            quote,
+            onAnswerPreview: adminChat
+              ? async (answer) => {
+                  // A lost preview must not fail or redispatch a paid generation.
+                  try {
+                    await db()
+                      .update(runs)
+                      .set({
+                        result: sql`jsonb_set(${runs.result}, '{answerPreview}', to_jsonb(${answer}::text))`,
+                      })
+                      .where(
+                        and(
+                          eq(runs.id, run.id),
+                          eq(runs.status, 'running'),
+                          eq(runs.executionToken, executionToken),
+                        ),
+                      );
+                  } catch {
+                    // The final result uses the normal durable checkpoint and settlement path.
+                  }
                 }
-              }
-            : undefined,
-          beforeProviderCall: async (stepNumber) => {
-            if (request.signal.aborted) throw new BudgetError('cancelled');
-            const marked = await retryableStore(() =>
-              markStageDispatchedIfOwned(run.id, executionToken, stage, stepNumber + 1, record),
+              : undefined,
+            beforeProviderCall: async (stepNumber) => {
+              if (request.signal.aborted) throw new BudgetError('cancelled');
+              const marked = await retryableStore(() =>
+                markStageDispatchedIfOwned(run.id, executionToken, stage, stepNumber + 1, record),
+              );
+              if (!marked.length) throw new BudgetError('cancelled');
+              dispatch.recorded = true;
+            },
+          }),
+        )
+        .catch(async (error: unknown) => {
+          if (
+            error instanceof RateLimitedInference &&
+            error.attemptedCalls === 1 &&
+            origin === 'discovery' &&
+            claim
+          ) {
+            await deferDiscoveryStage(
+              run.agentId,
+              run.id,
+              executionToken,
+              claim,
+              error,
+              budgets.runDeadlineSeconds,
+              stage,
+              quote?.endpoint,
             );
-            if (!marked.length) throw new BudgetError('cancelled');
-            dispatch.recorded = true;
-          },
-        }),
-      )
-      .catch(async (error: unknown) => {
-        if (
-          error instanceof RateLimitedInference &&
-          error.attemptedCalls === 1 &&
-          origin === 'discovery' &&
-          claim
-        ) {
-          await deferDiscoveryStage(
-            run.agentId,
-            run.id,
-            executionToken,
-            claim,
-            error,
-            budgets.runDeadlineSeconds,
-            stage,
-            quote?.endpoint,
-          );
-          throw deferred;
-        }
-        return settleRateLimit(error, settle);
-      });
+            throw deferred;
+          }
+          if (
+            error instanceof RejectedInference &&
+            !(error instanceof RateLimitedInference) &&
+            error.attemptedCalls === 1 &&
+            (await switchProvider(request, stage))
+          ) {
+            dispatch.recorded = false;
+            return dispatchModel();
+          }
+          return settleRejection(error, settle);
+        });
+    const response = await dispatchModel();
     // Persist the dispatch burn before assertOwned / settlement. A Retryable blip after
     // a paid return must not requeue with only a pending reservation (double-spend).
     // Injected inference implementations can omit the per-request hook.
@@ -213,39 +292,8 @@ export function createModelGate(state: PreparedRun) {
           } catch {
             throw new BudgetError('cancelled');
           }
-          const stage = request.stage === 'main' ? 'main' : 'evaluator';
-          const hasTools = Boolean(request.tools && Object.keys(request.tools).length);
-          quote =
-            hasSpendCap(budgets) || request.images?.length
-              ? await call.quote?.(request.model, request.signal, {
-                  throttledProviders: limitedProviders,
-                  requireTools: hasTools,
-                  plannerLoop: request.plannerLoop,
-                  imageCount: request.images?.length,
-                  profile: request.profile,
-                })
-              : undefined;
-          // Match openRouterInference stopWhen: structured output + room for tool steps.
-          const providerCalls = hasTools
-            ? (request.maxToolSteps ?? budgets.maxToolStepsPerRun) + 1
-            : 1;
-          const upperBound =
-            quote?.upperBoundMicros !== undefined
-              ? quote.upperBoundMicros * providerCalls
-              : undefined;
-          const reserved = await reserveRequestQuota(run.agentId, upperBound, {
-            runId: run.id,
-            token: executionToken,
-            signal: request.signal,
-            stage,
-            providerCalls,
-          });
-          settle = reserved;
-          if (reserved.reservation) {
-            const others =
-              partial.quotaReservations?.filter((entry) => entry.stage !== stage) ?? [];
-            partial.quotaReservations = [...others, reserved.reservation];
-          }
+          progress = partial;
+          await reserve(request, await quoteRequest(request));
           await assertOwned(run.id, executionToken);
           if (request.signal.aborted) throw new BudgetError('cancelled');
         },

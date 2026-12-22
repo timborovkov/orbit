@@ -5,6 +5,7 @@ import {
   isStepCount,
   NoObjectGeneratedError,
   Output,
+  StreamProviderError,
   streamText,
   tool,
   type ToolSet,
@@ -169,23 +170,41 @@ function invalidEvaluatorDecision(error: NoObjectGeneratedError) {
   });
 }
 
-/** Earlier tool steps may have been billed before OpenRouter rejected the next call. */
-export class RateLimitedInference extends ProviderInferenceError {
+/**
+ * The last provider call was refused before it generated anything, so it is not billed.
+ * Earlier tool steps may have been.
+ */
+export class RejectedInference extends ProviderInferenceError {
   constructor(
     message: string,
     readonly priorCostMicros: number,
     readonly attemptedCalls: number,
-    readonly retryAfter: string | undefined,
   ) {
     super(message);
   }
 }
 
-export async function settleRateLimit(
+export class RateLimitedInference extends RejectedInference {
+  constructor(
+    message: string,
+    priorCostMicros: number,
+    attemptedCalls: number,
+    readonly retryAfter: string | undefined,
+  ) {
+    super(message, priorCostMicros, attemptedCalls);
+  }
+}
+
+/** Statuses that refuse a request outright. A 5xx or timeout may still have been billed. */
+const rejectedStatuses = new Set([400, 404, 422]);
+/** Chunks the SDK emits even when the provider generated nothing. */
+const streamLifecycle = new Set(['start', 'start-step', 'error', 'finish-step', 'finish']);
+
+export async function settleRejection(
   error: unknown,
   settle: (micros: number, calls: number) => Promise<void>,
 ): Promise<never> {
-  if (error instanceof RateLimitedInference)
+  if (error instanceof RejectedInference)
     await settle(error.priorCostMicros, error.attemptedCalls - 1);
   throw error;
 }
@@ -245,13 +264,17 @@ export function openRouterInference(apiKey: string, fetchImpl?: typeof fetch): M
     let attemptedCalls = 0;
     let completedCalls = 0;
     let priorCostMicros = 0;
+    let streamedOutput = false;
     const beforeStep = async (stepNumber: number) => {
       signal.throwIfAborted();
       await beforeProviderCall?.(stepNumber);
       attemptedCalls = stepNumber + 1;
+      streamedOutput = false;
     };
     const options = {
       onStepFinish: (step) => {
+        // A stream that ends in an error still finishes its step.
+        if (step.finishReason === 'error') return;
         completedCalls++;
         priorCostMicros += costMicrosFromSteps([step]) ?? quote?.upperBoundMicros ?? 0;
       },
@@ -350,7 +373,9 @@ export function openRouterInference(apiKey: string, fetchImpl?: typeof fetch): M
       if (isStructuredOutputWithToolsError(error)) {
         throw new ProviderInferenceError(structuredOutputWithToolsErrorMessage, { cause: error });
       }
-      if (APICallError.isInstance(error)) {
+      // Streaming reports a refusal inside an HTTP 200 response, which is not an APICallError.
+      const streamFailure = StreamProviderError.isInstance(error);
+      if (streamFailure || APICallError.isInstance(error)) {
         const status = error.statusCode;
         const categories: Record<number, string> = {
           400: 'request rejected',
@@ -366,17 +391,19 @@ export function openRouterInference(apiKey: string, fetchImpl?: typeof fetch): M
         const category =
           (status && categories[status]) ||
           (status && status >= 500 ? 'upstream service failure' : 'provider request failed');
-        if (status === 429 && attemptedCalls === completedCalls + 1) {
-          throw new RateLimitedInference(
-            `OpenRouter ${request.stage ?? 'model'}: rate limit (HTTP 429).`,
-            priorCostMicros,
-            attemptedCalls,
-            error.responseHeaders?.['retry-after'],
-          );
+        const message = `OpenRouter ${request.stage ?? 'model'}: ${category}${status ? ` (HTTP ${status})` : ''}.`;
+        if (status && attemptedCalls === completedCalls + 1 && !streamedOutput) {
+          if (status === 429)
+            throw new RateLimitedInference(
+              message,
+              priorCostMicros,
+              attemptedCalls,
+              streamFailure ? undefined : error.responseHeaders?.['retry-after'],
+            );
+          if (rejectedStatuses.has(status))
+            throw new RejectedInference(message, priorCostMicros, attemptedCalls);
         }
-        throw new ProviderInferenceError(
-          `OpenRouter ${request.stage ?? 'model'}: ${category}${status ? ` (HTTP ${status})` : ''}.`,
-        );
+        throw new ProviderInferenceError(message);
       }
       if (request.stage === 'evaluator' && NoObjectGeneratedError.isInstance(error)) {
         throw invalidEvaluatorDecision(error);
@@ -396,8 +423,11 @@ export function openRouterInference(apiKey: string, fetchImpl?: typeof fetch): M
       let streamError: Error | undefined;
       const stream = streamText({
         ...options,
+        onChunk: ({ chunk }) => {
+          if (!streamLifecycle.has(chunk.type)) streamedOutput = true;
+        },
         onError: ({ error }) => {
-          streamError = error instanceof Error ? error : new Error('Model stream failed.');
+          streamError ??= error instanceof Error ? error : new Error('Model stream failed.');
         },
       });
       let previous = '';

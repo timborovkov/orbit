@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test';
 
+import { ProviderInferenceError } from '@/lib/runtime/errors';
 import { reasoningEfforts, type ResolvedModelProfile } from '@/lib/runtime/model-profiles';
-import { openRouterInference, settleRateLimit } from '@/lib/runtime/openrouter';
+import { openRouterInference, RejectedInference, settleRejection } from '@/lib/runtime/openrouter';
 import { simulationDecisionSchema } from '@/lib/runtime/simulation';
 
 const profile = { modelId: 'example/main', maxOutputTokens: 8000, temperature: 0 } as const;
@@ -253,11 +254,79 @@ test('a rejected generation releases unused tool rounds and retains earlier paid
         },
         maxToolSteps: 10,
       }).catch((error) =>
-        settleRateLimit(error, async (micros, calls) => {
+        settleRejection(error, async (micros, calls) => {
           settlements.push([micros, calls]);
         }),
       ),
     ).rejects.toThrow('rate limit');
     expect(settlements).toEqual([[previousRounds * 3000, previousRounds]]);
   }
+});
+
+const adminRequest = {
+  ...baseRequest,
+  stage: 'main',
+  adminChat: true,
+  onAnswerPreview: async () => {},
+} as const;
+const refusal = {
+  choices: [],
+  error: { code: 400, message: 'Upstream error from Example: private provider text' },
+};
+const sse = (...chunks: object[]) =>
+  new Response(
+    chunks
+      .map(
+        (chunk) =>
+          `data: ${JSON.stringify({ id: 'stream', model: profile.modelId, ...chunk })}\n\n`,
+      )
+      .join('') + 'data: [DONE]\n\n',
+    { headers: { 'content-type': 'text/event-stream' } },
+  );
+
+test('a provider refusing a streamed answer is unbilled and reported without its text', async () => {
+  const call = openRouterInference('fixture', (async (_input: RequestInfo | URL) =>
+    sse(refusal)) as typeof fetch);
+  const settlements: number[][] = [];
+  const error = await call(adminRequest)
+    .catch((cause) =>
+      settleRejection(cause, async (micros, calls) => {
+        settlements.push([micros, calls]);
+      }),
+    )
+    .catch((cause: unknown) => cause);
+  expect(error).toBeInstanceOf(RejectedInference);
+  expect((error as Error).message).toBe('OpenRouter main: request rejected (HTTP 400).');
+  expect(settlements).toEqual([[0, 0]]);
+});
+
+test('a stream that fails after producing output keeps its reservation', async () => {
+  const partial = {
+    choices: [{ index: 0, delta: { role: 'assistant', content: '{"answer":"Hal' } }],
+  };
+  const call = openRouterInference('fixture', (async (_input: RequestInfo | URL) =>
+    sse(partial, refusal)) as typeof fetch);
+  const error = await call(adminRequest).catch((cause: unknown) => cause);
+  expect(error).toBeInstanceOf(ProviderInferenceError);
+  expect(error).not.toBeInstanceOf(RejectedInference);
+  expect((error as Error).message).toBe('OpenRouter main: request rejected (HTTP 400).');
+});
+
+test('the admin chat schema never pairs a pattern with length bounds, which Relace rejects', async () => {
+  let body = '';
+  const call = openRouterInference('fixture', (async (_input: RequestInfo | URL, init) => {
+    body = String(init?.body);
+    return sse(refusal);
+  }) as typeof fetch);
+  await call(adminRequest).catch(() => undefined);
+  let patterns = 0;
+  JSON.parse(body, (_key, value) => {
+    if (typeof value?.pattern === 'string') {
+      patterns++;
+      expect(value).not.toHaveProperty('minLength');
+      expect(value).not.toHaveProperty('maxLength');
+    }
+    return value;
+  });
+  expect(patterns).toBeGreaterThan(0);
 });

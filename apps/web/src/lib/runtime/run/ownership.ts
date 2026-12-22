@@ -174,3 +174,40 @@ export async function markStageDispatchedIfOwned(
       .returning({ id: runs.id });
   });
 }
+
+/**
+ * Undo the marker for a first generation the provider refused. The reservation stays in place,
+ * so the replacement dispatch reuses it instead of reserving twice.
+ */
+export async function clearRejectedDispatchIfOwned(
+  runId: string,
+  executionToken: string,
+  stage: 'evaluator' | 'main',
+) {
+  return await db().transaction(async (tx) => {
+    const owned = and(
+      eq(runs.id, runId),
+      eq(runs.status, 'running'),
+      eq(runs.executionToken, executionToken),
+    );
+    const [current] = await tx
+      .select({ result: runs.result })
+      .from(runs)
+      .where(owned)
+      .for('update');
+    if (current?.result.providerDispatches?.[stage] !== 1) return false;
+    const { [stage]: _rejected, ...providerDispatches } = current.result.providerDispatches;
+    await tx
+      .update(runs)
+      .set({
+        result: {
+          ...current.result,
+          providerDispatches,
+          dispatchedStages: current.result.dispatchedStages?.filter((entry) => entry !== stage),
+          modelCalls: current.result.modelCalls?.filter((entry) => entry.stage !== stage),
+        },
+      })
+      .where(owned);
+    return true;
+  });
+}
