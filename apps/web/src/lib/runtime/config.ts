@@ -68,7 +68,7 @@ export const configValues = z.object({
   xSearchQueries: z.array(searchQuery).max(10).default([]),
   /** Derived first query for compatibility with templates and older snapshots. */
   xSearchQuery: z.string().trim().max(512).default(''),
-  /** When true, the searches stay saved but are not suggested. */
+  /** When true, the agent cannot search X. The searches stay saved. */
   xDiscoveryPaused: z.boolean().default(false),
   routines: routineSettings.optional(),
   /** Where the agent's day starts and ends. UTC when unset. */

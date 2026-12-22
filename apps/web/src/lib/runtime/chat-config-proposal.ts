@@ -37,7 +37,7 @@ const labels = new Map<string, string>([
   ['mainModel', 'Main model'],
   ['readingModel', 'Delegated reading model'],
   ['xSearchQuerySettings', 'Suggested X searches'],
-  ['xDiscoveryPaused', 'Stop suggesting X searches'],
+  ['xDiscoveryPaused', 'Stop searching X'],
 ]);
 
 function displayValue(value: unknown): string {
