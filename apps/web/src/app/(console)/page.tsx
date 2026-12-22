@@ -71,7 +71,7 @@ export default async function Home() {
   const broken = problems(team);
   if (!team.length)
     return (
-      <main id="main" tabIndex={-1} className="workspace-main daily-page">
+      <main id="main" tabIndex={-1} className="workspace-main">
         <PageHeading title="Home" />
         <div className="group-surface">
           <EmptyState
@@ -89,10 +89,11 @@ export default async function Home() {
         </div>
       </main>
     );
+  const now = new Date().toISOString();
   return (
-    <main id="main" tabIndex={-1} className="workspace-main daily-page">
+    <main id="main" tabIndex={-1} className="workspace-main">
       <PageHeading title="Home" />
-      <Clock now={new Date().toISOString()}>
+      <Clock now={now}>
         {paused && <SendingNotice />}
         <Group
           title="Needs you"

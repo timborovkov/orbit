@@ -26,6 +26,9 @@ function Choices({
     grant: known(initial.grant, options),
     remove: known(initial.remove, options),
   }));
+  const granted = new Set(draft.grant);
+  const removed = new Set(draft.remove);
+  const inherits = new Set(inherited);
   return (
     <>
       <input type="hidden" name="defaults" value={JSON.stringify(draft)} />
@@ -36,7 +39,7 @@ function Choices({
             <ChoiceSelect
               aria-label={label}
               className="w-auto"
-              value={draft.remove.includes(id) ? 'remove' : draft.grant.includes(id) ? 'grant' : ''}
+              value={removed.has(id) ? 'remove' : granted.has(id) ? 'grant' : ''}
               onValueChange={(value) => {
                 const without = (ids: string[]) => ids.filter((other) => other !== id);
                 setDraft({
@@ -47,9 +50,7 @@ function Choices({
               options={[
                 {
                   value: '',
-                  label: inherited
-                    ? `As every agent (${inherited.includes(id) ? 'on' : 'off'})`
-                    : 'Off',
+                  label: inherited ? `As every agent (${inherits.has(id) ? 'on' : 'off'})` : 'Off',
                 },
                 { value: 'grant', label: 'On' },
                 ...(inherited ? [{ value: 'remove', label: 'Off' }] : []),
@@ -78,11 +79,11 @@ export function StartingTools({
   revision: number;
 }) {
   const hydrated = useHydrated();
-  const removed = known(initial.remove, options);
+  const removed = new Set(initial.remove);
   const on = [
     ...new Set([...known(workspaceGrant ?? [], options), ...known(initial.grant, options)]),
   ]
-    .filter((id) => !removed.includes(id))
+    .filter((id) => !removed.has(id))
     .map((id) => options[id]);
   return (
     <EditPanel

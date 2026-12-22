@@ -6,10 +6,11 @@ import { getAgentDirectory } from '@/lib/server/workspace-queries';
 
 export default async function AgentsPage() {
   const { team, presets } = await getAgentDirectory();
+  const now = new Date().toISOString();
   return (
-    <main className="workspace-main daily-page" id="main" tabIndex={-1}>
+    <main className="workspace-main" id="main" tabIndex={-1}>
       <PageHeading title="All agents" action={<CreateAgent templates={presets} />} />
-      <Clock now={new Date().toISOString()}>
+      <Clock now={now}>
         <AgentDirectory agents={team} />
       </Clock>
     </main>

@@ -24,7 +24,11 @@ import type { LifecycleState } from '@/lib/lifecycle';
 import { agentTimeZone } from '@/lib/runtime/agent-clock';
 import { getRoutineInput } from '@/lib/server/ability-queries';
 import { getAgent, getAgentKey, getAgentSetup, getAgentUsage } from '@/lib/server/agent-queries';
-import { getPendingApprovalCount, listAgentReviews } from '@/lib/server/approval-queries';
+import {
+  type ApprovalItem,
+  getPendingApprovalCount,
+  listAgentReviews,
+} from '@/lib/server/approval-queries';
 import { countFailedDocuments } from '@/lib/server/knowledge-queries';
 import type { Mission } from '@/lib/server/mission';
 import type { getXReplyConnection } from '@/lib/server/x-reply-connection';
@@ -38,6 +42,16 @@ const briefFields = [
   'instructions',
   'engagementCriteria',
 ] as const;
+
+const briefValues = (
+  id: string,
+  current: { version: number; config: Partial<Record<(typeof briefFields)[number], string>> },
+): FormValues => [
+  ['section', 'brief'],
+  ['agentId', id],
+  ['version', String(current.version)],
+  ...briefFields.map((name): [string, string] => [name, current.config[name] ?? '']),
+];
 
 /** More than this is quicker to decide on the page made for it. */
 const decisionsShown = 5;
@@ -188,104 +202,132 @@ function Spending({
   );
 }
 
+const composerMode = (lifecycle: LifecycleState, keySource: string) => {
+  if (lifecycle === 'paused') return 'paused';
+  return keySource === 'none' ? 'unconnected' : 'chat';
+};
+
+function NeedsYou({
+  id,
+  waiting,
+  pendingCount,
+  broken,
+  globalPaused,
+}: {
+  id: string;
+  waiting: ApprovalItem[];
+  pendingCount: number;
+  broken: Attention[];
+  globalPaused: boolean;
+}) {
+  return (
+    <Group
+      id="needs-you"
+      title="Needs you"
+      action={
+        pendingCount > waiting.length && (
+          <Link className="text-action" href={`/approvals?agent=${id}`}>
+            See all {pendingCount} requests
+          </Link>
+        )
+      }
+    >
+      {waiting.length > 0 && <DecisionList items={waiting} globalPaused={globalPaused} />}
+      {broken.map(({ id: key, ...problem }) => (
+        <AttentionRow key={key} {...problem} />
+      ))}
+      {!waiting.length && !broken.length && (
+        <p className="all-clear">
+          <CircleCheck aria-hidden="true" size={16} />
+          Nothing needs you right now.
+        </p>
+      )}
+    </Group>
+  );
+}
+
+/** What the page says about an agent that is open, read together. */
+async function loadToday(id: string, view: NonNullable<Awaited<ReturnType<typeof getAgent>>>) {
+  const now = new Date();
+  const [{ mailbox, emailConfigured, routines }, setup, key, usage, reviews, pendingCount, failed] =
+    await Promise.all([
+      getRoutineInput(view, now),
+      getAgentSetup(id),
+      getAgentKey(id),
+      getAgentUsage(id),
+      listAgentReviews(id),
+      getPendingApprovalCount(id),
+      countFailedDocuments(id),
+    ]);
+  const { board, xAccount } = routines;
+  const settingUp = setup?.settingUp ? setup : null;
+  return {
+    now: now.toISOString(),
+    settingUp,
+    // A new agent has nothing to report, so its setup steps are the whole page.
+    fresh: Boolean(settingUp) && !usage.worked && !board.mission,
+    board,
+    emailConfigured,
+    emailAddress: mailbox?.enabled ? mailbox.address : undefined,
+    keySource: key.keySource,
+    usage: usage.usage,
+    pendingCount,
+    waiting: reviews.filter(({ status }) => status === 'pending').slice(0, decisionsShown),
+    broken: problems({
+      id,
+      connected: Boolean(settingUp) || key.keySource !== 'none',
+      xAccount,
+      lastError: board.mission?.lastError ?? null,
+      recentFailures: usage.recentFailures,
+      failedKnowledge: failed,
+      routines: agentRoutines(routines),
+    }),
+  };
+}
+
 /** Today: what needs the administrator, what the agent is doing and what comes next. */
 export default async function AgentTodayPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const view = await getAgent(id);
   if (!view) notFound();
   const { agent, current, globalPaused } = view;
-  const now = new Date();
-  const [
-    { mailbox, emailConfigured, routines },
-    setup,
-    { keySource },
-    { usage, recentFailures, worked },
-    reviews,
-    pendingCount,
-    failedKnowledge,
-  ] = await Promise.all([
-    getRoutineInput(view, now),
-    getAgentSetup(id),
-    getAgentKey(id),
-    getAgentUsage(id),
-    listAgentReviews(id),
-    getPendingApprovalCount(id),
-    countFailedDocuments(id),
-  ]);
-  const { board, xAccount } = routines;
-  const settingUp = Boolean(setup?.settingUp);
-  // A new agent has nothing to report, so its setup steps are the whole page.
-  const fresh = settingUp && !worked && !board.mission;
-  const waiting = reviews.filter(({ status }) => status === 'pending').slice(0, decisionsShown);
-  const broken = problems({
+  const { now, settingUp, fresh, board, waiting, broken, pendingCount, ...today } = await loadToday(
     id,
-    connected: settingUp || keySource !== 'none',
-    xAccount,
-    lastError: board.mission?.lastError ?? null,
-    recentFailures,
-    failedKnowledge,
-    routines: agentRoutines(routines),
-  });
-  const brief: FormValues = [
-    ['section', 'brief'],
-    ['agentId', id],
-    ['version', String(current.version)],
-    ...briefFields.map((name): [string, string] => [name, current.config[name] ?? '']),
-  ];
+    view,
+  );
+  const needsYou = <NeedsYou {...{ id, waiting, pendingCount, broken, globalPaused }} />;
   return (
-    <Clock now={now.toISOString()}>
+    <Clock now={now}>
       <div className="today">
-        {setup?.settingUp && (
+        {settingUp && (
           <AgentSetupPanel
             agentId={id}
             agentName={agent.name}
-            setup={setup.setup}
-            brief={brief}
-            emailConfigured={emailConfigured}
-            emailAddress={mailbox?.enabled ? mailbox.address : undefined}
-            liveBlocker={setup.liveBlocker}
+            setup={settingUp.setup}
+            brief={briefValues(id, current)}
+            emailConfigured={today.emailConfigured}
+            emailAddress={today.emailAddress}
+            liveBlocker={settingUp.liveBlocker}
           />
         )}
-        {globalPaused && !fresh && <SendingNotice />}
-        {!fresh && agent.lifecycle !== 'stopped' && (
-          <AgentComposer
-            agentId={id}
-            name={agent.name}
-            mode={
-              agent.lifecycle === 'paused'
-                ? 'paused'
-                : keySource === 'none'
-                  ? 'unconnected'
-                  : 'chat'
-            }
-          />
-        )}
-        {(!fresh || waiting.length > 0 || broken.length > 0) && (
-          <Group
-            id="needs-you"
-            title="Needs you"
-            action={
-              pendingCount > waiting.length && (
-                <Link className="text-action" href={`/approvals?agent=${id}`}>
-                  See all {pendingCount} requests
-                </Link>
-              )
-            }
-          >
-            {waiting.length > 0 && <DecisionList items={waiting} globalPaused={globalPaused} />}
-            {broken.map(({ id: key, ...problem }) => (
-              <AttentionRow key={key} {...problem} />
-            ))}
-            {!waiting.length && !broken.length && (
-              <p className="all-clear">
-                <CircleCheck aria-hidden="true" size={16} />
-                Nothing needs you right now.
-              </p>
-            )}
-          </Group>
-        )}
-        {!fresh && (
+        {fresh ? (
+          waiting.length + broken.length > 0 && (
+            <>
+              {globalPaused && <SendingNotice />}
+              {needsYou}
+            </>
+          )
+        ) : (
           <>
+            {globalPaused && <SendingNotice />}
+            {agent.lifecycle !== 'stopped' && (
+              <AgentComposer
+                agentId={id}
+                name={agent.name}
+                mode={composerMode(agent.lifecycle, today.keySource)}
+              />
+            )}
+            {needsYou}
             <Now id={id} lifecycle={agent.lifecycle} mission={board.mission} />
             <UpNext
               agentId={id}
@@ -295,7 +337,7 @@ export default async function AgentTodayPage({ params }: { params: Promise<{ id:
               delayed={board.delayed}
               lifecycle={agent.lifecycle}
             />
-            <Spending id={id} usage={usage} budgets={agent.budgets} />
+            <Spending id={id} usage={today.usage} budgets={agent.budgets} />
           </>
         )}
       </div>

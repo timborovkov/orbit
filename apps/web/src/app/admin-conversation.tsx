@@ -172,7 +172,7 @@ function ChatLog({ name, empty, children }: { name: string; empty: boolean; chil
   return (
     <Conversation className="conversation-log" aria-label="Private conversation">
       <ConversationContent
-        className={empty ? 'min-h-full justify-center' : 'min-h-full justify-end'}
+        className={empty ? 'min-h-full px-0 justify-center' : 'min-h-full px-0 justify-end'}
         scrollClassName="overflow-y-auto"
       >
         {empty && (

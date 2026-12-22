@@ -1,9 +1,6 @@
 /* Home, Today, Approvals and the two conversations with an agent. */
 
-/* Reading columns: lists are wider than one column of decisions and plans. */
-.console-content .daily-page {
-  max-width: 60rem;
-}
+/* One column to read. The lists on Home and Approvals use the whole page. */
 .today {
   max-width: 47.5rem;
 }
@@ -76,6 +73,9 @@
 }
 .decision-card > * {
   min-width: 0;
+}
+.decision-card p {
+  margin: 0;
 }
 .decision-card > header {
   display: grid;
@@ -355,6 +355,9 @@
   line-height: 1.5;
   text-align: start;
 }
+.timeline-row:not(:has(.setting-row-chevron)) {
+  grid-template-columns: 8.5rem minmax(0, 1fr) auto;
+}
 .timeline-row time {
   font-variant-numeric: tabular-nums;
 }
@@ -405,6 +408,9 @@
   font-size: 0.9375rem;
   line-height: 1.6;
   overflow-wrap: anywhere;
+}
+.agent-plan :is(ol, ul) {
+  padding-inline-start: 1.5rem;
 }
 .agent-plan > h3 {
   margin-bottom: 4px;
@@ -628,9 +634,6 @@
 }
 
 /* Approvals: what was decided, and deciding several together */
-.approvals-bar > .segment + * {
-  margin-inline-start: auto;
-}
 .approvals-scope {
   margin-block: 0 16px;
   color: var(--muted);
@@ -723,10 +726,9 @@
 }
 
 /* Chat and Try it out: one conversation with its composer at the bottom */
-.console-content .workspace-main.conversation-page {
-  max-width: 54rem;
-}
-section.conversation-page {
+.workspace-main.conversation-page > *,
+section.conversation-page > * {
+  width: 100%;
   max-width: 47.5rem;
 }
 .conversation-heading {
@@ -765,9 +767,6 @@ section.conversation-page {
   contain: size;
   min-height: min(14rem, 40dvh);
 }
-.conversation-log > div > div {
-  padding-inline: 0;
-}
 .conversation-foot {
   display: grid;
   gap: 8px;
@@ -776,6 +775,7 @@ section.conversation-page {
 .conversation-topic {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 2px 8px;
   padding-inline: 4px;
   color: var(--muted);
@@ -931,7 +931,8 @@ section.conversation-page {
   .agent-roster > li > :is(p, .roster-signal) {
     grid-column: 2 / -1;
   }
-  .timeline-row {
+  .timeline-row,
+  .timeline-row:not(:has(.setting-row-chevron)) {
     grid-template-columns: minmax(0, 1fr) auto;
     padding-inline: 14px;
   }
@@ -953,6 +954,7 @@ section.conversation-page {
   }
   .decided > summary > .disclosure-chevron {
     grid-area: 1 / 2;
+    justify-self: end;
   }
   .decided > summary > :is(.decided-outcome, time) {
     grid-row: 2;
@@ -963,6 +965,11 @@ section.conversation-page {
   .template-choice label {
     min-height: 44px;
     border-radius: 22px;
+  }
+  .weekday-choice {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 0 8px;
   }
   .weekday-choice label,
   .conversation-topic button {

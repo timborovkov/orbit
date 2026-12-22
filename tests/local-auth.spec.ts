@@ -29,7 +29,9 @@ test('local bypass skips login and sessions while preserving admin actions and a
   await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toHaveCount(0);
   await openNewAgent(page);
   await page.getByLabel(/^Name/).fill('Local agent');
-  await page.getByLabel(/^Mission/).fill('Exercise local development against PostgreSQL.');
+  await page
+    .getByLabel('What should it do?')
+    .fill('Exercise local development against PostgreSQL.');
   await page.getByRole('button', { name: 'Create agent', exact: true }).click();
   await expect(page.getByRole('dialog')).not.toBeVisible();
   await page.waitForURL(/\/agents\//);

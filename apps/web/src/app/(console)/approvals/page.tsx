@@ -19,10 +19,11 @@ export default async function ApprovalsPage({
   const agentId = z.uuid().safeParse(params.agent).data;
   const runId = z.uuid().safeParse(params.run).data;
   const { team, items, pendingCount, globalPaused } = await getApprovalsInbox(agentId, runId);
+  const now = new Date().toISOString();
   return (
-    <main id="main" tabIndex={-1} className="workspace-main daily-page">
+    <main id="main" tabIndex={-1} className="workspace-main">
       <PageHeading title="Approvals" />
-      <Clock now={new Date().toISOString()}>
+      <Clock now={now}>
         {globalPaused && pendingCount > 0 && <SendingNotice />}
         <ApprovalsInbox
           key={`${agentId ?? ''}:${runId ?? ''}`}

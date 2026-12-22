@@ -4,20 +4,9 @@ import { ApprovalSourcePost } from '@/app/approval-source-post';
 import { FollowingProposal } from '@/app/following-proposal';
 import { PublicationPreview } from '@/app/publication-preview';
 import { TregWritePreview } from '@/app/treg-write-preview';
-import { hasMessage, requestText } from '@/lib/approvals/request-text';
+import { hasMessage } from '@/lib/approvals/request-text';
 import { EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
 import type { ApprovalItem } from '@/lib/server/approval-queries';
-
-/** What the agent asks to do, written to follow "wants to". */
-export function describeRequest(item: ApprovalItem) {
-  return requestText({
-    actionType: item.tregWriteReview?.operation ?? item.actionType,
-    recipients: item.recipients,
-    author: item.sourcePost?.author,
-    authorId: item.sourcePost?.authorId,
-    introduces: item.introduces,
-  });
-}
 
 /** The exact words that would go out. */
 function DraftText({ item }: { item: ApprovalItem }) {

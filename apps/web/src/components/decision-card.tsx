@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useRef, useState, useTransition } from 'react';
+import { type ReactNode, useId, useRef, useState, useTransition } from 'react';
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -9,7 +9,7 @@ import { Ellipsis } from 'lucide-react';
 
 import { reviewProposal } from '@/actions/policy';
 import { ApprovalDraftField } from '@/app/approval-draft-field';
-import { DecisionContent, describeRequest } from '@/app/decision-content';
+import { DecisionContent } from '@/app/decision-content';
 import { Moment } from '@/app/moment';
 import { Button } from '@/components/ui/button';
 import {
@@ -25,7 +25,7 @@ import {
   clarifyApprovalError,
   sendingOff,
 } from '@/lib/approvals/block-reason';
-import { hasMessage } from '@/lib/approvals/request-text';
+import { describeRequest, hasMessage } from '@/lib/approvals/request-text';
 import { INTRODUCTION_REVIEW } from '@/lib/runtime/introductions/types';
 import { EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
 import { parsePublication, X_POST_ACTION } from '@/lib/runtime/x/publication-input';
@@ -99,6 +99,169 @@ function CardMenu({ item }: { item: ApprovalItem }) {
   );
 }
 
+function CardHeader({
+  item,
+  headingId,
+  select,
+}: {
+  item: ApprovalItem;
+  headingId: string;
+  select?: ReactNode;
+}) {
+  return (
+    <header>
+      {select}
+      <h3 id={headingId}>
+        <Link href={agentLinks.today(item.agentId)}>{item.agentName}</Link> wants to{' '}
+        {describeRequest(item)}
+      </h3>
+      <CardMenu item={item} />
+      <p className="decision-when">
+        <Moment at={new Date(item.createdAt).toISOString()} as="distance" />
+        {item.reviewExpiresAt && (
+          <>
+            {' · expires '}
+            <Moment at={new Date(item.reviewExpiresAt).toISOString()} as="distance" />
+          </>
+        )}
+      </p>
+    </header>
+  );
+}
+
+const canEdit = (item: ApprovalItem) =>
+  !item.tregWriteReview &&
+  !asWritten.has(item.actionType) &&
+  hasMessage(item.actionType, item.draft);
+
+/** Why the request cannot be approved now. */
+function whyBlocked(item: ApprovalItem, globalPaused: boolean) {
+  return (
+    item.blockedReason ??
+    approvalBlockReason({
+      lifecycle: item.agentLifecycle,
+      globalPaused,
+      actionType: item.actionType,
+    })
+  );
+}
+
+/** What stands in the way of approving, or went wrong while deciding. */
+function Obstacles({
+  unpublishable,
+  blocked,
+  error,
+}: {
+  unpublishable: boolean;
+  blocked: string | null;
+  error: string;
+}) {
+  return (
+    <>
+      {unpublishable && (
+        <p className="decision-blocked">It cannot be posted as it is. Edit it first.</p>
+      )}
+      {blocked && <p className="decision-blocked">{blocked}</p>}
+      {error && (
+        <p role="alert" className="form-error">
+          {error}
+        </p>
+      )}
+    </>
+  );
+}
+
+/** Reads what would go out, lets the administrator edit it, and sends the decision. */
+function Decide({
+  item,
+  globalPaused,
+  onEditing,
+}: {
+  item: ApprovalItem;
+  globalPaused: boolean;
+  onEditing?: (editing: boolean) => void;
+}) {
+  const draftId = useId();
+  const footer = useRef<HTMLElement>(null);
+  const [edited, setEdited] = useState<string>();
+  const { decide, error, pending } = useDecision(item);
+  const editing = edited !== undefined;
+  const blocked = whyBlocked(item, globalPaused);
+  const publishable =
+    item.actionType !== X_POST_ACTION ||
+    Boolean(parsePublication(edited ?? item.draft ?? '', !editing || item.richDraft));
+
+  function edit(next: string | undefined) {
+    setEdited(next);
+    onEditing?.(next !== undefined);
+  }
+  function review(decision: 'approved' | 'rejected') {
+    decide(decision, decision === 'approved' ? edited : undefined, () => {
+      footer.current?.closest<HTMLElement>('[data-decisions]')?.focus({ preventScroll: true });
+    });
+  }
+
+  return (
+    <>
+      <DecisionContent item={item} showDraft={!editing} />
+      {editing && (
+        <ApprovalDraftField
+          id={draftId}
+          actionType={item.actionType}
+          richDraft={item.richDraft}
+          draft={edited}
+          readOnly={pending}
+          onChange={edit}
+        />
+      )}
+      <Obstacles
+        unpublishable={!publishable && !editing}
+        blocked={blocked === sendingOff ? null : blocked}
+        error={error}
+      />
+      <footer ref={footer}>
+        <Button
+          type="button"
+          size="sm"
+          disabled={pending || Boolean(blocked) || !publishable}
+          title={blocked ?? undefined}
+          onClick={() => {
+            review('approved');
+          }}
+        >
+          {pending ? 'Working…' : editing ? 'Approve with edits' : 'Approve'}
+        </Button>
+        {canEdit(item) && (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={pending}
+            onClick={() => {
+              edit(editing ? undefined : (item.draft ?? ''));
+              if (!editing) requestAnimationFrame(() => document.getElementById(draftId)?.focus());
+            }}
+          >
+            {editing ? 'Cancel edit' : 'Edit'}
+          </Button>
+        )}
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          className="decision-reject"
+          disabled={pending}
+          onClick={() => {
+            review('rejected');
+          }}
+        >
+          Reject
+        </Button>
+      </footer>
+    </>
+  );
+}
+
 /**
  * One request, decided where it is read. The text it would send reads as text until the
  * administrator chooses to edit it. Put the cards in an element with `data-decisions` and a
@@ -114,64 +277,13 @@ export function DecisionCard({
   /** Sending is off for every agent. The page says so once, so the card does not repeat it. */
   globalPaused: boolean;
   /** The box that selects the card, while several are decided together. */
-  select?: React.ReactNode;
+  select?: ReactNode;
   onEditing?: (editing: boolean) => void;
 }) {
   const heading = useId();
-  const draftId = useId();
-  const card = useRef<HTMLElement>(null);
-  const [edited, setEdited] = useState<string>();
-  const { decide, error, pending } = useDecision(item);
-  const editing = edited !== undefined;
-  const blocked =
-    item.blockedReason ??
-    approvalBlockReason({
-      lifecycle: item.agentLifecycle,
-      globalPaused,
-      actionType: item.actionType,
-    });
-  const isPost = item.actionType === X_POST_ACTION;
-  const publishable =
-    !isPost || Boolean(parsePublication(edited ?? item.draft ?? '', !editing || item.richDraft));
-  const editable =
-    !item.tregWriteReview &&
-    !asWritten.has(item.actionType) &&
-    hasMessage(item.actionType, item.draft);
-
-  function edit(next: string | undefined) {
-    setEdited(next);
-    onEditing?.(next !== undefined);
-  }
-  function review(decision: 'approved' | 'rejected') {
-    decide(decision, decision === 'approved' ? edited : undefined, () => {
-      card.current?.closest<HTMLElement>('[data-decisions]')?.focus({ preventScroll: true });
-    });
-  }
-
   return (
-    <article
-      ref={card}
-      id={`request-${item.id}`}
-      className="decision-card"
-      aria-labelledby={heading}
-    >
-      <header>
-        {select}
-        <h3 id={heading}>
-          <Link href={agentLinks.today(item.agentId)}>{item.agentName}</Link> wants to{' '}
-          {describeRequest(item)}
-        </h3>
-        <CardMenu item={item} />
-        <p className="decision-when">
-          <Moment at={new Date(item.createdAt).toISOString()} as="distance" />
-          {item.reviewExpiresAt && (
-            <>
-              {' · expires '}
-              <Moment at={new Date(item.reviewExpiresAt).toISOString()} as="distance" />
-            </>
-          )}
-        </p>
-      </header>
+    <article id={`request-${item.id}`} className="decision-card" aria-labelledby={heading}>
+      <CardHeader item={item} headingId={heading} select={select} />
       {item.actionType === 'x_dm.reply' ? (
         <footer>
           <Button asChild size="sm">
@@ -181,66 +293,7 @@ export function DecisionCard({
           </Button>
         </footer>
       ) : (
-        <>
-          <DecisionContent item={item} showDraft={!editing} />
-          {editing && (
-            <ApprovalDraftField
-              id={draftId}
-              actionType={item.actionType}
-              richDraft={item.richDraft}
-              draft={edited}
-              readOnly={pending}
-              onChange={edit}
-            />
-          )}
-          {!publishable && !editing && (
-            <p className="decision-blocked">It cannot be posted as it is. Edit it first.</p>
-          )}
-          {blocked && blocked !== sendingOff && <p className="decision-blocked">{blocked}</p>}
-          {error && (
-            <p role="alert" className="form-error">
-              {error}
-            </p>
-          )}
-          <footer>
-            <Button
-              type="button"
-              size="sm"
-              disabled={pending || Boolean(blocked) || !publishable}
-              title={blocked ?? undefined}
-              onClick={() => {
-                review('approved');
-              }}
-            >
-              {pending ? 'Working…' : editing ? 'Approve with edits' : 'Approve'}
-            </Button>
-            {editable && (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={pending}
-                onClick={() => {
-                  edit(editing ? undefined : (item.draft ?? ''));
-                }}
-              >
-                {editing ? 'Cancel edit' : 'Edit'}
-              </Button>
-            )}
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              className="decision-reject"
-              disabled={pending}
-              onClick={() => {
-                review('rejected');
-              }}
-            >
-              Reject
-            </Button>
-          </footer>
-        </>
+        <Decide item={item} globalPaused={globalPaused} onEditing={onEditing} />
       )}
     </article>
   );

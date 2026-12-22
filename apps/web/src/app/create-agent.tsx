@@ -47,6 +47,8 @@ function CreateFields({ templates }: { templates: Template[] }) {
           name="name"
           required
           maxLength={80}
+          pattern=".*\\S.*"
+          title="A name with at least one letter"
           autoComplete="off"
           placeholder="Sarah"
         />
@@ -124,7 +126,12 @@ export function CreateAgent({ templates }: { templates: Template[] }) {
       action={async (form) => {
         const result = await createAgent(form);
         if (!result.ok)
-          return { error: 'Give it a name of up to 80 characters and say what it should do.' };
+          return {
+            error:
+              'name' in result.errors
+                ? 'Give it a name of up to 80 characters.'
+                : 'Say what it should do.',
+          };
         created.current = true;
         router.push(agentLinks.today(result.agentId));
         return { message: 'Agent created' };

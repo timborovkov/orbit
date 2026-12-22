@@ -82,21 +82,22 @@ export function PlaygroundChat({
     versionSelection,
     currentConfigurationId,
   );
-  const [from, setFrom] = useState<'external' | 'administrator'>('external');
-  const [sender, setSender] = useState('');
+  const [writer, setWriter] = useState<Writer>({ from: 'external', sender: '' });
   const [draft, setDraft] = useState('');
   // Kept until a message arrived, so that sending it again cannot deliver it twice.
   const messageId = useRef<string>(undefined);
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
   const ended = session?.status === 'ended';
+  const canWrite = canSimulate && !ended && !sending;
 
   async function onSubmit(input: string) {
     const text = input.trim();
-    if (!text || sending || !canSimulate || ended) return;
+    if (!text || !canWrite) return;
     setError('');
     setSending(true);
-    const name = sender.trim();
+    const { from } = writer;
+    const name = writer.sender.trim();
     messageId.current ??= crypto.randomUUID();
     try {
       const sent = await postMessage(`/api/agents/${agentId}/chat`, {
@@ -194,7 +195,7 @@ export function PlaygroundChat({
               aria-label="Message or post"
               placeholder={`Write something ${agentName} might receive`}
               rows={1}
-              disabled={!canSimulate || ended || sending}
+              disabled={!canWrite}
               maxLength={16_000}
               value={draft}
               onChange={(event) => {
@@ -202,7 +203,7 @@ export function PlaygroundChat({
               }}
             />
             <PromptInputSubmit
-              disabled={!canSimulate || ended || sending || !draft.trim()}
+              disabled={!canWrite || !draft.trim()}
               size="icon-sm"
               className="composer-send"
             >
@@ -215,13 +216,12 @@ export function PlaygroundChat({
             </p>
           )}
           <TryOptions
-            summary={`From ${
-              from === 'administrator' ? 'you' : sender.trim() || 'someone outside'
-            }${!session && versionSelection.overrideId ? ', to another version of its brief' : ''}`}
-          >
-            {!session && (
-              <Field>
-                <FieldLabel htmlFor="run-version">Which brief to try</FieldLabel>
+            agentName={agentName}
+            writer={writer}
+            onWriter={setWriter}
+            otherVersion={!session && versionSelection.overrideId !== null}
+            version={
+              !session && (
                 <VersionPicker
                   id="run-version"
                   label="Which brief to try"
@@ -232,58 +232,90 @@ export function PlaygroundChat({
                     setVersionSelection({ baseId: currentConfigurationId, overrideId: value })
                   }
                 />
-              </Field>
-            )}
-            <Field>
-              <FieldLabel htmlFor="run-from">Who writes to it</FieldLabel>
-              <ChoiceSelect
-                id="run-from"
-                value={from}
-                onValueChange={(value) =>
-                  setFrom(value === 'administrator' ? 'administrator' : 'external')
-                }
-                options={[
-                  { value: 'external', label: 'Someone outside' },
-                  { value: 'administrator', label: 'You, its administrator' },
-                ]}
-              />
-              {from === 'administrator' && (
-                <FieldDescription>
-                  {agentName} follows what you ask. What someone outside writes is only information
-                  to it.
-                </FieldDescription>
-              )}
-            </Field>
-            {from === 'external' && (
-              <Field>
-                <FieldLabel htmlFor="run-sender">Their name or handle (optional)</FieldLabel>
-                <Input
-                  id="run-sender"
-                  maxLength={120}
-                  value={sender}
-                  onChange={(event) => setSender(event.target.value)}
-                />
-              </Field>
-            )}
-          </TryOptions>
+              )
+            }
+          />
         </div>
       </div>
     </section>
   );
 }
 
+interface Writer {
+  from: 'external' | 'administrator';
+  /** A name or handle of someone outside. */
+  sender: string;
+}
+
 /** Who writes and to which brief, said in words. Changing it takes a panel. */
-function TryOptions({ summary, children }: { summary: string; children: ReactNode }) {
+function TryOptions({
+  agentName,
+  writer: { from, sender },
+  onWriter,
+  version,
+  otherVersion,
+}: {
+  agentName: string;
+  writer: Writer;
+  onWriter: (writer: Writer) => void;
+  /** Chooses the brief. A try that has started keeps its own. */
+  version: ReactNode;
+  otherVersion: boolean;
+}) {
   return (
     <Sheet>
       <p className="conversation-topic">
-        {summary}
+        From {from === 'administrator' ? 'you' : sender.trim() || 'someone outside'}
+        {otherVersion && ', to another version of its brief'}
         <SheetTrigger asChild>
           <button type="button">Change</button>
         </SheetTrigger>
       </p>
       <SheetContent title="Options for this try">
-        <div className="sheet-body">{children}</div>
+        <div className="sheet-body">
+          <Field>
+            <FieldLabel htmlFor="run-from">Who writes to it</FieldLabel>
+            <ChoiceSelect
+              id="run-from"
+              value={from}
+              onValueChange={(value) => {
+                onWriter({
+                  from: value === 'administrator' ? 'administrator' : 'external',
+                  sender,
+                });
+              }}
+              options={[
+                { value: 'external', label: 'Someone outside' },
+                { value: 'administrator', label: 'You, its administrator' },
+              ]}
+            />
+            {from === 'administrator' && (
+              <FieldDescription>
+                {agentName} follows what you ask. What someone outside writes is only information to
+                it.
+              </FieldDescription>
+            )}
+          </Field>
+          {from === 'external' && (
+            <Field>
+              <FieldLabel htmlFor="run-sender">Their name or handle (optional)</FieldLabel>
+              <Input
+                id="run-sender"
+                maxLength={120}
+                value={sender}
+                onChange={(event) => {
+                  onWriter({ from, sender: event.target.value });
+                }}
+              />
+            </Field>
+          )}
+          {version && (
+            <Field>
+              <FieldLabel htmlFor="run-version">Which brief to try</FieldLabel>
+              {version}
+            </Field>
+          )}
+        </div>
         <div className="sheet-footer">
           <SheetClose asChild>
             <Button type="button">Done</Button>
@@ -391,7 +423,7 @@ function PlaygroundConversation({
   return (
     <Conversation className="conversation-log">
       <ConversationContent
-        className={session ? 'min-h-full justify-end' : 'min-h-full justify-center'}
+        className={session ? 'min-h-full px-0 justify-end' : 'min-h-full px-0 justify-center'}
         scrollClassName="overflow-y-auto"
       >
         {!session && (

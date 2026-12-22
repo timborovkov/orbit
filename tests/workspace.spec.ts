@@ -36,7 +36,7 @@ test('template copies, independent versions, encrypted keys and durable manual r
     await openNewAgent(page);
     await page.getByRole('radio', { name: template, exact: true }).check();
     await page.getByLabel(/^Name/).fill(name);
-    await expect(page.getByLabel(/^Mission/)).not.toHaveValue('');
+    await expect(page.getByLabel('What should it do?')).not.toHaveValue('');
     await page.getByRole('button', { name: 'Create agent', exact: true }).click();
     await expect(page.getByRole('dialog')).not.toBeVisible();
     await page.waitForURL(/\/agents\//);
@@ -164,21 +164,22 @@ test('template copies, independent versions, encrypted keys and durable manual r
     await sql`SELECT id FROM agent_configurations WHERE agent_id=${john.id} AND version=2`
   )[0].id;
   const versionPicker = page.getByRole('combobox', { name: 'Which brief to try', exact: true });
-  await page.locator('.playground-options > summary').click();
+  await page.getByRole('button', { name: 'Change', exact: true }).click();
   await expect(versionPicker).toContainText('Version 2 · John');
   expect(version2).toBeTruthy();
   await versionPicker.click();
   await page.getByRole('option', { name: 'Version 1 · John', exact: true }).click();
-  await openAgentPlace(page, 'try it out');
+  await page.getByRole('button', { name: 'Done', exact: true }).click();
   await page.getByLabel(/^Message or post/).fill(input);
   await page.getByRole('button', { name: 'Submit', exact: true }).click();
   await expect(
-    page
-      .locator('.playground-conversation')
-      .getByText('No OpenRouter credential available.', { exact: false }),
+    page.getByRole('log').getByText('No OpenRouter credential available.', { exact: false }),
   ).toBeVisible({ timeout: 15000 });
   await expect(page.getByText('Working on it…')).toBeHidden();
-  await expect(page.getByText('Brief version 1', { exact: false })).toBeVisible();
+  await page.getByRole('button', { name: 'More about this try' }).click();
+  await page.getByRole('menuitem', { name: 'Plan and notes' }).click();
+  await expect(page.getByText('Version 1 of the brief.', { exact: false })).toBeVisible();
+  await page.keyboard.press('Escape');
   const transcript = page.locator('#simulation').getByRole('log');
   await page.setViewportSize({ width: 1080, height: 1600 });
   const originalHeight = await transcript.evaluate((element) => element.clientHeight);
@@ -285,9 +286,7 @@ test('template copies, independent versions, encrypted keys and durable manual r
   await page.getByLabel(/^Message or post/).fill(input);
   await page.getByRole('button', { name: 'Submit', exact: true }).click();
   await expect(
-    page
-      .locator('.playground-conversation')
-      .getByText('No OpenRouter credential available.', { exact: false }),
+    page.getByRole('log').getByText('No OpenRouter credential available.', { exact: false }),
   ).toBeVisible({ timeout: 15000 });
   const versions =
     await sql`SELECT a.name,c.version,c.config FROM agents a JOIN agent_configurations c ON c.agent_id=a.id ORDER BY a.name,c.version`;

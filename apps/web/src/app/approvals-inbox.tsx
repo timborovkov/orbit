@@ -8,7 +8,7 @@ import { useRouter } from 'next/navigation';
 import { ChevronDown, Ellipsis, Inbox } from 'lucide-react';
 
 import { reviewProposalsBulk } from '@/actions/policy';
-import { DecisionContent, describeRequest } from '@/app/decision-content';
+import { DecisionContent } from '@/app/decision-content';
 import { Moment } from '@/app/moment';
 import { DecisionCard } from '@/components/decision-card';
 import { EmptyState } from '@/components/empty-state';
@@ -26,6 +26,7 @@ import { Input } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
 import { agentLinks } from '@/lib/agent-links';
 import { clarifyApprovalError } from '@/lib/approvals/block-reason';
+import { describeRequest } from '@/lib/approvals/request-text';
 import { approvalReviewLimit } from '@/lib/approvals/rules';
 import type { ApprovalItem } from '@/lib/server/approval-queries';
 
@@ -213,7 +214,15 @@ function useBulkReview(items: ApprovalItem[]) {
 }
 type BulkReview = ReturnType<typeof useBulkReview>;
 
-function BulkBar({ bulk, blockedByEdits }: { bulk: BulkReview; blockedByEdits: boolean }) {
+function BulkBar({
+  bulk,
+  blockedByEdits,
+  globalPaused,
+}: {
+  bulk: BulkReview;
+  blockedByEdits: boolean;
+  globalPaused: boolean;
+}) {
   const allId = useId();
   const { selected, limit, total, pending, error } = bulk;
   const off = pending || blockedByEdits || !selected.size;
@@ -243,7 +252,7 @@ function BulkBar({ bulk, blockedByEdits }: { bulk: BulkReview; blockedByEdits: b
         <Button
           type="button"
           size="sm"
-          disabled={off}
+          disabled={off || globalPaused}
           onClick={() => {
             bulk.review('approved');
           }}
@@ -332,7 +341,11 @@ function Waiting({
         })}
       </ul>
       {bulk.selecting && (
-        <BulkBar bulk={bulk} blockedByEdits={[...bulk.selected].some((key) => editing.has(key))} />
+        <BulkBar
+          bulk={bulk}
+          globalPaused={globalPaused}
+          blockedByEdits={[...bulk.selected].some((key) => editing.has(key))}
+        />
       )}
     </>
   );

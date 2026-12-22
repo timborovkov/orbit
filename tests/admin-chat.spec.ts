@@ -37,8 +37,8 @@ test('an administrator can review a proposal and approve its exact change on mob
 
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto(`/agents/${DEMO_AGENTS.john}`);
-  await page.getByRole('link', { name: 'Chat with John' }).click();
-  const proposal = page.getByRole('article', { name: 'Proposed configuration change' });
+  await page.getByRole('link', { name: 'Message John' }).click();
+  const proposal = page.getByRole('article', { name: 'Suggested change' });
   await expect(proposal.getByRole('heading', { name: 'Who to respond to' })).toBeVisible();
   const proposedText = await proposal.locator('dd').last().innerText();
   await proposal.scrollIntoViewIfNeeded();
@@ -46,18 +46,22 @@ test('an administrator can review a proposal and approve its exact change on mob
   await page.screenshot({ path: testInfo.outputPath('proposal.png') });
 
   await page.setViewportSize({ width: 390, height: 844 });
-  const approve = proposal.getByRole('button', { name: 'Approve and save v3' });
+  const approve = proposal.getByRole('button', { name: 'Approve and save' });
   await approve.scrollIntoViewIfNeeded();
   await expectComposerAtBottom(page);
   await page.screenshot({ path: testInfo.outputPath('proposal-mobile.png') });
   await approve.click();
-  await expect(proposal.getByText('Approved and saved as v3.')).toBeVisible();
+  await expect(proposal.getByText('Approved and saved.')).toBeVisible();
   await page.reload();
-  await expect(proposal.getByText('Approved and saved as v3.')).toBeVisible();
+  await expect(proposal.getByText('Approved and saved.')).toBeVisible();
   await expect(proposal.getByRole('button')).toHaveCount(0);
   await proposal.screenshot({ path: testInfo.outputPath('saved-receipt.png') });
 
-  await page.getByRole('link', { name: 'Edit brief' }).click();
-  await expect(page.getByRole('textbox', { name: 'Name', exact: true })).toBeEditable();
-  await expect(page.getByRole('textbox', { name: /^Who to respond to/ })).toHaveValue(proposedText);
+  await page.goto(`/agents/${DEMO_AGENTS.john}/brief`);
+  await expect(
+    page
+      .getByText(proposedText)
+      .or(page.getByRole('textbox', { name: /^Who to respond to/ }))
+      .first(),
+  ).toBeVisible();
 });

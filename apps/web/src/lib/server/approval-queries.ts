@@ -199,4 +199,3 @@ export async function listAgentReviews(id: string) {
   await requireAdmin();
   return await requests(eq(actionIntents.agentId, id), 50);
 }
-export type AgentReview = ApprovalItem;

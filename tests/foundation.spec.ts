@@ -5,7 +5,7 @@ import { expect, type Page, test } from '@playwright/test';
 import postgres from 'postgres';
 
 import { truncateWorkspaceFixtures } from './fixture-cleanup';
-import { chooseTheme, openNewAgent } from './workspace-nav';
+import { chooseTheme, openAgentPlace, openNewAgent } from './workspace-nav';
 
 const sql = postgres('postgres://orbit:orbit_dev@localhost:5432/orbit_test');
 const email = 'admin@example.com';
@@ -26,7 +26,7 @@ async function signIn(page: Page) {
 async function create(page: Page, name: string, mission: string) {
   await openNewAgent(page);
   await page.getByLabel(/^Name/).fill(name);
-  await page.getByLabel(/^Mission/).fill(mission);
+  await page.getByLabel('What should it do?').fill(mission);
   await page.getByRole('button', { name: 'Create agent', exact: true }).click();
   await expect(page.getByRole('dialog')).not.toBeVisible();
   await page.waitForURL(/\/agents\//);
@@ -78,11 +78,7 @@ test('private login, persisted workspace, keyboard dialog, themes and screenshot
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page.getByRole('alert').filter({ hasText: 'Check your credentials' })).toBeVisible();
   await signIn(page);
-  await expect(
-    page
-      .getByRole('region', { name: 'Agents', exact: true })
-      .getByText('No agents yet', { exact: true }),
-  ).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'No agents yet' })).toBeVisible();
   await page.screenshot({ path: 'test-results/empty-workspace.png', fullPage: true });
   await accessible(page);
   await page.goto('/agents');
@@ -91,29 +87,36 @@ test('private login, persisted workspace, keyboard dialog, themes and screenshot
   const draftName = page.getByLabel(/^Name/);
   await expect(draftName).toBeFocused();
   await draftName.fill('Draft agent');
+  // Neither a click beside the panel nor Escape throws away what was written.
+  const discard = page.getByRole('alertdialog', { name: 'Discard your changes?' });
   await page.mouse.click(4, 140);
+  await discard.getByRole('button', { name: 'Keep editing' }).click();
   await expect(draftName).toHaveValue('Draft agent');
   await draftName.focus();
+  await page.keyboard.press('Tab');
+  await expect(page.getByLabel('What should it do?')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('radio', { name: 'None', exact: true })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: 'Create agent', exact: true })).toBeFocused();
+  // The panel keeps the focus: its first control follows its last one.
+  await page.keyboard.press('Tab');
   await page.keyboard.press('Shift+Tab');
-  await expect(page.getByRole('radio', { name: 'Something else', exact: true })).toBeFocused();
-  await page.keyboard.press('Shift+Tab');
-  await expect(page.getByRole('button', { name: 'Close dialog' })).toBeFocused();
-  await page.keyboard.press('Tab');
-  await expect(page.getByRole('radio', { name: 'Something else', exact: true })).toBeFocused();
-  await page.keyboard.press('Tab');
-  await expect(page.getByLabel(/^Name/)).toBeFocused();
-  await page.keyboard.press('Tab');
-  await expect(page.getByLabel(/^Mission/)).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Create agent', exact: true })).toBeFocused();
   const job = (name: string) => page.getByRole('radio', { name, exact: true });
   await job('Customer Support').check();
-  await expect(page.getByLabel(/^Mission/)).not.toHaveValue('');
-  await page.getByLabel(/^Mission/).fill('A custom mission');
+  await expect(page.getByLabel('What should it do?')).not.toHaveValue('');
+  await page.getByLabel('What should it do?').fill('A custom mission');
   await job('Sales and GTM').check();
-  await expect(page.getByLabel(/^Mission/)).toHaveValue('A custom mission');
-  await page.getByRole('button', { name: 'Use the suggested mission' }).click();
-  await expect(page.getByLabel(/^Mission/)).not.toHaveValue('A custom mission');
-  await expect(page.getByLabel(/^Mission/)).not.toHaveValue('');
+  await expect(page.getByLabel('What should it do?')).toHaveValue('A custom mission');
+  await page.getByRole('button', { name: 'Use the template’s words' }).click();
+  await expect(page.getByLabel('What should it do?')).not.toHaveValue('A custom mission');
+  await expect(page.getByLabel('What should it do?')).not.toHaveValue('');
   await page.keyboard.press('Escape');
+  await discard.getByRole('button', { name: 'Discard changes' }).click();
+  await expect(discard).toBeHidden();
+  await expect(page.getByRole('dialog')).toBeHidden();
   await expect(trigger).toBeFocused();
   await create(
     page,
@@ -211,12 +214,13 @@ test('validation, failed requests and pending feedback preserve entries', async 
   await signIn(page);
   await openNewAgent(page);
   await page.getByLabel(/^Name/).fill('   ');
-  await page.getByLabel(/^Mission/).fill('Help customers.');
+  await page.getByLabel('What should it do?').fill('Help customers.');
   await page.getByRole('button', { name: 'Create agent', exact: true }).click();
-  await expect(page.locator('#name-error')).toBeVisible();
-  await expect(page.getByLabel(/^Name/)).toHaveAttribute('aria-invalid', 'true');
+  expect(
+    await page.getByLabel(/^Name/).evaluate((field: HTMLInputElement) => field.validity.valid),
+  ).toBe(false);
   await expect(page.getByLabel(/^Name/)).toBeFocused();
-  await expect(page.getByLabel(/^Mission/)).toHaveValue('Help customers.');
+  await expect(page.getByLabel('What should it do?')).toHaveValue('Help customers.');
   await page.getByLabel(/^Name/).fill('Sarah');
   let release: () => void = () => {};
   const blocked = new Promise<void>((resolve) => {
@@ -229,7 +233,7 @@ test('validation, failed requests and pending feedback preserve entries', async 
     } else await route.continue();
   });
   await page.getByRole('button', { name: 'Create agent', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Creating…' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Saving…' })).toBeDisabled();
   await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeDisabled();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toBeVisible();
@@ -238,11 +242,11 @@ test('validation, failed requests and pending feedback preserve entries', async 
     'Check your connection and try again',
   );
   await expect(page.getByLabel(/^Name/)).toHaveValue('Sarah');
-  await expect(page.getByLabel(/^Mission/)).toHaveValue('Help customers.');
+  await expect(page.getByLabel('What should it do?')).toHaveValue('Help customers.');
   await page.unrouteAll();
   await page.getByRole('button', { name: 'Create agent', exact: true }).click();
   await expect(page.getByRole('dialog')).not.toBeVisible();
-  await expect(page.getByRole('status').filter({ hasText: 'Created' })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Agent created' })).toBeVisible();
   await expect(page).toHaveURL(/\/agents\//);
   expect((await sql`SELECT count(*)::int AS count FROM agents`)[0].count).toBe(1);
 });
@@ -258,14 +262,16 @@ test('worst-case content, full missions, text zoom, RTL and touch controls', asy
   await create(page, name.slice(0, 80), mission);
   await page.setViewportSize({ width: 320, height: 844 });
   await noOverflow(page);
-  const missionText = page
-    .getByRole('region', { name: 'Agents', exact: true })
-    .getByText(mission.trim(), { exact: true });
-  await expect(missionText).toBeVisible();
-  await expect(missionText).toHaveText(mission.trim());
-  await noOverflow(page);
   await accessible(page);
   await page.screenshot({ path: 'test-results/stress-mobile.png', fullPage: true });
+  await page
+    .getByRole('main')
+    .getByRole('link', { name: name.slice(0, 80) })
+    .click();
+  await openAgentPlace(page, 'brief');
+  await expect(page.getByText(mission.trim(), { exact: true })).toBeVisible();
+  await noOverflow(page);
+  await accessible(page);
   await page.evaluate(() => {
     document.documentElement.style.fontSize = '200%';
   });
@@ -370,7 +376,13 @@ test('agent directory filters and agent tasks can be reopened by URL', async ({ 
     .getByRole('navigation', { name: 'Workspace', exact: true })
     .getByRole('link', { name: 'All agents', exact: true })
     .click();
-  const search = page.getByRole('searchbox', { name: 'Search agents or missions' });
+  const search = page.getByRole('searchbox', { name: 'Search agents' });
+  // A handful of agents needs no search.
+  await expect(search).toHaveCount(0);
+  await sql`INSERT INTO agents(name, mission) SELECT 'Filler ' || n, 'Fill the list.' FROM generate_series(1, 5) AS s(n)`;
+  await sql`INSERT INTO agent_configurations(agent_id, version, config, actor)
+    SELECT a.id, 1, t.config, 'test' FROM agents a, templates t WHERE t.id = 'support' AND a.name LIKE 'Filler%'`;
+  await page.reload();
   await search.pressSequentially('incoming');
   await expect(search).toHaveValue('incoming');
   await expect(
@@ -400,22 +412,29 @@ test('a new agent is guided from its model key to a first try', async ({ page })
   await signIn(page);
   await openNewAgent(page);
   await page.getByLabel(/^Name/).fill('Billing assistant');
-  await page.getByLabel(/^Mission/).fill('Help customers with invoices.');
+  await page.getByLabel('What should it do?').fill('Help customers with invoices.');
   await page.getByRole('button', { name: 'Create agent', exact: true }).click();
   await expect(page).toHaveURL(/\/agents\/[^?]+$/);
   const setup = page.getByRole('region', { name: 'Get Billing assistant working' });
   const step = setup.locator('[aria-current="step"]');
   await expect(step.getByRole('heading', { name: 'Connect an AI model' })).toBeVisible();
-  await setup.getByLabel('OpenRouter API key').fill('local-test-key');
-  await setup.getByRole('button', { name: 'Save key' }).click();
+  await step.getByRole('button', { name: 'Add the key' }).click();
+  await page.getByLabel('OpenRouter API key').fill('local-test-key');
+  await page.getByRole('button', { name: 'Save key' }).click();
   // A blank agent has a mission but nobody has told it how to work yet.
   await expect(step.getByRole('heading', { name: 'Write its brief' })).toBeVisible();
-  await step.getByRole('link', { name: 'Write the brief' }).click();
+  await step.getByRole('button', { name: 'Write its instructions' }).click();
+  await expect(page.getByLabel('Its job')).toHaveValue('Help customers with invoices.');
   await page.getByLabel('Instructions', { exact: true }).fill('Answer from the invoice history.');
-  await page.getByRole('button', { name: 'Save brief', exact: true }).click();
-  await expect(page.getByText('Brief saved.')).toBeVisible();
-  await page.getByRole('link', { name: 'Next: choose where it works' }).click();
-  await step.getByRole('button', { name: 'Create email address' }).click();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(step.getByRole('heading', { name: 'Choose where it works' })).toBeVisible();
+  const [saved] = await sql`SELECT config FROM agent_configurations ORDER BY version DESC LIMIT 1`;
+  expect(saved.config).toMatchObject({
+    name: 'Billing assistant',
+    mission: 'Help customers with invoices.',
+    instructions: 'Answer from the invoice history.',
+  });
+  await step.getByRole('button', { name: 'Create an address' }).click();
   await expect(step.getByRole('heading', { name: 'Try it out' })).toBeVisible();
   const address = page.getByText(/@inbound\.example\.test$/).first();
   await expect(address).toBeVisible();
