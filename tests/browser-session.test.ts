@@ -192,7 +192,18 @@ const pages: Record<string, Record<string, string>> = {
 <input aria-label="Draft" oninput="fetch('/autosave', { method: 'POST', body: this.value })">
 <button onclick="fetch('/vote', { method: 'POST' }); fetch('/vote', { method: 'POST' })">Double vote</button>`,
   },
-  'example.org': { '/': forumPage('Other site') },
+  'example.org': {
+    '/': forumPage('Other site'),
+    '/long': `<!doctype html><title>Long</title>${'<p>One paragraph of many.</p>'.repeat(400)}<p>The end.</p>`,
+    '/links': `<!doctype html><title>Links</title><a target="_blank" href="/details">Details</a>
+<button onclick="window.open('/details')">Pop up</button><a target="_blank" href="https://iana.org/">Elsewhere</a>`,
+    '/details': '<!doctype html><title>Details</title><p>The details.</p>',
+    '/filter': `<!doctype html><title>Hotels</title><form action="/results">
+<input name="city" aria-label="City"><select name="sort" aria-label="Sort by"
+onchange="document.title = this.value"><option>Newest</option><option>Cheapest</option></select>
+<button>Show</button></form>`,
+    '/results': '<!doctype html><title>Results</title><p>Two hotels.</p>',
+  },
   'example.net': {
     '/': `<!doctype html><title>Open page</title>
 <input type="text" aria-label="Email">
@@ -797,6 +808,8 @@ test('one agent has one browser session at a time', async () => {
 }, 60_000);
 
 test('browsing leaves a slot free for an approved action', async () => {
+  const limit = process.env.BROWSER_MAX_SESSIONS;
+  process.env.BROWSER_MAX_SESSIONS = '2';
   const [one, two, three] = [await agent(), await agent(), await agent()];
   const first = await open(one, 'x', 'task');
   let browsing = false;
@@ -816,6 +829,8 @@ test('browsing leaves a slot free for an approved action', async () => {
   } finally {
     await first.close(false);
     await (await second).close(false);
+    if (limit === undefined) delete process.env.BROWSER_MAX_SESSIONS;
+    else process.env.BROWSER_MAX_SESSIONS = limit;
   }
 }, 60_000);
 
@@ -1533,9 +1548,13 @@ test('a read-only added site is browsed but never written to', async () => {
     await session.click(await control(session, 'Track'));
     await session.settle();
     expect(await pagePost(session, '/vote')).toBe('blocked');
-    await expect(session.typeText(await control(session, 'Comment'), 'hi')).rejects.toBeInstanceOf(
+    // Typing is free, because nothing typed can be posted; passwords stay with the log-in.
+    await session.typeText(await control(session, 'Reply text'), 'hi');
+    await expect(session.press('Enter')).rejects.toThrow('blocked here');
+    await expect(session.typeText(await control(session, 'Password'), 'hi')).rejects.toBeInstanceOf(
       BrowserSessionError,
     );
+    expect(writes('/comment')).toEqual([]);
     expect(writes('/vote')).toEqual([]);
     expect(writes('/collect')).toEqual([]);
     expect(received.some(({ host, path }) => host === 'example.com' && path === '/')).toBe(true);
@@ -1708,7 +1727,7 @@ test('ask first sends only the approved form’s request, and only on the approv
   }
 });
 
-test('the open web is read-only, cannot open the agent’s sites and keeps no cookies', async () => {
+test('the open web is read-only, opens every site signed out and keeps no cookies', async () => {
   const agentId = await agent();
   await addedSite(agentId, 'example.com', 'full');
   await sql`update agents set browser_open_web = true where id = ${agentId}`;
@@ -1727,27 +1746,25 @@ test('the open web is read-only, cannot open the agent’s sites and keeps no co
   const web = await open(agentId, 'web', 'task');
   try {
     received.length = 0;
-    // The open web starts without the agent's sign-ins, and no frame opens its sites.
+    // The open web starts without the agent's sign-ins, so its own sites are public pages too.
     expect(await web.page.context().cookies()).toEqual([]);
     await web.goto('https://example.net/');
-    await web.page.evaluate(() => {
-      const frame = document.createElement('iframe');
-      frame.src = 'https://example.com/';
-      document.body.append(frame);
-    });
-    await web.page.waitForTimeout(500);
-    expect(received.some(({ host }) => host === 'example.com')).toBe(false);
     await web.click(await control(web, 'Subscribe'));
     await web.settle();
     expect(await pagePost(web, '/subscribe')).toBe('blocked');
-    await expect(web.goto('https://example.com/')).rejects.toThrow('another of this agent');
-    await expect(web.goto('https://x.com/home')).rejects.toBeInstanceOf(BrowserSessionError);
     await expect(
       web.typeSecret(await control(web, 'Email'), 'me', 'username'),
     ).rejects.toBeInstanceOf(BrowserSessionError);
+    await web.goto('https://example.com/');
+    await web.click(await control(web, 'Upvote'));
+    expect(await pagePost(web, '/vote')).toBe('blocked');
+    await web.goto('https://x.com/alice/status/100');
+    expect(await pagePost(web, '/i/api/graphql/q1/CreateTweet')).toBe('blocked');
+    expect(await pagePost(web, '/i/api/graphql/q1/TweetDetail')).toBe('sent');
   } finally {
     await web.close();
   }
+  expect(writes('/vote')).toEqual([]);
   expect(writes('/subscribe')).toEqual([]);
   const domains = ((await openBrowserProfile(agentId)).state?.cookies ?? []).map(
     ({ domain }) => domain,
@@ -2404,3 +2421,41 @@ test.each(['SIGTERM', 'SIGKILL'] as const)(
   },
   60_000,
 );
+
+test('browsing reads long pages, follows new tabs and back, and uses fields and lists', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.org', 'read');
+  await sql`update agents set browser_open_web = false where id = ${agentId}`;
+  const session = await open(agentId, 'example.org', 'task');
+  try {
+    await session.goto('https://example.org/long');
+    const long = await session.observe();
+    expect(long.text).not.toContain('The end.');
+    expect(long.textLength).toBeGreaterThan(long.text.length);
+    expect((await session.readText(long.textLength! - 100)).text).toContain('The end.');
+
+    await session.goto('https://example.org/links');
+    expect((await session.observe()).elements[0]).toMatchObject({ href: '/details' });
+    for (const label of ['Details', 'Pop up']) {
+      await session.click(await control(session, label));
+      expect((await session.observe()).title).toBe('Details');
+      await session.back();
+      expect((await session.observe()).title).toBe('Links');
+    }
+    // A new tab is bound to the agent's sites like the first.
+    await expect(session.click(await control(session, 'Elsewhere'))).rejects.toThrow('iana.org');
+    expect((await session.observe()).title).toBe('Links');
+    expect(received.some(({ host }) => host === 'iana.org')).toBe(false);
+
+    await session.goto('https://example.org/filter');
+    const list = await control(session, 'Sort by, set to "Newest", options: Newest | Cheapest');
+    await expect(session.choose(list, 'Best')).rejects.toThrow('no such option');
+    await session.choose(list, 'Cheapest');
+    expect((await session.observe()).title).toBe('Cheapest');
+    await session.typeText(await control(session, 'City'), 'Oslo');
+    await session.press('Enter');
+    expect((await session.observe()).title).toBe('Results');
+  } finally {
+    await session.close(false);
+  }
+}, 60_000);

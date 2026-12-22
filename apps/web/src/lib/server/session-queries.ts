@@ -3,6 +3,7 @@ import { and, asc, desc, eq, gte, inArray, isNull, lt, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
 
+import { ownResults } from '@/lib/activity-feed';
 import { requireAdmin } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { type ReadableEvent, readableEvent } from '@/lib/readable-event';
@@ -179,7 +180,7 @@ interface LogPage {
 const isConversation = sql`(
   EXISTS (SELECT 1 FROM session_inbox i WHERE i.session_id = ${sessionEntries.sessionId}
     AND i.delivered_seq = ${sessionEntries.seq}
-    AND (i.source = 'external' OR (i.source = 'administrator' AND i.type = 'message')))
+    AND ((i.source = 'external' AND i.type NOT IN ${ownResults}) OR (i.source = 'administrator' AND i.type = 'message')))
   OR EXISTS (SELECT 1 FROM session_tool_calls c WHERE c.session_id = ${sessionEntries.sessionId}
     AND c.seq = ${sessionEntries.seq} AND c.tool IN ('x_reply', 'x_dm_reply', 'reply_to_email')))`;
 

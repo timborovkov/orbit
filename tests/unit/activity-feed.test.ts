@@ -124,3 +124,23 @@ test('a proposal Orbit refused says so and why', () => {
     notes: ['Too many posts.'],
   });
 });
+
+test('results of the agent’s own work are not shown as somebody writing', () => {
+  const [item, ...others] = feed([
+    {
+      seq: 1,
+      at: at(1),
+      kind: 'events',
+      events: ['delegate.finished', 'delegate.failed', 'web.crawl', 'treg.result'].map((type) => ({
+        id: type,
+        at: at(1),
+        source: 'external' as const,
+        body: '',
+        type,
+      })),
+    },
+  ]);
+  expect(others).toEqual([]);
+  expect(JSON.stringify(item)).toContain('Got the report of a side task');
+  expect(JSON.stringify(item)).not.toContain('Somebody');
+});

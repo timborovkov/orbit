@@ -266,10 +266,15 @@ function actionNotes(action: SessionLogAction) {
   return [...new Set([...action.reasons, action.deliveryReason])].filter((note) => note !== null);
 }
 
+/** Events from outside that carry a result the agent asked for. */
+export const ownResults = ['delegate.finished', 'delegate.failed', 'web.crawl', 'treg.result'];
+
 /** What each kind of event is called. One that is missing here is folded away. */
 function eventTitle({ source, type, from, warning }: SessionLogEvent, agentName: string) {
   if (source === 'administrator')
     return type === 'message' ? 'An administrator wrote' : type === 'reminder' ? 'Reminder' : null;
+  // Results of its own work, not messages, although their content comes from outside.
+  if (ownResults.includes(type)) return null;
   if (source === 'external') {
     const who = from ?? 'Somebody';
     const by: Record<string, string> = {
@@ -301,6 +306,9 @@ const foldedEvents: Record<string, string> = {
   'action.sent': 'Heard that something was delivered',
   'action.not_sent': 'Heard that something was not delivered',
   'web.crawl': 'Got the pages of a site',
+  'treg.result': 'Got the result of a lookup',
+  'delegate.finished': 'Got the report of a side task',
+  'delegate.failed': 'Heard that a side task failed',
   'x reply review': 'Heard what became of a reply posted by hand',
 };
 

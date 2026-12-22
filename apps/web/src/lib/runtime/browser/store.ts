@@ -195,6 +195,13 @@ export async function forgetSiteInProfile(tx: Tx, agentId: string, site: Browser
     });
 }
 
+export async function loadBrowserAccounts(agentId: string) {
+  return db()
+    .select({ site: browserAccounts.site })
+    .from(browserAccounts)
+    .where(eq(browserAccounts.agentId, agentId));
+}
+
 export async function loadBrowserAccount(agentId: string, site: BrowserSiteKey) {
   const [row] = await db()
     .select()

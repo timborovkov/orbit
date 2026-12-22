@@ -137,7 +137,7 @@ export function demoAgents(): DemoAgentSpec[] {
       approvalTools: [X_REPLY_ACTION, X_ENGAGE_GRANT],
       approvalExpiresAfterHours: null,
       approvalSpendCents: null,
-      enabledTools: [KNOWLEDGE_SEARCH_TOOL, X_REPLY_ACTION, X_ENGAGE_GRANT],
+      enabledTools: [KNOWLEDGE_SEARCH_TOOL, X_REPLY_ACTION, X_ENGAGE_GRANT, 'browser.task'],
       fakeOpenRouterKey: 'sk-or-demo-john-not-a-real-key',
     },
     {
@@ -151,7 +151,7 @@ export function demoAgents(): DemoAgentSpec[] {
       approvalTools: ['escalate', EMAIL_SEND_ACTION],
       approvalExpiresAfterHours: 48,
       approvalSpendCents: 2_500,
-      enabledTools: [KNOWLEDGE_SEARCH_TOOL, EMAIL_SEND_ACTION],
+      enabledTools: [KNOWLEDGE_SEARCH_TOOL, EMAIL_SEND_ACTION, 'browser.task'],
     },
     {
       id: DEMO_AGENTS.maya,
@@ -169,7 +169,7 @@ export function demoAgents(): DemoAgentSpec[] {
       approvalTools: ['introduce'],
       approvalExpiresAfterHours: 72,
       approvalSpendCents: 1_500,
-      enabledTools: [PEOPLE_SEARCH, PEOPLE_INTRODUCE],
+      enabledTools: [PEOPLE_SEARCH, PEOPLE_INTRODUCE, 'browser.task'],
     },
   ];
 }

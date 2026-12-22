@@ -73,7 +73,7 @@ export const agents = pgTable('agents', {
   pictureKey: text('picture_key'),
   lifecycle: text('lifecycle').$type<LifecycleState>().notNull().default('shadow'),
   manualXReplyReview: boolean('manual_x_reply_review').notNull().default(false),
-  browserOpenWeb: boolean('browser_open_web').notNull().default(false),
+  browserOpenWeb: boolean('browser_open_web').notNull().default(true),
   budgets: jsonb('budgets').$type<AgentBudgets>().notNull(),
   approvalTools: jsonb('approval_tools').$type<string[]>().notNull().default([]),
   consentRequiredTools: jsonb('consent_required_tools')

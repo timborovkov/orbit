@@ -8,6 +8,7 @@ import postgres from 'postgres';
 
 import './shim-server-only';
 
+import { builtInSiteRules, openWebRules } from '@/lib/browser/sites';
 import { budgetDefaults } from '@/lib/budgets';
 import { closeDb, db } from '@/lib/db';
 import { claimJobs, completeJob } from '@/lib/queue/jobs';
@@ -18,7 +19,7 @@ import { processOutboundJob } from '@/lib/runtime/outbound/process';
 import { encryptCredential } from '@/lib/runtime/secrets';
 import { type EngineOptions, runSession } from '@/lib/runtime/sessions/engine';
 import { postToMission } from '@/lib/runtime/sessions/store';
-import { browserTools } from '@/lib/runtime/sessions/tools/browser';
+import { browserSiteFor, browserTools } from '@/lib/runtime/sessions/tools/browser';
 import { SESSION_JOB_TYPE } from '@/lib/runtime/sessions/types';
 import { persistLifecycle } from '@/lib/server/lifecycle-mutations';
 import { reviewProposedAction } from '@/lib/server/policy-mutations';
@@ -346,3 +347,40 @@ test('an action on an Ask-first site waits, is carried out once after approval a
       AND agent_session_id=${mission}`,
   ).not.toHaveLength(0);
 }, 60_000);
+
+test('an agent with no sites of its own reads public pages, and reports before its steps run out', async () => {
+  const agent = await seed('read');
+  await sql`DELETE FROM browser_sites WHERE agent_id=${agent.id}`;
+  const mission = await wakeMission(agent.id);
+  const look: Step = [['observe', {}]];
+  const { value: requests, requests: browser } = await withBrowserModel(
+    [...Array.from({ length: 39 }, () => look), [finish]],
+    () =>
+      turn(mission, [
+        [['browser_task', { site: 'https://www.example.com/', goal: 'Read the front page.' }]],
+        [],
+      ]),
+  );
+  expect(requests[0]).toContain('any other public page, signed out');
+  expect(requests[1]).toContain('One thread.');
+  expect(browser[0]).toContain('Start at https://www.example.com/.');
+  // The page is the same at every step, so its text is sent once more, not 39 times.
+  expect(browser.at(-1)!.split('hidden page text').length - 1).toBeLessThanOrEqual(3);
+  const last = JSON.parse(browser.at(-1)!) as { tools: { function: { name: string } }[] };
+  expect(last.tools.map((tool) => tool.function.name)).toEqual(['finish']);
+}, 60_000);
+
+test('a site an agent names is its own when it has it, and a public page otherwise', () => {
+  const forum = { ...openWebRules, key: 'example.com', domains: ['example.com'] };
+  const reach = { sites: [forum, builtInSiteRules('x')], openWeb: true };
+  expect(browserSiteFor('https://forum.example.com/a', reach)).toEqual({ site: 'example.com' });
+  expect(browserSiteFor('twitter.com', reach)).toEqual({ site: 'x' });
+  expect(browserSiteFor('web', reach)).toEqual({ site: 'web' });
+  expect(browserSiteFor('reddit', reach)).toEqual({ site: 'web', start: 'https://reddit.com/' });
+  expect(browserSiteFor('www.iana.org/Docs', reach)).toEqual({
+    site: 'web',
+    start: 'https://www.iana.org/Docs',
+  });
+  const closed = { ...reach, openWeb: false };
+  expect(browserSiteFor('iana.org', closed)).toEqual({ site: 'iana.org' });
+});

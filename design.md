@@ -288,6 +288,9 @@ and link to X’s console.
 
 ### The agent's browser
 
+Every agent starts with its browser on and may read public pages, signed out. Abilities switches off
+either. In the setup steps only a site of its own, not the browser itself, counts as a place it works.
+
 It shows as a browser window under Activity: an address bar over the live page, and tabs when a site
 opens more than one. While the agent works it is read-only, and the one action is **Take over**, which
 ends the agent's session and reopens the page it was on. It is unavailable during an approved action.

@@ -75,14 +75,26 @@ export const getAgentKey = cache(async function getAgentKey(id: string) {
 
 /** Which places an agent works in, however they are switched on. */
 const getChannels = cache(async function getChannels(id: string) {
-  const [row] = await db().execute<{ email: boolean; x: boolean; dms: boolean }>(sql`
+  const [row] = await db().execute<{
+    email: boolean;
+    x: boolean;
+    dms: boolean;
+    sites: boolean;
+  }>(sql`
     SELECT
       EXISTS (SELECT 1 FROM email_mailboxes WHERE agent_id = ${id} AND enabled) AS email,
       EXISTS (SELECT 1 FROM x_reply_credentials
         WHERE agent_id = ${id} AND revoked_at IS NULL) AS x,
       EXISTS (SELECT 1 FROM x_reply_credentials
-        WHERE agent_id = ${id} AND dm_enabled_at IS NOT NULL) AS dms`);
-  return { email: Boolean(row?.email), x: Boolean(row?.x), dms: Boolean(row?.dms) };
+        WHERE agent_id = ${id} AND dm_enabled_at IS NOT NULL) AS dms,
+      EXISTS (SELECT 1 FROM browser_accounts WHERE agent_id = ${id})
+        OR EXISTS (SELECT 1 FROM browser_sites WHERE agent_id = ${id}) AS sites`);
+  return {
+    email: Boolean(row?.email),
+    x: Boolean(row?.x),
+    dms: Boolean(row?.dms),
+    sites: Boolean(row?.sites),
+  };
 });
 
 /** The steps from a new agent to a working one, and why it may not go live yet. */
@@ -104,7 +116,8 @@ export const getAgentSetup = cache(async function getAgentSetup(id: string) {
       channels.email ||
       channels.x ||
       (!config.xDiscoveryPaused && configuredXQueries(config).length > 0) ||
-      agent.enabledTools.includes('browser.task'),
+      // Every agent can read public pages. A site of its own is a place it works.
+      (channels.sites && agent.enabledTools.includes('browser.task')),
     liveBlocker: blocker,
     lifecycle: agent.lifecycle,
   });

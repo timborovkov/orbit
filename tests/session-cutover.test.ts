@@ -221,16 +221,16 @@ test('each mode becomes a grant and an approval, whatever the lifecycle', async 
     expect(tools).not.toContain('x.follow');
     if (mode === 'automatic') {
       expect(waits).toEqual([]);
-      expect(tools.toSorted()).toEqual(everyGrant);
+      expect(tools.toSorted()).toEqual(['browser.task', ...everyGrant]);
     }
     if (mode === 'approval') {
       expect(waits.toSorted()).toEqual(everyGrant);
-      expect(tools.toSorted()).toEqual(everyGrant);
+      expect(tools.toSorted()).toEqual(['browser.task', ...everyGrant]);
     }
     // Without a mode only replies on X went out unreviewed.
     if (!mode) expect(waits.toSorted()).toEqual(['email.send', 'x.post', 'x_dm.reply']);
     if (mode === 'disabled') {
-      expect(tools).toEqual([]);
+      expect(tools).toEqual(['browser.task']);
       expect(waits.toSorted()).toEqual(everyGrant);
     }
   }
@@ -283,7 +283,12 @@ test('mentions that were not watched stay unanswered while searches go on', asyn
 
 test('an excluded action is not granted, or waits when only some work excluded it', async () => {
   const row = await agent(ids.excluded);
-  expect(row.enabled_tools.toSorted()).toEqual(['email.send', 'x.reply', 'x_dm.reply']);
+  expect(row.enabled_tools.toSorted()).toEqual([
+    'browser.task',
+    'email.send',
+    'x.reply',
+    'x_dm.reply',
+  ]);
   expect(row.approval_tools).toEqual(['email.send']);
   // A lookup that was excluded from all of the agent's own work lost its permission as well.
   const [note] = await sql`SELECT action FROM audit WHERE actor='system:cutover'
@@ -292,9 +297,13 @@ test('an excluded action is not granted, or waits when only some work excluded i
 });
 
 test('answering email is an explicit permission, for whoever had it', async () => {
-  expect((await agent(ids.bare)).enabled_tools.toSorted()).toEqual(['email.send', 'web.search']);
+  expect((await agent(ids.bare)).enabled_tools.toSorted()).toEqual([
+    'browser.task',
+    'email.send',
+    'web.search',
+  ]);
   // A list that names other tools of Orbit's own never included it.
-  expect((await agent(ids.listed)).enabled_tools).toEqual(['memory.search']);
+  expect((await agent(ids.listed)).enabled_tools).toEqual(['memory.search', 'browser.task']);
 });
 
 test('publishing timers, limits and guidance survive, and nothing starts', async () => {

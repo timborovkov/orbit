@@ -7,7 +7,7 @@ export const startingTools: Record<string, string> = {
   'email.send': 'Reply to email',
   'email.introduction': 'Email an agreed introduction',
   'social.feed': 'Scroll the connected social account’s home feed',
-  'browser.task': 'Use its own browser on the sites you add',
+  'browser.task': 'Use its own browser',
   'browser.submit': 'Post, reply or act on a site from its own browser, after checks',
   'web.search': 'Web search',
   'web.read': 'Read a web page',

@@ -178,7 +178,8 @@ The worker image installs Debian's Chromium and sets `BROWSER_EXECUTABLE_PATH`.
 Chromium runs with a window, not headless, on an Xvfb display the worker starts
 itself when `DISPLAY` is unset.
 Each open session costs a few hundred MB of worker memory, so raise
-`BROWSER_MAX_SESSIONS` (default 2) only with the worker's memory limit. Signed-in
+`BROWSER_MAX_SESSIONS` (default 4, which lets three agents browse while an approved action
+goes out) only with the worker's memory limit. Signed-in
 profiles live encrypted in PostgreSQL under `ORBIT_ENCRYPTION_KEY`. The worker
 deletes step screenshots after `BROWSER_SCREENSHOT_RETENTION_DAYS` (default 14);
 the text record of each step stays.

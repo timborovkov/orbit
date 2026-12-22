@@ -183,6 +183,7 @@ test('administrators control independent spend caps, consent and proposal review
   // Answering email came with the template and stays.
   expect(approvalPolicy.enabled_tools.toSorted()).toEqual([
     'browser.submit',
+    'browser.task',
     'email.send',
     'x.reply',
   ]);
