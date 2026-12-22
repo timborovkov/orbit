@@ -247,7 +247,9 @@ export async function reviewProposedAction(
         return { error };
       }
     } else if (approved) {
-      const ctx = await loadPolicyContext(agentId, actor, intent.runId, tx);
+      const ctx = await loadPolicyContext(agentId, actor, intent.runId, tx, {
+        sessionId: intent.sessionId ?? undefined,
+      });
       if (!ctx) return { error: 'Agent not found.' };
       if (ctx.lifecycle === 'shadow' && channelAction(intent.actionType)?.action.reviewInShadow) {
         return {
@@ -283,6 +285,7 @@ export async function reviewProposedAction(
         await tx.insert(policyDecisions).values({
           agentId,
           runId: intent.runId,
+          sessionId: intent.sessionId,
           actionType: intent.actionType,
           decision: policy.decision,
           reasons: policy.reasons,

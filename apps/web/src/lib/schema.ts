@@ -646,7 +646,7 @@ export const evaluationComparisons = pgTable('evaluation_comparisons', {
   xReplyFeedbackSnapshot: jsonb('x_reply_feedback_snapshot').$type<ReplyFeedbackSnapshot>(),
 });
 
-export type SessionKind = 'playground' | 'child';
+export type SessionKind = 'mission' | 'admin_chat' | 'playground' | 'evaluation' | 'child';
 export type SessionStatus = 'awake' | 'sleeping' | 'ended' | 'failed';
 export type SessionEventSource = 'administrator' | 'orbit' | 'external';
 
@@ -692,6 +692,9 @@ export const agentSessions = pgTable(
   },
   (table) => [
     unique('agent_sessions_parent_call').on(table.parentId, table.parentCall),
+    uniqueIndex('agent_sessions_mission_idx')
+      .on(table.agentId)
+      .where(sql`${table.kind} = 'mission'`),
     index('agent_sessions_agent_idx').on(table.agentId, table.createdAt.desc()),
   ],
 );
@@ -760,6 +763,8 @@ export const actionIntents = pgTable('action_intents', {
     .references(() => agents.id),
   runId: uuid('run_id').references(() => runs.id),
   sessionId: uuid('session_id').references(() => agentSessions.id, { onDelete: 'set null' }),
+  /** The session tool call that proposed this, so a retried call is recognised. */
+  callKey: text('call_key'),
   actionType: text('action_type').notNull(),
   recipients: jsonb('recipients').$type<string[]>().notNull().default([]),
   reviewStatus: text('review_status').$type<'pending' | 'approved' | 'rejected'>(),

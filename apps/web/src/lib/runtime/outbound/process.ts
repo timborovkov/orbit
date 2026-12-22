@@ -248,6 +248,7 @@ export async function processOutboundJob(
 
     const ctx = await loadPolicyContext(row.agentId, actor, intent.runId, tx, {
       currentApproval: intent.reviewStatus === null,
+      sessionId: intent.sessionId ?? undefined,
     });
     if (!ctx) {
       await block('Agent unavailable for dispatch policy checks.');
@@ -280,6 +281,7 @@ export async function processOutboundJob(
     const audit = {
       agentId: row.agentId,
       runId: intent.runId,
+      sessionId: intent.sessionId,
       actionType: row.actionType,
       intentId: intent.id,
       actor,

@@ -1,14 +1,16 @@
 import type { ToolModelMessage } from 'ai';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 
 import { type BudgetError, isBudgetError } from '@/lib/budgets';
-import { db } from '@/lib/db';
-import { authorizeAction, loadPolicyContext } from '@/lib/policy/gateway';
+import { db, type Tx } from '@/lib/db';
+import { authorizeAction, loadPolicyContext, type PolicyContext } from '@/lib/policy/gateway';
 import type { JobRecord } from '@/lib/queue/types';
 import { agentClock, agentTimeZone } from '@/lib/runtime/agent-clock';
-import { configSchema } from '@/lib/runtime/config';
+import { lockApprovalAgent } from '@/lib/runtime/approval-work';
+import { type AgentConfig, configSchema } from '@/lib/runtime/config';
 import { MissingOpenRouterCredentialError, ProviderInferenceError } from '@/lib/runtime/errors';
 import { modelProfiles, resolveModelProfile } from '@/lib/runtime/model-profiles';
+import { enqueueOutbound } from '@/lib/runtime/outbound/dispatch';
 import {
   buildMessages,
   entriesToCompact,
@@ -35,16 +37,17 @@ import {
   withSession,
   yieldSession,
 } from '@/lib/runtime/sessions/store';
-import { sessionTools } from '@/lib/runtime/sessions/tools';
+import { loadTools, type Toolbox } from '@/lib/runtime/sessions/tools';
 import type {
   Session,
   SessionControl,
   SessionTool,
+  ToolContext,
   ToolOutcome,
   ToolRun,
 } from '@/lib/runtime/sessions/types';
 import { reportFailure } from '@/lib/runtime/telemetry';
-import { agents, configurations } from '@/lib/schema';
+import { actionIntents, agents, configurations } from '@/lib/schema';
 
 /** How long one job keeps the worker before other agents get a turn. The session continues. */
 const TURN_STEPS = 8;
@@ -53,9 +56,11 @@ const MAX_RESULT_CHARS = 20_000;
 /** Identical steps with identical results before the engine stops the loop itself. */
 const MAX_REPEATS = 3;
 const MAX_FAILURES = 5;
+/** A mission never just stops: an agent that names no wake time looks at its work again by then. */
+const MISSION_WAKE_MINUTES = 60;
 
 export interface EngineOptions {
-  tools?: (session: Session, enabledTools: readonly string[]) => readonly SessionTool[];
+  loadTools?: (context: ToolContext) => Promise<Toolbox>;
   fetchImpl?: typeof fetch;
   turnSteps?: number;
 }
@@ -84,18 +89,48 @@ async function work(
   signal: AbortSignal,
   options: EngineOptions,
 ) {
+  const { session } = await loadSession(sessionId);
+  const [row] = await db()
+    .select({ agent: agents, config: configurations.config })
+    .from(agents)
+    .innerJoin(configurations, eq(configurations.id, session.configurationId))
+    .where(eq(agents.id, session.agentId));
+  const config = configSchema.parse(row.config);
+  const { tools, close } = await (options.loadTools ?? loadTools)({
+    session,
+    agent: row.agent,
+    config,
+    signal,
+  });
+  try {
+    await takeSteps({ sessionId, token, slept, signal, options, config, tools });
+  } finally {
+    await close();
+  }
+}
+
+async function takeSteps({
+  sessionId,
+  token,
+  slept,
+  signal,
+  options,
+  config,
+  tools,
+}: {
+  sessionId: string;
+  token: string;
+  slept: boolean;
+  signal: AbortSignal;
+  options: EngineOptions;
+  config: AgentConfig;
+  tools: readonly SessionTool[];
+}) {
   const deadline = Date.now() + TURN_MS;
   let timer = slept;
   for (let step = 0; step < (options.turnSteps ?? TURN_STEPS) && Date.now() < deadline; step++) {
     signal.throwIfAborted();
     let { session, entries } = await loadSession(sessionId);
-    const [agent] = await db()
-      .select({ enabledTools: agents.enabledTools, config: configurations.config })
-      .from(agents)
-      .innerJoin(configurations, eq(configurations.id, session.configurationId))
-      .where(eq(agents.id, session.agentId));
-    const config = configSchema.parse(agent.config);
-    const tools = (options.tools ?? sessionTools)(session, agent.enabledTools);
 
     // A previous worker may have stopped between a step and its results.
     const last = entries.at(-1);
@@ -153,10 +188,19 @@ async function work(
         token,
       );
       return;
-    } else if (await sleepSession(sessionId, token, { reason: 'Waiting for the next event.' }))
-      return;
+    } else if (await sleepSession(sessionId, token, idle(session))) return;
   }
   await yieldSession(sessionId, token);
+}
+
+/** How a session waits when the agent has not said when to wake it. */
+function idle(session: Session) {
+  return session.kind === 'mission'
+    ? {
+        at: new Date(Date.now() + MISSION_WAKE_MINUTES * 60_000),
+        reason: 'Look at the mission and the plan again.',
+      }
+    : { reason: 'Waiting for the next event.' };
 }
 
 /** Run a step's calls in order and log their results. True when the session stopped. */
@@ -187,7 +231,7 @@ async function act(
     await closeSession(session.id, { error }, token);
     return true;
   }
-  return await sleepSession(session.id, token, { reason: 'Waiting for the next event.', error });
+  return await sleepSession(session.id, token, { ...idle(session), error });
 }
 
 async function follow(session: Session, token: string, control: SessionControl) {
@@ -238,26 +282,6 @@ async function perform(
     return { result: { error: 'Invalid input.', details: parsed.error.issues.slice(0, 5) } };
   const key = `session:${session.id}:${call.seq}:${call.position}`;
 
-  if (tool.effect !== 'internal') {
-    const context = await loadPolicyContext(session.agentId, session.actor, null, db(), {
-      sessionId: session.id,
-    });
-    if (!context) throw new SessionLostError();
-    const verdict = await authorizeAction(context, {
-      ...tool.action(parsed.data),
-      readOnly: tool.effect === 'read',
-      idempotencyKey: key,
-      executionToken: token,
-    });
-    if (verdict.decision === 'needs-approval')
-      return { result: { status: 'waiting for approval', actionId: verdict.intentId } };
-    if (verdict.decision === 'suppressed')
-      return { result: { status: 'suppressed', reasons: verdict.reasons } };
-    if (verdict.decision === 'deny')
-      return { result: { error: 'Refused by policy.', reasons: verdict.reasons } };
-  }
-
-  await markCall(token, call, { status: 'started' });
   const run: ToolRun = {
     session,
     key,
@@ -265,6 +289,25 @@ async function perform(
     signal,
     update: (change) => withSession(session.id, token, change),
   };
+  if (tool.effect !== 'internal') {
+    const context = await loadPolicyContext(session.agentId, session.actor, null, db(), {
+      sessionId: session.id,
+    });
+    if (!context) throw new SessionLostError();
+    if (tool.effect === 'outbound')
+      return await deliver(context, run, (tx) => tool.propose(tx, parsed.data, run));
+    const action = await tool.action(parsed.data);
+    if ('error' in action) return { result: action };
+    const verdict = await authorizeAction(context, {
+      ...action,
+      readOnly: tool.effect === 'read',
+      idempotencyKey: key,
+      executionToken: token,
+    });
+    if (verdict.decision !== 'allow') return refusal(verdict);
+  }
+
+  await markCall(token, call, { status: 'started' });
   try {
     return await tool.execute(parsed.data, run);
   } catch (error) {
@@ -280,6 +323,64 @@ async function perform(
     reportFailure('worker.runtime', { agentId: session.agentId }, error);
     return tool.effect === 'write' ? unknownOutcome : { result: { error: 'The tool failed.' } };
   }
+}
+
+function refusal(verdict: { decision: string; reasons: string[]; id?: string; intentId?: string }) {
+  if (verdict.decision === 'needs-approval')
+    return { result: { status: 'waiting for approval', actionId: verdict.intentId ?? verdict.id } };
+  if (verdict.decision === 'suppressed')
+    return { result: { status: 'suppressed', reasons: verdict.reasons } };
+  return { result: { error: 'Refused by policy.', reasons: verdict.reasons } };
+}
+
+/** Decide on a write and queue its delivery together, so neither exists without the other. */
+async function deliver(
+  context: PolicyContext,
+  { session, key, token }: ToolRun,
+  propose: (tx: Tx) => ReturnType<Extract<SessionTool, { effect: 'outbound' }>['propose']>,
+): Promise<ToolOutcome> {
+  return await db().transaction(async (tx) => {
+    if (!(await lockApprovalAgent(tx, session.agentId))) throw new SessionLostError();
+    // A repeated call finds its own intent here. Proposing again would see it as someone else's.
+    const [earlier] = await tx
+      .select()
+      .from(actionIntents)
+      .where(and(eq(actionIntents.agentId, session.agentId), eq(actionIntents.callKey, key)));
+    if (earlier)
+      return earlier.decision === 'allow'
+        ? { result: { status: 'queued', actionId: earlier.id } }
+        : refusal(earlier);
+    const proposal = await propose(tx);
+    if ('error' in proposal) return { result: proposal };
+    const { idempotencyKey, ...candidate } = proposal.candidate;
+    const verdict = await authorizeAction(
+      context,
+      {
+        ...candidate,
+        callKey: key,
+        // A test must never occupy a real target.
+        idempotencyKey:
+          idempotencyKey && session.simulated
+            ? `${session.id}:${idempotencyKey}`
+            : (idempotencyKey ?? key),
+        executionToken: token,
+      },
+      tx,
+    );
+    await proposal.onRecorded?.(verdict.intentId);
+    if (verdict.decision !== 'allow') return refusal(verdict);
+    const [intent] = await tx
+      .select()
+      .from(actionIntents)
+      .where(eq(actionIntents.id, verdict.intentId));
+    const queued = await enqueueOutbound(tx, intent, session.actor);
+    if (!queued) return { result: { error: 'Orbit could not queue this action.' } };
+    return {
+      result: verdict.created
+        ? { status: 'queued', actionId: intent.id }
+        : { status: 'already recorded', actionId: intent.id, delivery: queued.status },
+    };
+  });
 }
 
 function limited(outcome: ToolOutcome): ToolOutcome {

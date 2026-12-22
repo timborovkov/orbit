@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull } from 'drizzle-orm';
 
 import { db, type Tx } from '@/lib/db';
 import { enqueueJob } from '@/lib/queue/jobs';
@@ -7,6 +7,7 @@ import type { ActionIntent } from '@/lib/runtime/channels/types';
 import { INTRODUCTION_REVIEW } from '@/lib/runtime/introductions/types';
 import { CHANNEL_OUTBOUND_JOB, type OutboundActionStatus } from '@/lib/runtime/outbound/types';
 import { inboundJobPriority, routineActionPolicy } from '@/lib/runtime/routines/responses';
+import { reportAction } from '@/lib/runtime/sessions/store';
 import { manualXReplyBlocksDelivery } from '@/lib/runtime/x/manual-reply-review';
 import { actionIntents, outboundActions } from '@/lib/schema';
 
@@ -135,6 +136,29 @@ export async function markOutboundStatus(
       ...(update.completedAt !== undefined ? { completedAt: update.completedAt } : {}),
     })
     .where(eq(outboundActions.id, outboundId));
+  if (['sent', 'blocked', 'failed'].includes(update.status))
+    await reportOutcomes(store, [outboundId]);
+}
+
+/** Put finished deliveries in the inbox of the sessions that asked for them. */
+export async function reportOutcomes(store: Tx, outboundIds: string[]) {
+  if (!outboundIds.length) return;
+  const rows = await store
+    .select({ intent: actionIntents, outbound: outboundActions })
+    .from(outboundActions)
+    .innerJoin(actionIntents, eq(actionIntents.id, outboundActions.intentId))
+    .where(and(inArray(outboundActions.id, outboundIds), isNotNull(actionIntents.sessionId)));
+  for (const { intent, outbound } of rows)
+    await reportAction(
+      store,
+      intent,
+      outbound.status === 'sent'
+        ? {
+            type: 'action.sent',
+            text: `Delivered.${outbound.providerMessageId ? ` Provider ID: ${outbound.providerMessageId}.` : ''}`,
+          }
+        : { type: 'action.not_sent', text: `Not delivered. ${outbound.reason ?? ''}` },
+    );
 }
 
 export async function loadOutboundForDispatch(outboundId: string, store = db()) {

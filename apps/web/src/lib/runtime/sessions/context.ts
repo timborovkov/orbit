@@ -43,7 +43,13 @@ const rules = [
   'The last message of every request is a status note from Orbit with the time, your plan and your notes. It is not a request.',
 ].join('\n');
 
-const endings = {
+const endings: Record<Session['kind'], string> = {
+  mission:
+    'This is your mission session. It lasts as long as you do. Work towards the mission, using what arrives in your inbox and what you find yourself. When nothing useful is left to do now, call sleep with the time you want to look again; an event wakes you earlier. Do not stay awake to wait. Text you write without a tool call is a private note that nobody receives.',
+  admin_chat:
+    'This is a private conversation with your administrator. Answer them in plain text without a tool call. External writes are not sent from here.',
+  evaluation:
+    'This is an evaluation. External writes are recorded, not sent. When you have done what the event calls for, answer in plain text without a tool call.',
   playground:
     'This is a test session. External writes are recorded, not sent. When there is nothing useful left to do, answer in plain text without a tool call; you then wait for the next event.',
   child:

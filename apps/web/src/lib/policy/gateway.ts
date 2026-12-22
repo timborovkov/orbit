@@ -73,6 +73,8 @@ export interface CandidateAction {
   type: string;
   payload?: Record<string, unknown>;
   idempotencyKey: string;
+  /** The session tool call making the proposal. */
+  callKey?: string;
   /** When true, this is a read-only tool invocation rather than an external write. */
   readOnly?: boolean;
   webCrawlUrl?: string;
@@ -93,7 +95,7 @@ export interface PolicyContext {
   agentId: string;
   runId?: string | null;
   /** The session doing the work. A context belongs to a run or a session, never both. */
-  session?: { id: string; simulated: boolean };
+  session?: Pick<typeof agentSessions.$inferSelect, 'id' | 'kind' | 'simulated'>;
   /** Derived from the run origin; replay always suppresses external writes. */
   executionContext: ExecutionContext;
   runOrigin?: typeof runs.$inferSelect.origin;
@@ -166,14 +168,19 @@ export async function loadPolicyContext(
   const session = options.sessionId
     ? (
         await store
-          .select({ id: agentSessions.id, simulated: agentSessions.simulated })
+          .select({
+            id: agentSessions.id,
+            kind: agentSessions.kind,
+            simulated: agentSessions.simulated,
+          })
           .from(agentSessions)
           .where(and(eq(agentSessions.id, options.sessionId), eq(agentSessions.agentId, agentId)))
       ).at(0)
     : undefined;
   if (options.sessionId && !session) return null;
   const approval = options.currentApproval ? agent : (runRow?.settings ?? agent);
-  const executionContext = executionContextForOrigin(runRow?.origin);
+  const executionContext =
+    session?.kind === 'evaluation' ? 'replay' : executionContextForOrigin(runRow?.origin);
   const global = (await store.select().from(controls).where(eq(controls.id, 1))).at(0);
   const today = new Date().toISOString().slice(0, 10);
   const monthStart = `${today.slice(0, 7)}-01`;
@@ -900,6 +907,7 @@ export async function authorizeAction(
       agentId: ctx.agentId,
       runId: ctx.runId ?? null,
       sessionId: ctx.session?.id,
+      callKey: action.callKey,
       actionType: action.type,
       payload: action.payload ?? {},
       recipients,

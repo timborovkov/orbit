@@ -7,23 +7,28 @@ import { z } from 'zod';
 import './shim-server-only';
 
 import { budgetDefaults } from '@/lib/budgets';
-import { closeDb } from '@/lib/db';
+import { closeDb, db } from '@/lib/db';
 import { authorizeAction, loadPolicyContext } from '@/lib/policy/gateway';
 import type { Principal } from '@/lib/principal';
 import { claimJobs, completeJob } from '@/lib/queue/jobs';
+import { registerChannel } from '@/lib/runtime/channels/registry';
+import { processOutboundJob } from '@/lib/runtime/outbound/process';
+import { CHANNEL_OUTBOUND_JOB } from '@/lib/runtime/outbound/types';
 import { encryptCredential } from '@/lib/runtime/secrets';
 import { budgetRenewal, type EngineOptions, runSession } from '@/lib/runtime/sessions/engine';
 import {
   abandonSession,
+  postToMission,
   reconcileSessions,
   SessionLostError,
   withSession,
 } from '@/lib/runtime/sessions/store';
-import { sessionTools } from '@/lib/runtime/sessions/tools';
-import { SESSION_JOB_TYPE, sessionTool } from '@/lib/runtime/sessions/types';
+import { loadTools } from '@/lib/runtime/sessions/tools';
+import { SESSION_JOB_TYPE, type SessionTool, sessionTool } from '@/lib/runtime/sessions/types';
 import { persistLifecycle } from '@/lib/server/lifecycle-mutations';
 import { operations } from '@/lib/server/operations';
 import { runOperation } from '@/lib/server/operations/registry';
+import { reviewProposedAction } from '@/lib/server/policy-mutations';
 import { messageTestSession, startTestSession } from '@/lib/server/sessions';
 
 const databaseUrl =
@@ -134,6 +139,12 @@ function scripted(replies: (Reply | ((body: Body) => Reply | Promise<Reply>))[])
   }) as typeof fetch;
   return { requests, fetchImpl };
 }
+
+/** Offer only these tools. */
+const only =
+  (...tools: SessionTool[]): EngineOptions['loadTools'] =>
+  () =>
+    Promise.resolve({ tools, close: () => Promise.resolve() });
 
 const read = async (sessionId: string) =>
   (await sql`SELECT * FROM agent_sessions WHERE id=${sessionId}`)[0];
@@ -265,7 +276,7 @@ test('after a crash finished calls are kept and a write that had started is not 
     ran.push(name);
     return Promise.resolve({ result: { ok: name } });
   };
-  const tools = () => [
+  const loadFixtures = only(
     sessionTool({
       ...fixture,
       name: 'first',
@@ -292,7 +303,7 @@ test('after a crash finished calls are kept and a write that had started is not 
       action: () => ({ type: 'x.post' }),
       execute: () => record('post'),
     }),
-  ];
+  );
   const model = scripted([
     {
       calls: [
@@ -304,14 +315,14 @@ test('after a crash finished calls are kept and a write that had started is not 
     { text: 'Recovered.' },
   ]);
   const job = (await claim(sessionId))!;
-  await runSession(job, crash.signal, { ...model, tools });
+  await runSession(job, crash.signal, { ...model, loadTools: loadFixtures });
   expect((await log(sessionId)).map(({ kind }) => kind)).toEqual(['events', 'assistant']);
 
   // What a worker leaves behind when it dies in the middle of the write.
   await sql`UPDATE session_tool_calls SET status='started'
     WHERE session_id=${sessionId} AND tool='post'`;
   // The lease expires and the same job runs again.
-  await runSession(job, new AbortController().signal, { ...model, tools });
+  await runSession(job, new AbortController().signal, { ...model, loadTools: loadFixtures });
   await completeJob(job.id, 'sessions');
   expect(ran).toEqual(['first', 'second', 'second']);
   expect(model.requests).toHaveLength(2);
@@ -379,7 +390,7 @@ test('a test session of a live agent records external writes and never performs 
     },
     { text: 'Done.' },
   ]);
-  await turn(sessionId, { ...model, tools: () => [write] });
+  await turn(sessionId, { ...model, loadTools: only(write) });
   expect(performed).toBe(0);
   const intents = await sql`SELECT decision, payload, run_id FROM action_intents
     WHERE session_id=${sessionId}`;
@@ -549,7 +560,10 @@ test('a long log is summarised, stays searchable and keeps calls with their resu
     effect: 'internal',
     execute: ({ page }) => Promise.resolve({ result: { page, text: 'lorem '.repeat(3300) } }),
   });
-  const tools: EngineOptions['tools'] = (...args) => [bulk, ...sessionTools(...args)];
+  const withBulk: EngineOptions['loadTools'] = async (context) => {
+    const box = await loadTools(context);
+    return { ...box, tools: [bulk, ...box.tools] };
+  };
   const pages = 12;
   const model = scripted([
     ...Array.from({ length: pages }, (_, page): Reply => ({ calls: [['bulk', { page }]] })),
@@ -557,7 +571,7 @@ test('a long log is summarised, stays searchable and keeps calls with their resu
     { calls: [['search_history', { phrase: 'MARMALADE' }]] },
     { text: 'Done.' },
   ]);
-  await turn(sessionId, { ...model, tools, turnSteps: 30 });
+  await turn(sessionId, { ...model, loadTools: withBulk, turnSteps: 30 });
   const session = await read(sessionId);
   expect(session.summary).toBe('Read the first pages.');
   expect(session.context_from).toBeGreaterThan(1);
@@ -619,4 +633,99 @@ test('test sessions are operated through the management operations', async () =>
   expect(
     await runOperation(operator, operations, 'get_test_session', { agentId: other.id, sessionId }),
   ).toMatchObject({ ok: false, kind: 'not_found' });
+});
+
+test('a mission proposes an action, hears the decision and the delivery, and never repeats its target', async () => {
+  const channel = `fixture${randomUUID().slice(0, 8)}`;
+  const type = `${channel}.send`;
+  const deliveries: string[] = [];
+  const unregister = registerChannel({
+    id: channel,
+    label: 'Fixture',
+    run: { mode: 'evaluate', stages: ['main'] },
+    actions: [
+      {
+        type,
+        provider: channel,
+        alwaysRequiresApproval: false,
+        prepareDelivery: (_tx, outbound) =>
+          Promise.resolve({
+            recipients: [],
+            send: () => {
+              deliveries.push(outbound.body);
+              return Promise.resolve({ ok: true, id: 'delivered-1', raw: {} });
+            },
+          }),
+      },
+    ],
+  });
+  try {
+    const agent = await seed({ lifecycle: 'live' });
+    await sql`UPDATE agents SET enabled_tools=${sql.json([type])}, approval_tools=${sql.json([type])} WHERE id=${agent.id}`;
+    const event = { key: 'message:1', source: 'external', type: 'message', body: 'Hi' } as const;
+    expect(await db().transaction((tx) => postToMission(tx, agent.id, event))).toBe('posted');
+    expect(await db().transaction((tx) => postToMission(tx, agent.id, event))).toBe('duplicate');
+    const [{ id: sessionId }] =
+      await sql`SELECT id FROM agent_sessions WHERE agent_id=${agent.id} AND kind='mission'`;
+    const send = sessionTool({
+      name: 'send',
+      description: 'Send it',
+      input: z.object({ draft: z.string() }),
+      effect: 'outbound',
+      propose: (_tx, input) =>
+        Promise.resolve({ candidate: { type, payload: input, idempotencyKey: `${type}:1` } }),
+    });
+    const results: unknown[] = [];
+    const model = scripted([
+      { calls: [['send', { draft: 'Hello' }]] },
+      (body) => {
+        results.push(body.messages.findLast(({ role }) => role === 'tool')?.content);
+        return { calls: [['send', { draft: 'Hello again' }]] };
+      },
+      (body) => {
+        results.push(body.messages.findLast(({ role }) => role === 'tool')?.content);
+        return { text: 'Waiting.' };
+      },
+      { text: 'Noted.' },
+      { text: 'Done.' },
+    ]);
+    const options = { ...model, loadTools: only(send) };
+    await turn(sessionId, options);
+    expect(String(results[0])).toContain('waiting for approval');
+    // The same target finds the same action.
+    const intents = await sql`SELECT * FROM action_intents WHERE agent_id=${agent.id}`;
+    expect(intents).toHaveLength(1);
+    // A mission always has a next look at its work.
+    expect(await read(sessionId)).toMatchObject({ status: 'sleeping' });
+    expect((await read(sessionId)).wake_at).not.toBeNull();
+
+    const [{ paused }] = await sql`SELECT paused FROM controls WHERE id=1`;
+    await sql`UPDATE controls SET paused=false WHERE id=1`;
+    try {
+      expect(
+        await reviewProposedAction(actor, agent.id, intents[0].id as string, 'approved', {
+          note: 'Good',
+        }),
+      ).toHaveProperty('message');
+      await turn(sessionId, options);
+      expect(JSON.stringify((await log(sessionId)).at(-2)?.message)).toContain('action.approved');
+      const job = (
+        await claimJobs({
+          workerId: 'sessions',
+          types: [CHANNEL_OUTBOUND_JOB],
+          leaseMs: 60_000,
+          limit: 1,
+        })
+      )[0];
+      await processOutboundJob(job, new AbortController().signal);
+      await completeJob(job.id, 'sessions');
+    } finally {
+      await sql`UPDATE controls SET paused=${paused} WHERE id=1`;
+    }
+    expect(deliveries).toEqual(['Hello']);
+    await turn(sessionId, options);
+    expect(JSON.stringify((await log(sessionId)).at(-2)?.message)).toContain('delivered-1');
+  } finally {
+    unregister();
+  }
 });

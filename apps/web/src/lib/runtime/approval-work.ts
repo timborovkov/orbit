@@ -4,6 +4,7 @@ import { parseBudgets } from '@/lib/budgets';
 import { db, type Tx } from '@/lib/db';
 import { enqueueJob } from '@/lib/queue/jobs';
 import { channelForRun } from '@/lib/runtime/channels/registry';
+import { reportAction } from '@/lib/runtime/sessions/store';
 import { SIMULATION_JOB_TYPE } from '@/lib/runtime/simulation';
 import { recordApprovalDecision } from '@/lib/runtime/telemetry';
 import { actionIntents, agents, audit, configurations, policyDecisions, runs } from '@/lib/schema';
@@ -42,7 +43,7 @@ export async function recordApprovalReviews(
   if (intents.length === 0) return;
   const approved = review.status === 'approved';
   const decision = approved ? (review.decision ?? 'suppressed') : 'deny';
-  await tx
+  const reviewed = await tx
     .update(actionIntents)
     .set({
       decision,
@@ -59,7 +60,21 @@ export async function recordApprovalReviews(
         actionIntents.id,
         intents.map((intent) => intent.id),
       ),
-    );
+    )
+    .returning();
+  for (const intent of reviewed)
+    await reportAction(tx, intent, {
+      type: approved ? 'action.approved' : 'action.rejected',
+      text: [
+        review.reason,
+        review.note && review.note !== 'expired' ? `Note: ${review.note}` : '',
+        review.payload && typeof review.payload.originalDraft === 'string'
+          ? `The approved text is ${JSON.stringify(review.payload.draft)}`
+          : '',
+      ]
+        .filter(Boolean)
+        .join(' '),
+    });
   await tx.insert(policyDecisions).values(
     intents.map(({ id, agentId, runId, actionType }) => ({
       intentId: id,

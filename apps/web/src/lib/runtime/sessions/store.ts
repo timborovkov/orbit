@@ -7,6 +7,7 @@ import { db, type Tx } from '@/lib/db';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
 import { enqueueJob } from '@/lib/queue/jobs';
 import type { JobRecord } from '@/lib/queue/types';
+import { activeConfigurationId } from '@/lib/runtime/active-configuration';
 import { renderEvent } from '@/lib/runtime/sessions/context';
 import { type Session, SESSION_JOB_TYPE, type ToolOutcome } from '@/lib/runtime/sessions/types';
 import {
@@ -23,6 +24,8 @@ import {
  * Lock order is agent, then parent session, then child session. A session's job is only ever
  * created or moved while its row is locked, so it never has two.
  */
+
+const MISSION_RETRY_MS = 60 * 60_000;
 
 /** Another worker took the session, or it ended. Whoever sees this has nothing left to do. */
 export class SessionLostError extends Error {
@@ -150,6 +153,60 @@ export async function postEvent(tx: Tx, sessionId: string, event: SessionEvent) 
   return 'posted' as const;
 }
 
+/**
+ * The agent's mission session, started if it has none. The caller may already hold the agent's
+ * lock. Null when the agent has no saved configuration to work from.
+ */
+export async function ensureMission(tx: Tx, agentId: string) {
+  await tx.select({ id: agents.id }).from(agents).where(eq(agents.id, agentId)).for('update');
+  const [mission] = await tx
+    .select({ id: agentSessions.id })
+    .from(agentSessions)
+    .where(and(eq(agentSessions.agentId, agentId), eq(agentSessions.kind, 'mission')));
+  if (mission) return mission.id;
+  const configurationId = await activeConfigurationId(tx, agentId);
+  if (!configurationId) return null;
+  return await createSession(tx, {
+    agentId,
+    configurationId,
+    kind: 'mission',
+    simulated: false,
+    objective: '',
+    actor: 'system:mission',
+  });
+}
+
+/**
+ * Tell the agent that something happened. Connectors call this in the transaction that records
+ * the event. A paused agent reads it after it resumes.
+ */
+export async function postToMission(tx: Tx, agentId: string, event: SessionEvent) {
+  const mission = await ensureMission(tx, agentId);
+  return mission ? await postEvent(tx, mission, event) : ('ended' as const);
+}
+
+/** Tell whichever session proposed an action what became of it. */
+export async function reportAction(
+  tx: Tx,
+  intent: { id: string; sessionId: string | null; actionType: string },
+  outcome: { type: string; text: string },
+) {
+  if (!intent.sessionId) return;
+  const event = {
+    key: `${outcome.type}:${intent.id}`,
+    source: 'orbit' as const,
+    type: outcome.type,
+    body: `${intent.actionType}, action ${intent.id}. ${outcome.text}`,
+  };
+  if ((await postEvent(tx, intent.sessionId, event)) !== 'ended') return;
+  // A delegated task can finish before its action is delivered.
+  const [session] = await tx
+    .select({ parentId: agentSessions.parentId })
+    .from(agentSessions)
+    .where(eq(agentSessions.id, intent.sessionId));
+  if (session?.parentId) await postEvent(tx, session.parentId, event);
+}
+
 /** Take the session for this job, or nothing when the job is outdated or the agent is not active. */
 export async function takeSession(job: Pick<JobRecord, 'id' | 'payload'>) {
   const { sessionId } = job.payload;
@@ -169,7 +226,15 @@ export async function takeSession(job: Pick<JobRecord, 'id' | 'payload'>) {
     // Left as it is while paused; `reconcileSessions` queues it again after a resume.
     if (!canAcceptBackgroundWork(agent.lifecycle)) return;
     const token = randomUUID();
-    await change(tx, session.id, { status: 'awake', executionToken: token, wakeAt: null });
+    // A mission outlives configuration versions and always works from the active one.
+    const configurationId =
+      session.kind === 'mission' && (await activeConfigurationId(tx, session.agentId));
+    await change(tx, session.id, {
+      status: 'awake',
+      executionToken: token,
+      wakeAt: null,
+      ...(configurationId && { configurationId }),
+    });
     return { sessionId, token, slept: session.status === 'sleeping' };
   });
 }
@@ -388,6 +453,19 @@ export async function closeSession(
       if (session?.executionToken !== holder) throw new SessionLostError();
     } else if (session?.jobId !== holder.jobId) return;
     if (!session || session.status === 'ended' || session.status === 'failed') return;
+    if (session.kind === 'mission') {
+      // The mission goes on. Whatever is wrong needs time or an administrator.
+      const at = new Date(Date.now() + MISSION_RETRY_MS);
+      await change(tx, id, {
+        status: 'sleeping',
+        executionToken: null,
+        wakeAt: at,
+        wakeReason: 'Trying again after an error.',
+        jobId: await enqueue(tx, session, at),
+        lastError: 'error' in outcome ? storable(outcome.error) : null,
+      });
+      return;
+    }
     const ended = { endedAt: new Date(), executionToken: null, wakeAt: null, jobId: null };
     const failed = 'error' in outcome;
     await change(tx, id, {
@@ -417,6 +495,16 @@ export async function closeSession(
 /** The queue gave up on the job that was running this session. */
 export async function abandonSession(id: string, jobId: string) {
   await closeSession(id, { error: 'The worker could not continue this session.' }, { jobId });
+}
+
+/** Called with the agent locked, when it goes from paused or stopped to an active lifecycle. */
+export async function startMission(tx: Tx, agentId: string) {
+  await postToMission(tx, agentId, {
+    key: `started:${randomUUID()}`,
+    source: 'orbit',
+    type: 'agent.started',
+    body: 'Your administrator started you. Look at your mission and plan, and carry on.',
+  });
 }
 
 /** Queue open sessions whose job is gone: after a resume, or after a worker let one go. */
@@ -455,10 +543,13 @@ export async function reconcileSessions() {
   }
 }
 
-/** Called with the agent locked. A pause leaves sessions as they are, to continue on resume. */
+/**
+ * Called with the agent locked. A pause leaves sessions as they are, to continue on resume. A
+ * stop ends every session but the mission, which keeps its state and waits to be started again.
+ */
 export async function endSessionsForStop(tx: Tx, agentId: string) {
   const open = await tx
-    .select({ id: agentSessions.id })
+    .select({ id: agentSessions.id, kind: agentSessions.kind })
     .from(agentSessions)
     .where(
       and(eq(agentSessions.agentId, agentId), inArray(agentSessions.status, ['awake', 'sleeping'])),
@@ -466,10 +557,9 @@ export async function endSessionsForStop(tx: Tx, agentId: string) {
     // Parents first, the order in which a finishing child locks them.
     .orderBy(asc(agentSessions.createdAt))
     .for('update');
-  for (const { id } of open)
+  for (const { id, kind } of open)
     await change(tx, id, {
-      status: 'ended',
-      endedAt: new Date(),
+      ...(kind === 'mission' ? { status: 'sleeping' } : { status: 'ended', endedAt: new Date() }),
       executionToken: null,
       wakeAt: null,
       jobId: null,

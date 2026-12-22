@@ -5,7 +5,7 @@ CREATE TABLE agent_sessions (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   agent_id uuid NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
   configuration_id uuid NOT NULL REFERENCES agent_configurations(id) ON DELETE CASCADE,
-  kind text NOT NULL CONSTRAINT agent_sessions_kind CHECK (kind IN ('playground', 'child')),
+  kind text NOT NULL CONSTRAINT agent_sessions_kind CHECK (kind IN ('mission', 'admin_chat', 'playground', 'evaluation', 'child')),
   -- External writes are recorded and suppressed whatever the agent's lifecycle.
   simulated boolean NOT NULL,
   status text NOT NULL DEFAULT 'awake'
@@ -40,6 +40,8 @@ CREATE TABLE agent_sessions (
 );
 
 CREATE INDEX agent_sessions_agent_idx ON agent_sessions (agent_id, created_at DESC);
+-- An agent has one mission session for its whole life.
+CREATE UNIQUE INDEX agent_sessions_mission_idx ON agent_sessions (agent_id) WHERE kind = 'mission';
 CREATE INDEX agent_sessions_open_idx ON agent_sessions (updated_at)
   WHERE status IN ('awake', 'sleeping');
 
@@ -87,6 +89,11 @@ CREATE TABLE session_tool_calls (
 
 ALTER TABLE action_intents ADD COLUMN session_id uuid
   REFERENCES agent_sessions(id) ON DELETE SET NULL;
+-- The tool call that proposed the action, so a call repeated after a crash is recognised even
+-- when the idempotency key names the target.
+ALTER TABLE action_intents ADD COLUMN call_key text;
+CREATE UNIQUE INDEX action_intents_call_idx ON action_intents (agent_id, call_key)
+  WHERE call_key IS NOT NULL;
 ALTER TABLE policy_decisions ADD COLUMN session_id uuid
   REFERENCES agent_sessions(id) ON DELETE SET NULL;
 CREATE INDEX action_intents_session_idx ON action_intents (session_id) WHERE session_id IS NOT NULL;
