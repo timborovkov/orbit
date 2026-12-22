@@ -219,15 +219,27 @@ export function accountTotpSecret(account: BrowserAccount) {
     : null;
 }
 
+/**
+ * Save what a visit found. It says nothing about a log-in an administrator changed meanwhile, so
+ * an attempt with the old password never holds back the new one.
+ */
 export async function setBrowserAccountStatus(
-  accountId: string,
+  account: BrowserAccount,
   status: BrowserAccountStatus,
   detail: string | null,
 ) {
   await db()
     .update(browserAccounts)
     .set({ status, statusDetail: detail?.slice(0, 500) ?? null, checkedAt: new Date() })
-    .where(eq(browserAccounts.id, accountId));
+    .where(
+      and(
+        eq(browserAccounts.id, account.id),
+        eq(browserAccounts.username, account.username),
+        eq(browserAccounts.handle, account.handle),
+        eq(browserAccounts.encryptedPassword, account.encryptedPassword),
+        sql`${browserAccounts.encryptedTotpSecret} is not distinct from ${account.encryptedTotpSecret}`,
+      ),
+    );
 }
 
 const leaseMs = 90_000;
