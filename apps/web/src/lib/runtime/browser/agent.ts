@@ -68,6 +68,16 @@ function describeObservation(observation: PageObservation) {
     .join('\n');
 }
 
+function offersLogin(observation: PageObservation) {
+  return observation.elements.some(
+    ({ role, label }) =>
+      role === 'input:password' ||
+      (/^(?:link|button|a)$/.test(role) &&
+        label.length <= 40 &&
+        /\b(?:log ?in|sign ?in|sign ?up|create account|continue with)\b/i.test(label)),
+  );
+}
+
 /** Heuristic signs that the site shows a signed-in account. */
 export function looksLoggedIn(
   site: BrowserSiteRules,
@@ -92,14 +102,21 @@ export function looksLoggedIn(
         /\b(?:log ?in|sign ?in)\b/i.test(label),
     );
   }
-  if (site.key === 'x')
-    return observation.elements.some(({ testId }) =>
+  if (site.key === 'x') {
+    const marked = observation.elements.some(({ testId }) =>
       [
         'AppTabBar_Profile_Link',
         'SideNav_AccountSwitcher_Button',
         'SideNav_NewTweet_Button',
       ].includes(testId ?? ''),
     );
+    if (marked) return true;
+    // Pages without those markers count when X has set its session cookie. An expired cookie
+    // stays in the browser, so a page that still offers a log-in, or shows nothing, does not.
+    return Boolean(
+      observation.hasSession && observation.elements.length > 0 && !offersLogin(observation),
+    );
+  }
   return (
     observation.elements.some(({ label }) => /expand user menu|open profile menu/i.test(label)) ||
     observation.elements.some(({ role, label }) => role === 'link' && /^create post$/i.test(label))
@@ -123,7 +140,7 @@ const instructions: Record<BrowserAgentMode, string> = {
   submit:
     'You prepare one approved action exactly as declared and nothing else. Type text only with type_approved_text, which inserts the approved text verbatim. Do not click the control that publishes, likes, follows or sends: when it is visible and everything is ready, call ready with its number and Orbit clicks it after a final policy check. If the target is missing or the action cannot be prepared, call finish with status failed.',
   login:
-    'You log the agent in to its own account. Use type_secret for the username, password, authenticator code or emailed code; you never see their values. If a CAPTCHA, an identity check you cannot complete with those secrets, or a suspension notice appears, call finish with status challenge.',
+    'You log the agent in to its own account. Use type_secret for the username, password, authenticator code or emailed code; you never see their values. Submit the username and password once: if the site rejects them, do not try again, because repeated attempts can lock the account. Call finish with status failed and say what the site reported. If a CAPTCHA, an identity check you cannot complete with those secrets, or a suspension notice appears, call finish with status challenge.',
 };
 
 export async function runBrowserAgent(options: {

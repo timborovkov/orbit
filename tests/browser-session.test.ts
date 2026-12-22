@@ -67,6 +67,25 @@ function reply() {
 function like() { call('FavoriteTweet', { tweet_id: '${id}' }); }
 </script>`;
 
+/** X's newer pages carry no test ids; a post's parts share an element id prefix instead. */
+const newerPost = (prefix: string, author: string, id: string, text: string, quoted = '') => `
+<article role="none"><div id="${prefix}-author"><a href="/${author}">Name of ${author}</a>
+<a href="/${author}">@${author}</a></div><a href="/${author}/status/${id}/photo/1">Media</a>
+<a id="${prefix}-time" href="/${author}/status/${id}">21h</a>
+${text ? `<span id="${prefix}-text">${text}</span>` : ''}${quoted}
+<button aria-label="53922 Likes. Like" onclick="fetch('/i/api/graphql/q1/FavoriteTweet',
+{method:'POST'})">53K</button></article>`;
+const newerPage = `<!doctype html><title>Newer</title>
+${newerPost('_r_1_', 'alice', '2135014448427565210', 'First post')}
+${newerPost('_r_2_', 'alice', '2135114759423078503', '', newerPost('_r_3_', 'bob', '2135000000000000000', 'Quoted'))}`;
+
+/** The post such a page is about has no element ids at all. */
+const newerOpened = `<!doctype html><title>Opened</title>
+<article><a href="/alice"></a><a href="/alice">Name of alice</a><a href="/alice">@alice</a>
+<div class="body"></div>${newerPost('_r_8_', 'bob', '2135000000000000000', 'Quoted').replace('<span id="_r_8_-text">', '<div lang="en" dir="auto"><span id="_r_8_-text">').replace('Quoted</span>', 'Quoted</span></div>')}
+<a id="_r_80_" href="/alice/status/2135014448427565210">2:08 PM</a></article>
+${newerPost('_r_9_', 'carol', '2135014450201866431', 'A reply')}`;
+
 /** A profile loads its account id the way X does, and offers Follow and a message box. */
 const profilePage = (handle: string, id: string) => `<!doctype html><title>@${handle}</title>
 <h1>@${handle}</h1>
@@ -172,6 +191,12 @@ const pages: Record<string, Record<string, string>> = {
 <script>document.cookie = 'tracker=1; path=/; max-age=3600';</script>`,
   },
   'x.com': {
+    '/newer': newerPage,
+    '/alice/status/2135014448427565210': newerOpened.replace(
+      '<div class="body"></div>',
+      '<div lang="en" dir="auto">Opened post <a href="https://t.co/a">link</a></div>',
+    ),
+    '/alice/status/2135014448427565210/quote-only': newerOpened,
     '/alice': profilePage('alice', '11'),
     '/bob': profilePage('bob', '22'),
     // The inbox lists @alice, but its open conversation is with bob.
@@ -1210,6 +1235,46 @@ test('after finish, a ready or another step in the same turn is refused', async 
     expect(steps.map((row) => row.action)).not.toContain('ready');
     expect(steps.map((row) => row.action)).not.toContain('click');
     expect(received.filter((request) => request.method !== 'GET')).toEqual([]);
+  } finally {
+    await session.close(false);
+  }
+}, 30_000);
+
+test('posts on X pages without test ids are read, and their Like is still refused', async () => {
+  const agentId = await agent();
+  await account(agentId, 'x');
+  const session = await open(agentId, 'x', 'task');
+  try {
+    await session.goto('https://x.com/newer');
+    const page = await session.observe();
+    expect(page.posts.map(({ authorHandle, id, text }) => [authorHandle, id, text])).toEqual([
+      ['alice', '2135014448427565210', 'First post'],
+      ['alice', '2135114759423078503', ''],
+      ['bob', '2135000000000000000', 'Quoted'],
+    ]);
+    expect(page.posts[0]).toMatchObject({
+      url: 'https://x.com/alice/status/2135014448427565210',
+      authorName: 'Name of alice',
+    });
+    expect(page.posts[0].createdAt).toStartWith('2026-12-21');
+    received.length = 0;
+    await expect(session.click(await control(session, '53922 Likes. Like'))).rejects.toThrow(
+      'Browsing cannot publish',
+    );
+    expect(received.filter(({ method }) => method !== 'GET')).toEqual([]);
+    expect(page.hasSession).toBe(false);
+    for (const [path, text] of [
+      ['', 'Opened post link'],
+      ['/quote-only', ''],
+    ]) {
+      await session.goto('https://x.com/alice/status/2135014448427565210' + path);
+      const { posts } = await session.observe();
+      expect(posts.map((post) => [post.authorName, post.id, post.text])).toEqual([
+        ['Name of alice', '2135014448427565210', text],
+        ['Name of bob', '2135000000000000000', 'Quoted'],
+        ['Name of carol', '2135014450201866431', 'A reply'],
+      ]);
+    }
   } finally {
     await session.close(false);
   }

@@ -82,6 +82,8 @@ export type PageObservation = {
   text: string;
   posts: ObservedSitePost[];
   challenge: boolean;
+  /** The site's signed-in cookie is present, for sites that have a known one. */
+  hasSession?: boolean;
 };
 
 const viewport = browserViewport;
@@ -263,21 +265,52 @@ const observeScript = () => {
     text: string;
     createdAt?: string;
   }[] = [];
-  for (const article of Array.from(
-    document.querySelectorAll<HTMLElement>('article[data-testid="tweet"]'),
-  ).slice(0, 20)) {
+  // X serves two page versions. One names a post's parts by test id. The other uses element ids
+  // that share a prefix, as in "r1-time" and "r1-text", and none for the post the page is about,
+  // which is found by the page's own address.
+  const onX = /(?:^|\.)(?:x|twitter)\.com$/.test(location.hostname);
+  const statusPath = /^\/([A-Za-z0-9_]{1,15})\/status\/(\d+)/;
+  const opened = location.pathname.match(statusPath)?.[0];
+  for (const article of onX
+    ? Array.from(document.querySelectorAll<HTMLElement>('article')).slice(0, 20)
+    : []) {
     const time = article.querySelector('time');
-    const link = time?.closest('a')?.getAttribute('href') ?? '';
-    const match = link.match(/^\/([A-Za-z0-9_]{1,15})\/status\/(\d+)/);
+    const main = opened ? article.querySelector(`a[href="${opened}"]:not([id$="-time"])`) : null;
+    const stamp = time?.closest('a') ?? main ?? article.querySelector('a[id$="-time"]');
+    const match = (stamp?.getAttribute('href') ?? '').match(statusPath);
     if (!match) continue;
-    const name = article.querySelector('[data-testid="User-Name"]')?.textContent ?? '';
+    let name: Element | null | undefined;
+    let text: Element | null | undefined;
+    if (time) {
+      name = article.querySelector('[data-testid="User-Name"]');
+      text = article.querySelector('[data-testid="tweetText"]');
+    } else if (stamp === main) {
+      name = Array.from(article.querySelectorAll(`a[href="/${match[1]}"]`)).find((link) =>
+        link.textContent?.trim(),
+      );
+      // A quoted post sits in its own block with a link to itself; its text is not this post's.
+      text = Array.from(article.querySelectorAll('[lang][dir]')).find((block) => {
+        for (let node = block; node !== article; node = node.parentElement!) {
+          const link = node.querySelector('a[href*="/status/"]');
+          if (node.tagName === 'ARTICLE' || (link && !node.contains(stamp))) return false;
+        }
+        return true;
+      });
+    } else {
+      const prefix = stamp!.id.slice(0, -'time'.length);
+      name = document.getElementById(`${prefix}author`);
+      text = document.getElementById(`${prefix}text`);
+    }
     posts.push({
       id: match[2],
       url: 'https://x.com' + match[0],
       authorHandle: match[1],
-      authorName: name.split('@')[0]?.trim() || undefined,
-      text: (article.querySelector('[data-testid="tweetText"]')?.textContent ?? '').slice(0, 2000),
-      createdAt: time?.getAttribute('datetime') ?? undefined,
+      authorName: name?.textContent?.split('@')[0]?.trim() || undefined,
+      text: (text?.textContent ?? '').slice(0, 2000),
+      // The newer version shows only "21h"; an X post id holds its time in milliseconds.
+      createdAt:
+        time?.getAttribute('datetime') ??
+        new Date(Number(BigInt(match[2]) >> BigInt(22)) + 1288834974657).toISOString(),
     });
   }
   for (const post of Array.from(document.querySelectorAll<HTMLElement>('shreddit-post')).slice(
@@ -1004,8 +1037,17 @@ export class BrowserSession {
   }
 
   async observe() {
-    this.observed = await this.page.evaluate(observeScript);
+    const page = await this.page.evaluate(observeScript);
+    this.observed = { ...page, hasSession: await this.hasSessionCookie() };
     return this.observed;
+  }
+
+  private async hasSessionCookie() {
+    const site = this.site.builtIn;
+    if (!site?.sessionCookie) return false;
+    const { sessionCookie } = site;
+    const cookies = await this.context.cookies(site.home);
+    return cookies.some(({ name, value }) => name === sessionCookie && value !== '');
   }
 
   private element(ref: number) {

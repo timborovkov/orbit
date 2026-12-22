@@ -210,17 +210,18 @@ export async function performBrowserWork(options: {
       page = await session.observe();
       if (!looksLoggedIn(site, page, account)) {
         const challenged = login.status === 'challenge' || page.challenge;
-        await setBrowserAccountStatus(
-          account.id,
-          challenged ? 'challenge' : 'needs_login',
-          login.summary,
-        );
+        // The log-in can look finished on one page while the site's home still asks for it.
+        const reason =
+          login.status === 'done'
+            ? `${site.label} still shows its home page signed out.`
+            : login.summary;
+        await setBrowserAccountStatus(account.id, challenged ? 'challenge' : 'needs_login', reason);
         return {
           ...empty,
           status: challenged ? 'challenge' : 'needs_login',
           summary: challenged
             ? `${site.label} asked for a human check. An administrator can take over in the Browser tab.`
-            : `Log-in did not complete: ${login.summary}`,
+            : `Log-in did not complete: ${reason}`,
         };
       }
       // Save right after a successful log-in so a later failure does not lose it.

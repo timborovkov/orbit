@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 
 import {
   addedSiteRules,
+  builtInSiteRules,
   isPublishControl,
   isPublishRequest,
   normalizeHandle,
@@ -286,6 +287,37 @@ test('an added site counts as signed in only without a log-in offer, or with the
       account,
     ),
   ).toBe(false);
+});
+
+test('X counts as signed in by its markers, or by its session cookie without a log-in offer', () => {
+  const x = builtInSiteRules('x');
+  const page = (label: string, hasSession: boolean, testId?: string) => ({
+    url: 'https://x.com/home',
+    title: 'X',
+    text: '',
+    posts: [],
+    challenge: false,
+    hasSession,
+    elements: label ? [{ ref: 1, role: 'link', label, testId }] : [],
+  });
+  expect(looksLoggedIn(x, page('Profile', false, 'AppTabBar_Profile_Link'))).toBe(true);
+  expect(looksLoggedIn(x, page('Notifications', true))).toBe(true);
+  expect(looksLoggedIn(x, page('Notifications', false))).toBe(false);
+  // An expired cookie stays in the browser while X shows a log-in or an empty page.
+  for (const label of ['Log in', 'Continue with phone', ''])
+    expect(looksLoggedIn(x, page(label, true))).toBe(false);
+});
+
+test('X’s action labels publish with or without a count', () => {
+  for (const label of [
+    'Like',
+    '53922 Likes. Like',
+    '10,799 reposts. Repost',
+    '1.2K Replies. Reply',
+  ])
+    expect(isPublishControl('x', label)).toBe(true);
+  for (const label of ['11098827 views. View post analytics', 'Search', '3 Likes'])
+    expect(isPublishControl('x', label)).toBe(false);
 });
 
 test('the address bar opens URLs and domains, and searches for anything else', () => {

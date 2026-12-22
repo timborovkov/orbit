@@ -14,6 +14,8 @@ export interface BrowserSite {
   domains: readonly string[];
   home: string;
   login: string;
+  /** The cookie the site sets only for a signed-in account, where its pages lack stable markers. */
+  sessionCookie?: string;
   /** Email sender domains whose messages may carry this site's log-in codes. */
   codeSenders: readonly string[];
   /** Writes the site makes from the page when it publishes. Only an armed submission sends one. */
@@ -49,6 +51,7 @@ export const browserSites: Record<BrowserSiteId, BrowserSite> = {
     domains: ['x.com', 'twitter.com'],
     home: 'https://x.com/home',
     login: 'https://x.com/i/flow/login',
+    sessionCookie: 'auth_token',
     codeSenders: ['x.com', 'twitter.com'],
     publishRequests: [
       /\/graphql\/[\w-]+\/(?:CreateTweet|CreateNoteTweet|CreateRetweet|DeleteRetweet|FavoriteTweet|UnfavoriteTweet|DeleteTweet|CreateScheduledTweet|CreateBookmark)\b/,
@@ -169,7 +172,9 @@ export function isAccountWrite(site: BrowserSiteId, url: string, method: string)
 }
 
 export function isPublishControl(site: BrowserSiteId, label: string) {
-  return browserSites[site].publishControls.test(label.trim());
+  // X puts a post's count before the action, as in "53922 Likes. Like".
+  const action = label.trim().replace(/^[\d.,]+[KMB]? \w+\. /i, '');
+  return browserSites[site].publishControls.test(action);
 }
 
 /** A handle as the site shows it, without the leading at sign or the u/ prefix. */
