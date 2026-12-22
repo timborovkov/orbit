@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 import postgres from 'postgres';
 
 import { getPicture } from '@/lib/storage/objects';
@@ -13,6 +13,16 @@ const sql = postgres('postgres://orbit:orbit_dev@localhost:5432/orbit_test');
 test.afterAll(async () => {
   await sql.end();
 });
+/** The panel with the name, the picture and the time zone. */
+async function openIdentity(page: Page) {
+  const row = page.getByRole('button', { name: /^Who it is/ });
+  await expect(row).toBeEnabled();
+  await row.click();
+  const panel = page.getByRole('dialog', { name: 'Name, picture and time zone' });
+  await expect(panel).toBeVisible();
+  return panel;
+}
+
 test('private agent pictures survive RustFS restart, preserve edits and support replacement and removal', async ({
   page,
   browser,
@@ -49,17 +59,15 @@ test('private agent pictures survive RustFS restart, preserve edits and support 
   await page.getByRole('link', { name: 'John', exact: true }).click();
   await expect(page).toHaveURL(/\/agents\//);
   await openAgentPlace(page, 'brief');
+  const identity = await openIdentity(page);
   await expect(page.getByRole('button', { name: 'Upload picture' })).toBeEnabled();
-  await page
-    .getByLabel('Personality', { exact: true })
-    .fill('Unsaved personality survives picture upload');
+  const role = identity.getByLabel('Role', { exact: true });
+  await role.fill('Unsaved role survives picture upload');
   await page
     .getByLabel('Profile picture', { exact: true })
     .setInputFiles('tests/fixtures/profile.png');
   await expect(page.getByText('Picture saved.', { exact: true })).toBeVisible();
-  await expect(page.getByLabel('Personality', { exact: true })).toHaveValue(
-    'Unsaved personality survives picture upload',
-  );
+  await expect(role).toHaveValue('Unsaved role survives picture upload');
   const [john] = await sql`SELECT id,picture_key FROM agents WHERE name='John'`;
   expect(john.picture_key).toMatch(new RegExp(`^agents/${john.id}/pictures/.*\\.webp$`));
   const [sarah] = await sql`SELECT picture_key FROM agents WHERE name='Sarah'`;
@@ -100,6 +108,11 @@ test('private agent pictures survive RustFS restart, preserve edits and support 
     .toBe(200);
   expect(await (await page.request.get(picturePath)).body()).toEqual(original);
   await page.reload();
+  await openIdentity(page);
+  await expect(
+    page.locator('.picture-editor').getByRole('img', { name: 'John profile picture' }),
+  ).toBeVisible();
+  await page.keyboard.press('Escape');
   await expect(page.getByRole('img', { name: 'John profile picture' })).toHaveCount(2);
   for (const mode of ['Light', 'Dark']) {
     await chooseTheme(page, mode);
@@ -116,6 +129,8 @@ test('private agent pictures survive RustFS restart, preserve edits and support 
         });
     }
   }
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await openIdentity(page);
   await page
     .getByLabel('Profile picture', { exact: true })
     .setInputFiles({ name: 'bad.png', mimeType: 'image/png', buffer: Buffer.from('<svg/>') });
@@ -133,14 +148,18 @@ test('private agent pictures survive RustFS restart, preserve edits and support 
   expect(replaced.picture_key).not.toBe(john.picture_key);
   await expect(getPicture(john.picture_key)).rejects.toThrow();
   await page.goto('/');
-  await expect(page.getByRole('img', { name: 'John profile picture' })).toBeVisible();
-  await page.getByRole('link', { name: 'John', exact: true }).click();
+  await expect(
+    page.getByRole('main').getByRole('img', { name: 'John profile picture' }),
+  ).toBeVisible();
+  await page.goto(`/agents/${john.id}`);
   await openAgentPlace(page, 'brief');
+  await openIdentity(page);
   await page.getByRole('button', { name: 'Remove picture' }).click();
   await expect(page.getByText('Picture removed.', { exact: true })).toBeVisible();
   expect((await page.request.get(picturePath)).status()).toBe(404);
   await expect(getPicture(replaced.picture_key)).rejects.toThrow();
   expect((await sql`SELECT picture_key FROM agents WHERE id=${john.id}`)[0].picture_key).toBeNull();
   await page.reload();
+  await openIdentity(page);
   await expect(page.getByRole('button', { name: 'Upload picture' })).toBeVisible();
 });

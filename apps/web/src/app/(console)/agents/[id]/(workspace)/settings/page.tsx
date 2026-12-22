@@ -1,21 +1,25 @@
 import { notFound } from 'next/navigation';
 
-import { saveConfiguration } from '@/actions/workspace';
-import { AccessPanel } from '@/app/access-panel';
-import { BudgetSettings } from '@/app/budget-settings';
-import { ModelProfilesEditor } from '@/app/model-profiles-editor';
+import { saveAgentBudgets } from '@/actions/lifecycle';
+import { AgentModelSettings } from '@/app/agent-model-settings';
+import { AgentStopRow } from '@/app/agent-stop-row';
+import { ApprovalLimits } from '@/app/approval-limits';
+import { BudgetFields } from '@/app/budget-settings';
+import { MemoryRetentionRow } from '@/app/memory-retention';
+import { Clock, Moment } from '@/app/moment';
 import { OpenTarget } from '@/app/open-target';
-import { WorkspaceForm } from '@/app/workspace-form';
+import { EditRow } from '@/components/edit-row';
 import { Group } from '@/components/group';
 import { SettingRow } from '@/components/setting-row';
 import { agentLinks } from '@/lib/agent-links';
+import { spendingSummary } from '@/lib/budget-money';
 import { getAgent, getAgentKey, getAgentUsage } from '@/lib/server/agent-queries';
 import { getModelEditorOptions } from '@/lib/server/model-catalog';
 
-/** What an administrator sets once: limits, the model and its key, and earlier versions. */
+/** What an administrator sets once, each as one line that says what is true now. */
 export default async function AgentSettingsPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const [view, key, { usage }, options] = await Promise.all([
+  const [view, { keySource }, { usage }, options] = await Promise.all([
     getAgent(id),
     getAgentKey(id),
     getAgentUsage(id),
@@ -23,54 +27,57 @@ export default async function AgentSettingsPage({ params }: { params: Promise<{ 
   ]);
   if (!view) notFound();
   const { agent, current } = view;
+  const now = new Date().toISOString();
   return (
-    <>
-      <section id="spending">
-        <BudgetSettings agentId={id} budgets={agent.budgets} usage={usage} />
-      </section>
-      <section id="model">
-        <AccessPanel
+    <div className="reading-column">
+      <Group title="Settings">
+        <EditRow
+          id="spending"
+          label="Spending limits"
+          value={spendingSummary(agent.budgets, usage)}
+          description="At a limit it stops until the next day or month begins, on UTC time."
+          action={saveAgentBudgets}
+        >
+          <BudgetFields agentId={id} budgets={agent.budgets} usage={usage} />
+        </EditRow>
+        <AgentModelSettings
           agentId={id}
-          agentName={agent.name}
-          hasAgentCredential={key.hasAgentCredential}
-          keySource={key.keySource}
+          name={agent.name}
+          version={current.version}
+          models={current.config.models}
+          options={options}
+          keySource={keySource}
         />
-        <section className="access-workbench" aria-labelledby="models-heading">
-          <div className="editor-section-heading">
-            <h3 id="models-heading">Which model it uses</h3>
-            <p className="muted">
-              One model decides what is worth answering and another writes. The defaults suit most
-              agents.
-            </p>
-          </div>
-          <WorkspaceForm
-            revision={current.id}
-            action={saveConfiguration}
-            label="Save models"
-            configurationDraft
-            saveState
-          >
-            <input type="hidden" name="agentId" value={id} />
-            <input type="hidden" name="version" value={current.version} />
-            <input type="hidden" name="section" value="models" />
-            <ModelProfilesEditor initial={current.config.models} options={options} />
-          </WorkspaceForm>
-        </section>
-      </section>
-      <Group title="More">
-        <SettingRow
-          label="Approval rules"
-          value="What it asks you about first"
-          href={agentLinks.abilities(id)}
+        <ApprovalLimits
+          agentId={id}
+          version={current.version}
+          settings={current.approvalSettings ?? agent}
         />
-        <SettingRow label="Memory" value="What it remembers" href={agentLinks.memory(id)} />
+        <MemoryRetentionRow
+          agentId={id}
+          retention={{
+            factDays: agent.memoryFactRetentionDays,
+            noteDays: agent.memoryNoteRetentionDays,
+            outcomeDays: agent.memoryOutcomeRetentionDays,
+            intervalDays: agent.memoryMaintenanceIntervalDays,
+          }}
+        />
         <SettingRow
           label="Versions"
-          value="See, compare and go back to earlier briefs"
+          value={
+            agent.pinnedConfigurationId && agent.pinnedConfigurationId !== current.id ? (
+              'Works with an earlier version'
+            ) : (
+              <Clock now={now}>
+                Last changed <Moment at={current.createdAt.toISOString()} as="sentence" />
+              </Clock>
+            )
+          }
           href={agentLinks.versions(id)}
         />
+        <AgentStopRow agentId={id} name={agent.name} lifecycle={agent.lifecycle} />
       </Group>
       <OpenTarget />
-    </>
+    </div>
   );
 }

@@ -1,6 +1,5 @@
 'use server';
 import { revalidatePath } from 'next/cache';
-import { redirect } from 'next/navigation';
 
 import { z } from 'zod';
 
@@ -10,7 +9,7 @@ import { changeRef } from '@/lib/server/version-refs';
 export async function updateVersionRef(form: FormData) {
   await checkOrigin();
   const actor = await requireAdmin();
-  const { agentId, op, target, expected, name } = z
+  const parsed = z
     .object({
       agentId: z.uuid(),
       op: z.enum(['create', 'move', 'remove', 'pin', 'follow']),
@@ -22,12 +21,16 @@ export async function updateVersionRef(form: FormData) {
         .regex(/^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,63}$/)
         .optional(),
     })
-    .parse(Object.fromEntries(form));
-  if (['create', 'move', 'remove'].includes(op) && !name) throw new Error('Tag name required.');
+    .safeParse(Object.fromEntries(form));
+  if (!parsed.success)
+    return { error: 'Use letters, numbers, dots, dashes, underscores and slashes in a name.' };
+  const { agentId, op, target, expected, name } = parsed.data;
+  if (['create', 'move', 'remove'].includes(op) && !name) return { error: 'Enter a name.' };
   const error = await changeRef(actor, agentId, op, target, expected || null, name ?? '');
+  if (error) return { error };
   const path = '/agents/' + agentId;
   revalidatePath(path);
   revalidatePath(path + '/versions');
   revalidatePath('/evaluations');
-  redirect(path + '/versions' + (error ? '?error=' + encodeURIComponent(error) : ''));
+  return { message: 'Saved.' };
 }

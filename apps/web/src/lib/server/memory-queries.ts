@@ -50,6 +50,11 @@ export async function listAgentMemories(agentId: string, page: number) {
   return { rows: rows.slice(0, pageSize), hasMore: rows.length > pageSize };
 }
 
+export async function countAgentMemories(agentId: string) {
+  await requireAdmin();
+  return db().$count(agentMemories, eq(agentMemories.agentId, agentId));
+}
+
 /** The People query checks the admin session and chooses the agent scope. */
 export function selectPersonMemories(agentId: string, personId: string) {
   return db()

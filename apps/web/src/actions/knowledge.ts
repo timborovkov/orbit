@@ -16,6 +16,7 @@ import {
 import { knowledgeUsesStub } from '@/lib/runtime/knowledge/embed';
 import { resolveKnowledgeEmbedders } from '@/lib/runtime/knowledge/provider';
 import {
+  addKnowledgePage,
   deleteKnowledgeDocument,
   insertKnowledgeLibrary,
   inspectKnowledgeRetrieval,
@@ -32,8 +33,9 @@ export async function createKnowledgeLibrary(form: FormData) {
   const name = z.string().trim().min(1).max(120).safeParse(form.get('name'));
   if (!name.success) return { error: 'Enter a name between 1 and 120 characters.' };
   const result = await insertKnowledgeLibrary(actor, name.data);
-  if (!result.error) revalidatePath('/knowledge');
-  return result;
+  if (result.error) return { error: result.error };
+  revalidatePath('/knowledge');
+  return { message: 'Library created.' };
 }
 
 export async function saveKnowledgeLibraryGrant(form: FormData) {
@@ -41,7 +43,7 @@ export async function saveKnowledgeLibraryGrant(form: FormData) {
   if ('error' in parsed) return parsed;
   const libraryId = z.uuid().safeParse(form.get('libraryId'));
   if (!libraryId.success) return { error: 'Knowledge library not found.' };
-  const grant = form.get('granted');
+  const grant = form.get('enabled');
   if (grant !== 'true' && grant !== 'false') return { error: 'Choose an access action.' };
 
   const result = await setKnowledgeLibraryGrant(
@@ -104,13 +106,27 @@ export async function uploadKnowledge(form: FormData) {
   if ('error' in parsed) return parsed;
   const upload = readUpload(form);
   if ('error' in upload) return upload;
+  const title = z.string().trim().max(300).nullable().safeParse(form.get('title'));
+  if (!title.success) return { error: 'Choose a shorter title.' };
   const bytes = new Uint8Array(await upload.file.arrayBuffer());
   const result = await uploadKnowledgeDocument(parsed.actor, parsed.scope, {
+    title: title.data ?? undefined,
     name: upload.file.name,
     type: upload.file.type,
     size: upload.file.size,
     bytes,
   });
+  if (!('error' in result)) revalidateDocuments(parsed.scope);
+  return result;
+}
+
+/** Reads one public page the administrator chose and keeps it like any other document. */
+export async function addKnowledgeLink(form: FormData) {
+  const parsed = await documentParams(form);
+  if ('error' in parsed) return parsed;
+  const url = z.string().trim().safeParse(form.get('url'));
+  if (!url.success || !url.data) return { error: 'Enter the address of a page.' };
+  const result = await addKnowledgePage(parsed.actor, parsed.scope, url.data);
   if (!('error' in result)) revalidateDocuments(parsed.scope);
   return result;
 }

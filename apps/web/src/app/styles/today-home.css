@@ -621,18 +621,6 @@
   outline-offset: 2px;
 }
 
-/* Which tools a new agent starts with */
-.starting-tools > div {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  min-height: 52px;
-}
-.starting-tools > div + div {
-  border-top: 1px solid var(--border);
-}
-
 /* Approvals: what was decided, and deciding several together */
 .approvals-scope {
   margin-block: 0 16px;

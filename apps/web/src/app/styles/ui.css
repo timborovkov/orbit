@@ -402,30 +402,6 @@
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-@keyframes knowledge-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-.knowledge-list {
-  list-style: none;
-  margin: 20px 0 0;
-  padding: 0;
-  display: grid;
-  gap: 12px;
-}
-.knowledge-row {
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface);
-  padding: 14px 16px;
-}
-.knowledge-row {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-}
 .knowledge-citations {
   display: grid;
   gap: 8px;

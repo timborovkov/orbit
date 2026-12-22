@@ -39,6 +39,6 @@ export async function saveStartingTools(form: FormData) {
   if (![...defaults.grant, ...defaults.remove].every((id) => Object.hasOwn(startingTools, id)))
     return { error: 'Unknown starting grant.' };
   const result = await persistToolDefaults(actor, template, revision, defaults);
-  revalidatePath('/templates');
+  revalidatePath('/templates', 'layout');
   return result;
 }

@@ -68,3 +68,18 @@ export function formatSpendDollars(micros: bigint): string {
   const decimals = fraction.replace(/0+$/, '').padEnd(2, '0');
   return `$${whole}.${decimals}`;
 }
+
+/** What it may spend and has spent, in one line. */
+export function spendingSummary(
+  budgets: { dailySpendCents: number | null; monthlySpendCents: number | null },
+  usage: Record<'day' | 'month', { spendMicros: bigint }>,
+) {
+  const part = (micros: bigint, cap: number | null, when: string) =>
+    `${formatSpendDollars(micros)}${cap === null ? '' : ` of ${formatCapDollars(cap)}`} ${when}`;
+  const limitless = budgets.dailySpendCents === null && budgets.monthlySpendCents === null;
+  return `${part(usage.day.spendMicros, budgets.dailySpendCents, 'today')}, ${part(
+    usage.month.spendMicros,
+    budgets.monthlySpendCents,
+    'this month',
+  )}${limitless ? '. No limit set' : ''}`;
+}

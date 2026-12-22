@@ -2,13 +2,21 @@ import { notFound } from 'next/navigation';
 
 import { z } from 'zod';
 
-import { KnowledgeDocumentsSection } from '@/app/knowledge-documents-section';
-import { AgentKnowledgeGrant } from '@/app/knowledge/[id]/agent-grant';
+import { saveKnowledgeLibraryGrant } from '@/actions/knowledge';
+import { AddKnowledge } from '@/app/add-knowledge';
+import { DocumentRows } from '@/app/knowledge-documents';
+import { KnowledgeDrop } from '@/app/knowledge-drop';
 import { PendingRunRefresh } from '@/app/pending-run-refresh';
+import { SettingSwitch } from '@/app/setting-switch';
+import { EmptyState } from '@/components/empty-state';
+import { Group } from '@/components/group';
 import { PageHeading } from '@/components/page-heading';
-import { workspaceKnowledgeIndexingConfigured } from '@/lib/runtime/knowledge/provider';
-import { getKnowledgeLibrary } from '@/lib/server/knowledge-queries';
-import { storageConfigured } from '@/lib/storage/objects';
+import type { KnowledgeScope } from '@/lib/knowledge/types';
+import {
+  canReadPages,
+  getKnowledgeLibrary,
+  sharedDocumentsBlocked,
+} from '@/lib/server/knowledge-queries';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,38 +27,62 @@ export default async function KnowledgeLibraryPage({
 }) {
   const id = z.uuid().safeParse((await params).id);
   if (!id.success) notFound();
-  const detail = await getKnowledgeLibrary(id.data);
+  const [detail, linksReady] = await Promise.all([getKnowledgeLibrary(id.data), canReadPages()]);
   if (!detail) notFound();
   const { library, documents, agentAccess } = detail;
+  const scope: KnowledgeScope = { kind: 'library', id: library.id };
+  const blocked = sharedDocumentsBlocked();
   return (
     <main className="workspace-main" id="main" tabIndex={-1}>
-      <PageHeading title={library.name} trail={[{ href: '/knowledge', label: 'Knowledge' }]} />
-      <PendingRunRefresh
-        active={documents.some((doc) => doc.status === 'pending' || doc.status === 'processing')}
-      />
-      <div className="knowledge-workspace-sections">
-        <KnowledgeDocumentsSection
-          scope={{ kind: 'library', id: library.id }}
-          documents={documents}
-          storageReady={storageConfigured()}
-          indexingReady={workspaceKnowledgeIndexingConfigured()}
-        />
-        <section className="access-workbench" aria-labelledby="knowledge-library-access-title">
-          <div className="editor-section-heading">
-            <h2 id="knowledge-library-access-title">Agent access</h2>
-            <p className="muted">Agents also need knowledge.search enabled to use this library.</p>
-          </div>
+      <div className="reading-column">
+        <PageHeading title={library.name} trail={[{ href: '/knowledge', label: 'Knowledge' }]} />
+        <KnowledgeDrop scope={scope} ready={!blocked}>
+          <Group
+            title="Documents"
+            description={blocked}
+            action={
+              <AddKnowledge
+                scope={scope}
+                to={library.name}
+                ready={!blocked}
+                linksReady={linksReady}
+              />
+            }
+          >
+            {documents.length ? (
+              <DocumentRows
+                documents={documents}
+                href={(documentId) => `/knowledge/${library.id}/${documentId}`}
+              />
+            ) : (
+              <EmptyState>No documents yet. Add one, or drop files here.</EmptyState>
+            )}
+          </Group>
+        </KnowledgeDrop>
+        <Group title="Who can use it">
           {agentAccess.length ? (
-            <ul className="knowledge-list">
-              {agentAccess.map((agent) => (
-                <AgentKnowledgeGrant key={agent.id} libraryId={library.id} agent={agent} />
-              ))}
-            </ul>
+            agentAccess.map((agent) => (
+              <SettingSwitch
+                key={agent.id}
+                action={saveKnowledgeLibraryGrant}
+                fields={{ agentId: agent.id, libraryId: library.id }}
+                enabled={agent.granted}
+                title={agent.name}
+                description={
+                  agent.granted && !agent.searches
+                    ? 'Does not look things up yet. Switch that on in its brief.'
+                    : undefined
+                }
+              />
+            ))
           ) : (
-            <p className="muted">Create an agent before granting access.</p>
+            <EmptyState>There are no agents yet.</EmptyState>
           )}
-        </section>
+        </Group>
       </div>
+      <PendingRunRefresh
+        active={documents.some(({ status }) => status === 'pending' || status === 'processing')}
+      />
     </main>
   );
 }

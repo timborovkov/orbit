@@ -115,13 +115,15 @@ export async function chooseMode(ability: Locator, label: string) {
   await expect(mode).toBeEnabled();
 }
 
-/** Open the controls of one setting in the panel of an ability. */
-export async function openSetting(ability: Locator, label: string) {
-  const panel = await openPanel(ability);
+/** Open the controls of one setting, on a page or in the panel of an ability. */
+export async function openSetting(place: Locator, label: string) {
+  const ability = (await place.first().getAttribute('data-ability')) !== null;
+  const panel = ability ? await openPanel(place) : place;
   const setting = panel.getByRole('button', { name: new RegExp(`^${label}`) });
-  if (!(await setting.isVisible())) await panel.getByText('More options', { exact: true }).click();
+  if (ability && !(await setting.isVisible()))
+    await panel.getByText('More options', { exact: true }).click();
   await setting.click();
-  const dialog = ability.page().getByRole('dialog', { name: label, exact: true });
+  const dialog = place.page().getByRole('dialog', { name: label, exact: true });
   await expect(dialog).toBeVisible();
   return dialog;
 }
@@ -129,6 +131,14 @@ export async function openSetting(ability: Locator, label: string) {
 export async function saveSetting(dialog: Locator) {
   await dialog.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(dialog).toBeHidden();
+}
+
+/** Open the editor of one written text of a brief or a template, and return its field. */
+export async function editText(page: Page, label: string) {
+  await page.getByRole('button', { name: `Edit ${label}`, exact: true }).click();
+  const text = page.getByRole('textbox', { name: label, exact: true });
+  await expect(text).toBeEditable();
+  return text;
 }
 
 /** Choose from a shared Select by the option's submitted value, or by its visible label. */
