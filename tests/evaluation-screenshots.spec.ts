@@ -83,8 +83,10 @@ async function seedComparisonFixture() {
     instructions: 'Be concise',
     engagementCriteria: 'B2B leads',
     models: {
-      main: { strategy: 'custom', primary: 'fixture/main' },
-      reading: { strategy: 'custom', primary: 'fixture/reading' },
+      defaults: {
+        main: { modelId: 'fixture/main' },
+        reading: { modelId: 'fixture/reading' },
+      },
     },
   };
   const [v1] = await sql`
