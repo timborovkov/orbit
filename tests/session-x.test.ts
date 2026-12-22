@@ -256,6 +256,10 @@ test('an agent that replied before the change does not reply again', async () =>
   expect((await intents(agent)).map(({ payload }) => payload.draft)).toEqual(['Earlier']);
 });
 
+const stopReading = (agentId: string) =>
+  sql`UPDATE agent_configurations SET config=jsonb_set(config,'{routines,x.public-replies,enabled}','false')
+    WHERE agent_id=${agentId}`;
+
 test('answers and uninvited replies are allowed separately, whatever the agent claims', async () => {
   const author = newId();
   const answering = await seed({ tools: ['x.reply'] });
@@ -277,7 +281,7 @@ test('answers and uninvited replies are allowed separately, whatever the agent c
     status: 'queued',
   });
   // Reading what arrives has its own switch.
-  await sql`UPDATE x_reply_credentials SET mentions_enabled=false WHERE agent_id=${joining.id}`;
+  await stopReading(joining.id);
   xApi.requests = [];
   await receiveMention(joining, author);
   expect(xApi.requests).toHaveLength(0);
@@ -376,7 +380,7 @@ test('replies in the agent’s own threads reach its inbox', async () => {
 test('nothing is read for an agent that is paused or has no use for it', async () => {
   const paused = await seed({ tools: ['x.reply'], lifecycle: 'paused' });
   const posting = await seed({ tools: ['x.post'], scopes: ['follows.read', 'follows.write'] });
-  await sql`UPDATE x_reply_credentials SET mentions_enabled=false WHERE agent_id=${posting.id}`;
+  await stopReading(posting.id);
   for (const agent of [paused, posting]) {
     await processXMentions(await check(agent, X_MENTIONS_JOB), signal);
     await processXOwnReplies(await check(agent, X_OWN_REPLIES_JOB), signal);
