@@ -56,23 +56,27 @@ export function EmailPlace({
         )
       }
       action={
-        enabled ? (
-          <AccountPanel
-            id={EMAIL_ACCOUNT_PANEL}
-            label="Address"
-            title="Email address"
-            description={mailbox?.address}
-          >
-            <Link className="person-source-link" href={agentLinks.email(agentId)}>
-              Open the inbox
-            </Link>
-            <p className="muted">
-              Switched off, {agentName} receives no new mail. The address stays reserved for it.
-            </p>
-            {turn(false, 'Turn off email')}
-          </AccountPanel>
-        ) : (
-          configured && turn(true, 'Turn on email')
+        mailbox && (
+          <div className="ability-actions">
+            {!enabled && configured && turn(true, 'Turn on email')}
+            <AccountPanel
+              id={EMAIL_ACCOUNT_PANEL}
+              label="Address"
+              title="Email address"
+              description={mailbox.address}
+            >
+              <Link className="person-source-link" href={agentLinks.email(agentId)}>
+                Open the inbox
+              </Link>
+              <p className="muted">
+                {enabled
+                  ? `Switched off, ${agentName} receives no new mail.`
+                  : `${agentName} receives no new mail.`}{' '}
+                The address stays reserved for it.
+              </p>
+              {enabled ? turn(false, 'Turn off email') : configured && turn(true, 'Turn on email')}
+            </AccountPanel>
+          </div>
         )
       }
     >

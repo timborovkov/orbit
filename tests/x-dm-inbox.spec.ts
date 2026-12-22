@@ -4,7 +4,7 @@ import { expect, test } from '@playwright/test';
 import postgres from 'postgres';
 
 import { agentLinks } from '../apps/web/src/lib/agent-links';
-import { chooseMode, openRoutine } from './workspace-nav';
+import { chooseMode, openPanel, openRoutine } from './workspace-nav';
 
 const sql = postgres(
   process.env.TEST_DATABASE_URL ?? 'postgres://orbit:orbit_dev@localhost:5432/orbit_test',
@@ -93,6 +93,7 @@ test('authenticated account settings and mobile private thread review', async ({
   await page.goto(settings);
   const messages = await openRoutine(page, 'Answer direct messages');
   await chooseMode(messages, 'Ask me first');
+  await openPanel(messages);
   await expect(messages.getByText('Reconnect X to allow direct messages.')).toBeVisible();
   await messages.getByRole('link', { name: 'Fix it' }).click();
   await page.route('https://x.com/i/oauth2/authorize**', async (route) => {
@@ -117,7 +118,7 @@ test('authenticated account settings and mobile private thread review', async ({
   await sql`UPDATE x_dm_messages SET occurred_at=now() WHERE id=${message}`;
   await openRoutine(page, 'Answer direct messages');
   await expect(messages.getByRole('radio', { name: 'Ask me first' })).toBeChecked();
-  await expect(messages.getByText('Reconnect X to allow direct messages.')).toHaveCount(0);
+  await expect(messages.getByText(/Reconnect X to allow direct messages/)).toHaveCount(0);
   await sql`INSERT INTO x_dm_messages(thread_id,agent_id,account_id,connection_id,event_id,sender_id,occurred_at,body,status)
     SELECT ${thread},${id},'610001',${connection},n::text,'610001',now()+interval '1 minute','Later synthetic message','History'
     FROM generate_series(200,250) n`;

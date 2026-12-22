@@ -57,11 +57,15 @@ test('template copies, independent versions, encrypted keys and durable manual r
   // Browser setup sits with the other channels; Activity only watches the browser.
   await openAgentPlace(page, 'browser');
   await expect(page).toHaveURL(/\/abilities#browser$/);
+  await page.getByRole('button', { name: 'Set up Browser' }).click();
   await page.getByRole('link', { name: 'Watch it work in Activity' }).click();
   await expect(page.getByRole('heading', { name: 'Live view' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Sites', exact: true })).toBeHidden();
   await page.getByRole('link', { name: 'Turn it on in Channels' }).click();
   const browsing = page.getByRole('switch', { name: 'Use a browser' });
+  // A place that was never used is one line until it is wanted.
+  await expect(browsing).toHaveCount(0);
+  await page.getByRole('button', { name: 'Set up Browser' }).click();
   await browsing.click();
   await expect(browsing).toBeChecked();
   await expect(browsing).toBeEnabled();
@@ -125,13 +129,15 @@ test('template copies, independent versions, encrypted keys and durable manual r
   }
   await chooseTheme(page, 'Light');
   await openAgentPlace(page, 'lookups');
+  await page.getByRole('button', { name: 'Set up Paid lookups' }).click();
   await page.getByRole('switch', { name: 'Search for people' }).click();
-  await page.getByRole('button', { name: 'Save lookups' }).click();
   await expect(page.getByText('Lookups saved.')).toBeVisible();
   await capturePage(page, 'test-results/treg-grants-desktop.png');
   await page.reload();
   await openAgentPlace(page, 'lookups');
   await expect(page.getByRole('switch', { name: 'Search for people' })).toBeChecked();
+  // One lookup was switched on, and only that one.
+  await expect(page.locator('#lookups').getByRole('switch', { checked: true })).toHaveCount(1);
   await page.setViewportSize({ width: 1440, height: 900 });
   await openAgentPlace(page, 'model');
   await expect(page.getByRole('heading', { name: 'Not connected', exact: true })).toBeVisible();

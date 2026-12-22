@@ -6,7 +6,13 @@ import postgres from 'postgres';
 
 import { truncateWorkspaceFixtures } from './fixture-cleanup';
 import { mcpFixtureAuthorization, startMcpFixture } from './fixtures/mcp-server';
-import { chooseTheme, openAgentPlace, openNewAgent } from './workspace-nav';
+import {
+  chooseTheme,
+  openAgentPlace,
+  openNewAgent,
+  openRoutine,
+  openSetting,
+} from './workspace-nav';
 
 const databaseUrl = 'postgres://orbit:orbit_dev@localhost:5432/orbit_test';
 const sql = postgres(databaseUrl);
@@ -104,20 +110,24 @@ test('saved Skills and authenticated MCP grants reach the agent and show in its 
     await expect(page.getByRole('checkbox', { name: 'Release check' })).toBeChecked();
     await openAgentPlace(page, 'connected tools');
     for (const transport of ['http', 'sse'] as const) {
-      await page.getByRole('checkbox', { name: `${transport}-fixture` }).check();
-      const grant = page.getByRole('checkbox', { name: `${transport}_lookup` });
-      await expect(grant).not.toBeChecked();
-      await grant.check();
+      const attach = page.getByRole('switch', { name: `${transport}-fixture` });
+      await expect(attach).not.toBeChecked();
+      await attach.click();
+      await expect(attach).toBeChecked();
+      await expect(attach).toBeEnabled();
     }
-    await page.getByRole('button', { name: 'Save connected tools' }).click();
-    await expect(page.getByText('Connected tools saved.')).toBeVisible();
 
     await page.reload();
     await openAgentPlace(page, 'skills');
     await expect(page.getByRole('checkbox', { name: 'Release check' })).toBeChecked();
     await openAgentPlace(page, 'connected tools');
-    await expect(page.getByRole('checkbox', { name: 'http_lookup' })).toBeChecked();
-    await expect(page.getByRole('checkbox', { name: 'sse_lookup' })).toBeChecked();
+    for (const transport of ['http', 'sse'] as const) {
+      const connection = await openRoutine(page, `${transport}-fixture`);
+      await expect(connection.getByRole('switch')).toBeChecked();
+      const tools = await openSetting(connection, 'Tools it may use');
+      await expect(tools.getByRole('checkbox', { name: `${transport}_lookup` })).toBeChecked();
+      await page.keyboard.press('Escape');
+    }
 
     const [agent] = await sql`SELECT id FROM agents WHERE name='Resource fixture agent'`;
     await sql`UPDATE agents SET budgets=budgets || '{"dailySpendCents":null,"monthlySpendCents":null}'::jsonb WHERE id=${agent.id}`;

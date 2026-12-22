@@ -4,7 +4,13 @@ import postgres from 'postgres';
 import { completeTry } from './completed-try';
 import { truncateWorkspaceFixtures } from './fixture-cleanup';
 import { capturePage } from './screenshot';
-import { openAgentPlace, openNewAgent } from './workspace-nav';
+import {
+  chooseMode,
+  openAgentPlace,
+  openNewAgent,
+  openRoutine,
+  saveSetting,
+} from './workspace-nav';
 
 const sql = postgres('postgres://orbit:orbit_dev@localhost:5432/orbit_test');
 const email = 'admin@example.com';
@@ -121,49 +127,60 @@ test('administrators control independent spend caps, consent and proposal review
   expect(agent.budgets).toMatchObject({ dailySpendCents: null, monthlySpendCents: 450 });
 
   await openAgentPlace(page, 'people');
-  const introductionConsent = page.getByRole('checkbox', { name: 'Introductions', exact: true });
-  await expect(introductionConsent).toBeChecked();
-  await introductionConsent.uncheck();
-  await page.getByRole('button', { name: 'Save consent requirements', exact: true }).click();
-  await expect(page.getByText('Consent requirements saved.')).toBeVisible();
-  await expect(introductionConsent).not.toBeChecked();
-  await expect(page.getByRole('checkbox', { name: 'Escalations', exact: true })).toBeChecked();
+  await page.getByRole('button', { name: 'Set up People' }).click();
+  const consentRow = page.getByRole('button', { name: /^Get their consent first/ });
+  await expect(consentRow).toContainText('For introductions and escalations');
+  await consentRow.click();
+  const requirements = page.getByRole('dialog', { name: 'Get their consent first' });
+  await requirements.getByRole('checkbox', { name: 'Introductions', exact: true }).uncheck();
+  await saveSetting(requirements);
+  await expect(consentRow).toContainText('For escalations');
   const [consentPolicy] = await sql`SELECT consent_required_tools FROM agents WHERE id=${agent.id}`;
   expect(consentPolicy.consent_required_tools).toEqual(['escalate']);
-  await page.getByLabel('Person', { exact: false }).filter({ visible: true }).fill('fixture-a');
-  await page
+  const answersRow = page.getByRole('button', { name: /^Who said yes or no/ });
+  const answers = page.getByRole('dialog', { name: 'Who said yes or no' });
+  await answersRow.click();
+  await answers.getByLabel('Person', { exact: false }).fill('fixture-a');
+  await answers
     .getByLabel('Where they said it', { exact: false })
     .fill('Synthetic conversation record');
-  await page.getByRole('button', { name: 'Save answer', exact: true }).click();
-  await expect(page.getByText('Consent recorded.')).toBeVisible();
-  await expect(page.getByRole('list', { name: 'Recent consent records' })).toContainText('· Yes');
-  await page.getByLabel('Their answer').click();
+  await answers.getByRole('button', { name: 'Save answer', exact: true }).click();
+  await expect(answers).toBeHidden();
+  await expect(answersRow).toContainText('1 recorded');
+  await answersRow.click();
+  const records = page.getByRole('list', { name: 'Recent consent records' });
+  await expect(records).toContainText('· Yes');
+  await answers.getByLabel('Person', { exact: false }).fill('fixture-a');
+  await answers.getByLabel('Where they said it', { exact: false }).fill('Changed their mind');
+  await answers.getByLabel('Their answer').click();
   await page.getByRole('option', { name: 'No', exact: true }).click();
-  await page.getByRole('button', { name: 'Save answer', exact: true }).click();
-  await expect(page.getByRole('list', { name: 'Recent consent records' })).toContainText('· No');
+  await answers.getByRole('button', { name: 'Save answer', exact: true }).click();
+  await expect(answers).toBeHidden();
+  await answersRow.click();
+  await expect(records).toContainText('· No');
 
-  await openAgentPlace(page, 'approval rules');
-  const replyApproval = page.getByRole('switch', { name: 'Answer someone on X', exact: true });
-  await replyApproval.click();
-  await expect(replyApproval).toHaveAttribute('aria-checked', 'true');
-  const followApproval = page.getByRole('switch', { name: 'Follow on X', exact: true });
-  await expect(followApproval).toHaveAttribute('aria-checked', 'false');
-  await followApproval.click();
-  await expect(
-    page.getByRole('switch', { name: 'Join a conversation on X', exact: true }),
-  ).toHaveAttribute('aria-checked', 'false');
-  await page.getByRole('button', { name: 'Save rules', exact: true }).click();
-  await expect(page.getByText('Approval requirements saved.')).toBeVisible();
-  await expect(replyApproval).toBeChecked();
-  await expect(followApproval).toBeChecked();
-  const [approvalPolicy] = await sql`SELECT approval_tools FROM agents WHERE id=${agent.id}`;
+  // Whether an action asks first is chosen on its own row, and leaves the others as they were.
+  const replies = await openRoutine(page, 'Reply to mentions and comments');
+  await chooseMode(replies, 'Ask me first');
+  const posting = await openRoutine(page, 'Post on X and Reddit');
+  await chooseMode(posting, 'Ask me first');
+  await page.reload();
+  await expect(posting.getByRole('radio', { name: 'Ask me first' })).toBeChecked();
+  const [approvalPolicy] =
+    await sql`SELECT approval_tools, enabled_tools FROM agents WHERE id=${agent.id}`;
   // What a new agent sends under its own name asks first from the start.
   expect(approvalPolicy.approval_tools.toSorted()).toEqual([
+    'browser.submit',
     'email.send',
-    'x.follow',
     'x.post',
     'x.reply',
     'x_dm.reply',
+  ]);
+  // Answering email came with the template and stays.
+  expect(approvalPolicy.enabled_tools.toSorted()).toEqual([
+    'browser.submit',
+    'email.send',
+    'x.reply',
   ]);
   await sql`UPDATE controls SET paused=false`;
   await sql`

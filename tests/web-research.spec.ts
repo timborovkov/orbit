@@ -5,7 +5,7 @@ import postgres from 'postgres';
 
 import { budgetDefaults } from '@/lib/budgets';
 
-import { openAgentPlace } from './workspace-nav';
+import { closePanel, openAgentPlace, openRoutine, openSetting, saveSetting } from './workspace-nav';
 
 const sql = postgres('postgres://orbit:orbit_dev@localhost:5432/orbit_test');
 const agentId = randomUUID();
@@ -46,11 +46,6 @@ test('edits independent grants, cancels a pending crawl and imports a cited page
     FROM generate_series(1, 51) AS index`;
   await sql`INSERT INTO action_intents (id, agent_id, run_id, action_type, idempotency_key, decision)
     VALUES (${intentId}, ${agentId}, ${runId}, 'web.crawl', ${intentId}, 'allow')`;
-  await sql`INSERT INTO web_crawls (id, agent_id, run_id, intent_id, seed_url, origin_hash, page_limit, depth_limit, deadline)
-    VALUES (${crawlId}, ${agentId}, ${runId}, ${intentId}, ${target}, 'fixture', 10, 1, now() + interval '10 minutes')`;
-  await sql`INSERT INTO web_citations (id, agent_id, run_id, intent_id, crawl_id, tool, rank, url, title, excerpt, content)
-    VALUES (${citationId}, ${agentId}, ${runId}, ${intentId}, ${crawlId}, 'web.crawl', 1, ${target + '/crawl-get'},
-      'Crawl status reference', ${excerpt}, ${excerpt})`;
   await sql`INSERT INTO knowledge_libraries (id, name) VALUES (${libraryId}, 'Web research test library')`;
 
   await page.goto('/login');
@@ -60,30 +55,63 @@ test('edits independent grants, cancels a pending crawl and imports a cited page
   await expect(page).toHaveURL(/\/$/);
   await page.goto('/agents/' + agentId);
   await openAgentPlace(page, 'research');
-  for (const name of ['Search the web', 'Read a web page', 'Read a whole site']) {
-    const grant = page.getByRole('switch', { name });
+  await page.getByRole('button', { name: 'Set up Web research' }).click();
+  // Each is a permission of its own, and all of them are off to begin with.
+  const granted = async () =>
+    (await sql`SELECT enabled_tools FROM agents WHERE id = ${agentId}`)[0]!.enabled_tools;
+  const tools: string[] = [];
+  for (const [name, tool] of [
+    ['Search the web', 'web.search'],
+    ['Read a web page', 'web.read'],
+    ['Read a whole site', 'web.crawl'],
+  ] as const) {
+    const grant = page.locator('#research').getByRole('switch', { name });
     await expect(grant).not.toBeChecked();
     await grant.click();
+    tools.push(tool);
+    await expect.poll(granted).toEqual(tools);
+    await expect(grant).toBeEnabled();
   }
-  const fixtureKey = 'playwright-firecrawl-agent-override';
-  await page.getByLabel('Firecrawl API key', { exact: true }).fill(fixtureKey);
-  await page.getByLabel('Sites it may read in full').fill(target);
-  await page.getByRole('button', { name: 'Save web research' }).click();
-  await expect(page.getByText('Web research access saved.')).toBeVisible();
-  const [agent] = await sql`SELECT enabled_tools FROM agents WHERE id = ${agentId}`;
-  expect(agent.enabled_tools).toEqual(['web.search', 'web.read', 'web.crawl']);
+  // Reading whole sites does nothing until it is told which.
+  await expect(page.getByText('Needs the sites it may read')).toBeVisible();
+  const crawling = await openRoutine(page, 'Read a whole site');
+  const sites = await openSetting(crawling, 'Sites it may read in full');
+  await sites.getByLabel('Sites').fill('not a site');
+  await sites.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(sites.getByRole('alert')).toContainText('public site');
+  await sites.getByLabel('Sites').fill(target);
+  await saveSetting(sites);
+  await closePanel(page);
+  await expect(page.getByText('Needs the sites it may read')).toHaveCount(0);
+  expect(await granted()).toEqual(tools);
 
-  await expect(page.getByLabel('Firecrawl API key', { exact: true })).toHaveValue(fixtureKey);
+  await sql`INSERT INTO web_crawls (id, agent_id, run_id, intent_id, seed_url, origin_hash, page_limit, depth_limit, deadline)
+    VALUES (${crawlId}, ${agentId}, ${runId}, ${intentId}, ${target}, 'fixture', 10, 1, now() + interval '10 minutes')`;
+  await sql`INSERT INTO web_citations (id, agent_id, run_id, intent_id, crawl_id, tool, rank, url, title, excerpt, content)
+    VALUES (${citationId}, ${agentId}, ${runId}, ${intentId}, ${crawlId}, 'web.crawl', 1, ${target + '/crawl-get'},
+      'Crawl status reference', ${excerpt}, ${excerpt})`;
+  // Another part changes while it runs. The access it needs is still there, so it goes on.
+  const searching = page.locator('#research').getByRole('switch', { name: 'Search the web' });
+  await searching.click();
+  await expect.poll(granted).toEqual(['web.read', 'web.crawl']);
+
+  const fixtureKey = 'playwright-firecrawl-agent-override';
+  const key = page.getByLabel('Firecrawl API key', { exact: true });
+  const account = page.locator('#research .group-header').getByRole('button');
+  await account.click();
+  await key.fill(fixtureKey);
   await page.getByRole('button', { name: 'Save key', exact: true }).click();
   await expect(page.getByText('Agent key saved.', { exact: true })).toBeVisible();
-  await expect(page.getByLabel('Firecrawl API key', { exact: true })).toHaveValue('');
+  await expect(key).toHaveValue('');
   await expect(page.locator('body')).not.toContainText(fixtureKey);
   await page.getByRole('button', { name: 'Remove key', exact: true }).click();
   await expect(page.getByText('Agent key removed.', { exact: true })).toBeVisible();
 
   await page.setViewportSize({ width: 390, height: 900 });
   await openAgentPlace(page, 'research');
-  await expect(page.getByLabel('Sites it may read in full')).toHaveValue(target);
+  await openSetting(crawling, 'Sites it may read in full');
+  await expect(sites.getByLabel('Sites')).toHaveValue(target);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   await openAgentPlace(page, 'history');
   const runSummary = page.locator('#run-' + runId + ' > summary');
   const nextPage = page.getByRole('navigation', { name: 'Run pages' }).getByRole('button', {

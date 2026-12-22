@@ -5,8 +5,10 @@ import { truncateWorkspaceFixtures } from './fixture-cleanup';
 import { capturePage } from './screenshot';
 import {
   chooseMode,
+  closePanel,
   openAgentPlace,
   openNewAgent,
+  openPanel,
   openRoutine,
   openSetting,
   saveSetting,
@@ -38,15 +40,17 @@ test('Access tab shows environment default and agent override without revealing 
   await expect(page).toHaveURL(/\/agents\//);
   const following = await openRoutine(page, 'Follow the right people');
   await chooseMode(following, 'Ask me first');
+  await openPanel(following);
   // It is on, so what it still needs comes first.
   await expect(following.getByText('Needs an X account.')).toBeVisible();
   const strategy = await openSetting(following, 'Who to follow');
   await strategy.getByRole('textbox').fill('Follow authors of primary research.');
   await saveSetting(strategy);
   await page.reload();
-  await expect(following.getByRole('radio', { name: 'Ask me first' })).toBeChecked();
   await expect(following.getByText('Follow authors of primary research.')).toBeVisible();
   await capturePage(page, 'test-results/x-following-routine.png');
+  await closePanel(page);
+  await expect(following.getByRole('radio', { name: 'Ask me first' })).toBeChecked();
   await openAgentPlace(page, 'following');
   await expect(page.getByRole('link', { name: 'Following settings' })).toBeVisible();
   await capturePage(page, 'test-results/x-following-list.png');
@@ -55,10 +59,10 @@ test('Access tab shows environment default and agent override without revealing 
   await following.getByRole('link', { name: 'Fix it' }).click();
   await expect(page.getByRole('heading', { name: 'Connect an X account' })).toBeVisible();
   await openRoutine(page, 'Read the home timeline');
-  const feed = page.getByRole('switch', { name: 'Read its home timeline' });
+  const feed = page.getByRole('switch', { name: 'Read the home timeline' });
   await feed.click();
   await expect(feed).toBeChecked();
-  await expect(page.getByText('Needs an X account.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Needs an X account', { exact: true }).last()).toBeVisible();
   await page.reload();
   await expect(feed).toBeChecked();
   for (const width of [1440, 390]) {
