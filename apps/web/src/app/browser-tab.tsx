@@ -20,6 +20,7 @@ export async function BrowserTab({ agentId }: { agentId: string }) {
     steps,
     waiting,
     signInFailed,
+    refusals,
     liveConfigured,
     storageReady,
     browsingEnabled,
@@ -73,6 +74,11 @@ export async function BrowserTab({ agentId }: { agentId: string }) {
           <Link href={settingsHref}>Check the log-in in Settings</Link>.
         </p>
       )}
+      {refusals.map((refusal) => (
+        <p key={refusal} className="browser-notice" role="status">
+          {refusal}
+        </p>
+      ))}
 
       <section className="browser-panel" aria-labelledby="browser-live-heading">
         <div className="browser-panel-heading">

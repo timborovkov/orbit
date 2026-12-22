@@ -14,6 +14,7 @@ import { browserBudget } from '@/lib/runtime/browser/budget';
 import { startEgressProxy } from '@/lib/runtime/browser/egress';
 import {
   BrowserBusyError,
+  BrowserPageError,
   BrowserSession,
   BrowserSessionError,
   useTestBrowserNetwork,
@@ -24,6 +25,7 @@ import {
   resolveBrowserSite,
   saveBrowserProfile,
 } from '@/lib/runtime/browser/store';
+import { performBrowserWork } from '@/lib/runtime/browser/work';
 import { removeBrowserAccount } from '@/lib/server/browser-mutations';
 
 // Real Chromium, the real session guards and real PostgreSQL. X and Reddit are local HTTPS
@@ -37,6 +39,8 @@ const sql = postgres(databaseUrl);
 const actor = 'browser-session-fixture@example.test';
 const agents: string[] = [];
 const received: { method: string; host: string; path: string; body: string }[] = [];
+/** Hosts that answer every page with this status and no body, as X does to refused browsers. */
+const refusals = new Map<string, number>();
 let certDir = '';
 let fixture: ReturnType<typeof Bun.serve> | undefined;
 let proxy: { url: string; close: () => void } | undefined;
@@ -239,6 +243,8 @@ beforeAll(async () => {
         path: url.pathname,
         body: request.method === 'GET' ? '' : await request.text(),
       });
+      const refusal = refusals.get(host);
+      if (refusal) return new Response(null, { status: refusal });
       const page = pages[host]?.[url.pathname];
       if (page) return new Response(page, { headers: { 'content-type': 'text/html' } });
       if (url.pathname.endsWith('/UserByScreenName')) {
@@ -1703,4 +1709,72 @@ test('removing a subdomain site’s account keeps the parent domain’s cookies'
   await removeBrowserAccount(actor, agentId, 'forum.example.com');
   const names = ((await loadBrowserProfile(agentId))?.cookies ?? []).map(({ name }) => name);
   expect(names).toEqual(['session']);
+});
+
+test('a site that refuses the browser is named with its status, on the task and the account', async () => {
+  const id = await agent();
+  await account(id, 'x');
+  await sql`update agents set enabled_tools = '["browser.task"]',
+    budgets = ${sql.json({ ...budgetDefaults, dailySpendCents: null, monthlySpendCents: null })}
+    where id = ${id}`;
+  await sql`insert into agent_configurations (agent_id, version, config, actor)
+    select ${id}, 1, config || '{"name":"Refused"}', ${actor} from templates where id = 'sales'`;
+  const key = process.env.OPENROUTER_API_KEY;
+  process.env.OPENROUTER_API_KEY = 'test-key';
+  const visit = () =>
+    performBrowserWork({
+      agentId: id,
+      site: 'x',
+      mode: 'task',
+      goal: 'Read the timeline.',
+      holder: `test:${randomUUID()}`,
+      maxSteps: 1,
+      signal: new AbortController().signal,
+      requiredTool: 'browser.task',
+      // No model is reached: the page fails before the agent is asked anything.
+      fetchImpl: Object.assign(() => Promise.resolve(new Response(null, { status: 404 })), {
+        preconnect: fetch.preconnect,
+      }),
+    });
+  const saved = async () =>
+    (await sql`select status, status_detail from browser_accounts where agent_id = ${id}`)[0];
+  try {
+    refusals.set('x.com', 503);
+    expect(await visit()).toMatchObject({
+      status: 'failed',
+      summary: 'X had a server error (HTTP 503). Try again later.',
+    });
+    // A passing fault says nothing about the account.
+    expect(await saved()).toMatchObject({ status: 'unknown', status_detail: null });
+
+    refusals.set('x.com', 403);
+    const refused = await visit();
+    expect(refused.status).toBe('failed');
+    expect(refused.summary).toContain('X refused to open the page');
+    expect(refused.summary).toContain('HTTP 403');
+    expect(await saved()).toMatchObject({ status: 'failed', status_detail: refused.summary });
+  } finally {
+    refusals.delete('x.com');
+    if (key === undefined) delete process.env.OPENROUTER_API_KEY;
+    else process.env.OPENROUTER_API_KEY = key;
+    await sql`delete from agent_configurations where agent_id = ${id}`;
+  }
+});
+
+test('a page the agent opens itself reports the site’s answer', async () => {
+  const id = await agent();
+  await addedSite(id, 'example.com', 'read');
+  const session = await open(id, 'example.com', 'task');
+  try {
+    refusals.set('example.com', 403);
+    const error = await session.goto('https://example.com/').catch((reason: unknown) => reason);
+    expect(error).toBeInstanceOf(BrowserPageError);
+    expect(error).toMatchObject({ refused: true });
+    refusals.delete('example.com');
+    await session.goto('https://example.com/');
+    expect((await session.observe()).title).toBe('Forum');
+  } finally {
+    refusals.delete('example.com');
+    await session.close(false);
+  }
 });
