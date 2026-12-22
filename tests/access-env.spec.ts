@@ -54,8 +54,7 @@ test('Access tab shows environment default and agent override without revealing 
   await expect(following.getByText('Follow authors of primary research.')).toBeVisible();
   await following.getByRole('link', { name: 'Fix it' }).click();
   await expect(page.getByRole('heading', { name: 'Connect an X account' })).toBeVisible();
-  // Links from before the settings moved still open the right place.
-  await page.goto(`${new URL(page.url()).pathname}?tab=access&access=feeds`);
+  await openRoutine(page, 'Read the home timeline');
   const feed = page.getByRole('switch', { name: 'Read its home timeline' });
   await feed.click();
   await expect(feed).toBeChecked();

@@ -31,14 +31,18 @@ export type AgentPlace = keyof typeof places;
 
 /** Go to a page of the agent that is open, or to one group on it. */
 export async function openAgentPlace(page: Page, place: AgentPlace) {
+  await page.waitForURL(/\/agents\/[^/?]+/);
   const id = /^\/agents\/([^/]+)/.exec(new URL(page.url()).pathname)?.[1];
   if (!id) throw new Error(`No agent is open at ${page.url()}`);
-  await page.goto(places[place](id));
+  // A click before hydration does nothing.
+  await page.goto(places[place](id), { waitUntil: 'networkidle' });
   await expect(page.getByRole('navigation', { name: 'Agent', exact: true })).toBeVisible();
 }
 
 /** The dialog for a new agent, as the navigation opens it from every page. */
 export async function openNewAgent(page: Page) {
+  // Leaving while signing in would cancel it.
+  await page.waitForURL((url) => url.pathname !== '/login');
   await page.goto('/agents?new=1');
   await expect(page.getByRole('dialog')).toBeVisible();
 }
@@ -46,9 +50,11 @@ export async function openNewAgent(page: Page) {
 /** Choose light or dark in the account menu, which phones have inside the menu. */
 export async function chooseTheme(page: Page, label: string) {
   const menu = page.getByRole('button', { name: 'Menu', exact: true });
+  const account = page.getByRole('button', { name: /^Account/ });
+  await expect(menu.or(account).filter({ visible: true }).first()).toBeVisible();
   const phone = await menu.isVisible();
   if (phone) await menu.click();
-  await page.getByRole('button', { name: /^Account/ }).click();
+  await account.click();
   await page.getByRole('menuitemradio', { name: label, exact: true }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', label.toLowerCase());
   await page.keyboard.press('Escape');

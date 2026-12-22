@@ -188,13 +188,12 @@ test('skills and MCP library UI across empty, create, data and themes', async ({
     await shot(page, `skills-empty-desktop-${mode}`, { width: 1440, height: 900 });
     await shot(page, `skills-empty-mobile-${mode}`, { width: 390, height: 844 });
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.getByRole('button', { name: 'Workspace navigation' }).click();
-    await expect(page.getByRole('menuitem', { name: 'Skills' })).toHaveAttribute(
+    const library = page.getByRole('navigation', { name: 'Library', exact: true });
+    await expect(library.getByRole('link', { name: 'Skills' })).toHaveAttribute(
       'aria-current',
       'page',
     );
-    await expect(page.getByRole('menuitem', { name: 'Connected tools' })).toBeVisible();
-    await page.keyboard.press('Escape');
+    await expect(library.getByRole('link', { name: 'Connected tools' })).toBeVisible();
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.getByRole('button', { name: 'New skill', exact: true }).click();
@@ -207,7 +206,7 @@ test('skills and MCP library UI across empty, create, data and themes', async ({
     await expect(page.getByRole('heading', { name: 'Nothing connected yet' })).toBeVisible();
     await expect(
       page
-        .getByRole('navigation', { name: 'Workspace' })
+        .getByRole('navigation', { name: 'Library', exact: true })
         .getByRole('link', { name: 'Connected tools' }),
     ).toHaveAttribute('aria-current', 'page');
     await shot(page, `mcp-empty-desktop-${mode}`, { width: 1440, height: 900 });
@@ -328,18 +327,11 @@ test('skills and MCP library UI across empty, create, data and themes', async ({
     await setTheme(page, mode);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(agentUrl);
-    await openAgentPlace(page, 'settings');
-    await page
-      .getByRole('navigation', { name: 'Settings sections' })
-      .getByRole('button', { name: 'Skills' })
-      .click();
+    await openAgentPlace(page, 'skills');
     await expect(page.getByRole('heading', { name: 'Skills', exact: true })).toBeVisible();
     await expect(page.getByText('Research brief').first()).toBeVisible();
     await shot(page, `access-skills-desktop-${mode}`, { width: 1440, height: 900 });
-    await page
-      .getByRole('navigation', { name: 'Settings sections' })
-      .getByRole('button', { name: 'Connected tools' })
-      .click();
+    await openAgentPlace(page, 'connected tools');
     await expect(page.getByRole('heading', { name: 'Connected tools', exact: true })).toBeVisible();
     await expect(page.getByText('docs-mcp').first()).toBeVisible();
     await shot(page, `access-mcp-desktop-${mode}`, { width: 1440, height: 900 });

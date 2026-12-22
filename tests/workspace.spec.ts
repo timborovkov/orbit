@@ -75,6 +75,7 @@ test('template copies, independent versions, encrypted keys and durable manual r
   await pace.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(cap).toBeFocused();
   await pace.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page.getByRole('button', { name: 'Discard changes', exact: true }).click();
   await expect(pace).toBeHidden();
   // Working alone is confirmed first, and backing out changes nothing.
   const discovery = await openRoutine(page, 'Find conversations to join');
@@ -116,12 +117,6 @@ test('template copies, independent versions, encrypted keys and durable manual r
   );
   await staleTab.close();
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.getByRole('tab', { name: 'Knowledge', exact: true }).focus();
-  await page.keyboard.press('ArrowRight');
-  await expect(page.getByRole('tab', { name: 'Settings', exact: true })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  );
   await openAgentPlace(page, 'try it out');
   await expect(page.getByRole('heading', { name: 'What might someone ask?' })).toBeVisible();
   for (const mode of ['Light', 'Dark']) {

@@ -214,7 +214,7 @@ test('Scout setup, private opt-in and People linking continue the same proposal'
     await expect(page.getByText(/Dismissed by admin@example.com/)).toBeVisible();
     await expect(ada.getByText('Agreed', { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Record revocation' })).toHaveCount(0);
-    await page.getByRole('link', { name: 'Back to Introductions' }).click();
+    await page.getByRole('link', { name: 'Introductions', exact: true }).click();
     await expect(
       page.getByRole('link', { name: /Ada Founder and Tim Browser Fixture.*Dismissed/ }),
     ).toBeVisible();

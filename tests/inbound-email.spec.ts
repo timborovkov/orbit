@@ -40,15 +40,11 @@ test('the admin can enable Sarah’s inbox and inspect a draft on mobile', async
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
 
-    // Email stays out of the Inbox until it is set up.
-    await page.goto(`/agents/${agentId}`);
-    await openAgentPlace(page, 'needs you');
-    await expect(page.getByRole('tab', { name: /^Email/ })).toHaveCount(0);
+    // Email stays out of Conversations until it is set up.
+    await page.goto(agentLinks.conversations(agentId));
+    await expect(page.getByRole('navigation', { name: 'Agent', exact: true })).toBeVisible();
+    await expect(page.locator('#email')).toHaveCount(0);
     await openAgentPlace(page, 'email');
-    await expect(page.getByRole('tab', { name: /^Email/ })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
     await page.getByRole('button', { name: 'Create address' }).click();
     const address = page.locator('.channel-page .email-address');
     await expect(address).toHaveText(/@inbound\.example\.test$/);
@@ -90,7 +86,7 @@ test('the admin can enable Sarah’s inbox and inspect a draft on mobile', async
       await page.setViewportSize({ width, height: 900 });
       await expect(emailRoutine).toBeVisible();
       const audit = await new AxeBuilder({ page })
-        .include('[role=tabpanel]')
+        .include('main')
         .withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'])
         .analyze();
       expect(audit.violations).toEqual([]);

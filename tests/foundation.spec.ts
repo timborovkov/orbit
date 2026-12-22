@@ -228,7 +228,7 @@ test('validation, failed requests and pending feedback preserve entries', async 
       await route.fulfill({ status: 503, body: 'Service unavailable' });
     } else await route.continue();
   });
-  await openNewAgent(page);
+  await page.getByRole('button', { name: 'Create agent', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Creating…' })).toBeDisabled();
   await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeDisabled();
   await page.keyboard.press('Escape');

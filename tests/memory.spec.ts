@@ -98,7 +98,7 @@ test('admins can trace, correct, expire and remove an agent memory', async ({ pa
     await page.setViewportSize({ width: 390, height: 844 });
     await page.emulateMedia({ colorScheme: 'dark' });
     await page.goto(`/agents/${sarah}`);
-    await expect(page.getByRole('combobox', { name: 'Agent workspace section' })).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Agent', exact: true })).toBeVisible();
     await openAgentPlace(page, 'history');
     await page
       .getByRole('main')

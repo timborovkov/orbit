@@ -44,40 +44,34 @@ test('lifecycle controls, budgets and run states on desktop and mobile', async (
   test.setTimeout(120000);
   await signIn(page);
   await createAgent(page, 'Runtime');
-  await page.getByRole('link', { name: 'Runtime' }).click();
+  await page.getByRole('link', { name: 'Runtime', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Runtime', exact: true })).toBeVisible();
   await expect(page.getByText('Practice', { exact: true }).first()).toBeVisible();
 
-  await openAgentPlace(page, 'today');
-  await expect(
-    page.getByRole('heading', { name: 'On, off and practice', exact: true }),
-  ).toBeVisible();
-  await expect(
-    page.getByText('It can send through the channels you allowed', { exact: false }),
-  ).toBeVisible();
-  const lifecycle = page.getByRole('list', { name: 'Modes' });
-  const pause = lifecycle.getByRole('button', { name: 'Pause', exact: true });
-  await pause.focus();
-  await expect(pause).toBeFocused();
+  const status = page.getByRole('button', { name: /^Status:/ });
+  await status.focus();
   await page.keyboard.press('Enter');
-  // Lifecycle form unmounts on success (Current replaces the button), so assert durable UI.
-  await expect(page.locator('.agent-name-line')).toContainText('Paused');
-  await expect(page.locator('#lifecycle .lifecycle-card.is-selected h3')).toHaveText('Paused');
+  const live = page.getByRole('menuitemradio', { name: /^Live/ });
+  await expect(live).toContainText('It can send through the channels you allowed');
+  await page.getByRole('menuitemradio', { name: /^Paused/ }).press('Enter');
+  await expect(status).toHaveAccessibleName(/Paused/);
 
   const agentId = new URL(page.url()).pathname.split('/')[2]!;
-  await page.getByRole('button', { name: 'Go live', exact: true }).click();
-  await expect(
-    page
-      .getByRole('list', { name: 'Modes' })
-      .getByText('This version has not been checked yet', { exact: false }),
-  ).toBeVisible();
+  await status.click();
+  await live.click();
+  const confirm = page.getByRole('alertdialog');
+  await confirm.getByRole('button', { name: 'Go live', exact: true }).click();
+  await expect(confirm.getByRole('alert')).toContainText('This version has not been checked yet');
+  await confirm.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(status).toHaveAccessibleName(/Paused/);
   const checked = await completeTry(sql, agentId);
-  await page.getByRole('button', { name: 'Go live', exact: true }).click();
-  await expect(page.locator('.agent-name-line')).toContainText('Live');
-  await expect(page.locator('#lifecycle .lifecycle-card.is-selected h3')).toHaveText('Live');
-  await expect(
-    page.getByText('It can send through the channels you allowed', { exact: false }),
-  ).toBeVisible();
+  await status.click();
+  await live.click();
+  await confirm.getByRole('button', { name: 'Go live', exact: true }).click();
+  await expect(confirm).toBeHidden();
+  await expect(status).toHaveAccessibleName(/Live/);
+  await page.reload();
+  await expect(status).toHaveAccessibleName(/Live/);
 
   await sql`DELETE FROM agent_sessions WHERE id=${checked}`;
 
@@ -112,7 +106,7 @@ test('administrators control independent spend caps, consent and proposal review
 }) => {
   await signIn(page);
   await createAgent(page, 'Review Agent');
-  await page.getByRole('link', { name: 'Review Agent' }).click();
+  await page.getByRole('link', { name: 'Review Agent', exact: true }).click();
   await openAgentPlace(page, 'spending');
   const dailyCap = page.getByRole('switch', { name: /No limit for daily/ });
   await dailyCap.click();

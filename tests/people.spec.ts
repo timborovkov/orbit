@@ -114,7 +114,7 @@ test('the email and X surfaces share a People record and unlink preserves both s
     await privateFacts.getByRole('link', { name: 'View original source' }).click();
     await expect(page.getByRole('link', { name: 'Open email thread' })).toHaveAttribute(
       'href',
-      `${emailUrl}&emailMessage=${message.id}#message-${message.id}`,
+      agentLinks.email(agent, { thread, message: message.id }),
     );
     await page.goto(agentLinks.memory(agent));
     const memory = page.locator('.memory-detail');

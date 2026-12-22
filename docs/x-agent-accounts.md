@@ -15,7 +15,7 @@ availability, credits and limits in the app's Developer Console.
 
 Orbit requests `tweet.read` and `users.read` for identity and mentions,
 `tweet.write` for posts and replies, and `offline.access` for refresh. Under
-**Channels → X**, select **Connect with X**. Verify the returned handle against
+**Abilities → X**, select **Connect with X**. Verify the returned handle against
 the dedicated X account. The manual token option accepts an existing user access
 token and requires manual replacement at expiry. `X_BEARER_TOKEN` is the separate
 app-only credential for recent search, which finds posts and the deeper replies
@@ -66,8 +66,8 @@ may join conversations uninvited therefore still cannot do so through the API. U
 one of these instead:
 
 - **I post the replies myself** on the X page. The agent drafts, and an administrator
-  posts from **Inbox → X Reply Review**. This also works without a connected account.
-- The agent's own browser, under **Channels → Browser**.
+  posts from **Conversations → X Reply Review**. This also works without a connected account.
+- The agent's own browser, under **Abilities → Browser**.
 
 A post gets one reply, whichever way it is sent.
 [X Manage Posts](https://docs.x.com/x-api/posts/manage-tweets/introduction).
@@ -77,7 +77,7 @@ confirmation the agent drafts replies but cannot send them.
 [X automation rules](https://help.x.com/en/rules-and-policies/x-automation).
 
 A reply through the API also needs the author's recorded permission, even when the
-author addressed the account. Record it under **Settings → People and introductions →
+author addressed the account. Record it under **Abilities → People →
 Record someone's answer** with the author's numeric account ID prefixed with `x:`.
 Without it the policy gateway refuses the reply.
 

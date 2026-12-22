@@ -44,7 +44,7 @@ test('admins share one indexed handbook and source access follows current grants
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await page
       .getByRole('navigation', { name: 'Workspace', exact: true })
-      .getByRole('link', { name: 'Knowledge' })
+      .getByRole('link', { name: 'Library' })
       .click();
     await expect(page.getByRole('heading', { name: 'No shared libraries yet' })).toBeVisible();
 
