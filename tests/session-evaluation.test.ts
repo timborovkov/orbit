@@ -382,9 +382,36 @@ test('traces leave out what somebody wrote in private, also when a version is tr
     expect(requests).toHaveLength(2);
     return JSON.stringify(getTestSpans().map(({ attributes }) => attributes));
   };
+  /** A try that looks something up itself, or lets a delegated task do it. */
+  const tried = async (delegates: boolean) => {
+    await resetTestTelemetry();
+    installTestTelemetry();
+    for (const name of variables) process.env[name] = 'true';
+    const started = await startTestSession(actor, agent.id, agent.versionIds[0], {
+      text: 'Is there any mail?',
+      from: 'administrator',
+    });
+    if ('error' in started) throw new Error(started.error);
+    const requests = await work(agent.id, (request) => {
+      const text = said(request);
+      if (text.includes('My private question')) return { text: 'It says: My private question' };
+      const child = text.includes('Look in the mailbox');
+      if (delegates && !child) return { calls: [['delegate', { task: 'Look in the mailbox' }]] };
+      return { calls: [['read_email_thread', { threadId: thread.id }]] };
+    });
+    expect(requests.some((request) => said(request).includes('My private question'))).toBe(true);
+    return JSON.stringify(getTestSpans().map(({ attributes }) => attributes));
+  };
   try {
     expect(await traced({ emailMessageId: message.id })).not.toContain('My private question');
     expect(await traced({ text: 'A made-up question' })).toContain('A made-up question');
+    await sql`INSERT INTO email_mailboxes(agent_id, address, enabled)
+      VALUES (${agent.id}, ${`${agent.id}@example.test`}, true)`;
+    for (const delegates of [false, true]) {
+      const spans = await tried(delegates);
+      expect(spans).toContain('Is there any mail?');
+      expect(spans).not.toContain('My private question');
+    }
   } finally {
     await resetTestTelemetry();
     variables.forEach((name, index) => {

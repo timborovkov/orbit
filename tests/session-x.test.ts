@@ -639,9 +639,10 @@ test('a session in a test reads X but changes nothing', async () => {
 
 test('an evaluation is offered nothing that calls X outside its recorded results', async () => {
   const agent = await seed({
-    tools: ['x.reply', 'x.post', 'x.follow', 'social.feed'],
+    tools: ['x.reply', 'x.post', 'x.follow', 'social.feed', 'x_dm.reply'],
     scopes: ['follows.write'],
   });
+  await sql`UPDATE x_reply_credentials SET dm_enabled_at=now() WHERE agent_id=${agent.id}`;
   const sessionId = await testSession(agent);
   await sql`UPDATE agent_sessions SET kind='evaluation' WHERE id=${sessionId}`;
   const session = (await db().select().from(agentSessions)).find(({ id }) => id === sessionId)!;
@@ -658,11 +659,15 @@ test('an evaluation is offered nothing that calls X outside its recorded results
     if (!('map' in tools)) throw new Error('Expected a list of tools.');
     return tools.map(({ name }) => name);
   };
-  expect(await offered('playground')).toContain('x_follow');
+  const tried = await offered('playground');
+  expect(tried).toContain('x_follow');
+  expect(tried).toContain('x_read_dms');
   const evaluated = await offered('evaluation');
   expect(evaluated).toContain('x_reply');
   expect(evaluated).not.toContain('x_follow');
   expect(evaluated).not.toContain('x_home_feed');
+  // Its live threads hold the answer the agent really gave.
+  expect(evaluated).not.toContain('x_read_dms');
   expect(xApi.requests).toHaveLength(0);
 });
 

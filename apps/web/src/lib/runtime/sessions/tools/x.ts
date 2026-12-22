@@ -411,6 +411,9 @@ export const xTools: ToolSource = async ({ session, agent, config, signal }) => 
     (may('x.follow') || may('x.unfollow'))
       ? followingTools(agent.enabledTools)
       : []),
-    ...(connection?.dmEnabledAt && may(DM_ACTION) ? [readDms, replyDm] : []),
+    // Live threads hold what came after a case, such as the answer the agent really gave.
+    ...(!inEvaluation(session) && connection?.dmEnabledAt && may(DM_ACTION)
+      ? [readDms, replyDm]
+      : []),
   ];
 };

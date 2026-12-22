@@ -8,7 +8,7 @@ import {
   tool,
   type ToolSet,
 } from 'ai';
-import { eq, or } from 'drizzle-orm';
+import { and, eq, inArray, or } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { hasSpendCap, parseBudgets } from '@/lib/budgets';
@@ -29,7 +29,14 @@ import { inputTokenBound } from '@/lib/runtime/sessions/context';
 import type { RequestedCall } from '@/lib/runtime/sessions/store';
 import type { Session, SessionTool } from '@/lib/runtime/sessions/types';
 import { traceModelCall } from '@/lib/runtime/telemetry';
-import { agents, credentials, evaluationCases, evaluationComparisons } from '@/lib/schema';
+import {
+  agents,
+  agentSessions,
+  credentials,
+  evaluationCases,
+  evaluationComparisons,
+  sessionToolCalls,
+} from '@/lib/schema';
 
 const CALL_TIMEOUT_MS = 180_000;
 const MAX_PROVIDERS = 3;
@@ -42,6 +49,18 @@ export interface ModelStep {
   text: string;
   costMicros: number;
 }
+
+/** Reads that return what people wrote to the agent in private, or what it learned from that. */
+const PRIVATE_READS = [
+  'list_email_threads',
+  'read_email_thread',
+  'x_read_dms',
+  'search_conversations',
+  'search_memory',
+  'search_people',
+  'check_introductions',
+  'browser_task',
+];
 
 /** Whether an evaluation replays a message that somebody sent the agent in private. */
 async function replaysPrivateMessage(sessionId: string) {
@@ -57,6 +76,22 @@ async function replaysPrivateMessage(sessionId: string) {
     );
   // Posts on X are public. A session without its case may hold anything.
   return !row || (row.kind !== 'playground' && row.channel !== 'x');
+}
+
+/** Whether a session, or a task it delegated, has looked at private messages. */
+async function readPrivateMessages(sessionId: string) {
+  const [call] = await db()
+    .select({ tool: sessionToolCalls.tool })
+    .from(sessionToolCalls)
+    .innerJoin(agentSessions, eq(agentSessions.id, sessionToolCalls.sessionId))
+    .where(
+      and(
+        or(eq(agentSessions.id, sessionId), eq(agentSessions.parentId, sessionId)),
+        inArray(sessionToolCalls.tool, PRIVATE_READS),
+      ),
+    )
+    .limit(1);
+  return Boolean(call);
 }
 
 /**
@@ -112,7 +147,9 @@ export async function callSessionModel(options: {
     0,
   );
   const quoted = { requireTools: hasTools, maxInputTokens, imageCount };
-  const privateContent = session.kind === 'evaluation' && (await replaysPrivateMessage(session.id));
+  const privateContent =
+    (session.kind === 'evaluation' && (await replaysPrivateMessage(session.id))) ||
+    (await readPrivateMessages(session.id));
   const rejected = new Set<string>();
   for (;;) {
     const capped = hasSpendCap(parseBudgets(agent.budgets));
