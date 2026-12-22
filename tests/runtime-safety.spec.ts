@@ -101,7 +101,7 @@ test('lifecycle controls, budgets and run states on desktop and mobile', async (
 
   await openWorkspaceTab(page, 'History');
   await expect(page.getByRole('heading', { name: 'History', level: 2, exact: true })).toBeVisible();
-  await expect(page.getByText('Nothing yet.', { exact: false })).toBeVisible();
+  await expect(page.getByText('No earlier work.', { exact: false })).toBeVisible();
   await page.setViewportSize({ width: 1440, height: 900 });
   await capturePage(page, 'test-results/runtime-history-desktop.png');
   await page.setViewportSize({ width: 390, height: 844 });
@@ -165,7 +165,14 @@ test('administrators control independent spend caps, consent and proposal review
   await expect(replyApproval).toBeChecked();
   await expect(introduceApproval).toBeChecked();
   const [approvalPolicy] = await sql`SELECT approval_tools FROM agents WHERE id=${agent.id}`;
-  expect(approvalPolicy.approval_tools).toEqual(['reply', 'introduce']);
+  // What a new agent sends under its own name asks first from the start.
+  expect(approvalPolicy.approval_tools.toSorted()).toEqual([
+    'email.send',
+    'introduce',
+    'reply',
+    'x.post',
+    'x_dm.reply',
+  ]);
   await sql`UPDATE controls SET paused=false`;
   await sql`
     INSERT INTO action_intents(agent_id, action_type, payload, idempotency_key, decision, review_status)
