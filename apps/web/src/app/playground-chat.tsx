@@ -84,12 +84,18 @@ export function PlaygroundChat({
   );
   const [writer, setWriter] = useState<Writer>({ from: 'external', sender: '' });
   const [draft, setDraft] = useState('');
-  // Kept until a message arrived, so that sending it again cannot deliver it twice.
+  // Kept until this message arrived, so that sending it again cannot deliver it twice. Whatever
+  // changes the message, its writer or the brief makes it another one.
   const messageId = useRef<string>(undefined);
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
   const ended = session?.status === 'ended';
   const canWrite = canSimulate && !ended && !sending;
+
+  function changeDraft(text: string) {
+    setDraft(text);
+    messageId.current = undefined;
+  }
 
   async function onSubmit(input: string) {
     const text = input.trim();
@@ -185,7 +191,7 @@ export function PlaygroundChat({
           lost={lost}
           agentName={agentName}
           canTry={canSimulate}
-          onExample={setDraft}
+          onExample={changeDraft}
         />
         <div className="conversation-foot">
           <PromptInput
@@ -203,7 +209,7 @@ export function PlaygroundChat({
               maxLength={16_000}
               value={draft}
               onChange={(event) => {
-                setDraft(event.target.value);
+                changeDraft(event.target.value);
               }}
             />
             <PromptInputSubmit
@@ -222,7 +228,10 @@ export function PlaygroundChat({
           <TryOptions
             agentName={agentName}
             writer={writer}
-            onWriter={setWriter}
+            onWriter={(changed) => {
+              setWriter(changed);
+              messageId.current = undefined;
+            }}
             otherVersion={!session && versionSelection.overrideId !== null}
             version={
               !session && (
@@ -232,9 +241,10 @@ export function PlaygroundChat({
                   descriptive
                   versions={versions}
                   value={configurationId}
-                  onChange={(value) =>
-                    setVersionSelection({ baseId: currentConfigurationId, overrideId: value })
-                  }
+                  onChange={(value) => {
+                    setVersionSelection({ baseId: currentConfigurationId, overrideId: value });
+                    messageId.current = undefined;
+                  }}
                 />
               )
             }

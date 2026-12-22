@@ -16,6 +16,7 @@ import {
   configurations,
   sessionEntries,
   type SessionEventSource,
+  sessionInbox,
 } from '@/lib/schema';
 
 type TestInput = {
@@ -49,6 +50,21 @@ export async function startTestSession(
   return await db().transaction(async (tx) => {
     const [agent] = await tx.select().from(agents).where(eq(agents.id, agentId)).for('update');
     if (!agent) return { error: 'Agent not found.' };
+    const event = toEvent(input);
+    // The agent's lock makes a repeat wait for the try that its first sending started.
+    const [started] = await tx
+      .select({ sessionId: agentSessions.id })
+      .from(sessionInbox)
+      .innerJoin(agentSessions, eq(agentSessions.id, sessionInbox.sessionId))
+      .where(
+        and(
+          eq(agentSessions.agentId, agentId),
+          eq(agentSessions.kind, 'playground'),
+          eq(sessionInbox.key, event.key),
+        ),
+      )
+      .limit(1);
+    if (started) return started;
     if (!canStartSession(agent.lifecycle)) return inactive(agent.lifecycle);
     const [configuration] = await tx
       .select({ id: configurations.id })
@@ -63,7 +79,7 @@ export async function startTestSession(
       objective: '',
       actor,
     });
-    await postEvent(tx, sessionId, toEvent(input));
+    await postEvent(tx, sessionId, event);
     await tx.insert(audit).values({ actor, action: `Started a test session for ${agent.name}` });
     return { sessionId };
   });

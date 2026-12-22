@@ -273,6 +273,24 @@ test('a chat that a stop ended goes on in a new session that knows the last mess
   expect(chat).toMatchObject({ open: { id: later }, past: [{ id: earlier }], older: null });
 });
 
+test('sending the first message of a try again leads to the try it already started', async () => {
+  const agent = await seed();
+  const send = (id: string) =>
+    startTestSession(admin, agent.id, agent.versionIds[0], { id, text: 'Hello', from: 'external' });
+  const id = crypto.randomUUID();
+  // One arrives while the other is still at it, as when a connection drops and is retried.
+  const [first, again] = await Promise.all([send(id), send(id)]);
+  expect(first).toHaveProperty('sessionId');
+  expect(again).toEqual(first);
+  expect(await send(id)).toEqual(first);
+  expect(await send(crypto.randomUUID())).not.toEqual(first);
+  const [{ sessions, messages }] = await sql`
+    SELECT count(DISTINCT s.id)::int AS sessions, count(i.id)::int AS messages
+    FROM agent_sessions s JOIN session_inbox i ON i.session_id = s.id
+    WHERE s.agent_id = ${agent.id} AND s.kind = 'playground'`;
+  expect({ sessions, messages }).toEqual({ sessions: 2, messages: 2 });
+});
+
 test('a try goes on with its version, shows exactly what was held back, and can be stopped', async () => {
   const agent = await seed({ versions: 2 });
   expect(await liveBlocker(db(), agent.id)).toContain('has not been checked');

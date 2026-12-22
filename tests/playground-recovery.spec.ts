@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 
-import { expect, test } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 import postgres from 'postgres';
 
 import { orbitTestWebServer } from '../playwright.config';
@@ -12,6 +12,18 @@ const sql = postgres(orbitTestWebServer.env.DATABASE_URL);
 test.afterAll(async () => {
   await sql.end();
 });
+
+/** The next message reaches Orbit, but the page never hears so. */
+async function loseNextAnswer(page: Page, path: string) {
+  await page.route(
+    (url) => url.pathname === path,
+    async (route) => {
+      await route.fetch();
+      await route.abort();
+    },
+    { times: 1 },
+  );
+}
 
 test('Try it out keeps a try over a reload and shows what the agent did', async ({ page }) => {
   await truncateWorkspaceFixtures(
@@ -50,13 +62,19 @@ test('Try it out keeps a try over a reload and shows what the agent did', async 
   const request = page.waitForRequest(
     (candidate) => candidate.method() === 'POST' && new URL(candidate.url()).pathname === route,
   );
-  await page.getByRole('button', { name: 'Submit', exact: true }).click();
+  await loseNextAnswer(page, route);
+  const submit = page.getByRole('button', { name: 'Submit', exact: true });
+  await submit.click();
   expect((await request).postDataJSON()).toMatchObject({
     from: 'external',
     text: `From sam@example.com:\n${input}`,
     configurationId: configuration.id,
   });
+  // Sending it again leads to the try that the first sending started.
+  await expect(page.locator('.form-error')).toBeVisible();
+  await submit.click();
   await expect(page.getByText('Starting…')).toBeVisible();
+  expect(await sql`SELECT id FROM agent_sessions WHERE kind='playground'`).toHaveLength(1);
 
   // Nothing depends on this page staying open.
   await page.reload();
@@ -104,8 +122,32 @@ test('Try it out keeps a try over a reload and shows what the agent did', async 
   await expect(saved).toBeHidden();
   await expect(page.getByText('Saved. You find it in Settings, Test cases.')).toBeVisible();
 
+  // A message corrected after an unclear sending is another message.
+  await loseNextAnswer(page, route);
+  await page.getByLabel('Message or post', { exact: true }).fill('And my usrname?');
+  await submit.click();
+  await expect(page.locator('.form-error')).toBeVisible();
+  await page.getByLabel('Message or post', { exact: true }).fill('And my username?');
+  await submit.click();
+  await expect(page.getByLabel('Message or post', { exact: true })).toHaveValue('');
+  expect(await sql`SELECT id FROM session_inbox WHERE body LIKE '%And my username?'`).toHaveLength(
+    1,
+  );
+
   await page.getByRole('button', { name: 'Start over', exact: true }).click();
   await expect(
     page.getByRole('heading', { name: 'What might someone ask Recovery fixture?' }),
   ).toBeVisible();
+
+  await page.goto(`/agents/${configuration.agentId}/chat`, { waitUntil: 'networkidle' });
+  const message = page.getByLabel('Your message', { exact: true });
+  const send = page.getByRole('button', { name: 'Send message', exact: true });
+  await loseNextAnswer(page, `/api/agents/${configuration.agentId}/admin-chat`);
+  await message.fill('Write to Sma');
+  await send.click();
+  await expect(page.locator('.form-error')).toBeVisible();
+  await message.fill('Write to Sam');
+  await send.click();
+  await expect(message).toHaveValue('');
+  expect(await sql`SELECT id FROM session_inbox WHERE body='Write to Sam'`).toHaveLength(1);
 });

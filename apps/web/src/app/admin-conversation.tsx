@@ -48,6 +48,7 @@ export function AdminConversation({
 }) {
   const live = useLiveSession(agentId, open, enabled);
   const [draft, setDraft] = useState(runId ? 'Why did you make this decision?' : firstDraft);
+  // Kept until this text arrived, so that sending it again cannot deliver it twice.
   const [messageId, setMessageId] = useState(() => crypto.randomUUID());
   const [notice, setNotice] = useState('');
   const [sending, setSending] = useState(false);
@@ -101,7 +102,10 @@ export function AdminConversation({
             agentId={agentId}
             runId={runId}
             draft={draft}
-            onDraft={setDraft}
+            onDraft={(text) => {
+              setDraft(text);
+              setMessageId(crypto.randomUUID());
+            }}
             submit={(text) => void submit(text)}
             disabled={!enabled || sending}
             notice={notice}
