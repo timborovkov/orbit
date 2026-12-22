@@ -94,7 +94,8 @@ export async function getXReplyConnection(agentId: string, oauthStatus?: XConnec
         ownRepliesPollResult: xReplyCredentials.ownRepliesPollResult,
         ownRepliesPolledAt: xReplyCredentials.ownRepliesPolledAt,
         mentionsPollResult: xReplyCredentials.mentionsPollResult,
-        outOfCreditsAt: xReplyCredentials.outOfCreditsAt,
+        // An agent that seldom calls X would otherwise report it long after credits were added.
+        outOfCredits: sql<boolean>`coalesce(${xReplyCredentials.outOfCreditsAt} > now() - interval '1 day', false)`,
         postPublicMaterial: xReplyCredentials.postPublicMaterial,
         connectionId: xReplyCredentials.connectionId,
       })

@@ -6,9 +6,10 @@ import { useRouter } from 'next/navigation';
 
 /**
  * Asks before the page is left while something on it is not saved: by a link, by going back, or
- * by closing the tab, where the browser asks in its own words.
+ * by closing the tab, where the browser asks in its own words. A stable function is asked at that
+ * moment.
  */
-export function useLeaveGuard(unsaved: boolean) {
+export function useLeaveGuard(unsaved: boolean | (() => boolean)) {
   const router = useRouter();
   const [next, setNext] = useState<{ go: () => void } | null>(null);
   const allowed = useRef(false);
@@ -16,12 +17,14 @@ export function useLeaveGuard(unsaved: boolean) {
   useEffect(() => {
     if (!unsaved) return;
     allowed.current = false;
+    const loses = () => unsaved === true || unsaved();
     const unload = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
+      if (loses()) event.preventDefault();
     };
     const click = (event: MouseEvent) => {
       const link = event.target instanceof Element ? event.target.closest('a') : null;
       if (
+        event.defaultPrevented ||
         !link?.href ||
         event.button ||
         event.metaKey ||
@@ -35,6 +38,7 @@ export function useLeaveGuard(unsaved: boolean) {
       const { origin, pathname, search, hash } = new URL(link.href);
       const here = window.location;
       if (origin !== here.origin || (pathname === here.pathname && search === here.search)) return;
+      if (!loses()) return;
       event.preventDefault();
       setNext({
         go: () => {
@@ -43,7 +47,15 @@ export function useLeaveGuard(unsaved: boolean) {
       });
     };
     const back = (event: NavigateEvent) => {
-      if (allowed.current || event.navigationType !== 'traverse' || !event.cancelable) return;
+      // Another guard on the page may have asked already.
+      if (
+        event.defaultPrevented ||
+        allowed.current ||
+        event.navigationType !== 'traverse' ||
+        !event.cancelable
+      )
+        return;
+      if (!loses()) return;
       event.preventDefault();
       const { key } = event.destination;
       setNext({
@@ -67,7 +79,7 @@ export function useLeaveGuard(unsaved: boolean) {
   return {
     /** Does it at once when nothing would be lost, and otherwise after the reader agrees. */
     request(go: () => void) {
-      if (unsaved) setNext({ go });
+      if (typeof unsaved === 'function' ? unsaved() : unsaved) setNext({ go });
       else go();
     },
     dialog: {

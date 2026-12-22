@@ -250,6 +250,12 @@ export async function persistApprovalLimits(
       actor,
       action: `Changed approval limits for ${agent.name} in configuration v${version + 1}`,
     });
-    return { message: 'Approval limits saved.' };
+    return {
+      message: 'Approval limits saved.',
+      notice:
+        agent.pinnedConfigurationId && !agent.draftHold
+          ? 'Saved in a new version. This agent runs an older one, so nothing changes until you switch.'
+          : undefined,
+    };
   });
 }

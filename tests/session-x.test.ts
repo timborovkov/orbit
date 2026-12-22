@@ -95,8 +95,7 @@ test('an empty X balance is told to the agent, and the next paid answer ends it'
   const first = await since();
   expect(first).toBeInstanceOf(Date);
 
-  // Neither another refusal nor an unrelated failure moves it.
-  await call(agent, 'x_follow', follow);
+  // An unrelated failure says nothing about the balance.
   xApi.answer = () => new Response('{}', { status: 503 });
   expect((await call(agent, 'x_follow', follow)).result).toEqual({
     error: expect.stringContaining('did not answer'),

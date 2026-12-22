@@ -318,7 +318,7 @@ test('saved approval limits make a new version, keep what asks first and apply a
       approvalExpiresAfterHours: 2,
       approvalSpendCents: null,
     }),
-  ).toEqual({ message: 'Approval limits saved.' });
+  ).toMatchObject({ message: 'Approval limits saved.' });
   const versions = await sql`
     SELECT approval_settings FROM agent_configurations WHERE agent_id=${id} ORDER BY version`;
   expect(versions.map((version) => version.approval_settings.approvalTools)).toEqual([

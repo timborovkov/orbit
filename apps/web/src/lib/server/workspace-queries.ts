@@ -66,11 +66,14 @@ export async function getAgentDirectory() {
       wake_at: string | null;
       wake_reason: string | null;
       x_reconnect: string | null;
+      x_unpaid: boolean;
     }>(sql`
       SELECT a.id AS agent_id, m.last_error AS problem, m.status, m.wake_at,
         left(m.wake_reason, 300) AS wake_reason,
         (SELECT username FROM x_reply_credentials x
           WHERE x.agent_id = a.id AND x.revoked_at IS NOT NULL) AS x_reconnect,
+        EXISTS (SELECT 1 FROM x_reply_credentials x WHERE x.agent_id = a.id AND x.revoked_at IS NULL
+          AND x.out_of_credits_at > now() - interval '1 day') AS x_unpaid,
         (SELECT count(*)::int FROM ${runs} WHERE ${runs.agentId} = a.id
           AND ${recentFailure(dayAgo)}) AS recent_failures
       FROM agents a LEFT JOIN agent_sessions m ON m.agent_id = a.id AND m.kind = 'mission'`),
@@ -88,6 +91,8 @@ export async function getAgentDirectory() {
         problem: work?.problem ?? null,
         /** The X account that no longer lets Orbit in. */
         xReconnect: work?.x_reconnect ?? null,
+        /** X refuses its calls, because the API balance is empty. */
+        xUnpaid: work?.x_unpaid ?? false,
         /** What it is doing, once it has started. */
         work: work?.status
           ? {

@@ -2,6 +2,7 @@
 
 import { useId, useRef, useState } from 'react';
 
+import { MoreOptions } from '@/app/more-options';
 import { Button } from '@/components/ui/button';
 import { ChoiceSelect } from '@/components/ui/choice-select';
 import { Input } from '@/components/ui/input';
@@ -317,35 +318,32 @@ export function ModelProfilesEditor({
           The list of models could not be loaded. What was saved still works.
         </p>
       )}
-      <details className="form-disclosure">
-        <summary>More options</summary>
-        <div className="form-disclosure-body">
-          {rows.map(({ stage, title, hint }) => (
-            <section key={stage} className="model-use" data-model-row={stage}>
-              <h3>{title}</h3>
-              <p className="field-hint">{hint}</p>
-              {fields(stage, stage === 'main' ? 'details' : 'all')}
-              {stage !== 'main' && problems(stage)}
-              {stage === 'browser' && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    commit(
-                      browser
-                        ? withoutBrowser
-                        : { ...withoutBrowser, browser: { ...withoutBrowser.main } },
-                    );
-                  }}
-                >
-                  {browser ? 'Use the same model as its own work' : 'Choose another model'}
-                </Button>
-              )}
-            </section>
-          ))}
-        </div>
-      </details>
+      <MoreOptions>
+        {rows.map(({ stage, title, hint }) => (
+          <section key={stage} className="model-use" data-model-row={stage}>
+            <h3>{title}</h3>
+            <p className="field-hint">{hint}</p>
+            {fields(stage, stage === 'main' ? 'details' : 'all')}
+            {stage !== 'main' && problems(stage)}
+            {stage === 'browser' && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  commit(
+                    browser
+                      ? withoutBrowser
+                      : { ...withoutBrowser, browser: { ...withoutBrowser.main } },
+                  );
+                }}
+              >
+                {browser ? 'Use the same model as its own work' : 'Choose another model'}
+              </Button>
+            )}
+          </section>
+        ))}
+      </MoreOptions>
     </div>
   );
 }

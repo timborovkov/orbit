@@ -39,7 +39,7 @@ function routines(connection: object) {
       connection: {
         username: 'fixture',
         mentionsEnabled: true,
-        outOfCreditsAt: null,
+        outOfCredits: false,
         dmEnabledAt: new Date(),
         dmReplyMode: 'review',
         aiReplyApprovedAt: new Date(),
@@ -57,7 +57,7 @@ function routines(connection: object) {
 }
 
 test('an empty X balance stands in the way of every kind of X work', () => {
-  const broke = routines({ outOfCreditsAt: new Date() });
+  const broke = routines({ outOfCredits: true });
   for (const id of [X_REPLY_ROUTINE, X_DM_ROUTINE, X_PUBLISH_ROUTINE])
     expect(broke.get(id)).toMatchObject({ tone: 'problem', state: { problem: outOfCredits } });
   expect(routines({}).get(X_REPLY_ROUTINE)?.state.problem).toBeUndefined();
@@ -65,7 +65,7 @@ test('an empty X balance stands in the way of every kind of X work', () => {
 
 test('credits come before other missing setup, but not before a lost connection', () => {
   const problem = (connection: object) =>
-    routines({ outOfCreditsAt: new Date(), ...connection }).get(X_REPLY_ROUTINE)?.state.problem;
+    routines({ outOfCredits: true, ...connection }).get(X_REPLY_ROUTINE)?.state.problem;
   expect(problem({ aiReplyApprovedAt: null })).toBe(outOfCredits);
   expect(problem({ revokedAt: new Date() })).toBe('Reconnect the X account');
 });

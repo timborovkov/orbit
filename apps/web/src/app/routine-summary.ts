@@ -52,7 +52,7 @@ function missing(routine: string, sends: boolean, { connection, manualXReplyRevi
   if (routine === EMAIL_REPLY_ROUTINE) return undefined;
   if (!connection) return 'Needs an X account';
   if (connection.revokedAt) return 'Reconnect the X account';
-  if (connection.outOfCreditsAt) return outOfCredits;
+  if (connection.outOfCredits) return outOfCredits;
   if (routine === X_DM_ROUTINE && !connection.dmScopes)
     return 'Reconnect X to allow direct messages';
   if (routine === followingRoutine && !connection.followScopes)

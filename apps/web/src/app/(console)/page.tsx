@@ -25,6 +25,21 @@ const agentsShown = 8;
 
 type Team = Awaited<ReturnType<typeof getAgentDirectory>>['team'];
 
+/** Agents share one X balance, so one line speaks for all of them. */
+function unpaid(team: Team): Attention[] {
+  const names = team.filter(({ xUnpaid }) => xUnpaid);
+  return names.length
+    ? [
+        {
+          id: 'x-credits',
+          text: `X API credits have run out, which stops ${names.map(({ name }) => name).join(', ')} on X`,
+          action: 'See more',
+          href: agentLinks.abilities(names[0].id, 'x'),
+        },
+      ]
+    : [];
+}
+
 /** What stops an agent, or what it could not do, one line for each. */
 function problems(team: Team): Attention[] {
   return team.flatMap(({ id, name, recentFailures, problem, xReconnect }) => [
@@ -73,6 +88,7 @@ export default async function Home() {
   ]);
   const broken = [
     ...team.flatMap(({ id, name }) => repliesToPost(id, name, toPost.get(id))),
+    ...unpaid(team),
     ...problems(team),
   ];
   if (!team.length)

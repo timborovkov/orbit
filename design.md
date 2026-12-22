@@ -168,8 +168,7 @@ Reading pages keep a 47.5rem column. Everything starts with a skip link to the m
 like the content, outside the accessibility tree, with a visible status.
 
 Every address of an agent comes from `lib/agent-links.ts`, in pages, actions and the worker
-alike. An open panel is part of the address, so a link can lead to it and Back closes it. Closing it
-leaves no extra step behind.
+alike. An open panel is part of the address, so a link can lead to it and Back closes it.
 
 When something came from outside, link to the original with the shared external link component,
 which announces the new tab.
@@ -244,8 +243,8 @@ has been tried, showing only the next one open.
 
 ## Agent pages
 
-The header holds the picture, the name, a status menu, **Try it out** and **Message {name}**. status menu says in a sentence what each choice does, and is the only place that starts, pauses or
-stops the agent. One row of tabs follows, and each tab is a
+The header holds the picture, the name, a status menu, **Try it out** and **Message {name}**. The status menu says in a sentence what each choice does, and is where the agent is started, paused
+and stopped. One row of tabs follows, and each tab is a
 route of its own that loads only what it shows.
 
 - **Today**: what needs you, what it is doing and its plan in its own words, what is coming up, and
@@ -260,7 +259,7 @@ route of its own that loads only what it shows.
   shared libraries, skills and what it learned. Asking the agent to rewrite a section opens the chat,
   which proposes a card with the text before and after.
 - **Abilities**: see below.
-- **Settings**: spending limits, what things cost, model and key, approval limits, memory and
+- **Settings**: spending limits, what things cost, model and key, approval rules, memory and
   versions, one row each.
 
 Word states the same everywhere. Never word an ability as if it ran on a clock: the agent

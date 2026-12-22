@@ -1,6 +1,6 @@
 'use client';
 
-import { type ReactNode, useRef } from 'react';
+import { type ReactNode, useRef, useState } from 'react';
 
 import { useSearchParams } from 'next/navigation';
 
@@ -32,7 +32,10 @@ export function AbilityPanel({
   trigger: ReactNode;
   children: ReactNode;
 }) {
-  const open = useSearchParams().get('routine') === id;
+  const params = useSearchParams();
+  // Going back can wait for the server after a save. The panel does not.
+  const [closedAt, setClosedAt] = useState<typeof params>();
+  const open = params.get('routine') === id && closedAt !== params;
   // Closing goes back over the step that opening made, so Back never opens it again.
   const openedHere = useRef(false);
   return (
@@ -40,8 +43,10 @@ export function AbilityPanel({
       open={open}
       onOpenChange={(next) => {
         if (next) window.history.pushState(null, '', address(id));
-        else if (openedHere.current) window.history.back();
-        else window.history.replaceState(null, '', address());
+        else if (openedHere.current) {
+          setClosedAt(params);
+          window.history.back();
+        } else window.history.replaceState(null, '', address());
         openedHere.current = next;
       }}
     >

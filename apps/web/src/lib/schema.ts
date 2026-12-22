@@ -228,7 +228,7 @@ export const xReplyCredentials = pgTable('x_reply_credentials', {
   ownRepliesPolledAt: timestamp('own_replies_polled_at', { withTimezone: true }),
   mentionsPolledAt: timestamp('mentions_polled_at', { withTimezone: true }),
   mentionsPollResult: text('mentions_poll_result'),
-  /** Since when X answers that the API balance is empty. */
+  /** When X last answered that the API balance is empty. */
   outOfCreditsAt: timestamp('out_of_credits_at', { withTimezone: true }),
   postPublicMaterial: text('post_public_material').default('').notNull(),
 });

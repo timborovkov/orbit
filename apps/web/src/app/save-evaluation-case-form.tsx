@@ -3,6 +3,7 @@
 import type { ReactElement } from 'react';
 
 import { saveCase } from '@/actions/evaluation';
+import { MoreOptions } from '@/app/more-options';
 import { EditPanel, type EditPanelProps } from '@/components/edit-panel';
 import { Button } from '@/components/ui/button';
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
@@ -51,9 +52,8 @@ export function SaveCaseForm({
         <FieldLabel htmlFor="case-title">Name</FieldLabel>
         <Input id="case-title" name="title" defaultValue={defaultTitle} maxLength={200} required />
       </Field>
-      <details>
-        <summary>More options</summary>
-        <Field className="mt-3">
+      <MoreOptions>
+        <Field>
           <FieldLabel htmlFor="case-fixtures">Saved tool answers</FieldLabel>
           <Textarea
             id="case-fixtures"
@@ -69,7 +69,7 @@ export function SaveCaseForm({
             JSON. Each answer belongs to one tool with exactly this input, and both briefs get it.
           </FieldDescription>
         </Field>
-      </details>
+      </MoreOptions>
     </EditPanel>
   );
 }

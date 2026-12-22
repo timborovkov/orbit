@@ -1,4 +1,4 @@
-import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, sql } from 'drizzle-orm';
 
 import { parseBudgets } from '@/lib/budgets';
 import { db, type Tx } from '@/lib/db';
@@ -87,8 +87,8 @@ async function remainingReads(tx: Tx, agentId: string, now: Date) {
 }
 
 /**
- * Whether X turned the last call away because the API balance is empty. Every kind of work spends
- * the same balance, so one answer speaks for all of them. The caller holds the agent's lock.
+ * When X last turned a call away because the API balance is empty, until a paid call works again.
+ * Every kind of work spends the same balance, so one answer speaks for all of them. The caller holds the agent's lock.
  */
 export async function recordXCredits(tx: Tx, agentId: string, response: { status: number }) {
   const { outOfCreditsAt } = xReplyCredentials;
@@ -99,10 +99,7 @@ export async function recordXCredits(tx: Tx, agentId: string, response: { status
       .update(xReplyCredentials)
       .set({ outOfCreditsAt: empty ? new Date() : null })
       .where(
-        and(
-          eq(xReplyCredentials.agentId, agentId),
-          empty ? isNull(outOfCreditsAt) : isNotNull(outOfCreditsAt),
-        ),
+        and(eq(xReplyCredentials.agentId, agentId), empty ? undefined : isNotNull(outOfCreditsAt)),
       );
 }
 

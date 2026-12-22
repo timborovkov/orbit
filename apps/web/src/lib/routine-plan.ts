@@ -16,7 +16,7 @@ type Weekly = Pick<EditorialPolicy, 'weeklyMinimum' | 'weeklyMaximum'>;
 
 /** How many posts a week were asked for, or nothing when the agent decides. */
 export function weeklyText({ weeklyMinimum: least, weeklyMaximum: most }: Weekly, posts = '') {
-  if (least === undefined && most === undefined) return undefined;
+  if (!least && most === undefined) return undefined;
   if (most === undefined) return `at least ${least}${posts} a week`;
   if (!least) return `up to ${most}${posts} a week`;
   return `${least === most ? most : `${least} to ${most}`}${posts} a week`;

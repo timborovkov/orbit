@@ -741,7 +741,6 @@ test('X publishing shows account formats and saves a flexible editorial policy',
       return latest?.config;
     })
     .toMatchObject({
-      timeZone: expect.any(String),
       routines: {
         'x.publication': {
           editorialPolicy: {

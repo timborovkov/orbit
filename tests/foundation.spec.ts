@@ -464,4 +464,26 @@ test('agent pages state what is true and hold no field until something is edited
   }
   await page.getByRole('button', { name: /^Spending limits/ }).click();
   await expect(page.getByRole('dialog').getByRole('spinbutton').first()).toBeVisible();
+
+  // One edit is enough to be asked before going back, and keeping it stays on the page.
+  await page.getByRole('dialog').getByRole('spinbutton').first().fill('7');
+  await page.evaluate(() => {
+    window.history.back();
+  });
+  const question = page.getByRole('alertdialog');
+  await expect(question).toHaveCount(1);
+  await question.getByRole('button', { name: /^Keep/ }).click();
+  await expect(page.getByRole('dialog').getByRole('spinbutton').first()).toHaveValue('7');
+
+  // An ability closes at once and leaves no step that opens it again.
+  await page.goto(`/agents/${id as string}/activity`);
+  await page.goto(`/agents/${id as string}/abilities`, { waitUntil: 'networkidle' });
+  await page.getByRole('button', { name: 'Set up X' }).click();
+  await page.locator('.ability-row .ability-open').first().click();
+  await expect(page).toHaveURL(/routine=/);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page).not.toHaveURL(/routine=/);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/activity$/);
 });

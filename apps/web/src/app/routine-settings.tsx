@@ -96,7 +96,7 @@ function QuietHoursRow({
       unset={!quiet}
       description="Nothing it writes is sent during these hours, on any channel. It goes out when they end."
       values={values}
-      owns={['quietStart', 'quietEnd', 'timeZone']}
+      owns={['quietStart', 'quietEnd']}
       action={saveRoutine}
     >
       <TimeRange
@@ -326,7 +326,7 @@ function RarePublishingRows({ agentId, state, config, connection, values }: Rout
         value={hoursText(policy?.preferred, config.timeZone, 'Any time of day')}
         unset={!policy?.preferred}
         values={values}
-        owns={['preferredStart', 'preferredEnd', 'timeZone']}
+        owns={['preferredStart', 'preferredEnd']}
         action={saveRoutine}
       >
         <TimeRange

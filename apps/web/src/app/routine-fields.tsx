@@ -4,7 +4,6 @@ import { type ReactNode, useId, useState } from 'react';
 
 import Link from 'next/link';
 
-import { useTimeZone } from '@/app/viewer-clock';
 import { type Choice, ChoiceSelect } from '@/components/ui/choice-select';
 import { Field, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
@@ -135,14 +134,11 @@ export function TimeRange({
   );
 }
 
-/** Whose clock the hours follow. The brief is where it is chosen; until then it is the reader's. */
-export function HoursZone({ agentId, value }: { agentId: string; value?: string }) {
-  const here = useTimeZone();
-  const zone = value ?? here;
+/** Whose clock the hours follow, which the brief says. */
+export function HoursZone({ agentId, value = 'UTC' }: { agentId: string; value?: string }) {
   return (
     <p className="muted">
-      <input type="hidden" name="timeZone" value={zone} />
-      On {zone.replaceAll('_', ' ')} time.{' '}
+      On {value.replaceAll('_', ' ')} time.{' '}
       <Link className="text-action" href={agentLinks.brief(agentId)}>
         Change it in the brief
       </Link>

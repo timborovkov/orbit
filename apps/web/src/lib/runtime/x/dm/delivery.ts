@@ -88,7 +88,13 @@ export const prepareDmDelivery: ChannelAction['prepareDelivery'] = async (tx, ou
         }
         return check;
       }
-      const outcome = await sendDm(token, message.conversation_id, message.draft, signal);
+      const outcome = await sendDm(
+        token,
+        message.conversation_id,
+        message.draft,
+        signal,
+        xReader(intent.agentId, tx),
+      );
       if (outcome.ok)
         await tx.execute(sql`INSERT INTO x_dm_messages(thread_id,agent_id,account_id,connection_id,event_id,sender_id,occurred_at,body,status)
       SELECT thread_id,agent_id,account_id,connection_id,${outcome.id},account_id,now(),draft,'History'

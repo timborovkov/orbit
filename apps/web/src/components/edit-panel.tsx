@@ -4,6 +4,7 @@ import {
   type FormEvent,
   type ReactElement,
   type ReactNode,
+  useCallback,
   useRef,
   useState,
   useTransition,
@@ -70,8 +71,6 @@ export function EditPanel({
 }: EditPanelProps) {
   const [opened, setOpened] = useState(false);
   const [discarding, setDiscarding] = useState(false);
-  const [changed, setChanged] = useState(false);
-  const guard = useLeaveGuard(changed);
   const [error, setError] = useState<string>();
   const [pending, startTransition] = useTransition();
   const form = useRef<HTMLFormElement>(null);
@@ -80,18 +79,22 @@ export function EditPanel({
   const saved = useRef(values);
   const { toast } = useToast();
   const open = controlled ?? opened;
+  const changed = useCallback(
+    () => form.current !== null && held(form.current) !== initial.current,
+    [],
+  );
+  const guard = useLeaveGuard(open && changed);
 
   function change(next: boolean) {
     setOpened(next);
     onOpenChange?.(next);
     setError(undefined);
     setDiscarding(false);
-    setChanged(false);
   }
 
   function request(next: boolean) {
     if (pending) return;
-    if (!next && form.current && held(form.current) !== initial.current) setDiscarding(true);
+    if (!next && changed()) setDiscarding(true);
     else change(next);
   }
 
@@ -147,9 +150,6 @@ export function EditPanel({
             ref={form}
             className="sheet-form"
             onSubmit={submit}
-            onChange={(event) => {
-              setChanged(held(event.currentTarget) !== initial.current);
-            }}
             onInvalidCapture={(event) => {
               // The browser cannot focus an invalid field inside a closed disclosure.
               const field = event.target instanceof Element ? event.target : null;
