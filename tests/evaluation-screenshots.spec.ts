@@ -230,7 +230,7 @@ test('a reviewed tag keeps its version when moved before queuing an eval', async
   await chooseOption(page.getByLabel('From', { exact: true }), { label: 'baseline (v1)' });
   await chooseOption(page.getByLabel('To', { exact: true }), v2.id);
   await page.getByRole('button', { name: 'Compare', exact: true }).click();
-  const evalLink = page.getByRole('link', { name: 'Run eval on these versions' });
+  const evalLink = page.getByRole('link', { name: 'Compare these versions on your cases' });
   await expect(evalLink).toHaveAttribute('href', /baseline/);
   await screenshotToArtifacts(page, 'agent-version-comparison.png');
   const reviewed = await evalLink.getAttribute('href');

@@ -13,18 +13,11 @@ import { RoutineLinks } from '@/app/routine-links';
 import { WorkspaceForm } from '@/app/workspace-form';
 import { formatCapDollars, formatSpendDollars } from '@/lib/budget-money';
 import type { AgentBudgets } from '@/lib/budgets';
-import { formatAge, formatUtcTimestamp } from '@/lib/format';
 import { canAcceptBackgroundWork, type LifecycleState } from '@/lib/lifecycle';
-import { runStatusLabel } from '@/lib/run-status';
-import { sortHistoryRunsNewestFirst } from '@/lib/runtime/history-filters';
 import type { OpenRouterKeySource } from '@/lib/runtime/openrouter-key';
-import { X_PUBLISH_ROUTINE } from '@/lib/runtime/routines/settings';
 import type { RoutineBoard } from '@/lib/server/routine-board';
-import type { getAgentWorkspace } from '@/lib/server/workspace-queries';
 import type { getXReplyConnection } from '@/lib/server/x-reply-connection';
 import { plainTextSnippet } from '@/lib/text/plain-snippet';
-
-type Workspace = NonNullable<Awaited<ReturnType<typeof getAgentWorkspace>>>;
 
 const lifecycleSummary: Record<LifecycleState, string> = {
   shadow: 'It reads, decides and drafts as it would for real. Nothing is sent.',
@@ -77,6 +70,7 @@ function attentionItems({
   pendingApprovals,
   keySource,
   xAccount,
+  problem,
   recentFailures,
   failedKnowledge,
   settingUp,
@@ -87,6 +81,8 @@ function attentionItems({
   pendingApprovals: number;
   keySource: OpenRouterKeySource;
   xAccount: XAccount;
+  /** Why its last step failed, until a later one works. */
+  problem: string | null;
   recentFailures: number;
   failedKnowledge: number;
   /** The setup steps already ask for what is missing. */
@@ -103,7 +99,7 @@ function attentionItems({
     keySource === 'none' &&
       !settingUp && {
         id: 'model',
-        text: 'No AI model is connected, so nothing can run',
+        text: 'No AI model is connected, so it cannot work',
         action: 'Connect a model',
         href: `${base}?tab=access&access=models`,
       },
@@ -123,10 +119,16 @@ function attentionItems({
           ).values(),
         ].map((blocked) => ({
           id: `routine-${blocked[0].routine.id}`,
-          text: `${blocked.map(({ state }) => `“${state.title}”`).join(' and ')} cannot run fully. ${blocked[0].state.problem}`,
+          text: `${blocked.map(({ state }) => `“${state.title}”`).join(' and ')} cannot work fully. ${blocked[0].state.problem}`,
           action: 'Fix',
           href: problemHref(agentId, blocked[0]),
         }))),
+    problem !== null && {
+      id: 'problem',
+      text: `Its last step failed and it will try again. ${problem}`,
+      action: 'See what it did',
+      href: `${base}?tab=log`,
+    },
     recentFailures > 0 && {
       id: 'failures',
       text: `${plural(recentFailures, 'piece of work', 'pieces of work')} failed in the last 24 hours`,
@@ -217,49 +219,6 @@ function AttentionPanel({ items }: { items: AttentionItem[] }) {
   );
 }
 
-function RecentRunsPanel({
-  base,
-  runs,
-  now,
-}: {
-  base: string;
-  runs: Workspace['history'];
-  now: Date;
-}) {
-  return (
-    <section className="surface" aria-labelledby="agent-recent-heading">
-      <div className="panel-heading">
-        <h2 id="agent-recent-heading">Recent work</h2>
-        <Link className="text-action" href={`${base}?tab=history`}>
-          See all
-          <ArrowRight aria-hidden="true" size={14} />
-        </Link>
-      </div>
-      <ul className="overview-runs" role="list">
-        {runs.slice(0, 6).map((run) => (
-          <li key={run.id}>
-            <Link href={`${base}?run=${run.id}`}>
-              <span className="overview-run-source">{run.channelName}</span>
-              <span className="overview-run-title">
-                {plainTextSnippet(run.sourceTitle, 100) || 'Untitled'}
-              </span>
-              <span className="overview-run-state" data-state={run.displayStatus}>
-                {runStatusLabel(run.displayStatus)}
-              </span>
-              <time
-                dateTime={run.createdAt.toISOString()}
-                title={formatUtcTimestamp(run.createdAt)}
-              >
-                {formatAge(run.createdAt, now)} ago
-              </time>
-            </Link>
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
 interface UpNextItem {
   id: string;
   at: Date;
@@ -283,10 +242,7 @@ function upNext(id: string, base: string, board: RoutineBoard): UpNextItem[] {
     ...board.delayed.map((action) => ({
       id: action.id,
       at: action.at,
-      text:
-        action.routine === X_PUBLISH_ROUTINE
-          ? 'Publishes a post'
-          : `Answers ${action.author ?? 'a message'}`,
+      text: action.text,
       detail: 'Written, and waits for its time',
       href: routineHref(id, action.routine),
     })),
@@ -414,7 +370,7 @@ export function AgentOverview({
   globalPaused,
   version,
   runningVersion,
-  history,
+  worked,
   recentFailures,
   pendingApprovals,
   usage,
@@ -424,7 +380,6 @@ export function AgentOverview({
   routines,
   board,
   failedKnowledge,
-  renderedAt,
 }: {
   id: string;
   name: string;
@@ -434,7 +389,8 @@ export function AgentOverview({
   globalPaused: boolean;
   version: number;
   runningVersion?: number;
-  history: Workspace['history'];
+  /** It did something before it had one ongoing session. */
+  worked: boolean;
   /** Failed runs in the last day, counted past the History preview's limit. */
   recentFailures: number;
   pendingApprovals: number;
@@ -445,24 +401,22 @@ export function AgentOverview({
   routines: AgentRoutine[];
   board: RoutineBoard;
   failedKnowledge: number;
-  renderedAt: string;
 }) {
   const base = `/agents/${id}`;
-  const now = new Date(renderedAt);
-  const runs = sortHistoryRunsNewestFirst(history);
   const items = attentionItems({
     id,
     base,
     pendingApprovals,
     keySource,
     xAccount,
+    problem: board.mission?.lastError ?? null,
     recentFailures,
     failedKnowledge,
     settingUp: Boolean(setup),
     routines,
   });
   // A new agent has nothing to report, so its setup steps are the whole page.
-  if (setup && !runs.length && !board.mission)
+  if (setup && !worked && !board.mission)
     return (
       <div className="agent-overview agent-overview-new">
         {setup}
@@ -487,7 +441,6 @@ export function AgentOverview({
             items={upNext(id, base, board)}
             working={canAcceptBackgroundWork(lifecycle)}
           />
-          {runs.length > 0 && <RecentRunsPanel base={base} runs={runs} now={now} />}
         </div>
         <div className="agent-overview-column">
           <RoutinesPanel

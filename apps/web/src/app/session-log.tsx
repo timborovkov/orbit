@@ -22,30 +22,47 @@ const words = (name: string) => {
   return text.charAt(0).toUpperCase() + text.slice(1);
 };
 
+const entryId = (seq: number) => `log-${seq}`;
+
+/** Opens the page of an agent's log that holds this entry, with what came right after it. */
+export const logEntryQuery = (seq: number) => `?tab=log&logBefore=${seq + 8}#${entryId(seq)}`;
+
 /** What happened in a session, oldest first. Every text in it is shown as plain text. */
 export function SessionLog({
   session,
   agentName,
   administrator = 'Administrator',
+  linked = false,
   renderProposal,
 }: {
   session: Pick<SessionView, 'entries' | 'waiting' | 'preview'>;
   agentName: string;
   /** How to call whoever writes as the administrator. */
   administrator?: string;
+  /** Lets a link point at one entry. Only one log on a page can. */
+  linked?: boolean;
   renderProposal?: (proposal: SessionLogProposal) => ReactNode;
 }) {
   return (
     <>
-      {session.entries.map((entry) => (
-        <LogEntry
-          key={entry.seq}
-          entry={entry}
-          agentName={agentName}
-          administrator={administrator}
-          renderProposal={renderProposal}
-        />
-      ))}
+      {session.entries.map((entry) => {
+        const content = (
+          <LogEntry
+            key={entry.seq}
+            entry={entry}
+            agentName={agentName}
+            administrator={administrator}
+            renderProposal={renderProposal}
+          />
+        );
+        return linked ? (
+          <div key={entry.seq} id={entryId(entry.seq)} className="mission-log-entry">
+            {content}
+          </div>
+        ) : (
+          content
+        );
+      })}
       {session.waiting.map((event) => (
         <LogEvent key={event.id} event={event} administrator={administrator} />
       ))}

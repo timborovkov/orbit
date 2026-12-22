@@ -214,7 +214,6 @@ export function AgentWorkspaceTabs({
             lifecycle,
             globalPaused,
             knowledgeDocuments,
-            renderedAt,
           }),
           routinesTab({ id, agent, current, reviews, routines, input: routineInput, renderedAt }),
           {
@@ -485,7 +484,6 @@ function overviewTab({
   lifecycle,
   globalPaused,
   knowledgeDocuments,
-  renderedAt,
 }: {
   id: string;
   /** Present until the agent is set up. */
@@ -506,7 +504,6 @@ function overviewTab({
   lifecycle: LifecycleState;
   globalPaused: boolean;
   knowledgeDocuments: Awaited<ReturnType<typeof listKnowledgeDocuments>>;
-  renderedAt: string;
 }) {
   return {
     id: 'overview',
@@ -535,7 +532,7 @@ function overviewTab({
         runningVersion={
           versions.find((version) => version.id === agent.pinnedConfigurationId)?.version
         }
-        history={history}
+        worked={history.length > 0}
         recentFailures={recentFailures}
         pendingApprovals={pendingApprovals}
         usage={usage}
@@ -545,7 +542,6 @@ function overviewTab({
         routines={routines}
         board={board}
         failedKnowledge={knowledgeDocuments.filter((doc) => doc.status === 'failed').length}
-        renderedAt={renderedAt}
       />
     ),
   };

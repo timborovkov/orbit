@@ -13,6 +13,7 @@ import { type ApprovalPost, ApprovalSourcePost } from '@/app/approval-source-pos
 import { FollowingProposal } from '@/app/following-proposal';
 import { PublicationPreview } from '@/app/publication-preview';
 import { SendingOffNotice } from '@/app/sending-off-notice';
+import { logEntryQuery } from '@/app/session-log';
 import { TregWritePreview } from '@/app/treg-write-preview';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -53,6 +54,8 @@ export interface ApprovalItem {
   agentLifecycle?: string;
   actionType: string;
   runId: string | null;
+  /** Where the agent's log shows it asking for this. */
+  logEntry?: number | null;
   introductionId: string | null;
   introduces: string[] | null;
   recipients: string[];
@@ -112,7 +115,10 @@ function AgeWithTooltip({ value, renderedAt }: { value: Date | string; renderedA
 }
 
 function ProposalContext({ item }: { item: ApprovalItem }) {
-  if (!item.runId && !item.introductionId) return null;
+  const source = item.runId
+    ? `?run=${item.runId}#run-${item.runId}`
+    : item.logEntry && logEntryQuery(item.logEntry);
+  if (!source && !item.introductionId) return null;
   return (
     <div className="approvals-proposal-context">
       {item.introductionId && (
@@ -126,11 +132,7 @@ function ProposalContext({ item }: { item: ApprovalItem }) {
           <span className="wrap-break-word">Subject {item.subject}</span>
         </>
       )}
-      {item.runId && (
-        <Link href={`/agents/${item.agentId}?run=${item.runId}#run-${item.runId}`}>
-          See how it got here
-        </Link>
-      )}
+      {source && <Link href={`/agents/${item.agentId}${source}`}>See how it got here</Link>}
     </div>
   );
 }

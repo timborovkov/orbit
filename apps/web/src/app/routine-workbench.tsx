@@ -117,12 +117,7 @@ function WeekFlow({ routineId, week }: { routineId: string; week: RoutineWeek })
           </li>
         ))}
       </ol>
-      {week.filtered > 0 && (
-        <p className="muted">
-          {week.filtered} {week.filtered === 1 ? 'was' : 'were'} skipped by your filters before it
-          read them.
-        </p>
-      )}
+      {week.filtered > 0 && <p className="muted">{week.filtered} never reached it.</p>}
     </section>
   );
 }
@@ -552,10 +547,7 @@ function NextSection({
         ))}
       {delayed.map((reply) => (
         <p key={reply.id} className="routine-delayed">
-          {routine.id === X_PUBLISH_ROUTINE
-            ? 'Publishes a post'
-            : `Answers ${reply.author ?? 'a message'}`}{' '}
-          <Moment at={reply.at.toISOString()} as="due" />
+          {reply.text} <Moment at={reply.at.toISOString()} as="due" />
         </p>
       ))}
       <WaitingDrafts agentId={agentId} drafts={drafts} />
@@ -744,11 +736,7 @@ export function RoutineWorkbench({
     id: 'timeline',
     group: 'X',
     title: 'Read the home timeline',
-    line: !reading
-      ? 'Off'
-      : xAccount.connection
-        ? 'Before it posts or follows'
-        : 'Needs an X account',
+    line: !reading ? 'Off' : xAccount.connection ? 'When it wants to' : 'Needs an X account',
     tone: !reading ? 'off' : xAccount.connection ? 'on' : 'problem',
     content: (
       <TimelineDetail agentId={agentId} on={reading} connected={Boolean(xAccount.connection)} />

@@ -37,6 +37,7 @@ export function MissionLog({
             // What waits or is being written now belongs after the newest entry only.
             session={before ? { ...mission, waiting: [], preview: '' } : mission}
             agentName={agentName}
+            linked
           />
         </div>
       )}

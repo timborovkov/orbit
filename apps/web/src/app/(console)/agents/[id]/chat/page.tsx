@@ -49,7 +49,7 @@ export default async function AdminChatPage({
           <Link className="person-source-link" href={`${base}?tab=configure`}>
             Edit brief
           </Link>
-          <Link className="person-source-link" href={`${base}?tab=history`}>
+          <Link className="person-source-link" href={`${base}?tab=log`}>
             Activity
           </Link>
           <Link className="person-source-link" href={`${base}?tab=access`}>

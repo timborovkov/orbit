@@ -16,7 +16,6 @@ function stateLine(mission: Mission | null, lifecycle: LifecycleState): ReactNod
   if (!canAcceptBackgroundWork(lifecycle)) return 'It does nothing until you resume it.';
   if (!mission) return 'It starts by itself once it has a mission and a model.';
   if (mission.status === 'awake') return 'Working right now.';
-  if (mission.status === 'failed') return 'It stopped because of a problem. A message wakes it.';
   if (!mission.wakeAt) return 'Waiting until something arrives.';
   return (
     <>
@@ -49,11 +48,6 @@ export function AgentPlan({
       </div>
       <div className="panel-body">
         <p className="muted">{stateLine(mission, lifecycle)}</p>
-        {mission?.lastError && (
-          <p className="form-error" role="status">
-            {mission.lastError}
-          </p>
-        )}
         {mission?.plan ? (
           <p className="agent-plan-text">{mission.plan}</p>
         ) : (

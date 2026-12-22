@@ -62,10 +62,23 @@ const approvalRunId = sql<
   string | null
 >`coalesce(${actionIntents.runId}, ${introductionProposals.runId})`;
 
-const approvalPostJoin = and(
-  eq(sourceEvents.runId, approvalRunId),
-  eq(sourceEvents.agentId, actionIntents.agentId),
+/** A run names the post it worked on. In a session the action itself names the post. */
+const approvalPostJoin = eq(
+  sourceEvents.id,
+  sql`(
+    SELECT e.id FROM source_events e WHERE e.agent_id = ${actionIntents.agentId}
+      AND (e.run_id = ${approvalRunId} OR (${actionIntents.sessionId} IS NOT NULL
+        AND e.provider = 'x' AND e.provider_event_id = ${actionIntents.payload}->>'postId'))
+    ORDER BY e.ingested_at DESC LIMIT 1
+  )`,
 );
+
+/** The entry in the agent's log that asked for this, itself or through a delegated task. */
+const approvalLogEntry = sql<number | null>`(
+  SELECT split_part(CASE s.kind WHEN 'mission' THEN ${actionIntents.callKey} ELSE s.parent_call END, ':', 3)::int
+  FROM agent_sessions s LEFT JOIN agent_sessions parent ON parent.id = s.parent_id
+  WHERE s.id = ${actionIntents.sessionId} AND 'mission' IN (s.kind, parent.kind)
+)`;
 
 function describeApprovalPost(
   post: {
@@ -169,7 +182,7 @@ const recentFailure = (since: Date) =>
 
 async function loadAgentDirectory() {
   const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
-  const [team, presets, approvals, runStats] = await Promise.all([
+  const [team, presets, approvals, activity] = await Promise.all([
     db()
       .select({
         id: agents.id,
@@ -187,29 +200,35 @@ async function loadAgentDirectory() {
       .where(eq(actionIntents.reviewStatus, 'pending'))
       .groupBy(actionIntents.agentId),
     // One indexed lookup per agent on (agent_id, created_at), never a scan of all runs.
-    db().execute<{ agent_id: string; last_run_at: string | null; recent_failures: number }>(sql`
-      SELECT a.id AS agent_id,
-        (SELECT r.created_at FROM simulation_runs r WHERE r.agent_id = a.id
-          ORDER BY r.created_at DESC LIMIT 1) AS last_run_at,
+    db().execute<{
+      agent_id: string;
+      last_worked_at: string | null;
+      recent_failures: number;
+      problem: string | null;
+    }>(sql`
+      SELECT a.id AS agent_id, m.last_error AS problem,
+        greatest(
+          (SELECT r.created_at FROM simulation_runs r WHERE r.agent_id = a.id
+            ORDER BY r.created_at DESC LIMIT 1),
+          (SELECT e.created_at FROM session_entries e
+            WHERE e.session_id = m.id AND e.kind = 'assistant' ORDER BY e.seq DESC LIMIT 1)
+        ) AS last_worked_at,
         (SELECT count(*)::int FROM ${runs} WHERE ${runs.agentId} = a.id
           AND ${recentFailure(dayAgo)}) AS recent_failures
-      FROM agents a`),
+      FROM agents a LEFT JOIN agent_sessions m ON m.agent_id = a.id AND m.kind = 'mission'`),
   ]);
   const pendingByAgent = new Map(approvals.map((row) => [row.agentId, row.count]));
-  const runsByAgent = new Map(
-    [...runStats].map((row) => [
-      row.agent_id,
-      { lastRunAt: row.last_run_at, recentFailures: Number(row.recent_failures) },
-    ]),
-  );
+  const activityByAgent = new Map([...activity].map((row) => [row.agent_id, row]));
   return {
     team: team.map((agent) => {
-      const activity = runsByAgent.get(agent.id);
+      const work = activityByAgent.get(agent.id);
       return {
         ...agent,
         pendingApprovals: pendingByAgent.get(agent.id) ?? 0,
-        recentFailures: activity?.recentFailures ?? 0,
-        lastRunAt: activity?.lastRunAt ? new Date(activity.lastRunAt) : null,
+        recentFailures: Number(work?.recent_failures ?? 0),
+        /** Why its last step failed, until a later one works. */
+        problem: work?.problem ?? null,
+        lastWorkedAt: work?.last_worked_at ? new Date(work.last_worked_at) : null,
       };
     }),
     presets: presets.map(({ id, title, config }) => ({
@@ -282,6 +301,7 @@ export async function getApprovalsInbox(filterAgentId?: string, filterRunId?: st
         agentName: agents.name,
         agentLifecycle: agents.lifecycle,
         runId: approvalRunId,
+        logEntry: approvalLogEntry,
         introductionId: introductionProposals.id,
         assignedIntroduction: sql<boolean>`${introductionProposals.secondDisclosure}->>'sourceKind' = 'assignment'`,
         payload: actionIntents.payload,
@@ -497,7 +517,8 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
     countPendingApprovals(),
     db()
       .select({
-        count: sql<number>`count(*) filter (where ${inArray(runs.status, ['queued', 'running', 'awaiting_approval'])})::int`,
+        count: sql<number>`(count(*) filter (where ${inArray(runs.status, ['queued', 'running', 'awaiting_approval'])})
+          + (select count(*) from agent_sessions s where s.agent_id = ${id} and s.status = 'awake'))::int`,
         recentFailures: sql<number>`count(*) filter (where ${recentFailure(new Date(Date.now() - 86_400_000))})::int`,
       })
       .from(runs)

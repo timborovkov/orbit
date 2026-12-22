@@ -193,15 +193,30 @@ async function routineWeeks(agentId: string, since: Date) {
   );
 }
 
-/** Answers and posts that were decided on and wait for a delay, quiet hours or a daily limit. */
-async function delayedDeliveries(agentId: string) {
+function deliveryText(action: string, person: string | null) {
+  if (action === 'x.post') return 'Publishes a post';
+  if (action === 'x.follow') return `Follows ${person ?? 'someone'}`;
+  if (action === 'x.unfollow') return `Stops following ${person ?? 'someone'}`;
+  return `Answers ${person ?? 'a message'}`;
+}
+
+/**
+ * Answers and posts that were decided on and wait for a delay, quiet hours or a daily limit, of
+ * one agent or of all that are working.
+ */
+async function delayedDeliveries(agentId?: string) {
   const rows = await db().execute<{
     id: string;
+    agent_id: string;
+    agent: string;
+    lifecycle: string;
+    action: string;
     routine: string;
     at: string;
-    author: string | null;
+    person: string | null;
   }>(sql`
-    SELECT o.id, j.available_at AS at,
+    SELECT o.id, j.available_at AS at, o.agent_id, a.name AS agent, a.lifecycle,
+      o.action_type AS action,
       CASE o.action_type
         WHEN 'x.post' THEN 'x.publication'
         WHEN 'x.follow' THEN 'x.following'
@@ -211,8 +226,10 @@ async function delayedDeliveries(agentId: string) {
         ELSE CASE WHEN e.payload->>'kind' IN ('mention', 'own-post-reply', 'own-post-quote')
           THEN 'x.public-replies' ELSE 'x.discovery' END
       END AS routine,
-      coalesce('@' || e.author_username, '@' || t.peer_handle, m.sender) AS author
+      coalesce('@' || e.author_username, '@' || t.peer_handle, m.sender,
+        '@' || (i.payload->>'username')) AS person
     FROM outbound_actions o
+    JOIN agents a ON a.id = o.agent_id
     JOIN action_intents i ON i.id = o.intent_id
     JOIN jobs j ON j.id = o.job_id
     LEFT JOIN source_events e ON o.action_type = 'x.reply' AND e.agent_id = o.agent_id
@@ -220,10 +237,16 @@ async function delayedDeliveries(agentId: string) {
     LEFT JOIN x_dm_messages d ON d.intent_id = i.id
     LEFT JOIN x_dm_threads t ON t.id = d.thread_id
     LEFT JOIN email_messages m ON m.id::text = i.payload->>'emailMessageId'
-    WHERE o.agent_id = ${agentId} AND o.status = 'queued' AND j.available_at > now()
+    WHERE ${agentId ? sql`o.agent_id = ${agentId}` : sql`a.lifecycle IN ('live', 'shadow')`}
+      AND o.status = 'queued' AND j.available_at > now()
       AND o.action_type IN ('x.post', 'x.reply', 'x.follow', 'x.unfollow', 'x_dm.reply', 'email.send')
     ORDER BY j.available_at LIMIT 6`);
-  return [...rows].map((row) => ({ ...row, at: new Date(row.at) }));
+  return [...rows].map(({ agent_id, action, person, ...row }) => ({
+    ...row,
+    agentId: agent_id,
+    at: new Date(row.at),
+    text: deliveryText(action, person),
+  }));
 }
 
 /** Everything the console shows about an agent's routines apart from their settings. */
@@ -252,18 +275,19 @@ export type RoutineBoard = Awaited<ReturnType<typeof getRoutineBoard>>;
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
-/** The next reminders and wake-ups of every agent that is working. */
+/** The next reminders, wake-ups and waiting sends of every agent that is working. */
 export async function getComingUp() {
   await requireAdmin();
-  const rows = await db().execute<{
-    id: string;
-    agent_id: string;
-    agent: string;
-    lifecycle: string;
-    kind: 'schedule' | 'wake';
-    at: string;
-    text: string | null;
-  }>(sql`
+  const [rows, delayed] = await Promise.all([
+    db().execute<{
+      id: string;
+      agent_id: string;
+      agent: string;
+      lifecycle: string;
+      kind: 'schedule' | 'wake';
+      at: string;
+      text: string | null;
+    }>(sql`
     SELECT coming.*, a.name AS agent, a.lifecycle FROM (
       SELECT id, agent_id, 'schedule' AS kind, next_at AS at, left(text, 300) AS text
       FROM agent_schedules
@@ -273,14 +297,29 @@ export async function getComingUp() {
       WHERE kind = 'mission' AND status = 'sleeping' AND wake_at IS NOT NULL
     ) coming JOIN agents a ON a.id = coming.agent_id
     WHERE a.lifecycle IN ('live', 'shadow')
-    ORDER BY coming.at, coming.id LIMIT 6`);
-  return [...rows].map((row) => ({
-    id: row.id,
-    agentId: row.agent_id,
-    agent: row.agent,
-    practising: row.lifecycle !== 'live',
-    at: new Date(row.at),
-    text: sentence(plainTextSnippet(row.text ?? '', 120)) || 'Looks at its work again',
-    href: `/agents/${row.agent_id}?tab=${row.kind === 'schedule' ? 'schedules' : 'overview'}`,
-  }));
+    ORDER BY coming.at, coming.id LIMIT 6`),
+    delayedDeliveries(),
+  ]);
+  return [
+    ...[...rows].map((row) => ({
+      id: row.id,
+      agentId: row.agent_id,
+      agent: row.agent,
+      practising: row.lifecycle !== 'live',
+      at: new Date(row.at),
+      text: sentence(plainTextSnippet(row.text ?? '', 120)) || 'Looks at its work again',
+      href: `/agents/${row.agent_id}?tab=${row.kind === 'schedule' ? 'schedules' : 'overview'}`,
+    })),
+    ...delayed.map(({ id, agent, lifecycle, at, text, agentId, routine }) => ({
+      id,
+      agentId,
+      agent,
+      practising: lifecycle !== 'live',
+      at,
+      text,
+      href: `/agents/${agentId}?tab=routines&routine=${routine}`,
+    })),
+  ]
+    .toSorted((a, b) => a.at.getTime() - b.at.getTime())
+    .slice(0, 6);
 }

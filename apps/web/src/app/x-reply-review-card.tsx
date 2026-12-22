@@ -38,6 +38,8 @@ export function XReplyReviewCard({
   initiallyOpen: boolean;
 }) {
   const pendingLabel = draft.openedAt ? 'Opened on X · Pending' : 'Pending';
+  const work = draft.runId ? '?run=' + draft.runId : draft.sessionId && '?tab=log';
+  const source = work && '/agents/' + agentId + work;
   const label = draft.outcome ? stateLabels[draft.outcome.status] : pendingLabel;
   return (
     <article className="x-review-draft" id={'x-reply-' + draft.id}>
@@ -63,18 +65,16 @@ export function XReplyReviewCard({
             <PendingReplyReview agentId={agentId} draft={draft} />
           )}
           {draft.outcome ? (
-            draft.runId && (
-              <a className="x-review-original" href={'/agents/' + agentId + '?run=' + draft.runId}>
-                View originating run
+            source && (
+              <a className="x-review-original" href={source}>
+                See how it got here
               </a>
             )
           ) : (
             <details className="x-review-original">
               <summary>Original draft</summary>
               <p className="preserve-text">{draft.original}</p>
-              {draft.runId && (
-                <a href={'/agents/' + agentId + '?run=' + draft.runId}>View originating run</a>
-              )}
+              {source && <a href={source}>See how it got here</a>}
             </details>
           )}
         </div>

@@ -174,7 +174,7 @@ function ChatLog({ empty, children }: { empty: boolean; children: ReactNode }) {
         {empty && (
           <ConversationEmptyState
             title="No messages yet"
-            description="Start here, or open a run in History to ask about a specific decision."
+            description="Ask what it is doing or why, or what you want to change."
           />
         )}
         {children}
