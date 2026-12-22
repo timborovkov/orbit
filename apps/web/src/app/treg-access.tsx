@@ -3,12 +3,13 @@
 import { saveTregAccess, saveTregCredential } from '@/actions/research';
 import { saveTregCaps } from '@/actions/treg-catalog';
 import { AccessCredentialForms } from '@/app/access-credential-forms';
+import { PriceBadge } from '@/app/price-badge';
 import { TregCatalog } from '@/app/treg-catalog';
 import { WorkspaceForm } from '@/app/workspace-form';
-import { Field, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import type { assignedCatalog, recentTregActivity } from '@/lib/server/treg-catalog';
+import { sharedPrice } from '@/lib/tool-prices';
 import { isTregOperation, type TregKeySource, tregOperations } from '@/lib/treg';
 
 const keyLabels = {
@@ -39,7 +40,10 @@ export function TregAccess({
     <div className="research-access">
       <section aria-labelledby="treg-tools">
         <div className="editor-section-heading">
-          <h2 id="treg-tools">Company and people data</h2>
+          <div className="badged-title">
+            <h2 id="treg-tools">Company and people data</h2>
+            <PriceBadge price={sharedPrice(Object.keys(tregOperations))} />
+          </div>
           <p className="muted">
             Paid lookups from Treg. Each one the agent uses is charged to your Treg balance.
           </p>
@@ -52,21 +56,17 @@ export function TregAccess({
         >
           <input type="hidden" name="revision" value={revision} />
           <input type="hidden" name="agentId" value={agentId} />
-          <div className="research-tool-list">
+          <div className="setting-list">
             {Object.entries(tregOperations).map(([id, label]) => (
-              <Field
-                key={id}
-                orientation="horizontal"
-                className="research-tool-row items-center justify-between gap-4"
-              >
-                <FieldLabel htmlFor={id}>{label}</FieldLabel>
+              <div className="setting-switch" key={id}>
+                <label htmlFor={id}>{label}</label>
                 <Switch
                   id={id}
                   name="tools"
                   value={id}
                   defaultChecked={grants.has(id as keyof typeof tregOperations)}
                 />
-              </Field>
+              </div>
             ))}
           </div>
         </WorkspaceForm>

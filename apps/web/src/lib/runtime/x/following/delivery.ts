@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import type { Tx } from '@/lib/db';
 import type { ActionIntent, ChannelAction } from '@/lib/runtime/channels/types';
+import { xFailure } from '@/lib/runtime/x/credits';
 import {
   relationshipStatus,
   remoteFollowingCount,
@@ -161,7 +162,7 @@ export function followingAction(type: 'x.follow' | 'x.unfollow'): ChannelAction 
               retryAt: e instanceof XFollowingError ? e.retryAt : undefined,
               error:
                 e instanceof XFollowingError
-                  ? 'X rejected the relationship change.'
+                  ? xFailure(e.status, 'X rejected the relationship change.')
                   : attempted
                     ? 'Relationship change unconfirmed. Reconcile with X before retrying.'
                     : 'Could not verify the X relationship before sending.',

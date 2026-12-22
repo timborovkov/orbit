@@ -14,6 +14,7 @@ export function SettingSwitch({
   title,
   description,
   disabled = false,
+  badge,
   children,
 }: {
   action: (form: FormData) => Promise<{ error?: string; message?: string }>;
@@ -23,6 +24,8 @@ export function SettingSwitch({
   title: string;
   description: ReactNode;
   disabled?: boolean;
+  /** Beside the title and not part of its accessible name. */
+  badge?: ReactNode;
   children?: ReactNode;
 }) {
   const id = useId();
@@ -50,7 +53,10 @@ export function SettingSwitch({
   return (
     <div className="setting-switch">
       <div>
-        <label htmlFor={id}>{title}</label>
+        <div className="badged-title">
+          <label htmlFor={id}>{title}</label>
+          {badge}
+        </div>
         <p id={`${id}-description`} className="muted">
           {description}
         </p>

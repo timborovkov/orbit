@@ -7,8 +7,10 @@ import { saveBrowserTaskGrant, saveChannelGrant } from '@/actions/policy';
 import { BrowserAccountForm } from '@/app/browser-account-form';
 import { BrowserSiteForm } from '@/app/browser-site-form';
 import { formatBrowserTime } from '@/app/browser-time';
+import { PriceBadge } from '@/app/price-badge';
 import { SettingSwitch } from '@/app/setting-switch';
 import { getBrowserWorkspace } from '@/lib/server/browser-queries';
+import { toolPrice } from '@/lib/tool-prices';
 
 type AccountStatus = 'unknown' | 'active' | 'needs_login' | 'challenge' | 'failed';
 
@@ -93,6 +95,7 @@ export async function BrowserSettings({ agentId }: { agentId: string }) {
           enabled={browsingEnabled}
           title="Use a browser"
           description="Opens the sites below, logs in where you gave it an account, and works there."
+          badge={<PriceBadge price={toolPrice('browser.task')} />}
         />
         <SettingSwitch
           action={setBrowserOpenWebAction}
@@ -100,6 +103,7 @@ export async function BrowserSettings({ agentId }: { agentId: string }) {
           enabled={openWeb}
           title="Read any public page"
           description="It never logs in or changes anything there, and keeps no cookies."
+          badge={<PriceBadge price={toolPrice('browser.task')} />}
         />
         <SettingSwitch
           action={saveChannelGrant}
@@ -107,6 +111,7 @@ export async function BrowserSettings({ agentId }: { agentId: string }) {
           enabled={actingEnabled}
           title="Post on X and Reddit"
           description="It may publish there from its own browser, after the usual checks."
+          badge={<PriceBadge price={toolPrice('browser.submit')} />}
         />
       </div>
 

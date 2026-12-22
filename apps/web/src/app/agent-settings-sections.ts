@@ -12,6 +12,7 @@ import {
   ShieldBan,
   ShieldQuestion,
   SlidersHorizontal,
+  Tag,
 } from 'lucide-react';
 
 /** The parts of a template, which edits every default in one form. */
@@ -77,6 +78,13 @@ export const settingsSections = [
     title: 'Spending limits',
     icon: HandCoins,
     terms: 'budgets spend cost cap daily monthly usage requests',
+  },
+  {
+    id: 'prices',
+    category: control,
+    title: 'What things cost',
+    icon: Tag,
+    terms: 'price pricing free paid tools X API credits Firecrawl Treg',
   },
   {
     id: 'skills',

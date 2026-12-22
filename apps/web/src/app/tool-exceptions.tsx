@@ -42,7 +42,7 @@ export function ExceptionEditor({
   return (
     <fieldset disabled={!hydrated} className="min-w-0 space-y-4">
       {tools.length > 0 && (
-        <div className="rounded-lg border bg-muted/20 p-4 space-y-4">
+        <div className="grid gap-4 rounded-lg border bg-muted/20 p-4">
           <label className="grid gap-1 text-sm">
             Tool
             <ChoiceSelect

@@ -13,6 +13,7 @@ import { enqueueChannelEvent } from '@/lib/runtime/channels/ingest';
 import { configureRoutineJob } from '@/lib/runtime/routines/jobs';
 import { latestRoutineSetting } from '@/lib/runtime/routines/responses';
 import { X_PUBLISH_ROUTINE, X_REPLY_ROUTINE } from '@/lib/runtime/routines/settings';
+import { X_OUT_OF_CREDITS } from '@/lib/runtime/x/credits';
 import { DM_ACTION, DM_EVALUATE, DM_POLL } from '@/lib/runtime/x/dm/input';
 import { nextEditorialOpportunity } from '@/lib/runtime/x/editorial-policy';
 import { compareSnowflake } from '@/lib/runtime/x/fixture';
@@ -288,6 +289,7 @@ function mentionPollFailure(response: Response | null) {
   if (!response) return 'X did not respond. Orbit will retry.';
   if (response.ok)
     return 'X returned an invalid mentions response. Orbit will retry without advancing the cursor.';
+  if (response.status === 402) return X_OUT_OF_CREDITS;
   if (response.status === 401) return 'X declined authorization. Reconnect the account.';
   if (response.status === 403)
     return 'X denied mention access. Check app permissions and API access.';

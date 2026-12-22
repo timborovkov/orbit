@@ -1,3 +1,4 @@
+import { xFailure } from '@/lib/runtime/x/credits';
 import { resolvePostType } from '@/lib/runtime/x/discovery-filters/snapshot';
 import { compareSnowflake, snowflakeTime } from '@/lib/runtime/x/fixture';
 import { postMedia } from '@/lib/runtime/x/post-media';
@@ -20,7 +21,7 @@ export class XSearchRequestError extends Error {
   readonly retryAt?: Date;
 
   constructor(response: Response, detail: string) {
-    super(`X recent search failed (${response.status}): ${detail}`);
+    super(xFailure(response.status, `X recent search failed (${response.status}): ${detail}`));
     this.status = response.status;
     this.retryAt = xRetryAt(response);
   }
@@ -209,7 +210,10 @@ export function createLiveXSearchAdapter(
             headers: { Authorization: `Bearer ${bearer}`, Accept: 'application/json' },
             signal,
           });
-          if (!response.ok) throw new Error(`X user lookup failed (${response.status}).`);
+          if (!response.ok)
+            throw new Error(
+              xFailure(response.status, `X user lookup failed (${response.status}).`),
+            );
           return ((await response.json()) as { data?: UserPayload[] }).data ?? [];
         }),
       );

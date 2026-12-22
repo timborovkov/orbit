@@ -4,6 +4,7 @@ import { useState } from 'react';
 
 import { saveFirecrawlCredential, saveWebResearchAccess } from '@/actions/research';
 import { AccessCredentialForms } from '@/app/access-credential-forms';
+import { PriceBadge } from '@/app/price-badge';
 import { SeedListEditor } from '@/app/seed-list-editor';
 import { WorkspaceForm } from '@/app/workspace-form';
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
@@ -17,6 +18,7 @@ import {
   type WebTool,
 } from '@/lib/research';
 import type { WebResearchSeeds } from '@/lib/runtime/research/seeds';
+import { toolPrice } from '@/lib/tool-prices';
 
 const researchTools = [
   {
@@ -50,7 +52,13 @@ type ResearchGrants = {
   seeds: WebResearchSeeds;
 };
 
-function ResearchGrantSettings({ agentId, tools, scopes, seeds }: ResearchGrants) {
+function ResearchGrantSettings({
+  agentId,
+  tools,
+  scopes,
+  seeds,
+  keySource,
+}: ResearchGrants & { keySource: ResearchKeySource }) {
   const [enabled, setEnabled] = useState<Record<WebTool, boolean>>(() => ({
     [WEB_SEARCH]: tools.includes(WEB_SEARCH),
     [WEB_READ]: tools.includes(WEB_READ),
@@ -68,16 +76,17 @@ function ResearchGrantSettings({ agentId, tools, scopes, seeds }: ResearchGrants
         {(Object.keys(enabled) as WebTool[]).map((id) =>
           enabled[id] ? <input key={`tool-${id}`} type="hidden" name="tools" value={id} /> : null,
         )}
-        <div className="research-tool-list">
+        <div className="setting-list">
           {researchTools.map(({ id, label, description }) => (
-            <Field
-              orientation="horizontal"
-              key={id}
-              className="research-tool-row items-center justify-between gap-4"
-            >
-              <div className="space-y-1">
-                <FieldLabel htmlFor={id}>{label}</FieldLabel>
-                <FieldDescription id={id + '-description'}>{description}</FieldDescription>
+            <div className="setting-switch" key={id}>
+              <div>
+                <div className="badged-title">
+                  <label htmlFor={id}>{label}</label>
+                  <PriceBadge price={toolPrice(id, keySource)} />
+                </div>
+                <p id={id + '-description'} className="muted">
+                  {description}
+                </p>
               </div>
               <Switch
                 id={id}
@@ -88,7 +97,7 @@ function ResearchGrantSettings({ agentId, tools, scopes, seeds }: ResearchGrants
                   setEnabled((previous) => ({ ...previous, [id]: value }));
                 }}
               />
-            </Field>
+            </div>
           ))}
         </div>
 
@@ -158,6 +167,7 @@ export function ResearchAccess({
       <ResearchGrantSettings
         key={JSON.stringify([grants.tools, grants.scopes, grants.seeds])}
         {...grants}
+        keySource={keySource}
       />
       <section aria-labelledby="research-credential-heading">
         <div className="editor-section-heading">

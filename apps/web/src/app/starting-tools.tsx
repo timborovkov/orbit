@@ -3,6 +3,7 @@
 import { useState } from 'react';
 
 import { saveStartingTools } from '@/actions/tool-access';
+import { PriceBadge } from '@/app/price-badge';
 import { ExceptionEditor } from '@/app/tool-exceptions';
 import { useHydrated } from '@/app/use-hydrated';
 import { WorkspaceForm } from '@/app/workspace-form';
@@ -15,6 +16,7 @@ import {
   resolveStartingAccess,
   type ToolDefaults,
 } from '@/lib/tool-access';
+import { groupTools, sharedPrice, toolPrice } from '@/lib/tool-prices';
 
 export function StartingTools({
   options,
@@ -49,51 +51,70 @@ export function StartingTools({
       {template && <input type="hidden" name="template" value={template} />}
       <input type="hidden" name="revision" value={revision} />
       <input type="hidden" name="defaults" value={JSON.stringify(draft)} />
-      <div className="grid gap-2 sm:grid-cols-2">
-        {Object.entries(options).map(([id, label]) => (
-          <label
-            key={id}
-            className="flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm"
-          >
-            {label}
-            <ChoiceSelect
-              className="w-auto"
-              disabled={!hydrated}
-              value={removed.has(id) ? 'remove' : granted.has(id) ? 'grant' : ''}
-              onValueChange={(value) =>
-                setDraft({
-                  ...draft,
-                  grant: [
-                    ...draft.grant.filter((v) => v !== id),
-                    ...(value === 'grant' ? [id] : []),
-                  ],
-                  remove: [
-                    ...draft.remove.filter((v) => v !== id),
-                    ...(value === 'remove' ? [id] : []),
-                  ],
-                })
-              }
-              options={[
-                {
-                  value: '',
-                  label: template ? 'Inherit · ' + (inherited.has(id) ? 'on' : 'off') : 'Off',
-                },
-                { value: 'grant', label: 'Grant' },
-                ...(template ? [{ value: 'remove', label: 'Exclude' }] : []),
-              ]}
-            />
-          </label>
-        ))}
+      <div className="starting-tools">
+        {groupTools(Object.keys(options)).map(({ title, tools }) => {
+          const price = sharedPrice(tools);
+          return (
+            <section key={title} aria-label={title}>
+              <div className="badged-title">
+                <h3>{title}</h3>
+                <PriceBadge price={price} />
+              </div>
+              <ul className="price-list" role="list">
+                {tools.map((id) => (
+                  <li key={id}>
+                    <div className="badged-title">
+                      <span>{options[id]}</span>
+                      {!price && <PriceBadge price={toolPrice(id)} />}
+                    </div>
+                    <ChoiceSelect
+                      aria-label={options[id]}
+                      disabled={!hydrated}
+                      value={removed.has(id) ? 'remove' : granted.has(id) ? 'grant' : ''}
+                      onValueChange={(value) =>
+                        setDraft({
+                          ...draft,
+                          grant: [
+                            ...draft.grant.filter((v) => v !== id),
+                            ...(value === 'grant' ? [id] : []),
+                          ],
+                          remove: [
+                            ...draft.remove.filter((v) => v !== id),
+                            ...(value === 'remove' ? [id] : []),
+                          ],
+                        })
+                      }
+                      options={[
+                        {
+                          value: '',
+                          label: template
+                            ? 'Inherit · ' + (inherited.has(id) ? 'on' : 'off')
+                            : 'Off',
+                        },
+                        { value: 'grant', label: 'Grant' },
+                        ...(template ? [{ value: 'remove', label: 'Exclude' }] : []),
+                      ]}
+                    />
+                  </li>
+                ))}
+              </ul>
+            </section>
+          );
+        })}
       </div>
-      <h3 className="my-3">Blocked tools</h3>
-      <ExceptionEditor
-        labels={options}
-        tools={effective.enabledTools}
-        rules={draft.exceptions}
-        onChange={(exceptions) => setDraft({ ...draft, exceptions })}
-      />
+      {(effective.enabledTools.length > 0 || draft.exceptions.length > 0) && (
+        <section className="starting-blocks" aria-label="Blocked tools">
+          <h3>Blocked tools</h3>
+          <ExceptionEditor
+            labels={options}
+            tools={effective.enabledTools}
+            rules={draft.exceptions}
+            onChange={(exceptions) => setDraft({ ...draft, exceptions })}
+          />
+        </section>
+      )}
       {workspace.exceptions.map((rule) => (
-        <label key={exceptionKey(rule)} className="flex gap-2 text-sm">
+        <label key={exceptionKey(rule)} className="flex gap-2 px-5 pb-3 text-sm">
           <input
             type="checkbox"
             disabled={!hydrated}
