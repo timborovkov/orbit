@@ -13,6 +13,9 @@ import { currentPrincipal, requirePrincipalScope, type Scope } from '@/lib/princ
 import { derivedKey } from '@/lib/runtime/secrets';
 import { audit, sessions } from '@/lib/schema';
 
+/** Shared by the stored session and its cookie, so neither outlives the other. */
+const SESSION_SECONDS = 7 * 24 * 60 * 60;
+
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 function matches(a: string, b: string) {
   return timingSafeEqual(Buffer.from(hash(a)), Buffer.from(hash(b)));
@@ -100,14 +103,14 @@ async function createSession() {
       tokenHash: hash(token),
       email: config.ORBIT_ADMIN_EMAIL,
       credentialHash: passwordFingerprint(config),
-      expiresAt: new Date(Date.now() + 8 * 3600000),
+      expiresAt: new Date(Date.now() + SESSION_SECONDS * 1000),
     });
   (await cookies()).set('orbit-session', token, {
     httpOnly: true,
     secure: new URL(config.APP_URL).protocol === 'https:',
     sameSite: 'strict',
     path: '/',
-    maxAge: 8 * 3600,
+    maxAge: SESSION_SECONDS,
   });
 }
 
