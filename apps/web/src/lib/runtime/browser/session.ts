@@ -537,7 +537,11 @@ export class BrowserSession {
     readonly sessionId: string,
     private readonly context: BrowserContext,
     page: Page,
-    private readonly owner: { runId?: string | null; intentId?: string | null },
+    private readonly owner: {
+      runId?: string | null;
+      agentSessionId?: string;
+      intentId?: string | null;
+    },
     private readonly signal: AbortSignal,
     private readonly lease: { renew: ReturnType<typeof setInterval> },
     /** The profile generation this session loaded; saving drops sites reset since. */
@@ -564,13 +568,14 @@ export class BrowserSession {
     holder: string;
     signal: AbortSignal;
     runId?: string | null;
+    agentSessionId?: string;
     intentId?: string | null;
     waitMs?: number;
     /** Submit mode: the approved action. Only a request for this target is published. */
     submission?: BrowserSubmitPlan;
     /**
-     * Whether full control may change the site in this session: the agent is live, the run is
-     * a real one and outbound actions are not paused. Otherwise the session only reads.
+     * Whether full control may change the site in this session: the agent is live, the work is
+     * not a test and outbound actions are not paused. Otherwise the session only reads.
      */
     mayWrite?: boolean;
   }) {
@@ -621,7 +626,11 @@ export class BrowserSession {
         sessionId,
         context,
         page,
-        { runId: options.runId, intentId: options.intentId },
+        {
+          runId: options.runId,
+          agentSessionId: options.agentSessionId,
+          intentId: options.intentId,
+        },
         signal,
         lease,
         generation,
@@ -1345,6 +1354,7 @@ export class BrowserSession {
         agentId: this.agentId,
         sessionId: this.sessionId,
         runId: this.owner.runId ?? null,
+        agentSessionId: this.owner.agentSessionId ?? null,
         intentId: this.owner.intentId ?? null,
         site: this.site.key,
         purpose: this.purpose,
@@ -1360,13 +1370,16 @@ export class BrowserSession {
       await tx.insert(policyDecisions).values({
         agentId: this.agentId,
         runId: this.owner.runId ?? null,
+        sessionId: this.owner.agentSessionId ?? null,
         actionType: BROWSER_WRITE,
         decision: 'allow',
         reasons: [
           `Full control on ${this.site.label}: ${action} sent ${writes} ${writes === 1 ? 'change' : 'changes'}.`,
         ],
         intentId: this.owner.intentId ?? null,
-        actor: this.owner.runId ? `run:${this.owner.runId}` : 'system:browser',
+        actor: this.owner.agentSessionId
+          ? `session:${this.owner.agentSessionId}`
+          : 'system:browser',
       });
     });
   }
