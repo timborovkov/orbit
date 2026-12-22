@@ -108,7 +108,13 @@ async function stopTakeover(agentId: string, handedBack = false) {
   if (!entry) return;
   forget(agentId);
   const { session } = entry;
-  const page = handedBack ? undefined : await session.observe().catch(() => undefined);
+  // A page whose script hangs never answers; it must not keep the browser or a shutdown waiting.
+  const page = handedBack
+    ? undefined
+    : await Promise.race([
+        session.observe().catch(() => undefined),
+        new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 3000)),
+      ]);
   await session.record('takeover handed back').catch(() => undefined);
   await session.close(true);
   const account = await loadBrowserAccount(agentId, session.site.key);

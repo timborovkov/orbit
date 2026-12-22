@@ -235,6 +235,7 @@ export async function setBrowserAccountStatus(
       and(
         eq(browserAccounts.id, account.id),
         eq(browserAccounts.username, account.username),
+        eq(browserAccounts.handle, account.handle),
         eq(browserAccounts.encryptedPassword, account.encryptedPassword),
         sql`${browserAccounts.encryptedTotpSecret} is not distinct from ${account.encryptedTotpSecret}`,
       ),
