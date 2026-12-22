@@ -1,339 +1,59 @@
-import { afterAll, beforeEach, expect, spyOn, test } from 'bun:test';
-import { randomUUID } from 'node:crypto';
-
-import postgres from 'postgres';
+import { afterAll, beforeAll, beforeEach, expect, test } from 'bun:test';
 
 import './shim-server-only';
 
-import { budgetDefaults } from '@/lib/budgets';
-import { closeDb, db } from '@/lib/db';
+import { db } from '@/lib/db';
 import { runAsPrincipal } from '@/lib/principal';
-import { claimJobs, enqueueJob } from '@/lib/queue/jobs';
 import { scheduleChannelWork } from '@/lib/runtime/channels/registry';
 import { configSchema } from '@/lib/runtime/config';
-import { processOutboundJob } from '@/lib/runtime/outbound/process';
-import { CHANNEL_OUTBOUND_JOB } from '@/lib/runtime/outbound/types';
-import { encryptCredential, encryptSecret } from '@/lib/runtime/secrets';
-import { runSession } from '@/lib/runtime/sessions/engine';
-import { createSession, ensureMission, postEvent } from '@/lib/runtime/sessions/store';
 import { DM_POLL } from '@/lib/runtime/x/dm/input';
 import { processDmPoll } from '@/lib/runtime/x/dm/poll';
 import { syncFollowing } from '@/lib/runtime/x/following/work';
 import { processXMentions } from '@/lib/runtime/x/mentions';
 import { processXOwnReplies } from '@/lib/runtime/x/own-replies';
 import { xReader, XReadLimitError } from '@/lib/runtime/x/reads';
-import { xReplySecretSubject } from '@/lib/runtime/x/reply';
 import { xReplyKey } from '@/lib/runtime/x/reply-input';
 import { X_FOLLOWING_JOB, X_MENTIONS_JOB, X_OWN_REPLIES_JOB } from '@/lib/runtime/x/types';
-import { persistLifecycle } from '@/lib/server/lifecycle-mutations';
 import { setManualXReplyReview } from '@/lib/server/manual-x-reply-cutover';
 import { getXReplyReviews, reviewXReply } from '@/lib/server/manual-x-reply-reviews';
-import { recordConsent, reviewProposedAction } from '@/lib/server/policy-mutations';
+import { reviewProposedAction } from '@/lib/server/policy-mutations';
 
-const databaseUrl =
-  process.env.TEST_DATABASE_URL ??
-  process.env.DATABASE_URL ??
-  'postgres://orbit:orbit_dev@localhost:5432/orbit_test';
-process.env.DATABASE_URL = databaseUrl;
-process.env.APP_URL = 'http://localhost:3000';
-process.env.ORBIT_ENCRYPTION_KEY = 'a'.repeat(64);
-process.env.X_BEARER_TOKEN = 'fixture-app-token';
+import {
+  acceptWrites,
+  admin,
+  type Agent,
+  call,
+  check,
+  consent,
+  deliver,
+  findPost,
+  finish,
+  inbox,
+  intents,
+  mentions,
+  minutesAgo,
+  newId,
+  readsToday,
+  receiveMention,
+  resetXApi,
+  seed,
+  signal,
+  sql,
+  start,
+  testSession,
+  user,
+  xApi,
+  xPost,
+} from './x-session-harness';
 
-const sql = postgres(databaseUrl);
-const [controls] = await sql`SELECT paused FROM controls WHERE id=1`;
-await sql`UPDATE controls SET paused=false WHERE id=1`;
-const admin = 'admin@example.test';
-const signal = new AbortController().signal;
-const agentIds: string[] = [];
-
-/** Every request the X fixture received since the test began. */
-let requests: { method: string; url: URL; body: unknown }[] = [];
-let answer: (url: URL, body: unknown, method: string) => unknown = () => ({ data: [], meta: {} });
-const x = spyOn(globalThis, 'fetch').mockImplementation(
-  Object.assign(
-    (input: string | URL | Request, init?: RequestInit) => {
-      const url = new URL(input instanceof Request ? input.url : input);
-      if (url.hostname !== 'api.x.com') throw new Error(`Unexpected request to ${url.hostname}`);
-      const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined;
-      const method = init?.method ?? 'GET';
-      requests.push({ method, url, body });
-      const reply = answer(url, body, method);
-      return Promise.resolve(reply instanceof Response ? reply : Response.json(reply));
-    },
-    { preconnect: () => undefined },
-  ),
-);
-
-beforeEach(() => {
-  requests = [];
-  answer = () => ({ data: [], meta: {} });
-});
-
-afterAll(async () => {
-  for (const id of agentIds) {
-    await persistLifecycle(admin, id, 'stopped');
-    await sql`DELETE FROM jobs WHERE payload->>'agentId'=${id} AND status IN ('pending','claimed')`;
-  }
-  await sql`UPDATE controls SET paused=${controls.paused} WHERE id=1`;
-  x.mockRestore();
-  await sql.end();
-  await closeDb();
-});
-
-let accounts = Number(String(Date.now()).slice(-9));
-async function seed({
-  tools = [],
-  approve = [],
-  lifecycle = 'live',
-  budgets = {},
-  config = {},
-  scopes = [],
-}: {
-  tools?: string[];
-  approve?: string[];
-  lifecycle?: string;
-  budgets?: object;
-  config?: object;
-  scopes?: string[];
-} = {}) {
-  const id = randomUUID();
-  agentIds.push(id);
-  const account = String(7_000_000_000 + accounts++);
-  await sql`INSERT INTO agents(id,name,mission,lifecycle,budgets,enabled_tools,approval_tools)
-    VALUES(${id},'X agent','Fixture',${lifecycle},
-      ${sql.json({ ...budgetDefaults, dailySpendCents: null, monthlySpendCents: null, ...budgets })},
-      ${sql.json(tools)},${sql.json(approve)})`;
-  const saved = {
-    name: 'X agent',
-    limits: { responseDelaySeconds: 0 },
-    routines: {
-      'x.public-replies': { enabled: true, mode: 'automatic', delaySeconds: 0 },
-      'x.publication': { enabled: true, mode: 'automatic' },
-    },
-    ...config,
-  };
-  const [version] = await sql<{ id: string }[]>`
-    INSERT INTO agent_configurations(agent_id,version,config,actor)
-    SELECT ${id},1,config || ${sql.json(saved)},'test' FROM templates WHERE id='support'
-    RETURNING id`;
-  await sql`INSERT INTO agent_credentials VALUES(${id},${encryptCredential(id, 'fixture')})`;
-  const [connection] = await sql<{ connection_id: string }[]>`
-    INSERT INTO x_reply_credentials(agent_id,user_id,username,encrypted_token,ai_reply_approved_at,
-      ai_reply_approved_by,oauth_scopes)
-    VALUES(${id},${account},'orbit_fixture',
-      ${encryptSecret(xReplySecretSubject(id), 'fixture-user-token')},now(),${admin},${scopes})
-    RETURNING connection_id`;
-  return { id, account, connectionId: connection.connection_id, versionId: version.id };
-}
-type Agent = Awaited<ReturnType<typeof seed>>;
-
-const missionOf = async (agent: Agent) => {
-  const id = await db().transaction((tx) => ensureMission(tx, agent.id));
-  if (!id) throw new Error('The agent has no configuration.');
-  return id;
-};
-const plain = <T extends object>(rows: Iterable<T>) => [...rows].map((row) => ({ ...row }));
-const inbox = async (agent: Agent) =>
-  plain(
-    await sql<{ key: string; type: string; source: string; body: string }[]>`
-    SELECT i.key,i.type,i.source,i.body FROM session_inbox i JOIN agent_sessions s ON s.id=i.session_id
-    WHERE s.agent_id=${agent.id} AND i.type<>'message'
-    ORDER BY i.created_at,i.id`,
-  );
-const readsToday = async (agent: Agent) => {
-  const [usage] = await sql<{ x_reads: number }[]>`
-    SELECT x_reads FROM usage_counters WHERE agent_id=${agent.id} AND period='day'`;
-  return usage?.x_reads ?? 0;
-};
-const consent = (agent: Agent, author: string) =>
-  recordConsent({
-    actor: admin,
-    agentId: agent.id,
-    recipient: `x:${author}`,
-    scope: 'x.reply',
-    evidence: 'They asked for an answer.',
-    granted: true,
-  });
-
-type Offered = { function: { name: string; description: string } }[];
-
-/** Wake a session, let the model make one call through the real engine, and read its result. */
-async function call(agent: Agent, tool: string, input: unknown, session?: string) {
-  const sessionId = session ?? (await missionOf(agent));
-  await db().transaction((tx) =>
-    postEvent(tx, sessionId, {
-      key: randomUUID(),
-      source: 'administrator',
-      type: 'message',
-      body: 'Carry on.',
-    }),
-  );
-  const [{ job_id: jobId }] = await sql<{ job_id: string }[]>`
-    SELECT job_id FROM agent_sessions WHERE id=${sessionId}`;
-  let offered: Offered = [];
-  let step = 0;
-  const model = Object.assign(
-    async (target: string | URL | Request, init?: RequestInit) => {
-      const address = target instanceof Request ? target.url : String(target);
-      const quoted = /models\/(.+)\/endpoints$/.exec(address);
-      if (quoted)
-        return Response.json({
-          data: {
-            id: quoted[1],
-            endpoints: [
-              {
-                tag: 'fixture',
-                context_length: 200_000,
-                supported_parameters: ['tools', 'tool_choice', 'max_tokens'],
-                pricing: { prompt: '0.000003', completion: '0.000015' },
-              },
-            ],
-          },
-        });
-      offered = (JSON.parse(init?.body as string) as { tools: Offered }).tools;
-      const calling = step++ === 0 && offered.some((entry) => entry.function.name === tool);
-      return Response.json({
-        id: 'fixture',
-        model: 'fixture',
-        choices: [
-          {
-            index: 0,
-            finish_reason: calling ? 'tool_calls' : 'stop',
-            message: {
-              role: 'assistant',
-              content: calling ? '' : 'Done.',
-              tool_calls: calling
-                ? [
-                    {
-                      id: 'call_0',
-                      type: 'function',
-                      function: { name: tool, arguments: JSON.stringify(input) },
-                    },
-                  ]
-                : undefined,
-            },
-          },
-        ],
-        usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15, cost: 0.001 },
-      });
-    },
-    { preconnect: () => undefined },
-  );
-  await runSession({ id: jobId, payload: { sessionId } }, signal, { fetchImpl: model });
-  await sql`UPDATE jobs SET status='completed' WHERE id=${jobId}`;
-  const [made] = await sql<{ output: { result: Record<string, unknown> } }[]>`
-    SELECT output FROM session_tool_calls WHERE session_id=${sessionId} AND tool=${tool}
-    ORDER BY seq DESC LIMIT 1`;
-  return {
-    result: made?.output.result,
-    offered: new Map(offered.map((entry) => [entry.function.name, entry.function.description])),
-  };
-}
+beforeAll(start);
+beforeEach(resetXApi);
+afterAll(finish);
 
 const reviews = (agent: Agent) =>
   runAsPrincipal({ actor: admin, scope: 'operate', credentialId: 'session-x' }, () =>
     getXReplyReviews(agent.id, false, 1),
   );
-
-const testSession = (agent: Agent) =>
-  db().transaction((tx) =>
-    createSession(tx, {
-      agentId: agent.id,
-      configurationId: agent.versionId,
-      kind: 'playground',
-      simulated: true,
-      objective: 'Fixture',
-      actor: admin,
-    }),
-  );
-
-const intents = async (agent: Agent) =>
-  plain(await sql`SELECT * FROM action_intents WHERE agent_id=${agent.id} ORDER BY created_at`);
-
-/** Do what the worker does with the agent's next delivery. */
-async function deliver(agent: Agent) {
-  await sql`UPDATE jobs SET available_at=now() - interval '1 second' WHERE type=${CHANNEL_OUTBOUND_JOB}
-    AND status='pending' AND payload->>'outboundId' IN (SELECT id::text FROM outbound_actions WHERE agent_id=${agent.id})`;
-  for (const job of await claimJobs({
-    workerId: 'session-x',
-    types: [CHANNEL_OUTBOUND_JOB],
-    limit: 50,
-  }))
-    await processOutboundJob(job, signal);
-  const [sent] =
-    await sql`SELECT * FROM outbound_actions WHERE agent_id=${agent.id} ORDER BY created_at DESC LIMIT 1`;
-  return sent;
-}
-
-/** A claimed job of this type, as the worker hands it to its handler. */
-async function check(agent: Agent, type: string) {
-  await sql`DELETE FROM jobs WHERE type=${type}`;
-  await db().transaction((tx) =>
-    enqueueJob(tx, {
-      type,
-      payload: { agentId: agent.id, connectionId: agent.connectionId },
-      maxAttempts: 20,
-    }),
-  );
-  const [job] = await claimJobs({ workerId: 'session-x', types: [type] });
-  return job;
-}
-
-// X post ids carry their time.
-let postIds = BigInt(Date.now() - 1_288_834_974_657) << 22n;
-const newId = () => String(++postIds);
-const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
-
-function xPost(id: string, author: string, text: string, extra: object = {}) {
-  return {
-    id,
-    author_id: author,
-    conversation_id: id,
-    text,
-    created_at: minutesAgo(10),
-    ...extra,
-  };
-}
-const user = (id: string, username = `user${id.slice(-6)}`) => ({
-  id,
-  username,
-  name: 'A person',
-  protected: false,
-});
-const mentions = (agent: Agent) => ({ entities: { mentions: [{ id: agent.account }] } });
-
-/** A post that mentions the account, received through the regular check. */
-async function receiveMention(agent: Agent, author: string, text = 'What do you think?') {
-  const id = newId();
-  answer = () => ({
-    data: [xPost(id, author, `@orbit_fixture ${text}`, mentions(agent))],
-    includes: { users: [user(author)] },
-    meta: {},
-  });
-  await processXMentions(await check(agent, X_MENTIONS_JOB), signal);
-  return id;
-}
-
-/** A post the agent found by itself. */
-async function findPost(agent: Agent, author: string, extra: object = mentions(agent)) {
-  const id = newId();
-  answer = () => ({
-    data: [xPost(id, author, 'Which tool keeps a work history?', extra)],
-    includes: { users: [user(author)] },
-    meta: {},
-  });
-  await call(agent, 'x_search_posts', { query: `"work history" ${id}` });
-  return id;
-}
-
-/** X accepts everything and reports the post that a reply is checked against. */
-function acceptWrites(agent: Agent, author: string) {
-  answer = (url, body) => {
-    if (body) return { data: { id: newId() } };
-    const id = url.pathname.split('/').at(-1) ?? '';
-    return { data: { id, author_id: author, ...mentions(agent) } };
-  };
-}
 
 test('a search returns new posts once, remembers them and counts what X billed', async () => {
   const agent = await seed({
@@ -341,7 +61,7 @@ test('a search returns new posts once, remembers them and counts what X billed',
     config: { xSearchQueries: ['work history', 'standup notes'] },
   });
   const id = newId();
-  answer = () => ({
+  xApi.answer = () => ({
     data: [xPost(id, '501', 'Which tool keeps a work history?')],
     includes: { users: [user('501', 'ada')] },
     meta: {},
@@ -360,12 +80,12 @@ test('a search returns new posts once, remembers them and counts what X billed',
   });
   expect(found.offered.get('x_search_posts')).toContain('"work history", "standup notes"');
   expect(await readsToday(agent)).toBe(2);
-  expect(requests[0].url.searchParams.get('since_id')).toBeNull();
+  expect(xApi.requests[0].url.searchParams.get('since_id')).toBeNull();
 
   await call(agent, 'x_search_posts', { query: 'work history' });
-  expect(requests[1].url.searchParams.get('since_id')).toBe(id);
+  expect(xApi.requests[1].url.searchParams.get('since_id')).toBe(id);
   await call(agent, 'x_search_posts', { query: 'work history', includeSeen: true });
-  expect(requests[2].url.searchParams.get('since_id')).toBeNull();
+  expect(xApi.requests[2].url.searchParams.get('since_id')).toBeNull();
   // A post the agent found by itself does not come back to it as an event.
   expect(await inbox(agent)).toHaveLength(0);
 });
@@ -382,7 +102,7 @@ test('suggested searches that are switched off are not suggested', async () => {
 test('the daily read limit stops the agent’s tools and its inbox until it renews', async () => {
   const agent = await seed({ tools: ['x.reply', 'x.engage'], budgets: { dailyXReads: 130 } });
   const author = '601';
-  answer = (url) => ({
+  xApi.answer = (url) => ({
     data: Array.from({ length: Number(url.searchParams.get('max_results')) }, () =>
       xPost(newId(), author, 'A post'),
     ),
@@ -391,13 +111,13 @@ test('the daily read limit stops the agent’s tools and its inbox until it rene
   });
   // The limit leaves room for a small page with everything X may bill for it, not for fifty posts.
   await call(agent, 'x_search_posts', { query: 'one', limit: 50 });
-  const size = Number(requests[0].url.searchParams.get('max_results'));
+  const size = Number(xApi.requests[0].url.searchParams.get('max_results'));
   expect(size).toBeGreaterThanOrEqual(10);
   expect(size).toBeLessThan(50);
   expect(await readsToday(agent)).toBeLessThanOrEqual(130);
 
   await sql`UPDATE usage_counters SET x_reads=100 WHERE agent_id=${agent.id}`;
-  const sent = requests.length;
+  const sent = xApi.requests.length;
   const refused = await call(agent, 'x_search_posts', { query: 'two' });
   const renewal = new Date();
   renewal.setUTCHours(24, 0, 0, 0);
@@ -405,7 +125,7 @@ test('the daily read limit stops the agent’s tools and its inbox until it rene
   expect(await processXMentions(await check(agent, X_MENTIONS_JOB), signal)).toEqual({
     deferUntil: renewal,
   });
-  expect(requests).toHaveLength(sent);
+  expect(xApi.requests).toHaveLength(sent);
   expect(await readsToday(agent)).toBeLessThanOrEqual(130);
   const [status] =
     await sql`SELECT mentions_poll_result FROM x_reply_credentials WHERE agent_id=${agent.id}`;
@@ -419,7 +139,7 @@ test('parallel reads cannot pass the limit together', async () => {
       () => 'read',
       (error: unknown) => error instanceof XReadLimitError,
     );
-  answer = () => ({ data: [1, 2, 3, 4].map((id) => ({ id })) });
+  xApi.answer = () => ({ data: [1, 2, 3, 4].map((id) => ({ id })) });
   const outcomes = await Promise.all([lookup(), lookup(), lookup(), lookup()]);
   expect(outcomes.filter((outcome) => outcome === 'read')).toHaveLength(2);
   expect(outcomes.filter((outcome) => outcome === true)).toHaveLength(2);
@@ -446,7 +166,7 @@ test('a mention reaches the inbox once and the answer goes out once', async () =
   });
   acceptWrites(agent, author);
   expect(await deliver(agent)).toMatchObject({ status: 'sent' });
-  expect(requests.filter(({ method }) => method === 'POST').map(({ body }) => body)).toEqual([
+  expect(xApi.requests.filter(({ method }) => method === 'POST').map(({ body }) => body)).toEqual([
     { text: 'Happy to help.', reply: { in_reply_to_tweet_id: postId }, made_with_ai: true },
   ]);
 
@@ -488,9 +208,9 @@ test('answers and uninvited replies are allowed separately, whatever the agent c
     status: 'queued',
   });
   // Mentions are only read for an agent that may answer them.
-  requests = [];
+  xApi.requests = [];
   await receiveMention(joining, author);
-  expect(requests).toHaveLength(0);
+  expect(xApi.requests).toHaveLength(0);
 });
 
 test('approval and dispatch check the permission of an uninvited reply again', async () => {
@@ -534,7 +254,7 @@ test('a post found by search that later addresses the account counts as an arriv
   const author = newId();
   const agent = await seed({ tools: ['x.reply', 'x.engage'] });
   const postId = await findPost(agent, author);
-  answer = () => ({
+  xApi.answer = () => ({
     data: [xPost(postId, author, '@orbit_fixture hello', mentions(agent))],
     includes: { users: [user(author)] },
     meta: {},
@@ -545,14 +265,14 @@ test('a post found by search that later addresses the account counts as an arriv
 
 test('replies in the agent’s own threads reach its inbox', async () => {
   const agent = await seed({ tools: ['x.reply', 'x.post'] });
-  answer = () => ({ data: { id: newId() } });
+  xApi.answer = () => ({ data: { id: newId() } });
   expect(
     (await call(agent, 'x_post', { text: 'We shipped the work history.' })).result,
   ).toMatchObject({ status: 'queued' });
   const root = await deliver(agent);
   expect(root).toMatchObject({ status: 'sent' });
   const commentId = newId();
-  answer = () => ({
+  xApi.answer = () => ({
     data: [
       xPost(commentId, '777', 'Does it export?', {
         conversation_id: root.provider_message_id,
@@ -591,14 +311,14 @@ test('nothing is read for an agent that is paused or has no use for it', async (
     await processXOwnReplies(await check(agent, X_OWN_REPLIES_JOB), signal);
     await syncFollowing(await check(agent, X_FOLLOWING_JOB), signal);
   }
-  expect(requests).toHaveLength(0);
+  expect(xApi.requests).toHaveLength(0);
 });
 
 test('a session in a test reads X but changes nothing', async () => {
   const agent = await seed({ tools: ['x.reply', 'x.engage', 'x.post', 'social.feed'] });
   const sessionId = await testSession(agent);
   const postId = newId();
-  answer = () => ({
+  xApi.answer = () => ({
     data: [xPost(postId, '888', 'A post')],
     includes: { users: [user('888')] },
     meta: {},
@@ -702,7 +422,7 @@ test('a direct message reaches the inbox and its answer keeps to the reply mode'
     includes: { users: [{ id: peer, username: 'visitor' }] },
     meta: {},
   };
-  answer = () => page;
+  xApi.answer = () => page;
   await processDmPoll(await check(agent, DM_POLL), signal);
   await processDmPoll(await check(agent, DM_POLL), signal);
   const events = await inbox(agent);
@@ -714,10 +434,10 @@ test('a direct message reaches the inbox and its answer keeps to the reply mode'
   expect((await call(agent, 'x_dm_reply', { messageId, text: 'Of course.' })).result).toMatchObject(
     { status: 'queued' },
   );
-  answer = (_, body) =>
+  xApi.answer = (_, body) =>
     body ? { data: { dm_event_id: newId(), dm_conversation_id: conversation } } : page;
   expect(await deliver(agent)).toMatchObject({ status: 'sent' });
-  expect(requests.at(-1)?.body).toEqual({ text: 'Of course.\n\nReply STOP to opt out.' });
+  expect(xApi.requests.at(-1)?.body).toEqual({ text: 'Of course.\n\nReply STOP to opt out.' });
   expect((await call(agent, 'x_dm_reply', { messageId, text: 'Twice?' })).result).not.toMatchObject(
     { status: 'queued' },
   );
@@ -729,15 +449,18 @@ test('the agent follows with a reason, within the limit, and only unfollows its 
     scopes: ['follows.read', 'follows.write', 'users.read', 'tweet.read'],
     config: { routines: { 'x.following': { following: { target: 1, cap: 2 } } } },
   });
-  answer = () => ({ data: [{ id: '4001', username: 'colleague' }], meta: { result_count: 1 } });
+  xApi.answer = () => ({
+    data: [{ id: '4001', username: 'colleague' }],
+    meta: { result_count: 1 },
+  });
   const next = await syncFollowing(await check(agent, X_FOLLOWING_JOB), signal);
   expect(next?.deferUntil.getTime()).toBeGreaterThan(Date.now() + 6 * 86_400_000);
-  expect(requests).toHaveLength(1);
+  expect(xApi.requests).toHaveLength(1);
 
   expect(
     (await call(agent, 'x_unfollow', { username: 'colleague', reason: 'Quiet' })).result,
   ).toHaveProperty('error');
-  answer = () => ({ data: { id: '4002', username: 'source' } });
+  xApi.answer = () => ({ data: { id: '4002', username: 'source' } });
   expect(
     (await call(agent, 'x_follow', { username: '@Source', reason: 'Posts primary data' })).result,
   ).toMatchObject({ status: 'queued' });
@@ -746,7 +469,7 @@ test('the agent follows with a reason, within the limit, and only unfollows its 
   ).toEqual({ error: expect.stringContaining('limit of 2') });
 
   let follows = false;
-  answer = (url, body, method) => {
+  xApi.answer = (url, body, method) => {
     if (method === 'DELETE') return { data: { following: false } };
     if (body) return { data: { following: false, pending_follow: true } };
     if (url.pathname.endsWith(`/${agent.account}`))
@@ -756,7 +479,7 @@ test('the agent follows with a reason, within the limit, and only unfollows its 
     };
   };
   expect(await deliver(agent)).toMatchObject({ status: 'sent' });
-  expect(requests.filter(({ method }) => method === 'POST')).toHaveLength(1);
+  expect(xApi.requests.filter(({ method }) => method === 'POST')).toHaveLength(1);
   follows = true;
   expect((await call(agent, 'x_list_following', {})).result).toMatchObject({
     total: 2,
@@ -783,7 +506,7 @@ test('the agent follows with a reason, within the limit, and only unfollows its 
   const [again] = (await intents(agent)).slice(-1);
   await reviewProposedAction(admin, agent.id, again.id, 'approved');
   expect(await deliver(agent)).toMatchObject({ status: 'sent' });
-  expect(requests.filter(({ method }) => method === 'DELETE')).toHaveLength(1);
+  expect(xApi.requests.filter(({ method }) => method === 'DELETE')).toHaveLength(1);
   expect(
     await sql`SELECT target_id FROM x_following WHERE agent_id=${agent.id} AND managed`,
   ).toHaveLength(0);

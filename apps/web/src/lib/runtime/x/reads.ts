@@ -131,5 +131,5 @@ export function xReader(agentId: string, tx?: Tx, fetchImpl: typeof fetch = fetc
     );
     return response;
   };
-  return read;
+  return Object.assign(read, fetchImpl);
 }
