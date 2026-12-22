@@ -1361,6 +1361,8 @@ const memoryEvidenceColumns = () => ({
   personIdentityId: uuid('person_identity_id'),
   observedAt: timestamp('observed_at', { withTimezone: true }).notNull(),
 });
+/** Every message and post the agent received. */
+export const messageEvidence = pgView('message_evidence', memoryEvidenceColumns()).existing();
 export const runMemoryEvidence = pgView('run_memory_evidence', memoryEvidenceColumns()).existing();
 export const memoryEvidence = pgView('memory_evidence', memoryEvidenceColumns()).existing();
 

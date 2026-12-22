@@ -77,7 +77,7 @@ export async function mission(agentId: string) {
 
 export async function openSession(
   agent: { id: string; configurationId: string },
-  options: Partial<Pick<Session, 'kind' | 'simulated' | 'memorySnapshot'>> = {},
+  options: Partial<Pick<Session, 'kind' | 'simulated' | 'memorySnapshot' | 'parentId'>> = {},
 ) {
   return await db().transaction((tx) =>
     createSession(tx, {
@@ -86,6 +86,7 @@ export async function openSession(
       kind: 'playground',
       simulated: true,
       objective: 'Fixture',
+      parentCall: options.parentId && randomUUID(),
       actor: 'fixture',
       ...options,
     }),

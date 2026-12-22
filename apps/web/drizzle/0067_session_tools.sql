@@ -38,7 +38,7 @@ ALTER TABLE agent_sessions ADD COLUMN memory_snapshot jsonb;
 DROP VIEW person_memory_evidence, memory_evidence, run_memory_evidence, agent_memory_evidence_versions;
 
 -- Every message and post a memory can rest on, whether or not a run handled it.
-CREATE VIEW run_memory_evidence AS
+CREATE VIEW message_evidence AS
   SELECT 'email'::text AS source_kind, id AS source_id, agent_id, run_id, received_at AS source_at,
     subject AS title, sender AS author, body, 'Original inbound message'::text AS label,
     '/agents/' || agent_id || '?tab=email&emailThread=' || thread_id || '&emailMessage=' || id
@@ -54,8 +54,11 @@ CREATE VIEW run_memory_evidence AS
     person_identity_id, ingested_at
   FROM source_events WHERE text <> '';
 
+-- What runs were given to work on.
+CREATE VIEW run_memory_evidence AS SELECT * FROM message_evidence WHERE run_id IS NOT NULL;
+
 CREATE VIEW memory_evidence AS
-  SELECT * FROM run_memory_evidence
+  SELECT * FROM message_evidence
   UNION ALL
   SELECT 'outcome', delivery.id, delivery.agent_id, intent.run_id, delivery.completed_at,
     delivery.action_type, NULL, 'Provider accepted (' || delivery.action_type || ').', 'Recorded send',
@@ -89,7 +92,7 @@ CREATE VIEW memory_evidence AS
 CREATE VIEW person_memory_evidence AS
   SELECT memory.id AS memory_id, memory.agent_id, identity.person_id
   FROM agent_memories memory
-  JOIN run_memory_evidence evidence ON evidence.agent_id = memory.agent_id
+  JOIN message_evidence evidence ON evidence.agent_id = memory.agent_id
     AND evidence.source_kind = memory.source_kind AND evidence.source_id = memory.source_id
   JOIN person_identities identity ON identity.id = evidence.person_identity_id
   WHERE memory.subject_kind = 'person';

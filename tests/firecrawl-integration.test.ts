@@ -12,6 +12,9 @@ import { processOutboundJob } from '@/lib/runtime/outbound/process';
 import { CHANNEL_OUTBOUND_JOB } from '@/lib/runtime/outbound/types';
 import { loadFirecrawlConfig } from '@/lib/runtime/research/connection';
 import { processWebCrawl, reconcileDeadWebCrawls } from '@/lib/runtime/research/crawls';
+import { loadSession } from '@/lib/runtime/sessions/store';
+import { tregTools } from '@/lib/runtime/sessions/tools/treg';
+import type { AuthorizedRun, SessionTool, ToolContext } from '@/lib/runtime/sessions/types';
 import {
   processTregResult,
   reconcileTregResults,
@@ -430,6 +433,25 @@ test('Treg grants are agent-scoped and rechecked on dispatch, separately from ke
   const [override] =
     await sql`select encrypted_key from agent_treg_credentials where agent_id = ${scope.agentId}`;
   expect(override.encrypted_key).toMatch(/^v2:/);
+
+  // A worker that repeats the call after a crash neither asks the provider nor pays again.
+  const [paid] = await sql<{ intentId: string }[]>`
+    select intent_id as "intentId" from treg_usage where agent_id = ${scope.agentId}`;
+  const repeat = async () => {
+    const { session } = await loadSession(scope.sessionId);
+    const context = { session, agent: { id: scope.agentId, enabledTools: [operation] } };
+    const [tool] = (await tregTools(context as unknown as ToolContext)) as SessionTool[];
+    if (tool.effect !== 'read') throw new Error('Expected a lookup');
+    const run = { session, signal, intentId: paid.intentId } as AuthorizedRun;
+    return (await withProvider(fetchRequest, () => tool.execute({ domain: 'example.com' }, run)))
+      .result;
+  };
+  expect(await repeat()).toMatchObject({ status: 'completed', actionId: paid.intentId });
+  await sql`update treg_usage set result_status = 'submitted' where intent_id = ${paid.intentId}`;
+  expect(await repeat()).toEqual({
+    error: 'This lookup was interrupted. It may have been charged.',
+  });
+  expect(keys).toHaveLength(1);
   expect(await lookup()).toHaveProperty('untrustedResult');
   await persistResearchCredential('Treg', actor, scope.agentId, null);
   expect(await lookup()).toHaveProperty('untrustedResult');

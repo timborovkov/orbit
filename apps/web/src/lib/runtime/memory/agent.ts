@@ -11,7 +11,7 @@ import {
 } from '@/lib/runtime/memory/store';
 import { type MemoryCandidate, memoryFact } from '@/lib/runtime/memory/types';
 import type { Session } from '@/lib/runtime/sessions/types';
-import { agentMemories, emailMessages, runMemoryEvidence, sourceEvents } from '@/lib/schema';
+import { agentMemories, emailMessages, messageEvidence, sourceEvents } from '@/lib/schema';
 
 /** `corrected_by` holds this when the agent changed its own memory. Any other value is a person. */
 const AGENT_CORRECTION = 'agent';
@@ -31,8 +31,8 @@ async function lockSource(tx: Tx, agentId: string, id: string) {
       .for('share');
   const [evidence] = await tx
     .select()
-    .from(runMemoryEvidence)
-    .where(and(eq(runMemoryEvidence.agentId, agentId), eq(runMemoryEvidence.sourceId, id)));
+    .from(messageEvidence)
+    .where(and(eq(messageEvidence.agentId, agentId), eq(messageEvidence.sourceId, id)));
   if (!evidence) return null;
   // The same bound that extraction uses, so a quote is always near the start of a message.
   const body = evidence.body.slice(0, 8_000);
