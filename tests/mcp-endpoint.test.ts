@@ -439,14 +439,20 @@ test('an administrator save in Orbit ends the draft hold and activates the draft
   await client.close();
 });
 
-test('a playground run is queued for the worker', async () => {
+test('a test session is queued for the worker', async () => {
   const client = await connect('operate-token');
-  const queued = await call(client, 'start_playground_run', { agentId, input: 'What do you do?' });
-  expect(queued.structuredContent).toMatchObject({ version: 3 });
-  const [run] = await sql`
-    SELECT origin, status, actor FROM simulation_runs WHERE id = ${queued.structuredContent?.runId as string}
+  const started = await call(client, 'start_test_session', { agentId, input: 'What do you do?' });
+  expect(started.structuredContent).toMatchObject({ version: 3 });
+  const [session] = await sql`
+    SELECT s.kind, s.simulated, s.actor, j.status FROM agent_sessions s JOIN jobs j ON j.id = s.job_id
+    WHERE s.id = ${started.structuredContent?.sessionId as string}
   `;
-  expect(run).toEqual({ origin: 'playground', status: 'queued', actor: operator.actor });
+  expect(session).toEqual({
+    kind: 'playground',
+    simulated: true,
+    actor: operator.actor,
+    status: 'pending',
+  });
   await client.close();
 });
 

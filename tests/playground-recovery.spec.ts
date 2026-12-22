@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 
 import { expect, test } from '@playwright/test';
 import postgres from 'postgres';
@@ -13,7 +13,7 @@ test.afterAll(async () => {
   await sql.end();
 });
 
-test('Try it out recovers a queued simulation and shows its persisted result', async ({ page }) => {
+test('Try it out keeps a try over a reload and shows what the agent did', async ({ page }) => {
   await truncateWorkspaceFixtures(
     sql,
     'web_citations, web_crawls, agent_firecrawl_credentials, agent_memory_evidence_revisions, agent_memories, person_relationship_notes, person_identity_changes, person_link_rejections, person_contacts, person_identities, people, evaluation_comparisons, evaluation_cases, agent_activity_events, follow_ups, outbound_actions, source_events, discovery_cursors, email_messages, email_threads, email_mailboxes, knowledge_chunks, knowledge_documents, knowledge_library_grants, knowledge_libraries, recipient_consents, introduction_proposals, policy_decisions, action_intents, usage_counters, simulation_runs, jobs, agent_credentials, x_reply_credentials, agent_configurations, agent_skills, agent_mcp_connections, skills, mcp_connections, sessions, agents, audit, login_attempts',
@@ -36,59 +36,66 @@ test('Try it out recovers a queued simulation and shows its persisted result', a
   `;
   const route = `/api/agents/${configuration.agentId}/chat`;
   const input = 'How do I reset my password?';
-  const body = { input, configurationId: configuration.id, recipients: [], toolFlow: 'playground' };
   const invalid = await page.request.post(route, {
     headers: { origin: 'http://localhost:3000' },
-    data: { ...body, messages: [] },
+    data: { text: input, from: 'orbit', configurationId: configuration.id },
   });
   expect(invalid.status()).toBe(400);
 
+  await page.locator('.playground-options > summary').click();
+  await page.getByLabel('Who it is talking to', { exact: true }).fill('sam@example.com');
   await page.getByLabel('Message or post', { exact: true }).fill(input);
   const request = page.waitForRequest(
     (candidate) => candidate.method() === 'POST' && new URL(candidate.url()).pathname === route,
   );
   await page.getByRole('button', { name: 'Submit', exact: true }).click();
-  expect((await request).postDataJSON()).toEqual(body);
-  const latest = page.getByRole('region', { name: 'Your last try' });
-  await expect(page.getByText('Working on it. This can take a minute…')).toBeVisible();
-  const [run] = await sql<{ id: string }[]>`SELECT id FROM simulation_runs WHERE input=${input}`;
+  expect((await request).postDataJSON()).toMatchObject({
+    from: 'external',
+    text: `From sam@example.com:\n${input}`,
+    configurationId: configuration.id,
+  });
+  await expect(page.getByText('Starting…')).toBeVisible();
 
-  await page.getByRole('button', { name: 'Stop watching', exact: true }).click();
-  await expect(page.getByText('You stopped watching. It may still finish.')).toBeVisible();
-  await page.getByRole('link', { name: 'Open it in History', exact: true }).click();
-  const historyRun = page.locator(`#run-${run.id}`);
-  await expect(historyRun.locator('.run-content')).toBeVisible();
-  await expect(
-    historyRun.locator(':scope > summary').getByText('Waiting to start', { exact: true }),
-  ).toBeVisible();
-
-  // Verify the History link survives a workspace refresh before reloading the pending run.
-  await page.waitForResponse(
-    (response) =>
-      response.request().headers().rsc === '1' &&
-      new URL(response.url()).searchParams.get('run') === run.id,
-  );
-  await expect(page).toHaveURL(new RegExp(`[?&]run=${run.id}`));
+  // Nothing depends on this page staying open.
   await page.reload();
-  await expect(historyRun.locator('.run-content')).toBeVisible();
-  await openWorkspaceTab(page, 'Try it out');
-  await expect(latest.getByRole('status')).toHaveText('Waiting to start');
-  await expect(latest.locator('summary').first()).toContainText(input);
-  await latest.locator('summary').first().click();
+  await page.getByText('Earlier tries', { exact: true }).click();
+  await page.getByRole('button', { name: new RegExp(input.replace('?', '\\?')) }).click();
+  const transcript = page.getByRole('log');
+  await expect(transcript).toContainText(input);
+  await expect(page.getByText('Starting…')).toBeVisible();
 
-  execFileSync(
+  const worker = execFile(
     'bun',
-    ['--no-env-file', require.resolve('./fixtures/playground-worker.ts'), run.id],
+    [
+      '--no-env-file',
+      require.resolve('./fixtures/session-worker.ts'),
+      configuration.agentId,
+      JSON.stringify([
+        { calls: [['update_plan', { plan: 'Explain the reset link.' }]] },
+        { text: 'Here is <b>your</b> deterministic support reply.' },
+      ]),
+    ],
     {
       env: {
         PATH: process.env.PATH,
         DATABASE_URL: orbitTestWebServer.env.DATABASE_URL,
+        ORBIT_ENCRYPTION_KEY: orbitTestWebServer.env.ORBIT_ENCRYPTION_KEY,
         OPENROUTER_API_KEY: 'test-only-fixture',
       },
-      timeout: 10000,
+      timeout: 20000,
     },
   );
-  await expect(latest.getByRole('status')).toHaveText('Done');
-  await expect(latest.getByText('Here is your deterministic support reply.')).toBeVisible();
-  await expect(page.getByText('Working on it. This can take a minute…')).toBeHidden();
+  worker.stdin?.end();
+  await expect(
+    transcript.getByText('Here is <b>your</b> deterministic support reply.', { exact: true }),
+  ).toBeVisible();
+  await expect(transcript.getByRole('list', { name: 'What it did' })).toContainText('Update plan');
+  await page.getByText('Plan and notes', { exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Plan' })).toContainText('Explain the reset link.');
+  await page.getByText('Save as evaluation case', { exact: true }).click();
+  await page.getByRole('button', { name: 'Save as case', exact: true }).click();
+  await expect(page.getByText('Saved as evaluation case.')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Start over', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'What might someone ask?' })).toBeVisible();
 });

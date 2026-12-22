@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import type { ModelMessage } from 'ai';
-import { and, asc, eq, gte, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, isNull, or, sql } from 'drizzle-orm';
 
 import { db, type Tx } from '@/lib/db';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
@@ -106,6 +106,8 @@ export async function createSession(
     | 'actor'
     | 'parentId'
     | 'parentCall'
+    | 'summary'
+    | 'memorySnapshot'
   >,
 ) {
   const [session] = await tx
@@ -185,6 +187,19 @@ export async function postToMission(tx: Tx, agentId: string, event: SessionEvent
   return mission ? await postEvent(tx, mission, event) : ('ended' as const);
 }
 
+/**
+ * Tell a session what became of something it started. A delegated task can end before that, and
+ * then its parent hears of it.
+ */
+export async function reportToSession(tx: Tx, sessionId: string, event: SessionEvent) {
+  if ((await postEvent(tx, sessionId, event)) !== 'ended') return;
+  const [session] = await tx
+    .select({ parentId: agentSessions.parentId })
+    .from(agentSessions)
+    .where(eq(agentSessions.id, sessionId));
+  if (session?.parentId) await postEvent(tx, session.parentId, event);
+}
+
 /** Tell whichever session proposed an action what became of it. */
 export async function reportAction(
   tx: Tx,
@@ -192,19 +207,12 @@ export async function reportAction(
   outcome: { type: string; text: string },
 ) {
   if (!intent.sessionId) return;
-  const event = {
+  await reportToSession(tx, intent.sessionId, {
     key: `${outcome.type}:${intent.id}`,
-    source: 'orbit' as const,
+    source: 'orbit',
     type: outcome.type,
     body: `${intent.actionType}, action ${intent.id}. ${outcome.text}`,
-  };
-  if ((await postEvent(tx, intent.sessionId, event)) !== 'ended') return;
-  // A delegated task can finish before its action is delivered.
-  const [session] = await tx
-    .select({ parentId: agentSessions.parentId })
-    .from(agentSessions)
-    .where(eq(agentSessions.id, intent.sessionId));
-  if (session?.parentId) await postEvent(tx, session.parentId, event);
+  });
 }
 
 /** Take the session for this job, or nothing when the job is outdated or the agent is not active. */
@@ -260,9 +268,13 @@ export async function appendEntry(
   message: ModelMessage,
 ) {
   const seq = session.nextSeq;
-  await tx
-    .insert(sessionEntries)
-    .values({ sessionId: session.id, seq, kind, message: storable(message) });
+  await tx.insert(sessionEntries).values({
+    sessionId: session.id,
+    seq,
+    kind,
+    message: storable(message),
+    configurationId: session.configurationId,
+  });
   await change(tx, session.id, { nextSeq: seq + 1 });
   return seq;
 }
@@ -328,6 +340,7 @@ export async function recordStep(
     await change(tx, id, {
       failures: 0,
       lastError: null,
+      preview: '',
       spendMicros: session.spendMicros + step.costMicros,
     });
     if (!step.message) return;
@@ -412,6 +425,7 @@ export async function sleepSession(
       jobId: options.at ? await enqueue(tx, session, options.at) : null,
       lastError: options.error ?? null,
       failures: options.failures ?? 0,
+      preview: '',
     });
     return true;
   });
@@ -424,11 +438,19 @@ export async function yieldSession(id: string, token: string) {
   );
 }
 
+/** Show whoever is watching what the model has written so far. */
+export async function savePreview(id: string, token: string, text: string) {
+  await db()
+    .update(agentSessions)
+    .set({ preview: storable(text.slice(0, 16_000)) })
+    .where(and(eq(agentSessions.id, id), eq(agentSessions.executionToken, token)));
+}
+
 /** Let go without a new job. `reconcileSessions` continues it when the agent is active. */
 export async function releaseSession(id: string, token: string) {
   await db()
     .update(agentSessions)
-    .set({ executionToken: null, updatedAt: new Date() })
+    .set({ executionToken: null, preview: '', updatedAt: new Date() })
     .where(and(eq(agentSessions.id, id), eq(agentSessions.executionToken, token)));
 }
 
@@ -466,7 +488,13 @@ export async function closeSession(
       });
       return;
     }
-    const ended = { endedAt: new Date(), executionToken: null, wakeAt: null, jobId: null };
+    const ended = {
+      endedAt: new Date(),
+      executionToken: null,
+      wakeAt: null,
+      jobId: null,
+      preview: '',
+    };
     const failed = 'error' in outcome;
     await change(tx, id, {
       ...ended,
@@ -490,6 +518,32 @@ export async function closeSession(
         body: `Task: ${session.objective}\n\n${failed ? `Failed: ${outcome.error}` : `Report: ${outcome.report}`}`,
       });
   });
+}
+
+/** End a session and its tasks, whoever holds them. */
+export async function endSession(tx: Tx, id: string) {
+  await tx
+    .select({ id: agentSessions.id })
+    .from(agentSessions)
+    .where(eq(agentSessions.id, id))
+    .for('update');
+  await tx
+    .update(agentSessions)
+    .set({
+      status: 'ended',
+      endedAt: new Date(),
+      executionToken: null,
+      wakeAt: null,
+      jobId: null,
+      preview: '',
+      updatedAt: new Date(),
+    })
+    .where(
+      and(
+        or(eq(agentSessions.id, id), eq(agentSessions.parentId, id)),
+        inArray(agentSessions.status, ['awake', 'sleeping']),
+      ),
+    );
 }
 
 /** The queue gave up on the job that was running this session. */
@@ -563,6 +617,7 @@ export async function endSessionsForStop(tx: Tx, agentId: string) {
       executionToken: null,
       wakeAt: null,
       jobId: null,
+      preview: '',
       lastError: 'The agent was stopped.',
     });
 }

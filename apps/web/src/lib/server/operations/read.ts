@@ -276,7 +276,7 @@ export const readOperations = [
     name: 'get_run',
     title: 'Get run',
     description:
-      'One run with its input, evaluation steps, proposed actions with their policy outcome, and draft answer. Use it to follow a playground run started with start_playground_run.',
+      'One run with its input, evaluation steps, proposed actions with their policy outcome, and draft answer.',
     scope: 'read',
     annotations: read,
     http: { method: 'GET', path: '/agents/{agentId}/runs/{runId}' },
@@ -363,7 +363,7 @@ export const readOperations = [
     input: z.object({ agentId, channel: z.enum(['email', 'x_dm']), page }),
     async handler({ agentId: id, channel, page: threadPage }) {
       if (channel === 'email') {
-        const inbox = await getEmailInbox(id, undefined, threadPage, 1, undefined, false);
+        const inbox = await getEmailInbox(id, undefined, threadPage, 1);
         return {
           channel,
           threads: inbox.threads.map((thread) => ({
@@ -439,7 +439,7 @@ export const readOperations = [
     }),
     async handler({ agentId: id, channel, threadId, page: messagePage }) {
       if (channel === 'email') {
-        const inbox = await getEmailInbox(id, threadId, 1, messagePage, undefined, false);
+        const inbox = await getEmailInbox(id, threadId, 1, messagePage);
         if (inbox.selectedId !== threadId)
           throw new OperationFailure('Conversation not found.', 'not_found');
         return {

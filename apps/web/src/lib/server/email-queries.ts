@@ -4,7 +4,6 @@ import { and, asc, desc, eq, inArray, or, sql } from 'drizzle-orm';
 
 import { requireAdmin } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { recoverEmailReplyProposalIfNeeded } from '@/lib/runtime/email/propose';
 import { EMAIL_SEND_ACTION } from '@/lib/runtime/outbound/types';
 import { draftAnswerFromResult } from '@/lib/runtime/simulation';
 import {
@@ -39,11 +38,11 @@ const outboundLabels = {
   blocked: 'Blocked',
 } as const;
 
-function receiveStatus(jobStatus: string | null, skipReason: string | null, waiting: boolean) {
+function receiveStatus(jobStatus: string | null, skipReason: string | null, delivered: boolean) {
+  if (delivered) return 'Passed to the agent';
   if (jobStatus === 'dead' || jobStatus === 'failed') return 'Failed';
   if (skipReason) return 'Skipped';
   if (jobStatus === 'cancelled') return 'Interrupted';
-  if (waiting) return 'Waiting for capacity';
   return jobStatus === 'claimed' ? 'Retrieving message' : 'Queued';
 }
 
@@ -53,8 +52,6 @@ export async function getEmailInbox(
   page: number,
   messagePage: number,
   focusMessageId?: string,
-  /** False for read-only external callers, which must not write the backfill. */
-  recoverDrafts = true,
 ) {
   await requireAdmin();
   const store = db();
@@ -151,12 +148,11 @@ export async function getEmailInbox(
           subject: emailMessages.subject,
           skipReason: emailMessages.skipReason,
           senderAuthentication: emailMessages.senderAuthentication,
-          waitingForCapacity: emailMessages.waitingForCapacity,
+          sessionId: emailMessages.sessionId,
           jobStatus: jobs.status,
           runStatus: runs.status,
           result: runs.result,
           deferReason: runs.deferReason,
-          runId: emailMessages.runId,
         })
         .from(emailMessages)
         .leftJoin(personIdentities, eq(personIdentities.id, emailMessages.personIdentityId))
@@ -169,31 +165,6 @@ export async function getEmailInbox(
     : [];
 
   const visible = messages.slice(0, MESSAGES_PER_PAGE);
-  // Email-tab recovery: completed drafts stranded without an approval intent
-  // (e.g. proposal failed after an older completion path) get an idempotent backfill.
-  await Promise.all(
-    visible.flatMap((message) => {
-      if (
-        !recoverDrafts ||
-        message.runStatus !== 'completed' ||
-        !message.runId ||
-        !message.result ||
-        message.result.error
-      ) {
-        return [];
-      }
-      if (!draftAnswerFromResult(message.result)?.answer.trim()) return [];
-      return [
-        recoverEmailReplyProposalIfNeeded({
-          agentId,
-          runId: message.runId,
-          actor: 'system:email-recovery',
-          result: message.result,
-        }),
-      ];
-    }),
-  );
-
   const messageIds = visible.map((message) => message.id);
   const [intents, outbounds] = messageIds.length
     ? await Promise.all([
@@ -201,6 +172,7 @@ export async function getEmailInbox(
           .select({
             id: actionIntents.id,
             reviewStatus: actionIntents.reviewStatus,
+            reviewedBy: actionIntents.reviewedBy,
             decision: actionIntents.decision,
             draft: sql<string | null>`${actionIntents.payload}->>'draft'`,
             emailMessageId: sql<string | null>`${actionIntents.payload}->>'emailMessageId'`,
@@ -212,18 +184,22 @@ export async function getEmailInbox(
               eq(actionIntents.agentId, agentId),
               eq(actionIntents.actionType, EMAIL_SEND_ACTION),
               sql`${actionIntents.idempotencyKey} NOT LIKE 'followup:%:draft'`,
+              // A test session's answer belongs to its transcript, not to the conversation.
+              sql`(${actionIntents.sessionId} IS NULL OR ${actionIntents.decision} <> 'suppressed')`,
               sql`${actionIntents.payload}->>'emailMessageId' IN (${sql.join(
                 messageIds.map((id) => sql`${id}`),
                 sql`, `,
               )})`,
             ),
-          ),
+          )
+          // The newest answer to a message wins below.
+          .orderBy(asc(actionIntents.createdAt)),
         store
           .select({
             id: outboundActions.id,
             status: outboundActions.status,
             reason: outboundActions.reason,
-            emailMessageId: outboundActions.emailMessageId,
+            intentId: outboundActions.intentId,
             providerMessageId: outboundActions.providerMessageId,
             updatedAt: outboundActions.updatedAt,
           })
@@ -243,9 +219,7 @@ export async function getEmailInbox(
       intent.emailMessageId ? [[intent.emailMessageId, intent] as const] : [],
     ),
   );
-  const outboundByMessage = new Map(
-    outbounds.flatMap((row) => (row.emailMessageId ? [[row.emailMessageId, row] as const] : [])),
-  );
+  const outboundByIntent = new Map(outbounds.map((row) => [row.intentId, row]));
 
   return {
     configured: inboundEmailConfigured(),
@@ -260,23 +234,15 @@ export async function getEmailInbox(
       .slice(0, MESSAGES_PER_PAGE)
       .reverse()
       .map((message) => {
-        const {
-          jobStatus,
-          runStatus,
-          waitingForCapacity,
-          deferReason,
-          result,
-          skipReason,
-          runId: _runId,
-          ...view
-        } = message;
+        const { jobStatus, runStatus, sessionId, deferReason, result, skipReason, ...view } =
+          message;
         const draft =
           runStatus === 'completed' &&
           result?.steps.some((step) => step.stage === 'main' && step.decision.relevant)
             ? draftAnswerFromResult(result)
             : null;
         const intent = intentByMessage.get(message.id);
-        const outbound = outboundByMessage.get(message.id);
+        const outbound = intent && outboundByIntent.get(intent.id);
         const review =
           intent &&
           ({
@@ -304,7 +270,9 @@ export async function getEmailInbox(
               ? {
                   status: 'blocked' as const,
                   label: 'Rejected',
-                  reason: 'Administrator rejected this reply.',
+                  reason: intent.reviewedBy?.startsWith('system:')
+                    ? intent.reasons.join(' ')
+                    : 'Administrator rejected this reply.',
                   providerMessageId: null as string | null,
                 }
               : null;
@@ -316,7 +284,7 @@ export async function getEmailInbox(
               ? 'Draft ready'
               : runStatus
                 ? draftStatuses[runStatus]
-                : receiveStatus(jobStatus, skipReason, waitingForCapacity);
+                : receiveStatus(jobStatus, skipReason, sessionId !== null);
         return {
           ...view,
           status,

@@ -40,7 +40,6 @@ import {
   DEMO_EMAIL,
   DEMO_EVAL_CASE_IDS,
   DEMO_EVAL_COMPARISON_IDS,
-  DEMO_EVAL_REPLAY_RUN_IDS,
   DEMO_FOLLOW_UP_IDS,
   DEMO_FOLLOW_UP_JOB_IDS,
   DEMO_INTENTS,
@@ -55,7 +54,7 @@ import {
 import type { SeedContext } from '@/lib/seed/types';
 
 const demoJobIds = [...Object.values(DEMO_JOBS), ...DEMO_FOLLOW_UP_JOB_IDS];
-const demoRunIds = [...Object.values(DEMO_RUNS), ...DEMO_EVAL_REPLAY_RUN_IDS];
+const demoRunIds = Object.values(DEMO_RUNS);
 const demoIntentIds = Object.values(DEMO_INTENTS);
 const demoPolicyIds = Object.values(DEMO_POLICY);
 const demoAuditIds = Object.values(DEMO_AUDIT);

@@ -4,7 +4,12 @@ import { z } from 'zod';
 import { db } from '@/lib/db';
 import { readXFeed } from '@/lib/runtime/feeds/x';
 import { publicationRates } from '@/lib/runtime/routines/metrics';
-import { sessionTool, type ToolOutcome, type ToolSource } from '@/lib/runtime/sessions/types';
+import {
+  inEvaluation,
+  sessionTool,
+  type ToolOutcome,
+  type ToolSource,
+} from '@/lib/runtime/sessions/types';
 import { DM_ACTION, DM_WAITING, dmFooter } from '@/lib/runtime/x/dm/input';
 import { proposeDmReply } from '@/lib/runtime/x/dm/propose';
 import { proposeFollowing } from '@/lib/runtime/x/following/propose';
@@ -366,7 +371,10 @@ export const xTools: ToolSource = async ({ session, agent, config, signal }) => 
       : []),
     ...(connection && may('social.feed') && !session.simulated ? [homeFeed(reader)] : []),
     ...(connection && may(X_POST_ACTION) ? [post, myPosts, trends] : []),
-    ...(connection?.oauthScopes.includes('follows.write') && (may('x.follow') || may('x.unfollow'))
+    // Following looks the account up on X, and an evaluation reaches no service.
+    ...(!inEvaluation(session) &&
+    connection?.oauthScopes.includes('follows.write') &&
+    (may('x.follow') || may('x.unfollow'))
       ? followingTools(agent.enabledTools)
       : []),
     ...(connection?.dmEnabledAt && may(DM_ACTION) ? [readDms, replyDm] : []),

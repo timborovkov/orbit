@@ -28,6 +28,7 @@ import type { McpToolAllowlistJson } from '@/lib/mcp-allowlist';
 import type { ConsentScope } from '@/lib/policy/scopes';
 import type { Scope } from '@/lib/principal';
 import type { CrawlStatus, WebTool } from '@/lib/research';
+import type { ChatConfigChanges, ChatConfigReview } from '@/lib/runtime/chat-config-proposal';
 import type { StoredAgentConfig } from '@/lib/runtime/config';
 import type {
   FollowUpOutcomeKind,
@@ -342,8 +343,12 @@ export const browserSteps = pgTable(
     agentId: uuid('agent_id')
       .notNull()
       .references(() => agents.id, { onDelete: 'cascade' }),
+    /** The browser session. `agentSessionId` is the agent's own session that opened it. */
     sessionId: uuid('session_id').notNull(),
     runId: uuid('run_id'),
+    agentSessionId: uuid('agent_session_id').references((): AnyPgColumn => agentSessions.id, {
+      onDelete: 'set null',
+    }),
     intentId: uuid('intent_id'),
     site: text('site').notNull(),
     purpose: text('purpose').$type<BrowserPurpose>().notNull(),
@@ -570,6 +575,10 @@ export const emailMessages = pgTable(
     runId: uuid('run_id')
       .unique()
       .references(() => runs.id, { onDelete: 'set null' }),
+    /** The mission this message was handed to. */
+    sessionId: uuid('session_id').references((): AnyPgColumn => agentSessions.id, {
+      onDelete: 'set null',
+    }),
     threadId: uuid('thread_id').notNull(),
     messageId: text('message_id'),
     inReplyTo: text('in_reply_to').array().notNull().default([]),
@@ -578,7 +587,6 @@ export const emailMessages = pgTable(
     /** What the receiving server found for SPF, DKIM and DMARC; null when it did not say. */
     senderAuthentication: text('sender_authentication').$type<'pass' | 'fail'>(),
     skipReason: text('skip_reason'),
-    waitingForCapacity: boolean('waiting_for_capacity').notNull().default(false),
   },
   (table) => [
     unique().on(table.agentId, table.id),
@@ -593,6 +601,20 @@ export const emailMessages = pgTable(
 
 export type EvaluationCaseSource = 'playground' | 'email' | 'channel';
 export type EvaluationComparisonStatus = 'queued' | 'running' | 'completed' | 'failed';
+/** What reaches the agent, as its inbox would show it. */
+export interface EvaluationEvent {
+  source: Extract<SessionEventSource, 'administrator' | 'external'>;
+  type: string;
+  body: string;
+}
+/** A result a tool returned when the case was recorded. */
+export interface RecordedResult {
+  tool: string;
+  inputHash: string;
+  /** Older cases kept only the hash. */
+  input?: unknown;
+  output: unknown;
+}
 
 export const evaluationCases = pgTable('evaluation_cases', {
   id: uuid('id').defaultRandom().primaryKey(),
@@ -602,18 +624,16 @@ export const evaluationCases = pgTable('evaluation_cases', {
   title: text('title').notNull(),
   sourceKind: text('source_kind').$type<EvaluationCaseSource>().notNull(),
   sourceChannel: text('source_channel'),
-  toolFlow: text('tool_flow').$type<ToolFlow>(),
-  introductionWork: boolean('introduction_work').notNull().default(false),
-  toolFixtures: jsonb('tool_fixtures')
-    .$type<NonNullable<SimulationResult['toolFixtures']>>()
-    .notNull()
-    .default([]),
+  toolFixtures: jsonb('tool_fixtures').$type<RecordedResult[]>().notNull().default([]),
   sourceRunId: uuid('source_run_id').references(() => runs.id, { onDelete: 'set null' }),
+  sourceSessionId: uuid('source_session_id').references((): AnyPgColumn => agentSessions.id, {
+    onDelete: 'set null',
+  }),
   sourceEmailMessageId: uuid('source_email_message_id').references(() => emailMessages.id, {
     onDelete: 'set null',
   }),
-  input: text('input').notNull(),
-  recipients: jsonb('recipients').$type<string[]>().notNull().default([]),
+  /** Delivered one after another, each once the agent has finished with the one before. */
+  events: jsonb('events').$type<EvaluationEvent[]>().notNull(),
   actor: text('actor').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 });
@@ -636,6 +656,12 @@ export const evaluationComparisons = pgTable('evaluation_comparisons', {
     .references(() => configurations.id),
   leftRunId: uuid('left_run_id').references(() => runs.id, { onDelete: 'set null' }),
   rightRunId: uuid('right_run_id').references(() => runs.id, { onDelete: 'set null' }),
+  leftSessionId: uuid('left_session_id').references((): AnyPgColumn => agentSessions.id, {
+    onDelete: 'set null',
+  }),
+  rightSessionId: uuid('right_session_id').references((): AnyPgColumn => agentSessions.id, {
+    onDelete: 'set null',
+  }),
   status: text('status').$type<EvaluationComparisonStatus>().notNull().default('queued'),
   actor: text('actor').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
@@ -675,6 +701,8 @@ export const agentSessions = pgTable(
     summary: text('summary').notNull().default(''),
     contextFrom: integer('context_from').notNull().default(1),
     nextSeq: integer('next_seq').notNull().default(1),
+    /** The answer the model is writing now. Empty once the step is saved. */
+    preview: text('preview').notNull().default(''),
     report: text('report'),
     wakeAt: timestamp('wake_at', { withTimezone: true }),
     wakeReason: text('wake_reason'),
@@ -686,6 +714,8 @@ export const agentSessions = pgTable(
     failures: integer('failures').notNull().default(0),
     lastError: text('last_error'),
     actor: text('actor').notNull(),
+    /** The memories an evaluation may read, fixed when it starts. Null means live memory. */
+    memorySnapshot: jsonb('memory_snapshot').$type<RecalledMemory[]>(),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
     endedAt: timestamp('ended_at', { withTimezone: true }),
@@ -695,6 +725,9 @@ export const agentSessions = pgTable(
     uniqueIndex('agent_sessions_mission_idx')
       .on(table.agentId)
       .where(sql`${table.kind} = 'mission'`),
+    uniqueIndex('agent_sessions_admin_chat_idx')
+      .on(table.agentId, table.actor)
+      .where(sql`${table.kind} = 'admin_chat' AND ${table.status} <> 'ended'`),
     index('agent_sessions_agent_idx').on(table.agentId, table.createdAt.desc()),
   ],
 );
@@ -709,8 +742,34 @@ export const sessionEntries = pgTable(
     kind: text('kind').$type<'events' | 'assistant' | 'tools'>().notNull(),
     message: jsonb('message').$type<ModelMessage>().notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    /** The version it ran on. A mission and a chat outlive theirs. */
+    configurationId: uuid('configuration_id').references(() => configurations.id, {
+      onDelete: 'set null',
+    }),
   },
   (table) => [primaryKey({ columns: [table.sessionId, table.seq] })],
+);
+
+/** Changes an agent suggested in a chat. Only an administrator applies one. */
+export const configurationProposals = pgTable(
+  'configuration_proposals',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    sessionId: uuid('session_id')
+      .notNull()
+      .references(() => agentSessions.id, { onDelete: 'cascade' }),
+    /** The assistant entry that made the suggestion. */
+    seq: integer('seq').notNull(),
+    callKey: text('call_key').notNull().unique(),
+    baseConfigurationId: uuid('base_configuration_id')
+      .notNull()
+      .references(() => configurations.id, { onDelete: 'cascade' }),
+    changes: jsonb('changes').$type<ChatConfigChanges>().notNull(),
+    review: jsonb('review').$type<ChatConfigReview>(),
+    reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index('configuration_proposals_session_idx').on(table.sessionId, table.seq)],
 );
 
 export const sessionInbox = pgTable(
@@ -789,7 +848,8 @@ export const introductionProposals = pgTable(
       .primaryKey()
       .references(() => actionIntents.id, { onDelete: 'cascade' }),
     agentId: uuid('agent_id').notNull(),
-    runId: uuid('run_id').notNull(),
+    runId: uuid('run_id'),
+    sessionId: uuid('session_id').references(() => agentSessions.id, { onDelete: 'cascade' }),
     firstPersonId: uuid('first_person_id')
       .notNull()
       .references(() => people.id),
@@ -808,6 +868,10 @@ export const introductionProposals = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
+    check(
+      'introduction_proposals_owner',
+      sql`num_nonnulls(${table.runId}, ${table.sessionId}) = 1`,
+    ),
     check(
       'introduction_proposals_dismissal_pair',
       sql`(${table.dismissedAt} IS NULL) = (${table.dismissedBy} IS NULL)`,
@@ -953,7 +1017,8 @@ export const webCrawls = pgTable(
   {
     id: uuid('id').defaultRandom().primaryKey(),
     agentId: uuid('agent_id').notNull(),
-    runId: uuid('run_id').notNull(),
+    runId: uuid('run_id'),
+    sessionId: uuid('session_id').references(() => agentSessions.id, { onDelete: 'cascade' }),
     intentId: uuid('intent_id')
       .notNull()
       .unique()
@@ -978,6 +1043,7 @@ export const webCrawls = pgTable(
     finishedAt: timestamp('finished_at', { withTimezone: true }),
   },
   (table) => [
+    check('web_crawls_owner', sql`num_nonnulls(${table.runId}, ${table.sessionId}) = 1`),
     foreignKey({
       name: 'web_crawls_owned_run_fk',
       columns: [table.agentId, table.runId],
@@ -995,7 +1061,8 @@ export const webCitations = pgTable(
   {
     id: uuid('id').defaultRandom().primaryKey(),
     agentId: uuid('agent_id').notNull(),
-    runId: uuid('run_id').notNull(),
+    runId: uuid('run_id'),
+    sessionId: uuid('session_id').references(() => agentSessions.id, { onDelete: 'cascade' }),
     intentId: uuid('intent_id')
       .notNull()
       .references(() => actionIntents.id, { onDelete: 'cascade' }),
@@ -1009,6 +1076,7 @@ export const webCitations = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
+    check('web_citations_owner', sql`num_nonnulls(${table.runId}, ${table.sessionId}) = 1`),
     foreignKey({
       name: 'web_citations_owned_run_fk',
       columns: [table.agentId, table.runId],
@@ -1295,7 +1363,8 @@ export const agentMemories = pgTable(
     personValue: text('person_value'),
     note: jsonb('note').$type<MemoryNote>(),
     quote: text('quote').notNull(),
-    runId: uuid('run_id').notNull(),
+    runId: uuid('run_id'),
+    sessionId: uuid('session_id').references(() => agentSessions.id, { onDelete: 'cascade' }),
     sourceKind: text('source_kind').notNull(),
     sourceId: uuid('source_id').notNull(),
     sourceAt: timestamp('source_at', { withTimezone: true }).notNull(),
@@ -1311,6 +1380,7 @@ export const agentMemories = pgTable(
   (table) => [
     unique().on(table.agentId, table.subjectKind, table.identityKey),
     unique().on(table.agentId, table.id),
+    check('agent_memories_owner', sql`num_nonnulls(${table.runId}, ${table.sessionId}) = 1`),
     foreignKey({
       columns: [table.agentId, table.runId],
       foreignColumns: [runs.agentId, runs.id],
@@ -1327,7 +1397,8 @@ export const agentMemoryEvidenceVersions = pgView('agent_memory_evidence_version
   quote: text('quote').notNull(),
   sourceAt: timestamp('source_at', { withTimezone: true }).notNull(),
   correctedBy: text('corrected_by'),
-  runId: uuid('run_id').notNull(),
+  runId: uuid('run_id'),
+  sessionId: uuid('session_id'),
   sourceKind: text('source_kind').notNull(),
   sourceId: uuid('source_id').notNull(),
 }).existing();
@@ -1336,7 +1407,7 @@ const memoryEvidenceColumns = () => ({
   sourceKind: text('source_kind').notNull(),
   sourceId: uuid('source_id').notNull(),
   agentId: uuid('agent_id').notNull(),
-  runId: uuid('run_id').notNull(),
+  runId: uuid('run_id'),
   sourceAt: timestamp('source_at', { withTimezone: true }).notNull(),
   title: text('title'),
   author: text('author'),
@@ -1348,6 +1419,8 @@ const memoryEvidenceColumns = () => ({
   personIdentityId: uuid('person_identity_id'),
   observedAt: timestamp('observed_at', { withTimezone: true }).notNull(),
 });
+/** Every message and post the agent received. */
+export const messageEvidence = pgView('message_evidence', memoryEvidenceColumns()).existing();
 export const runMemoryEvidence = pgView('run_memory_evidence', memoryEvidenceColumns()).existing();
 export const memoryEvidence = pgView('memory_evidence', memoryEvidenceColumns()).existing();
 

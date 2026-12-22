@@ -12,12 +12,7 @@ import {
   processChannelEventJob,
 } from '@/lib/runtime/channels/ingest';
 import { channelRoutines, registerChannel } from '@/lib/runtime/channels/registry';
-import {
-  EVALUATION_REPLAY_JOB,
-  processEvaluationReplayJob,
-  saveEvaluationCase,
-  startEvaluationComparison,
-} from '@/lib/runtime/evaluation';
+import { saveEvaluationCase, startEvaluationComparison } from '@/lib/runtime/evaluation';
 import { processSimulationJob } from '@/lib/runtime/execute';
 import {
   MEMORY_MAINTENANCE_JOB,
@@ -335,16 +330,17 @@ test('a new channel uses shared intake, policy, dispatch, memory, People and rep
     const savedInput = {
       actor: admin,
       title: 'Pilot requirement',
-      sourceKind: 'channel' as const,
-      sourceRunId: source!.run_id,
-      caseInput: '',
+      source: { runId: source!.run_id as string },
     };
     expect(await saveEvaluationCase({ ...savedInput, agentId: other.id })).toHaveProperty('error');
     const saved = await saveEvaluationCase({ ...savedInput, agentId: owner.id });
     if (!('caseId' in saved)) throw new Error(saved.error);
     const [savedCase] =
-      await sql`SELECT source_channel, input FROM evaluation_cases WHERE id=${saved.caseId}`;
-    expect(savedCase).toMatchObject({ source_channel: channel, input: requirement });
+      await sql`SELECT source_channel, events FROM evaluation_cases WHERE id=${saved.caseId}`;
+    expect(savedCase).toMatchObject({
+      source_channel: channel,
+      events: [{ source: 'external', body: expect.stringContaining(requirement) }],
+    });
     const started = await startEvaluationComparison({
       actor: admin,
       agentId: owner.id,
@@ -353,24 +349,12 @@ test('a new channel uses shared intake, policy, dispatch, memory, People and rep
       rightConfigurationId: owner.second,
     });
     if (!('comparisonId' in started)) throw new Error(started.error);
-    const replayJob = await claim(EVALUATION_REPLAY_JOB, owner.id);
-    await processEvaluationReplayJob(replayJob.payload, () => model, signal, {
-      jobId: replayJob.id,
-      workerId,
-      jobType: EVALUATION_REPLAY_JOB,
-    });
-    await completeJob(replayJob.id, workerId);
-    const replays =
-      await sql`SELECT channel, status FROM simulation_runs WHERE agent_id=${owner.id} AND origin='replay'`;
-    expect([...replays]).toEqual([
-      { channel, status: 'completed' },
-      { channel, status: 'completed' },
+    const sides = await sql`SELECT kind, simulated FROM agent_sessions WHERE agent_id=${owner.id}
+      AND kind='evaluation'`;
+    expect([...sides]).toEqual([
+      { kind: 'evaluation', simulated: true },
+      { kind: 'evaluation', simulated: true },
     ]);
-    const replayPolicy =
-      await sql`SELECT decision FROM action_intents JOIN simulation_runs r ON r.id=run_id
-        WHERE r.agent_id=${owner.id} AND r.origin='replay' AND action_type=${actionType}`;
-    expect(replayPolicy.length).toBeGreaterThan(0);
-    expect(replayPolicy.every(({ decision }) => decision === 'suppressed')).toBe(true);
     expect(await sql`SELECT id FROM outbound_actions WHERE agent_id=${owner.id}`).toHaveLength(2);
     expect(await sql`SELECT id FROM agent_memories WHERE agent_id=${owner.id}`).toHaveLength(3);
 

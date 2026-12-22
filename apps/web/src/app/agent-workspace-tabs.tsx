@@ -15,7 +15,7 @@ import { LoadingStatus } from '@/app/loading-status';
 import { MemoryWorkbench } from '@/app/memory-workbench';
 import type { ModelEditorOptions } from '@/app/model-profiles-editor';
 import { Clock } from '@/app/moment';
-import { PlaygroundPanel } from '@/app/playground-panel';
+import { PlaygroundChat } from '@/app/playground-chat';
 import { ProposalReview } from '@/app/proposal-review';
 import { PublicationActivity } from '@/app/publication-activity';
 import { RoutineWorkbench } from '@/app/routine-workbench';
@@ -46,6 +46,7 @@ import type { listMcpConnections } from '@/lib/server/mcp-queries';
 import type { listAgentMemories } from '@/lib/server/memory-queries';
 import type { getWebResearchAccess, getWebResearchActivity } from '@/lib/server/research-queries';
 import type { RoutineBoard } from '@/lib/server/routine-board';
+import type { TrySummary } from '@/lib/server/session-queries';
 import type { listSkillSummaries } from '@/lib/server/skills-queries';
 import type { getAgentWorkspace } from '@/lib/server/workspace-queries';
 import type { getXReplyConnection } from '@/lib/server/x-reply-connection';
@@ -60,7 +61,7 @@ interface AgentWorkspaceTabsInput {
   modelOptions: ModelEditorOptions;
   versions: Workspace['versions'];
   history: Workspace['history'];
-  latestPlaygroundRun: Workspace['latestPlaygroundRun'];
+  tries: TrySummary[];
   reviews: Workspace['reviews'];
   usage: BudgetUsageView;
   skillIds: Workspace['skillIds'];
@@ -111,7 +112,7 @@ export function AgentWorkspaceTabs({
   modelOptions,
   versions,
   history,
-  latestPlaygroundRun,
+  tries,
   reviews,
   usage,
   skillIds,
@@ -298,8 +299,7 @@ export function AgentWorkspaceTabs({
             lifecycle,
             versions,
             current,
-            history,
-            latestPlaygroundRun,
+            tries,
           }),
           {
             id: 'access',
@@ -415,13 +415,13 @@ function playgroundTab({
   lifecycle,
   versions,
   current,
-  history,
-  latestPlaygroundRun,
+  tries,
 }: {
   id: string;
   canSimulate: boolean;
   lifecycle: LifecycleState;
-} & Pick<Workspace, 'agent' | 'versions' | 'current' | 'history' | 'latestPlaygroundRun'>) {
+  tries: TrySummary[];
+} & Pick<Workspace, 'agent' | 'versions' | 'current'>) {
   return {
     id: 'playground',
     area: 'Try it out',
@@ -429,19 +429,18 @@ function playgroundTab({
     // The page header opens it, so it only joins the navigation while it is open.
     unlisted: true,
     content: (
-      <PlaygroundPanel
-        agentId={id}
-        agentName={agent.name}
-        canSimulate={canSimulate}
-        lifecycle={lifecycle}
-        versions={versions}
-        currentConfigurationId={agent.pinnedConfigurationId ?? current.id}
-        history={history}
-        latestRun={latestPlaygroundRun}
-        versionFor={(configurationId) =>
-          versions.find((version) => version.id === configurationId)?.version ?? '—'
-        }
-      />
+      <section id="simulation" className="playground-panel">
+        <PlaygroundChat
+          key={id}
+          agentId={id}
+          agentName={agent.name}
+          canSimulate={canSimulate}
+          lifecycle={lifecycle}
+          versions={versions}
+          currentConfigurationId={agent.pinnedConfigurationId ?? current.id}
+          tries={tries}
+        />
+      </section>
     ),
   };
 }

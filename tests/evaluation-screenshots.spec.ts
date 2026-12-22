@@ -6,11 +6,7 @@ import postgres from 'postgres';
 
 import { budgetDefaults } from '@/lib/budgets';
 import { closeDb } from '@/lib/db';
-import {
-  processEvaluationReplayJob,
-  saveEvaluationCase,
-  startEvaluationComparison,
-} from '@/lib/runtime/evaluation';
+import { saveEvaluationCase, startEvaluationComparison } from '@/lib/runtime/evaluation';
 import { encryptCredential } from '@/lib/runtime/secrets';
 
 import { truncateWorkspaceFixtures } from './fixture-cleanup';
@@ -151,10 +147,7 @@ for (const width of [1440, 390] as const) {
       actor: 'admin@example.com',
       agentId: agent.id,
       title: 'CRM lead post',
-      sourceKind: 'playground',
-      sourceRunId: run.id,
-      caseInput: run.input,
-      recipients: [],
+      source: { runId: run.id as string },
     });
     expect('caseId' in saved).toBe(true);
     if (!('caseId' in saved)) return;
@@ -193,27 +186,27 @@ for (const width of [1440, 390] as const) {
     expect('comparisonId' in started).toBe(true);
     if (!('comparisonId' in started)) return;
 
-    await processEvaluationReplayJob(
-      { comparisonId: started.comparisonId, agentId: agent.id, actor: 'admin@example.com' },
-      () => async () => ({
-        decision: {
-          relevant: true,
-          priority: 0.8,
-          reason: 'sales lead',
-          actions: [
-            { type: 'reply', reason: 'offer help', draft: 'Happy to walk you through Orbit.' },
-          ],
-        },
-        inputTokens: 10,
-        outputTokens: 12,
-      }),
-    );
+    // What the worker leaves behind once both versions have answered.
+    const sessions =
+      await sql`SELECT id, configuration_id, kind FROM agent_sessions WHERE agent_id=${agent.id}`;
+    for (const session of sessions) {
+      await sql`INSERT INTO session_entries(session_id, seq, kind, message, configuration_id) VALUES
+        (${session.id}, 1, 'events', ${sql.json({ role: 'user', content: run.input })}, ${session.configuration_id}),
+        (${session.id}, 2, 'assistant', ${sql.json({ role: 'assistant', content: 'Happy to walk you through Orbit.' })}, ${session.configuration_id})`;
+      await sql`UPDATE session_inbox SET delivered_seq=1 WHERE session_id=${session.id}`;
+      await sql`UPDATE agent_sessions SET status='ended', ended_at=now(), next_seq=3, spend_micros=1200
+        WHERE id=${session.id}`;
+    }
+    await sql`UPDATE evaluation_comparisons SET status='completed', finished_at=now()
+      WHERE id=${started.comparisonId}`;
 
     await page.goto(`/evaluations/${started.comparisonId}`);
     await expect(page.getByRole('heading', { name: 'CRM lead post' })).toBeVisible();
     await expect(page.getByText('Shared input')).toBeVisible();
     await expect(page.getByText('Configuration A')).toBeVisible();
     await expect(page.getByText('Configuration B')).toBeVisible();
+    await expect(page.getByText('Happy to walk you through Orbit.')).toHaveCount(2);
+    await expect(page.getByText('AI spend $0.0012')).toHaveCount(2);
     await screenshotToArtifacts(page, `evaluation-side-by-side-${width}.png`);
 
     await page.goto(`/evaluations/${started.comparisonId}`);
@@ -228,10 +221,7 @@ test('a reviewed tag keeps its version when moved before queuing an eval', async
     actor: 'admin@example.com',
     agentId: agent.id,
     title: 'Compare refs',
-    sourceKind: 'playground',
-    sourceRunId: run.id,
-    caseInput: run.input,
-    recipients: [],
+    source: { runId: run.id as string },
   });
   const path = `/agents/${agent.id}/versions`;
   await page.goto(path + '?right=' + v1.id);

@@ -1,7 +1,7 @@
 import { expect, type Page, test } from '@playwright/test';
 import postgres from 'postgres';
 
-import { completeRun } from './completed-run';
+import { completeTry } from './completed-try';
 import { truncateWorkspaceFixtures } from './fixture-cleanup';
 import { capturePage } from './screenshot';
 import { openAccessSection, openWorkspaceTab } from './workspace-nav';
@@ -70,9 +70,9 @@ test('lifecycle controls, budgets and run states on desktop and mobile', async (
   await expect(
     page
       .getByRole('list', { name: 'Modes' })
-      .getByText('This version has not completed a run yet', { exact: false }),
+      .getByText('This version has not been checked yet', { exact: false }),
   ).toBeVisible();
-  const checked = await completeRun(sql, agentId);
+  const checked = await completeTry(sql, agentId);
   await page.getByRole('button', { name: 'Go live', exact: true }).click();
   await expect(page.locator('.agent-name-line')).toContainText('Live');
   await expect(page.locator('#lifecycle .lifecycle-card.is-selected h3')).toHaveText('Live');
@@ -80,7 +80,7 @@ test('lifecycle controls, budgets and run states on desktop and mobile', async (
     page.getByText('It can send through the channels you allowed', { exact: false }),
   ).toBeVisible();
 
-  await sql`DELETE FROM simulation_runs WHERE id=${checked}`;
+  await sql`DELETE FROM agent_sessions WHERE id=${checked}`;
 
   await openAccessSection(page, 'Spending limits');
   await expect(page.getByRole('heading', { name: 'Spending limits', exact: true })).toBeVisible();

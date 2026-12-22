@@ -28,6 +28,8 @@ import { saveAgentMemory } from '@/lib/server/memory-mutations';
 import { selectAgentMemoryEvidence, selectPersonMemories } from '@/lib/server/memory-queries';
 import { removePersonLink, savePersonLink } from '@/lib/server/people-mutations';
 
+import { admitEmailRun } from './email-run';
+
 const databaseUrl =
   process.env.TEST_DATABASE_URL ??
   process.env.DATABASE_URL ??
@@ -120,6 +122,7 @@ async function receive(agentId: string, resendId: string, body: string) {
     return Promise.resolve({ body, messageId: null, inReplyTo: [], referenceIds: [] });
   });
   await completeJob(job.id, worker);
+  await admitEmailRun(sql, resendId);
   const [source] = await sql<
     { id: string; run_id: string; thread_id: string; person_identity_id: string }[]
   >`

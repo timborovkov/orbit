@@ -2,12 +2,13 @@ import 'server-only';
 
 import { randomUUID } from 'node:crypto';
 
-import { and, asc, desc, eq, gt } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, or } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 
 import { db } from '@/lib/db';
 import { canEnqueueSimulation, lifecycleLabels, type LifecycleState } from '@/lib/lifecycle';
 import { requirePrincipalScope } from '@/lib/principal';
-import { createSession, postEvent } from '@/lib/runtime/sessions/store';
+import { createSession, endSession, postEvent } from '@/lib/runtime/sessions/store';
 import {
   agents,
   agentSessions,
@@ -17,14 +18,21 @@ import {
   type SessionEventSource,
 } from '@/lib/schema';
 
-type TestInput = { text: string; from: Extract<SessionEventSource, 'administrator' | 'external'> };
+type TestInput = {
+  text: string;
+  from: Extract<SessionEventSource, 'administrator' | 'external'>;
+  /** Makes sending the same message again harmless. */
+  id?: string;
+};
 
-const toEvent = ({ text, from }: TestInput) => ({
-  key: `test:${randomUUID()}`,
+const toEvent = ({ text, from, id = randomUUID() }: TestInput) => ({
+  key: `test:${id}`,
   source: from,
   type: from === 'administrator' ? 'message' : 'test.event',
   body: text,
 });
+
+const parents = alias(agentSessions, 'parent_session');
 
 const inactive = (lifecycle: LifecycleState) => ({
   error: `The agent is ${lifecycleLabels[lifecycle].toLowerCase()}. Resume it to run a session.`,
@@ -87,12 +95,42 @@ export async function messageTestSession(
   });
 }
 
+/** End a try, so that it does not wake up again for something nobody follows any more. */
+export async function stopTestSession(agentId: string, sessionId: string) {
+  requirePrincipalScope('operate');
+  return await db().transaction(async (tx) => {
+    await tx.select({ id: agents.id }).from(agents).where(eq(agents.id, agentId)).for('key share');
+    const [session] = await tx
+      .select({ id: agentSessions.id })
+      .from(agentSessions)
+      .where(
+        and(
+          eq(agentSessions.id, sessionId),
+          eq(agentSessions.agentId, agentId),
+          eq(agentSessions.kind, 'playground'),
+        ),
+      );
+    if (!session) return false;
+    await endSession(tx, sessionId);
+    return true;
+  });
+}
+
+/** A test session, or a task that one delegated. */
 export async function getTestSession(agentId: string, sessionId: string, afterEntry: number) {
-  const [session] = await db()
-    .select()
+  const [found] = await db()
+    .select({ session: agentSessions })
     .from(agentSessions)
-    .where(and(eq(agentSessions.id, sessionId), eq(agentSessions.agentId, agentId)));
-  if (!session) return null;
+    .leftJoin(parents, eq(parents.id, agentSessions.parentId))
+    .where(
+      and(
+        eq(agentSessions.id, sessionId),
+        eq(agentSessions.agentId, agentId),
+        or(eq(agentSessions.kind, 'playground'), eq(parents.kind, 'playground')),
+      ),
+    );
+  if (!found) return null;
+  const { session } = found;
   const [entries, tasks] = await Promise.all([
     db()
       .select()

@@ -36,7 +36,7 @@ async function prepareDraft(tx: Tx, row: FollowUp) {
   )
     return;
   const action = channelAction(draft.actionType);
-  if (action?.channel !== adapter.id || !action.action.alwaysRequiresApproval) return;
+  if (action?.channel !== adapter.id) return;
   const prepared = await draft.prepare(
     tx,
     {
@@ -293,6 +293,7 @@ export async function finalizeCommitmentDraft(
       recipients: draft.recipients,
       payload: { ...draft.payload, draft: answer, reason: 'Scheduled conversation follow-up' },
       idempotencyKey: `followup:${row.id}:draft`,
+      requiresReview: true,
       executionToken,
     },
     tx,

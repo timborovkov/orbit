@@ -5,8 +5,6 @@ import { z } from 'zod';
 import { db } from '@/lib/db';
 import { mcpToolIsReadOnly, normalizeMcpAllowlist } from '@/lib/mcp-allowlist';
 import type { PolicyContext } from '@/lib/policy/gateway';
-import { browserTools } from '@/lib/runtime/browser/tools';
-import { BROWSER_SUBMIT } from '@/lib/runtime/browser/work';
 import { introductionTools } from '@/lib/runtime/introductions/tools';
 import {
   loadMcpToolsForAgent,
@@ -97,14 +95,6 @@ export async function prepareRunTools(options: {
       await channelActionTools({
         policy: options.policy,
         executionToken: options.executionToken,
-        gate: toolSteps,
-        calls: toolCalls,
-      }),
-      browserTools({
-        tool: BROWSER_SUBMIT,
-        policy: options.policy,
-        executionToken: options.executionToken,
-        signal: options.signal ?? new AbortController().signal,
         gate: toolSteps,
         calls: toolCalls,
       }),

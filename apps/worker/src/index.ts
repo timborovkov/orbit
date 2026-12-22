@@ -19,12 +19,6 @@ import {
   channelOutboundJobTypes,
   channelRunJobTypes,
 } from '@/lib/runtime/channels/registry';
-import {
-  EVALUATION_REPLAY_JOB,
-  finalizeExhaustedEvaluationReplayJob,
-  processEvaluationReplayJob,
-  reconcileDeadEvaluationReplayJobs,
-} from '@/lib/runtime/evaluation';
 import { processSimulationJob } from '@/lib/runtime/execute';
 import {
   finalizeFailedKnowledgeJob,
@@ -113,7 +107,6 @@ const providerJobs = channelJobs(workerId, [
   ...outboundJobTypes,
   CHANNEL_EVENT_JOB,
   PUBLICATION_METRICS_JOB,
-  EVALUATION_REPLAY_JOB,
   MEMORY_EMBED_JOB,
   MEMORY_MAINTENANCE_JOB,
   KNOWLEDGE_JOB_TYPE,
@@ -173,18 +166,6 @@ const worker = startJobWorker({
         },
       ]),
     ),
-    [EVALUATION_REPLAY_JOB]: async (job, signal) => {
-      try {
-        await processEvaluationReplayJob(job.payload, undefined, signal, {
-          jobId: job.id,
-          workerId,
-          jobType: EVALUATION_REPLAY_JOB,
-        });
-      } catch (error) {
-        reportFailure('worker.queue', jobCorrelation(job), error);
-        throw error;
-      }
-    },
     [MEMORY_MAINTENANCE_JOB]: async (job) => {
       if (typeof job.payload.agentId !== 'string')
         throw new Error('Memory maintenance job is missing its agent');
@@ -201,10 +182,6 @@ const worker = startJobWorker({
       await finalizeExhaustedSimulationJob(job.payload, error);
       return;
     }
-    if (job.type === EVALUATION_REPLAY_JOB) {
-      await finalizeExhaustedEvaluationReplayJob(job.payload, error);
-      return;
-    }
     if (outboundJobTypes.includes(job.type)) {
       await finalizeExhaustedOutboundJob(job.payload, error);
       return;
@@ -218,7 +195,6 @@ const worker = startJobWorker({
   reconcileDeadLetters: async () => {
     await Promise.all([
       reconcileOrphanedSimulationRuns(),
-      reconcileDeadEvaluationReplayJobs(),
       reconcileDeadKnowledgeJobs(),
       ...pendingWork.map(({ reconcile }) => reconcile()),
       reconcileDeadOutboundJobs(),

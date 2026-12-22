@@ -259,12 +259,12 @@ function planAddedSiteAction(
 
 /**
  * Idempotency is keyed by the platform target, not by the path that reached it: a like, follow
- * or reply on the same object is the same action, whichever run proposed it.
+ * or reply on the same object is the same action, whichever tool call proposed it.
  */
-export function browserSubmitKey(agentId: string, plan: BrowserSubmitPlan, runId: string) {
+export function browserSubmitKey(agentId: string, plan: BrowserSubmitPlan, callKey: string) {
   const base = `browser.submit:${plan.site}:${plan.kind}:${agentId}`;
   if (plan.kind === 'post' || plan.kind === 'dm' || plan.kind === 'action')
-    return `${base}:${plan.targetId ?? plan.handle ?? 'home'}:${runId}`;
+    return `${base}:${plan.targetId ?? plan.handle ?? 'home'}:${callKey}`;
   return `${base}:${plan.targetId}`;
 }
 

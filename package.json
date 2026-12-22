@@ -21,15 +21,15 @@
     "start:web:prod": "bun scripts/start-web.ts",
     "db:seed:demo": "bun scripts/seed-demo.ts",
     "test:unit": "bun test --parallel --no-isolate tests/unit",
-    "test:evaluation": "bun test tests/evaluation-replay.test.ts",
+    "test:evaluation": "bun test tests/evaluation-replay.test.ts tests/session-evaluation.test.ts",
     "test:e2e": "playwright test --config playwright.playground.config.ts && playwright test --output=test-results/workspace && playwright test --config playwright.openrouter-env.config.ts && playwright test --config playwright.local.config.ts && playwright test --config playwright.approvals.config.ts && playwright test --config playwright.evaluation.config.ts && playwright test --config playwright.outbound-email.config.ts && playwright test --config playwright.follow-ups.config.ts && playwright test --config playwright.x-dm.config.ts",
     "test:simulation": "bun test tests/simulation-persistence.test.ts",
     "test:queue": "bun test tests/queue.test.ts",
-    "test:integration": "bun test tests/queue.test.ts tests/worker-integration.test.ts tests/simulation-persistence.test.ts tests/approvals-integration.test.ts tests/knowledge-integration.test.ts tests/inbound-email.test.ts tests/outbound-email.test.ts tests/routine-board.test.ts tests/routine-permissions.test.ts tests/x-delivery.test.ts tests/session-x.test.ts tests/x-reply-review.test.ts tests/x-dms.test.ts tests/people.test.ts tests/follow-ups.test.ts tests/evaluation-replay.test.ts tests/channel-framework.test.ts tests/introductions.test.ts tests/firecrawl-integration.test.ts tests/api-tokens.test.ts tests/mcp-endpoint.test.ts tests/mcp-oauth.test.ts tests/rest-api.test.ts tests/browser-submit.test.ts tests/collation.test.ts tests/go-live-safety.test.ts tests/sessions.test.ts",
+    "test:integration": "bun test tests/queue.test.ts tests/worker-integration.test.ts tests/simulation-persistence.test.ts tests/approvals-integration.test.ts tests/knowledge-integration.test.ts tests/inbound-email.test.ts tests/outbound-email.test.ts tests/routine-board.test.ts tests/routine-permissions.test.ts tests/x-reply-review.test.ts tests/x-dms.test.ts tests/people.test.ts tests/follow-ups.test.ts tests/evaluation-replay.test.ts tests/channel-framework.test.ts tests/introductions.test.ts tests/firecrawl-integration.test.ts tests/api-tokens.test.ts tests/mcp-endpoint.test.ts tests/mcp-oauth.test.ts tests/rest-api.test.ts tests/browser-submit.test.ts tests/collation.test.ts tests/go-live-safety.test.ts tests/sessions.test.ts tests/session-email.test.ts tests/session-tools.test.ts tests/session-browser.test.ts tests/session-chat.test.ts tests/session-evaluation.test.ts tests/session-migration.test.ts tests/x-delivery.test.ts tests/session-x.test.ts",
     "test:follow-ups": "bun test tests/follow-ups.test.ts tests/inbound-email.test.ts tests/channel-framework.test.ts",
     "storage:setup": "bun apps/web/scripts/setup-storage.ts",
     "test:knowledge": "bun test tests/knowledge-integration.test.ts",
-    "test:browser": "bun test tests/browser-session.test.ts"
+    "test:browser": "bun test tests/browser-session.test.ts tests/session-browser.test.ts"
   },
   "dependencies": {
     "postgres": "^4.3.0"

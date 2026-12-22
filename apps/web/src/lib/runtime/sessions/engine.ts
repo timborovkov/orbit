@@ -29,6 +29,7 @@ import {
   recordStep,
   recordSummary,
   releaseSession,
+  savePreview,
   SessionLostError,
   sleepSession,
   storable,
@@ -63,6 +64,8 @@ export interface EngineOptions {
   loadTools?: (context: ToolContext) => Promise<Toolbox>;
   fetchImpl?: typeof fetch;
   turnSteps?: number;
+  /** Save answers as they are written, in sessions that an administrator is watching. */
+  preview?: boolean;
 }
 
 /** Run one job's worth of a session: think, act, see the result, and repeat. */
@@ -160,6 +163,10 @@ async function takeSteps({
       system: systemPrompt(session, config),
       messages: buildMessages(session, entries, agentClock(agentTimeZone(config))),
       tools,
+      onPreview:
+        options.preview && (session.kind === 'admin_chat' || session.kind === 'playground')
+          ? (text) => savePreview(sessionId, token, text)
+          : undefined,
       onContextLength: (length) => (old = entriesToCompact(entries, length)).length > 0,
     });
     if (!reply) {
@@ -276,7 +283,8 @@ async function perform(
   signal.throwIfAborted();
   const tool = tools.find(({ name }) => name === call.tool);
   if (!tool) return { result: { error: `There is no tool named ${call.tool}.` } };
-  if (call.status === 'started' && tool.effect === 'write') return unknownOutcome;
+  const once = tool.effect === 'write' || (tool.effect === 'read' && tool.once);
+  if (call.status === 'started' && once) return unknownOutcome;
   const parsed = tool.input.safeParse(call.input);
   if (!parsed.success)
     return { result: { error: 'Invalid input.', details: parsed.error.issues.slice(0, 5) } };
@@ -289,6 +297,7 @@ async function perform(
     signal,
     update: (change) => withSession(session.id, token, change),
   };
+  let intentId = '';
   if (tool.effect !== 'internal') {
     const context = await loadPolicyContext(session.agentId, session.actor, null, db(), {
       sessionId: session.id,
@@ -302,14 +311,17 @@ async function perform(
       ...action,
       readOnly: tool.effect === 'read',
       idempotencyKey: key,
+      // Marks what the agent did, as opposed to what it looked at.
+      callKey: tool.effect === 'write' ? key : undefined,
       executionToken: token,
     });
     if (verdict.decision !== 'allow') return refusal(verdict);
+    ({ intentId } = verdict);
   }
 
   await markCall(token, call, { status: 'started' });
   try {
-    return await tool.execute(parsed.data, run);
+    return await tool.execute(parsed.data, { ...run, intentId });
   } catch (error) {
     if (
       error instanceof SessionLostError ||
@@ -321,7 +333,7 @@ async function perform(
       throw error;
     if (isBudgetError(error)) return { result: { error: error.message } };
     reportFailure('worker.runtime', { agentId: session.agentId }, error);
-    return tool.effect === 'write' ? unknownOutcome : { result: { error: 'The tool failed.' } };
+    return once ? unknownOutcome : { result: { error: 'The tool failed.' } };
   }
 }
 
@@ -446,7 +458,9 @@ async function stopAfterError(id: string, token: string, error: unknown) {
     return;
   }
   if (error instanceof MissingOpenRouterCredentialError) {
-    await closeSession(id, { error: error.message }, token);
+    const missing =
+      'No OpenRouter credential available. Save a key for this agent under Settings, or set OPENROUTER_API_KEY on the server.';
+    await closeSession(id, { error: missing }, token);
     return;
   }
   // Anything else is ours or the database's: the queue retries the job with its own backoff.

@@ -6,6 +6,7 @@ import { db } from '@/lib/db';
 import { runAsPrincipal } from '@/lib/principal';
 import { scheduleChannelWork } from '@/lib/runtime/channels/registry';
 import { configSchema } from '@/lib/runtime/config';
+import { xTools } from '@/lib/runtime/sessions/tools/x';
 import { DM_POLL } from '@/lib/runtime/x/dm/input';
 import { processDmPoll } from '@/lib/runtime/x/dm/poll';
 import { syncFollowing } from '@/lib/runtime/x/following/work';
@@ -14,6 +15,7 @@ import { processXOwnReplies } from '@/lib/runtime/x/own-replies';
 import { xReader, XReadLimitError } from '@/lib/runtime/x/reads';
 import { xReplyKey } from '@/lib/runtime/x/reply-input';
 import { X_FOLLOWING_JOB, X_MENTIONS_JOB, X_OWN_REPLIES_JOB } from '@/lib/runtime/x/types';
+import { agents, agentSessions } from '@/lib/schema';
 import { setManualXReplyReview } from '@/lib/server/manual-x-reply-cutover';
 import { getXReplyReviews, reviewXReply } from '@/lib/server/manual-x-reply-reviews';
 import { reviewProposedAction } from '@/lib/server/policy-mutations';
@@ -402,6 +404,35 @@ test('a session in a test reads X but changes nothing', async () => {
   });
   expect(await sql`SELECT id FROM outbound_actions WHERE agent_id=${agent.id}`).toHaveLength(0);
   expect(await sql`SELECT id FROM x_reply_reviews WHERE agent_id=${agent.id}`).toHaveLength(0);
+});
+
+test('an evaluation is offered nothing that calls X outside its recorded results', async () => {
+  const agent = await seed({
+    tools: ['x.reply', 'x.post', 'x.follow', 'social.feed'],
+    scopes: ['follows.write'],
+  });
+  const sessionId = await testSession(agent);
+  await sql`UPDATE agent_sessions SET kind='evaluation' WHERE id=${sessionId}`;
+  const session = (await db().select().from(agentSessions)).find(({ id }) => id === sessionId)!;
+  const row = (await db().select().from(agents)).find(({ id }) => id === agent.id)!;
+  const [{ config }] =
+    await sql`SELECT config FROM agent_configurations WHERE id=${agent.versionId}`;
+  const offered = async (kind: 'evaluation' | 'playground') => {
+    const tools = await xTools({
+      session: { ...session, kind },
+      agent: row,
+      config: configSchema.parse(config),
+      signal,
+    });
+    if (!('map' in tools)) throw new Error('Expected a list of tools.');
+    return tools.map(({ name }) => name);
+  };
+  expect(await offered('playground')).toContain('x_follow');
+  const evaluated = await offered('evaluation');
+  expect(evaluated).toContain('x_reply');
+  expect(evaluated).not.toContain('x_follow');
+  expect(evaluated).not.toContain('x_home_feed');
+  expect(xApi.requests).toHaveLength(0);
 });
 
 test('a reply posted by hand waits for the administrator and its outcome comes back', async () => {

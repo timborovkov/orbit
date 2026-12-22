@@ -9,6 +9,14 @@ export const SESSION_JOB_TYPE = 'session.run';
 
 export type Session = typeof agentSessions.$inferSelect;
 
+/**
+ * Whether this session works on a saved evaluation case, itself or for its parent. Only such
+ * sessions carry a memory snapshot.
+ */
+export function inEvaluation({ kind, memorySnapshot }: Pick<Session, 'kind' | 'memorySnapshot'>) {
+  return kind === 'evaluation' || memorySnapshot !== null;
+}
+
 /** Everything a tool may rely on while it runs. */
 export interface ToolRun {
   session: Session;
@@ -19,6 +27,12 @@ export interface ToolRun {
   signal: AbortSignal;
   /** Change the session's own state. Fails when another worker has taken over. */
   update: <T>(work: (tx: Tx, session: Session) => Promise<T>) => Promise<T>;
+}
+
+/** A run of a call that the policy gateway allowed. */
+export interface AuthorizedRun extends ToolRun {
+  /** The recorded action, for records that belong to it. */
+  intentId: string;
 }
 
 /** What the session does next, once every call in the step has finished. */
@@ -66,8 +80,8 @@ export interface OutboundProposal {
  *   the engine asks the gateway and queues the delivery in the same transaction. The outcome
  *   reaches the agent's inbox later.
  *
- * After a crash the engine repeats an unfinished call, except a `write` that had started: the
- * agent is told that its outcome is unknown.
+ * After a crash the engine repeats an unfinished call, except a `write` or a `once` read that had
+ * started: the agent is told that its outcome is unknown.
  */
 export type SessionTool<Input = unknown> = {
   name: string;
@@ -77,8 +91,10 @@ export type SessionTool<Input = unknown> = {
   | { effect: 'internal'; execute: (input: Input, run: ToolRun) => Promise<ToolOutcome> }
   | {
       effect: 'read' | 'write';
+      /** A lookup that can have side effects, such as browsing a site that lets the agent act. */
+      once?: boolean;
       action: (input: Input) => MaybePromise<ToolAction | Refusal>;
-      execute: (input: Input, run: ToolRun) => Promise<ToolOutcome>;
+      execute: (input: Input, run: AuthorizedRun) => Promise<ToolOutcome>;
     }
   | {
       effect: 'outbound';

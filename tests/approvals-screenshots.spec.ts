@@ -12,6 +12,7 @@ import { CHANNEL_EVENT_JOB, processChannelEventJob } from '@/lib/runtime/channel
 import { processSimulationJob } from '@/lib/runtime/execute';
 import { processOutboundJob } from '@/lib/runtime/outbound/process';
 import { CHANNEL_OUTBOUND_JOB } from '@/lib/runtime/outbound/types';
+import { enqueueSimulation } from '@/lib/runtime/run-admission';
 import { SIMULATION_JOB_TYPE } from '@/lib/runtime/simulation';
 import type { ModelCall } from '@/lib/runtime/simulation';
 import { FIXTURE_X_REPLY_POST } from '@/lib/runtime/x/fixture';
@@ -22,7 +23,7 @@ import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 import { runDemoSeed } from '@/lib/seed';
 import { DEMO_AGENTS, DEMO_INTENTS } from '@/lib/seed/ids';
 
-import { completeRun } from './completed-run';
+import { completeTry } from './completed-try';
 import { truncateWorkspaceFixtures } from './fixture-cleanup';
 import {
   chooseMode,
@@ -405,9 +406,7 @@ test('Approvals page and agent approval settings screenshots', async ({ page }) 
   });
 });
 
-test('Playground sends a suspended run to Approvals and resumes with no repeat inference', async ({
-  page,
-}) => {
+test('a suspended run goes to Approvals and resumes with no repeat inference', async ({ page }) => {
   const agent = await seedApprovals();
   await sql`DELETE FROM action_intents`;
   await sql`UPDATE controls SET paused=false`;
@@ -451,18 +450,24 @@ test('Playground sends a suspended run to Approvals and resumes with no repeat i
   let worker = startWorker();
 
   try {
-    await page.goto(`/agents/${agent.id}`);
-    await openWorkspaceTab(page, 'Try it out');
-    await page.locator('.playground-options > summary').click();
-    await page.getByLabel('Who it is talking to', { exact: true }).fill('browser-recipient');
-    await page.getByRole('textbox', { name: 'Message or post' }).fill('Please review my reply');
-    await page.getByRole('button', { name: 'Submit' }).click();
-    await expect(
-      page.locator('.playground-conversation').getByText('Waiting for you', { exact: false }),
-    ).toBeVisible();
-    await expect(
-      page.getByRole('button', { name: 'Stop watching', exact: true }),
-    ).not.toBeVisible();
+    const [configuration] = await sql`
+      SELECT id FROM agent_configurations WHERE agent_id=${agent.id} ORDER BY version DESC LIMIT 1`;
+    const admitted = await enqueueSimulation({
+      actor: 'admin@example.com',
+      agentId: agent.id,
+      configurationId: configuration.id,
+      input: 'Please review my reply',
+      recipients: ['browser-recipient'],
+    });
+    expect(admitted).toHaveProperty('runId');
+    await expect
+      .poll(
+        async () =>
+          (
+            await sql`SELECT status FROM simulation_runs WHERE agent_id=${agent.id} AND input='Please review my reply'`
+          )[0]?.status,
+      )
+      .toBe('awaiting_approval');
     const [waiting] = await sql`
       SELECT r.id, r.job_id, j.status AS job_status, j.claim_expires_at
       FROM simulation_runs r JOIN jobs j ON j.id=r.job_id
@@ -473,8 +478,7 @@ test('Playground sends a suspended run to Approvals and resumes with no repeat i
     expect(modelCalls).toBe(2);
     await worker.stop();
 
-    await page.getByRole('link', { name: 'Review what it wants to do' }).click();
-    await expect(page).toHaveURL(new RegExp(`run=${waiting.id}$`));
+    await page.goto(`/approvals?agent=${agent.id}&run=${waiting.id}`);
     const pending = page.getByRole('list', { name: 'Pending approvals' });
     await expect(pending).toContainText('browser-recipient');
     await pending.getByRole('button', { name: 'Edit', exact: true }).click();
@@ -645,7 +649,7 @@ test('two X accounts expose isolated settings and a practice preview', async ({ 
       await sql`SELECT id FROM outbound_actions WHERE agent_id=${DEMO_AGENTS.john}`;
     expect(shadowDelivery).toBeUndefined();
     // The run that wrote the post still waits for its decision.
-    await completeRun(sql, DEMO_AGENTS.john);
+    await completeTry(sql, DEMO_AGENTS.john);
     await page.goto(`/agents/${DEMO_AGENTS.john}?tab=access`);
     await page.getByRole('button', { name: 'Go live', exact: true }).click();
     await expect(page.locator('#lifecycle .lifecycle-card.is-selected h3')).toHaveText('Live');

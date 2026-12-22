@@ -1,6 +1,4 @@
 import type { WebTool } from '@/lib/research';
-import { browserTools } from '@/lib/runtime/browser/tools';
-import { BROWSER_TASK } from '@/lib/runtime/browser/work';
 import { parseWebResearchSeeds } from '@/lib/runtime/research/seeds';
 import { webResearchTools } from '@/lib/runtime/research/tools';
 import type { prepareRunTools } from '@/lib/runtime/resources';
@@ -35,6 +33,5 @@ export function agentLookupTools(
     }),
     ...catalogTools({ ...shared, result }),
     ...tregTools({ ...shared, operations: options.treg, evidence: (result.treg ??= []) }),
-    ...browserTools({ ...shared, tool: BROWSER_TASK }),
   };
 }
