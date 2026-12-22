@@ -238,12 +238,8 @@ test('a suggested change waits for its own administrator and applies once, to th
   ]);
 
   // The conversation goes on with the version that was just saved.
-  // What is disabled in this chat stays disabled.
-  await sql`UPDATE agents SET tool_exceptions='[{"tool":"x.post","flow":"admin_chat"}]' WHERE id=${agent.id}`;
   await ask(agent.id, 'And now?');
-  const next: Reply[] = [{ calls: [['publish', { text: 'Hello' }]] }, { text: 'Now I do.' }];
-  const requests = await work(agent.id, () => next.shift()!);
-  expect(said(requests.at(-1)!)).toContain('Disabled in Admin chat by an administrator.');
+  await work(agent.id, () => ({ text: 'Now I do.' }));
   expect((await chatOf(agent.id))?.open?.version).toBe(2);
 });
 

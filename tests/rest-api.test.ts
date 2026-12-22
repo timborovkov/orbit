@@ -292,13 +292,13 @@ test('an admin token switches lifecycle, the global pause and budgets, audited a
 
   const budgets = await call('PATCH', `/agents/${agentId}/budgets`, {
     scope: 'admin',
-    body: { budgets: { maxConcurrentRuns: 3, dailySpendCents: 500 } },
+    body: { budgets: { dailyXReads: 300, dailySpendCents: 500 } },
   });
   expect(budgets.status).toBe(200);
   conforms('set_agent_budgets', budgets.body);
   const [row] = await sql`SELECT budgets FROM agents WHERE id = ${agentId}`;
   expect(row.budgets).toMatchObject({
-    maxConcurrentRuns: 3,
+    dailyXReads: 300,
     dailySpendCents: 500,
     monthlySpendCents: null,
   });
@@ -375,7 +375,7 @@ test('parallel attach, detach and budget calls each keep the other change', asyn
   await Promise.all([
     call('PATCH', `/agents/${agentId}/budgets`, {
       scope: 'admin',
-      body: { budgets: { maxConcurrentRuns: 2 } },
+      body: { budgets: { dailyXReads: 200 } },
     }),
     call('PATCH', `/agents/${agentId}/budgets`, {
       scope: 'admin',
@@ -383,7 +383,7 @@ test('parallel attach, detach and budget calls each keep the other change', asyn
     }),
   ]);
   const [row] = await sql`SELECT budgets FROM agents WHERE id = ${agentId}`;
-  expect(row.budgets).toMatchObject({ maxConcurrentRuns: 2, dailySpendCents: 700 });
+  expect(row.budgets).toMatchObject({ dailyXReads: 200, dailySpendCents: 700 });
 });
 
 test('bodies over 12 MB are refused, and a scope refusal comes before the body is read', async () => {
