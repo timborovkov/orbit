@@ -80,7 +80,6 @@ export async function getXReplyConnection(agentId: string, oauthStatus?: XConnec
         dmPolledAt: xReplyCredentials.dmPolledAt,
         subscriptionType: xReplyCredentials.subscriptionType,
         trendSnapshot: xReplyCredentials.trendSnapshot,
-        engagementAccess: xReplyCredentials.engagementAccess,
         publishScope: sql<boolean>`${xReplyCredentials.oauthScopes} @> ARRAY['tweet.write']::text[]`,
         mediaScope: sql<boolean>`${xReplyCredentials.oauthScopes} @> ARRAY['media.write']::text[]`,
         followScopes: sql<boolean>`${xReplyCredentials.oauthScopes} @> ARRAY['follows.read','follows.write']::text[]`,
@@ -93,6 +92,7 @@ export async function getXReplyConnection(agentId: string, oauthStatus?: XConnec
         mentionsPolledAt: xReplyCredentials.mentionsPolledAt,
         ownRepliesPollResult: xReplyCredentials.ownRepliesPollResult,
         ownRepliesPolledAt: xReplyCredentials.ownRepliesPolledAt,
+        quotesPollResult: xReplyCredentials.quotesPollResult,
         mentionsPollResult: xReplyCredentials.mentionsPollResult,
         // An agent that seldom calls X would otherwise report it long after credits were added.
         outOfCredits: sql<boolean>`coalesce(${xReplyCredentials.outOfCreditsAt} > now() - interval '1 day', false)`,
@@ -178,7 +178,6 @@ async function saveConnection(
       ? {}
       : {
           trendSnapshot: null,
-          engagementAccess: {},
           dmEnabledAt: null,
           dmAutomaticSince: null,
           dmReplyMode: 'disabled' as const,
@@ -199,6 +198,11 @@ async function saveConnection(
           ownRepliesHighWaterId: null,
           ownRepliesPollResult: null,
           ownRepliesPolledAt: null,
+          quotesSinceId: null,
+          quotesUntilId: null,
+          quotesHighWaterId: null,
+          quotesPollResult: null,
+          quotesPolledAt: null,
           postPublicMaterial: '',
         }),
     subscriptionType: account.subscription_type ?? null,

@@ -160,6 +160,19 @@ test('validates origin-only configuration and public URL scope boundaries', () =
   expect(new RegExp(providerPathPatterns(seed)![0]).test('/docs/guides')).toBe(true);
 });
 
+test('an agent reads the start of a long page, and one kept as knowledge is whole', async () => {
+  const markdown = 'word '.repeat(10_000).trim();
+  const client = firecrawlClient(
+    { origin: 'http://127.0.0.1:3002' },
+    mockFetch(() =>
+      Response.json({ data: { markdown, metadata: { sourceURL: 'https://example.com/docs' } } }),
+    ),
+  );
+  const url = new URL('https://example.com/docs');
+  expect((await client.read(url, signal)).content).toHaveLength(32_000);
+  expect((await client.read(url, signal, true)).content).toBe(markdown);
+});
+
 test('uses the final crawl URL and distinguishes an unsupported read endpoint', async () => {
   const client = firecrawlClient(
     { origin: 'http://127.0.0.1:3002' },

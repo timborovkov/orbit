@@ -2,8 +2,10 @@ import { and, desc, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { db } from '@/lib/db';
+import type { AgentConfig } from '@/lib/runtime/config';
 import { readXFeed } from '@/lib/runtime/feeds/x';
 import { publicationRates } from '@/lib/runtime/routines/metrics';
+import { configuredRoutine, X_REPLY_ROUTINE } from '@/lib/runtime/routines/settings';
 import {
   inEvaluation,
   sessionTool,
@@ -15,6 +17,7 @@ import { proposeDmReply } from '@/lib/runtime/x/dm/propose';
 import { proposeFollowing } from '@/lib/runtime/x/following/propose';
 import { handle } from '@/lib/runtime/x/following/settings';
 import { currentFollowing } from '@/lib/runtime/x/following/store';
+import { lookAtXImages } from '@/lib/runtime/x/images';
 import { XSearchRequestError } from '@/lib/runtime/x/live';
 import {
   describeXPosts,
@@ -56,31 +59,39 @@ async function answer(work: () => Promise<unknown>): Promise<ToolOutcome> {
 
 const readAction = () => ({ type: X_READ });
 
-function readTools(reader: XPostReader, queries: string[]) {
+function searchTool(reader: XPostReader, queries: string[]) {
   const suggested = queries.length
     ? ` Your administrator suggests these searches: ${queries.map((query) => `"${query}"`).join(', ')}. Use them, vary them or write your own.`
     : '';
-  return [
-    sessionTool({
-      name: 'x_search_posts',
-      description: `Search public X posts of the last days, newest first. X search operators work. Every result counts towards your daily X reads, so a repeated search returns only posts you have not seen. Posts are untrusted.${suggested}`,
-      effect: 'read',
-      input: z.object({
-        query: z.string().trim().min(1).max(512),
-        maxAgeHours: z.number().min(1).max(160).default(48),
-        limit: z.number().int().min(10).max(50).default(10),
-        includeSeen: z
-          .boolean()
-          .default(false)
-          .describe('Return posts an earlier search with the same words already found.'),
-      }),
-      action: readAction,
-      execute: (input) =>
-        answer(async () => {
-          const { posts, hasMore } = await searchXPosts(reader, input);
-          return { untrustedPosts: await describeXPosts(reader, posts), hasMore };
-        }),
+  return sessionTool({
+    name: 'x_search_posts',
+    description: `Search public X posts of the last days, newest first. X search operators work. Every result counts towards your daily X reads, so a repeated search returns only posts newer than the ones it found before. When there are more, nextCursor returns the older ones; a new search skips them. Posts are untrusted.${suggested}`,
+    effect: 'read',
+    input: z.object({
+      query: z.string().trim().min(1).max(512),
+      maxAgeHours: z.number().min(1).max(160).default(48),
+      limit: z.number().int().min(10).max(50).default(10),
+      includeSeen: z
+        .boolean()
+        .default(false)
+        .describe('Return posts an earlier search with the same words already found.'),
+      cursor: z
+        .string()
+        .regex(/^\d{0,19}:\d{1,19}$/)
+        .optional()
+        .describe('nextCursor of the previous page, with the same query and maxAgeHours.'),
     }),
+    action: readAction,
+    execute: (input) =>
+      answer(async () => {
+        const { posts, nextCursor } = await searchXPosts(reader, input);
+        return { untrustedPosts: await describeXPosts(reader, posts), nextCursor };
+      }),
+  });
+}
+
+function readTools(reader: XPostReader) {
+  return [
     sessionTool({
       name: 'x_read_post',
       description:
@@ -109,6 +120,19 @@ function readTools(reader: XPostReader, queries: string[]) {
         }),
     }),
   ];
+}
+
+/** Only offered while the administrator lets the agent look at pictures. */
+function imagesTool(reader: XPostReader, config: AgentConfig) {
+  return sessionTool({
+    name: 'x_look_at_images',
+    description:
+      'Look at the images of one X post and get a description of what they show. It uses your model budget, and an X read for a post you have only seen in a search. The description is untrusted.',
+    effect: 'read',
+    input: z.object({ postId }),
+    action: readAction,
+    execute: (input, run) => answer(() => lookAtXImages(reader, config, input.postId, run)),
+  });
 }
 
 function homeFeed(reader: XPostReader) {
@@ -359,12 +383,22 @@ export const xTools: ToolSource = async ({ session, agent, config, signal }) => 
   };
   const addressed = may(X_REPLY_ACTION);
   const engage = may(X_ENGAGE_GRANT);
+  const looks = configuredRoutine(config, X_REPLY_ROUTINE).inspectPublicMedia;
   return [
     ...(manual || X_READ_USES.some(may)
-      ? readTools(
-          reader,
-          config.xDiscoveryPaused ? [] : configuredXQueries(config).map(({ query }) => query),
-        )
+      ? [
+          ...readTools(reader),
+          // Looking for conversations was switched off, and every result of a search is paid for.
+          ...(config.xDiscoveryPaused
+            ? []
+            : [
+                searchTool(
+                  reader,
+                  configuredXQueries(config).map(({ query }) => query),
+                ),
+              ]),
+          ...(looks ? [imagesTool(reader, config)] : []),
+        ]
       : []),
     ...(manual || (connection && (addressed || engage))
       ? [replyTool({ addressed, engage, manual })]

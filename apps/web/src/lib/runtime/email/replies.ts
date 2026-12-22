@@ -1,4 +1,4 @@
-import { and, desc, eq, isNotNull, ne, or, sql } from 'drizzle-orm';
+import { and, desc, eq, isNotNull, ne, or, type SQL, sql } from 'drizzle-orm';
 
 import type { Tx } from '@/lib/db';
 import { inOrder } from '@/lib/in-order';
@@ -36,7 +36,7 @@ async function followsIntroductionWork(tx: Tx, message: Message) {
 }
 
 /** The newest message from the same person in the thread, when the agent received one since. */
-async function newerMessage(tx: Tx, message: Message) {
+async function newerMessage(tx: Tx, message: Message, within?: SQL) {
   const [newer] = await tx
     .select({ id: emailMessages.id })
     .from(emailMessages)
@@ -49,6 +49,7 @@ async function newerMessage(tx: Tx, message: Message) {
         sql`person_email_key(${emailMessages.sender}) = person_email_key(${message.sender})`,
         sql`(${emailMessages.receivedAt}, ${emailMessages.id}) > (
           select received_at, id from email_messages where id = ${message.id})`,
+        within,
       ),
     )
     .orderBy(desc(emailMessages.receivedAt), desc(emailMessages.id))
@@ -108,11 +109,12 @@ export async function proposeReply(
   tx: Tx,
   message: Message,
   input: { text: string; again?: boolean },
-  simulated: boolean,
+  /** A test, and in an evaluation the messages that existed when its case was recorded. */
+  { simulated, within }: { simulated: boolean; within?: SQL },
 ): Promise<OutboundProposal | { error: string }> {
   const recipient = extractEmailAddress(message.sender);
   if (!recipient) return { error: 'The sender’s address cannot receive a reply.' };
-  const newer = await newerMessage(tx, message);
+  const newer = await newerMessage(tx, message, within);
   if (newer) return { error: `This person has written again since. Answer message ${newer}.` };
   // A test shows what the agent would send, whatever was sent before.
   const earlier = simulated

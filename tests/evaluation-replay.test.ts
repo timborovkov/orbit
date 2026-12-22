@@ -224,7 +224,8 @@ test('email case saves the structured message with the results its draft had', a
   const snapshot = JSON.parse(caseRow.events[0].body as string) as {
     currentMessage: { subject: string; body: string; sender: string };
   };
-  expect(snapshot.currentMessage).toEqual({
+  expect(snapshot.currentMessage).toMatchObject({
+    messageId: caseRow.source_email_message_id,
     subject: 'Pricing',
     body: 'Can you send pricing?',
     sender: 'lead@example.com',

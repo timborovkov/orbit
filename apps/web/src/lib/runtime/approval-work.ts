@@ -2,6 +2,8 @@ import { and, eq, inArray, lte } from 'drizzle-orm';
 
 import { db, type Tx } from '@/lib/db';
 import { inOrder } from '@/lib/in-order';
+import { INTRODUCTION_REVIEW } from '@/lib/runtime/introductions/types';
+import { EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
 import { ensureMission, reportAction } from '@/lib/runtime/sessions/store';
 import { recordApprovalDecision } from '@/lib/runtime/telemetry';
 import { actionIntents, agents, audit, policyDecisions } from '@/lib/schema';
@@ -11,6 +13,9 @@ type ApprovalIntent = Pick<
   typeof actionIntents.$inferSelect,
   'id' | 'agentId' | 'runId' | 'sessionId' | 'actionType'
 >;
+
+/** Their proposals keep their own record of what became of the review. */
+const introductionReviews = [INTRODUCTION_REVIEW, EMAIL_INTRODUCTION_ACTION];
 
 const expiredApprovalReason = 'Approval expired without an administrator decision.';
 
@@ -67,6 +72,9 @@ export async function recordApprovalReviews(
       text: [
         review.reason,
         review.note && review.note !== 'expired' ? `Note: ${review.note}` : '',
+        review.note === 'expired' && !introductionReviews.includes(intent.actionType)
+          ? 'You may propose it again if it still makes sense.'
+          : '',
         review.payload && typeof review.payload.originalDraft === 'string'
           ? `The approved text is ${JSON.stringify(review.payload.draft)}`
           : '',
@@ -159,4 +167,8 @@ export async function expireApproval(
     now,
     note: 'expired',
   });
+  // Nobody decided anything, so the agent may propose something for the same target again.
+  if (introductionReviews.includes(intent.actionType)) return;
+  const { freeTarget } = await import('@/lib/runtime/outbound/withdraw');
+  await freeTarget(tx, intent.id, undefined, reason);
 }

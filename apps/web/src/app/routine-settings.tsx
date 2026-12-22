@@ -412,10 +412,10 @@ function DelayRow({ config, values }: RoutineSettingsInput) {
   );
 }
 
-function LooksRow({ state: { settings }, connection, values }: RoutineSettingsInput) {
+function LooksRow({ state: { settings }, values }: RoutineSettingsInput) {
   const looks = [
     settings.inspectPublicMedia && 'Images and links',
-    settings.monitorEngagement && 'Quotes and reposts',
+    settings.monitorEngagement && 'Quotes of its posts',
   ].filter((text): text is string => Boolean(text));
   return (
     <EditRow
@@ -431,15 +431,9 @@ function LooksRow({ state: { settings }, connection, values }: RoutineSettingsIn
           Look at images and links in posts before replying
         </CheckField>
         <CheckField name="monitorEngagement" checked={settings.monitorEngagement}>
-          Notice when its recent posts are quoted or reposted
+          Notice when people quote its recent posts
         </CheckField>
       </div>
-      {settings.monitorEngagement && (
-        <p className="muted">
-          Quote lookup: {connection?.engagementAccess.quote_tweets ?? 'not checked yet'}. Repost
-          lookup: {connection?.engagementAccess.retweeted_by ?? 'not checked yet'}.
-        </p>
-      )}
     </EditRow>
   );
 }

@@ -188,10 +188,6 @@ export const xReplyCredentials = pgTable('x_reply_credentials', {
       expiresAt: string;
     }[];
   }>(),
-  engagementAccess: jsonb('engagement_access')
-    .$type<Record<string, string>>()
-    .notNull()
-    .default({}),
   agentId: uuid('agent_id')
     .primaryKey()
     .references(() => agents.id, { onDelete: 'cascade' }),
@@ -226,6 +222,11 @@ export const xReplyCredentials = pgTable('x_reply_credentials', {
   ownRepliesHighWaterId: text('own_replies_high_water_id'),
   ownRepliesPollResult: text('own_replies_poll_result'),
   ownRepliesPolledAt: timestamp('own_replies_polled_at', { withTimezone: true }),
+  quotesSinceId: text('quotes_since_id'),
+  quotesUntilId: text('quotes_until_id'),
+  quotesHighWaterId: text('quotes_high_water_id'),
+  quotesPollResult: text('quotes_poll_result'),
+  quotesPolledAt: timestamp('quotes_polled_at', { withTimezone: true }),
   mentionsPolledAt: timestamp('mentions_polled_at', { withTimezone: true }),
   mentionsPollResult: text('mentions_poll_result'),
   /** When X last answered that the API balance is empty. */

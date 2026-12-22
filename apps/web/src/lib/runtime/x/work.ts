@@ -9,7 +9,12 @@ import { lockApprovalAgent, recordApprovalReviews } from '@/lib/runtime/approval
 import { configuredRoutine, X_REPLY_ROUTINE } from '@/lib/runtime/routines/settings';
 import { DM_ACTION, DM_POLL } from '@/lib/runtime/x/dm/input';
 import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
-import { X_FOLLOWING_JOB, X_MENTIONS_JOB, X_OWN_REPLIES_JOB } from '@/lib/runtime/x/types';
+import {
+  X_FOLLOWING_JOB,
+  X_MENTIONS_JOB,
+  X_OWN_REPLIES_JOB,
+  X_QUOTES_JOB,
+} from '@/lib/runtime/x/types';
 import { actionIntents, agents, configurations, jobs, xReplyCredentials } from '@/lib/schema';
 
 type Connection = typeof xReplyCredentials.$inferSelect;
@@ -30,6 +35,7 @@ export async function scheduleXWork(tx: Tx, agentId: string, reset = false, only
     [DM_POLL, connection.dmEnabledAt !== null],
     [X_MENTIONS_JOB, true],
     [X_OWN_REPLIES_JOB, true],
+    [X_QUOTES_JOB, true],
     [
       X_FOLLOWING_JOB,
       ['follows.read', 'follows.write'].every((scope) => connection.oauthScopes.includes(scope)),
@@ -126,9 +132,14 @@ export async function lockXWork(tx: Tx, job: JobRecord) {
   // A setting saved for an account that was connected before does not apply to this one.
   const setting =
     configuration.version >= connection.routineMinVersion
-      ? configuredRoutine(configuration.config, X_REPLY_ROUTINE).enabled
-      : undefined;
-  return { agent, connection, repliesEnabled: setting ?? connection.mentionsEnabled };
+      ? configuredRoutine(configuration.config, X_REPLY_ROUTINE)
+      : {};
+  return {
+    agent,
+    connection,
+    repliesEnabled: setting.enabled ?? connection.mentionsEnabled,
+    quotesEnabled: setting.monitorEngagement ?? false,
+  };
 }
 
 export async function cancelXWork(tx: Tx, agentId: string, agentName: string, actor: string) {
@@ -180,7 +191,13 @@ export async function cancelXWork(tx: Tx, agentId: string, agentName: string, ac
     .set({ status: 'cancelled', finishedAt: new Date(), idempotencyKey: null })
     .where(
       and(
-        inArray(jobs.type, [X_MENTIONS_JOB, X_OWN_REPLIES_JOB, X_FOLLOWING_JOB, DM_POLL]),
+        inArray(jobs.type, [
+          X_MENTIONS_JOB,
+          X_OWN_REPLIES_JOB,
+          X_QUOTES_JOB,
+          X_FOLLOWING_JOB,
+          DM_POLL,
+        ]),
         inArray(jobs.status, ['pending', 'claimed']),
         sql`${jobs.payload}->>'agentId' = ${agentId}`,
       ),

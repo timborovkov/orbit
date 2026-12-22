@@ -12,6 +12,7 @@ import {
   X_MENTIONS_JOB,
   X_OWN_REPLIES_JOB,
   X_PROVIDER,
+  X_QUOTES_JOB,
 } from '@/lib/runtime/x/types';
 
 export const xChannel: ChannelAdapter = {
@@ -114,6 +115,8 @@ export const xChannel: ChannelAdapter = {
         (await import('@/lib/runtime/x/following/work')).syncFollowing(job, signal),
       [X_OWN_REPLIES_JOB]: async (job, signal) =>
         (await import('@/lib/runtime/x/own-replies')).processXOwnReplies(job, signal),
+      [X_QUOTES_JOB]: async (job, signal) =>
+        (await import('@/lib/runtime/x/own-replies')).processXQuotes(job, signal),
       [X_MENTIONS_JOB]: async (job, signal) =>
         (await import('@/lib/runtime/x/mentions')).processXMentions(job, signal),
     };

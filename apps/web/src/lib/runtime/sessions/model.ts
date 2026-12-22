@@ -88,13 +88,19 @@ export async function callSessionModel(options: {
       z.toJSONSchema(input, { io: 'input' }),
     ]),
   ]);
+  const imageCount = messages.reduce(
+    (count, { content }) =>
+      count +
+      (typeof content === 'string' ? 0 : content.filter(({ type }) => type === 'file').length),
+    0,
+  );
   const rejected = new Set<string>();
   for (;;) {
     const quote = hasSpendCap(parseBudgets(agent.budgets))
       ? await quoteOpenRouter(
           profile,
           options.signal,
-          { throttledProviders: [...rejected], requireTools: hasTools, maxInputTokens },
+          { throttledProviders: [...rejected], requireTools: hasTools, maxInputTokens, imageCount },
           options.fetchImpl,
         )
       : undefined;

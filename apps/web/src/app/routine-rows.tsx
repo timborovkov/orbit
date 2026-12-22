@@ -278,11 +278,19 @@ function RoutineLine({ line }: { line: RoutineNext }) {
   );
 }
 
-function lastCheck(routineId: string, board: RoutineBoard, connection: XAccount['connection']) {
+function lastCheck(
+  { routine: { id: routineId }, state }: AgentRoutine,
+  board: RoutineBoard,
+  connection: XAccount['connection'],
+) {
   if (routineId === X_REPLY_ROUTINE)
     return {
       at: connection?.mentionsPolledAt,
-      result: [connection?.mentionsPollResult, connection?.ownRepliesPollResult]
+      result: [
+        connection?.mentionsPollResult,
+        connection?.ownRepliesPollResult,
+        state.settings.monitorEngagement && connection?.quotesPollResult,
+      ]
         .filter(Boolean)
         .join(' '),
     };
@@ -330,7 +338,7 @@ function NextTime({
 
 function NextWork({
   agentId,
-  entry: { routine, state, schedules },
+  entry,
   board,
   connection,
   emailAddress,
@@ -341,7 +349,8 @@ function NextWork({
   connection: XAccount['connection'];
   emailAddress?: string;
 }) {
-  const last = lastCheck(routine.id, board, connection);
+  const { routine, state, schedules } = entry;
+  const last = lastCheck(entry, board, connection);
   const question = ask[routine.id];
   return (
     <div className="routine-next">

@@ -9,7 +9,7 @@ import { X_ARRIVAL_KINDS, X_PROVIDER } from '@/lib/runtime/x/types';
 import { sourceEvents } from '@/lib/schema';
 
 type SourceEvent = typeof sourceEvents.$inferSelect;
-type ArrivalKind = (typeof X_ARRIVAL_KINDS)[number];
+export type ArrivalKind = (typeof X_ARRIVAL_KINDS)[number];
 
 /** An older post is history. The agent can still read it, but it does not interrupt. */
 export const arrivalWindowMs = 48 * 3600_000;

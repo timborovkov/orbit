@@ -13,6 +13,7 @@ import { xFailure } from '@/lib/runtime/x/credits';
 import { mapXPage, searchRecentXPosts, setXPostFields, X_USER_FIELDS } from '@/lib/runtime/x/live';
 import { getXUserToken } from '@/lib/runtime/x/oauth';
 import { xReplyRestriction } from '@/lib/runtime/x/own-replies';
+import { storedPostMedia } from '@/lib/runtime/x/post-media';
 import { xReader } from '@/lib/runtime/x/reads';
 import { legacyXReplyKey, X_REPLY_ACTION, xReplyKey } from '@/lib/runtime/x/reply-input';
 import { resolveXBearerToken } from '@/lib/runtime/x/settings';
@@ -156,6 +157,8 @@ export async function describeXPosts(reader: XPostReader, posts: XSearchPost[]) 
     type: post.postType,
     text: post.text.slice(0, 2000),
     metrics: post.metrics,
+    hasMedia: post.hasMedia || undefined,
+    links: storedPostMedia.safeParse(post.raw.mediaContext).data?.destinations,
     quotes: readXThreadContext(post.raw.discoveryThread)?.posts,
     answered: answered.has(post.id) || undefined,
     // The administrator who posts by hand is not bound by the rule for automated replies.
@@ -184,15 +187,30 @@ async function lastFound(agentId: string, query: string, since: Date) {
 
 export async function searchXPosts(
   reader: XPostReader,
-  input: { query: string; maxAgeHours: number; limit: number; includeSeen: boolean },
+  input: {
+    query: string;
+    maxAgeHours: number;
+    limit: number;
+    includeSeen: boolean;
+    /** Where the previous page began and ended: `<newest already known>:<oldest found>`. */
+    cursor?: string;
+  },
 ) {
   const since = new Date(Date.now() - input.maxAgeHours * 3600_000);
   const token = resolveXBearerToken();
   if (!token) throw new XReadError('X search is not set up on this deployment.');
+  // The first page moved the newest known post, so the next ones keep its own starting point.
+  const [known, untilId] = input.cursor?.split(':') ?? [];
+  const sinceId = input.cursor
+    ? known
+    : input.includeSeen
+      ? ''
+      : ((await lastFound(reader.agentId, input.query, since)) ?? '');
   const page = await searchRecentXPosts(
     {
       query: input.query,
-      sinceId: input.includeSeen ? null : await lastFound(reader.agentId, input.query, since),
+      sinceId,
+      untilId,
       startTime: since.toISOString(),
       maxResults: input.limit,
     },
@@ -203,7 +221,11 @@ export async function searchXPosts(
     },
   );
   await rememberXPosts(reader, page.posts, input.query);
-  return page;
+  const oldest = page.posts.at(-1)?.id;
+  return {
+    posts: page.posts,
+    nextCursor: page.hasMore && oldest ? `${sinceId}:${oldest}` : undefined,
+  };
 }
 
 export async function readXPost(reader: XPostReader, postId: string) {

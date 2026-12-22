@@ -4,6 +4,7 @@ import './shim-server-only';
 
 import { db } from '@/lib/db';
 import { runAsPrincipal } from '@/lib/principal';
+import { expireStaleApprovals } from '@/lib/runtime/approval-work';
 import { scheduleChannelWork } from '@/lib/runtime/channels/registry';
 import { configSchema } from '@/lib/runtime/config';
 import { xTools } from '@/lib/runtime/sessions/tools/x';
@@ -12,10 +13,15 @@ import { DM_POLL } from '@/lib/runtime/x/dm/input';
 import { processDmPoll } from '@/lib/runtime/x/dm/poll';
 import { syncFollowing } from '@/lib/runtime/x/following/work';
 import { processXMentions } from '@/lib/runtime/x/mentions';
-import { processXOwnReplies } from '@/lib/runtime/x/own-replies';
+import { processXOwnReplies, processXQuotes } from '@/lib/runtime/x/own-replies';
 import { xReader, XReadLimitError } from '@/lib/runtime/x/reads';
 import { xReplyKey } from '@/lib/runtime/x/reply-input';
-import { X_FOLLOWING_JOB, X_MENTIONS_JOB, X_OWN_REPLIES_JOB } from '@/lib/runtime/x/types';
+import {
+  X_FOLLOWING_JOB,
+  X_MENTIONS_JOB,
+  X_OWN_REPLIES_JOB,
+  X_QUOTES_JOB,
+} from '@/lib/runtime/x/types';
 import { agents, agentSessions } from '@/lib/schema';
 import { listConversations } from '@/lib/server/conversation-queries';
 import { setManualXReplyReview } from '@/lib/server/manual-x-reply-cutover';
@@ -128,7 +134,6 @@ test('a search returns new posts once, remembers them and counts what X billed',
         cannotReply: expect.stringContaining('X requires'),
       },
     ],
-    hasMore: false,
   });
   expect(found.offered.get('x_search_posts')).toContain('"work history", "standup notes"');
   expect(await readsToday(agent)).toBe(2);
@@ -225,13 +230,126 @@ test('a post is read with its thread, a profile with its posts, and trends with 
   expect(xApi.requests).toHaveLength(before);
 });
 
-test('suggested searches that are switched off are not suggested', async () => {
+test('switching discovery off takes the search away and leaves the other reads', async () => {
   const agent = await seed({
     tools: ['x.engage'],
     config: { xSearchQueries: ['work history'], xDiscoveryPaused: true },
   });
   const { offered } = await call(agent, 'x_search_posts', { query: 'anything' });
-  expect(offered.get('x_search_posts')).not.toContain('work history');
+  expect(offered.has('x_search_posts')).toBe(false);
+  expect(offered.has('x_read_post')).toBe(true);
+  expect(xApi.requests).toHaveLength(0);
+});
+
+test('the rest of a search is reached with its cursor, whatever earlier searches found', async () => {
+  const agent = await seed({ tools: ['x.engage'] });
+  const [known, oldest, older, newest] = [newId(), newId(), newId(), newId()];
+  const found = (ids: string[], more: boolean) => {
+    xApi.answer = () => ({
+      data: ids.map((id) => xPost(id, '501', `Post ${id}`)),
+      includes: { users: [user('501', 'ada')] },
+      meta: more ? { next_token: 'more' } : {},
+    });
+  };
+  const search = async (cursor?: string) =>
+    (await call(agent, 'x_search_posts', { query: 'work history', cursor })).result as {
+      untrustedPosts: { postId: string }[];
+      nextCursor?: string;
+    };
+  const bounds = () => {
+    const params = xApi.requests.at(-1)!.url.searchParams;
+    return [params.get('since_id'), params.get('until_id')];
+  };
+  found([known], false);
+  expect((await search()).nextCursor).toBeUndefined();
+  found([newest, older], true);
+  const first = await search();
+  expect(bounds()).toEqual([known, null]);
+  found([oldest], false);
+  const second = await search(first.nextCursor);
+  expect(bounds()).toEqual([known, older]);
+  expect(second.untrustedPosts).toMatchObject([{ postId: oldest }]);
+  expect(second.nextCursor).toBeUndefined();
+});
+
+test('the images of a post are described by a call of their own, only while that is on', async () => {
+  const image = 'https://pbs.twimg.com/media/fixture.jpg';
+  const looking = await seed({
+    tools: ['x.engage'],
+    config: { routines: { 'x.public-replies': { enabled: true, inspectPublicMedia: true } } },
+  });
+  const id = newId();
+  xApi.answer = (url) =>
+    url.hostname === 'openrouter.ai'
+      ? {
+          id: 'fixture',
+          model: 'fixture',
+          choices: [
+            {
+              index: 0,
+              finish_reason: 'stop',
+              message: { role: 'assistant', content: 'A chart that falls.' },
+            },
+          ],
+          usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15, cost: 0.002 },
+        }
+      : {
+          data: [xPost(id, '501', 'Look at this', { attachments: { media_keys: ['3_1'] } })],
+          includes: {
+            users: [user('501', 'ada')],
+            media: [{ media_key: '3_1', type: 'photo', url: image }],
+          },
+          meta: {},
+        };
+  const read = await call(looking, 'x_look_at_images', { postId: id });
+  expect(read.result).toEqual({ images: 1, untrustedDescription: 'A chart that falls.' });
+  const asked = xApi.requests.find(({ url }) => url.hostname === 'openrouter.ai')!;
+  expect(JSON.stringify(asked.body)).toContain(image);
+  // Both the session's own two calls and this one count.
+  const [{ spend_micros: spent }] =
+    await sql`SELECT spend_micros FROM agent_sessions WHERE agent_id=${looking.id} AND kind='mission'`;
+  expect(Number(spent)).toBe(4000);
+  // Now that the post is stored with its images, X is not asked for it again.
+  const before = xApi.requests.length;
+  await call(looking, 'x_look_at_images', { postId: id });
+  expect(xApi.requests.slice(before).map(({ url }) => url.hostname)).toEqual(['openrouter.ai']);
+
+  xApi.answer = (url) =>
+    url.hostname === 'openrouter.ai' ? new Response('{}', { status: 404 }) : { data: [] };
+  expect((await call(looking, 'x_look_at_images', { postId: id })).result).toMatchObject({
+    error: expect.stringContaining('may not support images'),
+  });
+  const not = await seed({ tools: ['x.engage'] });
+  expect(
+    (await call(not, 'x_look_at_images', { postId: id })).offered.has('x_look_at_images'),
+  ).toBe(false);
+});
+
+test('an approval that expires frees its target, a rejection does not', async () => {
+  const agent = await seed({ tools: ['x.reply'], approve: ['x.reply'] });
+  const author = newId();
+  await consent(agent, author);
+  const postId = await receiveMention(agent, author);
+  const reply = async () =>
+    (await call(agent, 'x_reply', { postId, text: 'Hello.', reason: 'Fixture' })).result;
+  await reply();
+  await sql`UPDATE action_intents SET review_expires_at=now() - interval '1 minute' WHERE agent_id=${agent.id}`;
+  await expireStaleApprovals();
+  expect(await intents(agent)).toMatchObject([
+    { review_status: 'rejected', review_note: 'expired' },
+  ]);
+  expect((await inbox(agent)).at(-1)!.body).toContain('You may propose it again');
+  await reply();
+  const [, again] = await intents(agent);
+  expect(again).toMatchObject({
+    review_status: 'pending',
+    idempotency_key: xReplyKey(agent.id, agent.account, postId),
+  });
+  await runAsPrincipal({ actor: admin, scope: 'operate', credentialId: 'session-x' }, () =>
+    reviewProposedAction(admin, agent.id, again.id as string, 'rejected'),
+  );
+  await reply();
+  expect(await intents(agent)).toHaveLength(2);
 });
 
 test('the daily read limit stops the agent’s tools and its inbox until it renews', async () => {
@@ -441,6 +559,47 @@ test('replies in the agent’s own threads reach its inbox', async () => {
       },
     ],
   });
+});
+
+test('quotes of the agent’s own posts reach its inbox only while it watches for them', async () => {
+  const settings = (monitorEngagement: boolean) => ({
+    routines: { 'x.public-replies': { enabled: true, monitorEngagement } },
+  });
+  const agent = await seed({ tools: ['x.reply', 'x.post'], config: settings(true) });
+  xApi.answer = () => ({ data: { id: newId() } });
+  await call(agent, 'x_post', { text: 'We shipped the work history.' });
+  const own = await deliver(agent);
+  const postId = own.provider_message_id as string;
+  const [other, quoteId] = [newId(), newId()];
+  xApi.requests = [];
+  xApi.answer = () => ({
+    data: [
+      xPost(quoteId, '777', 'This is what I needed', {
+        referenced_tweets: [{ type: 'quoted', id: postId }],
+      }),
+      xPost(other, '778', 'About something else', {
+        referenced_tweets: [{ type: 'quoted', id: newId() }],
+      }),
+    ],
+    includes: { users: [user('777', 'grace'), user('778', 'joan')] },
+    meta: {},
+  });
+  await processXQuotes(await check(agent, X_QUOTES_JOB), signal);
+  expect(xApi.requests).toHaveLength(1);
+  expect(xApi.requests[0].url.searchParams.get('query')).toContain(`quotes_of_tweet_id:${postId}`);
+  const quotes = async () =>
+    (await inbox(agent)).filter(({ type }) => type === 'x quote of your post');
+  const [event] = await quotes();
+  expect(event).toMatchObject({ key: `x:${quoteId}`, source: 'external' });
+  expect(event.body).toContain('We shipped the work history.');
+  expect(JSON.parse(event.body)).not.toHaveProperty('cannotReply');
+  await processXQuotes(await check(agent, X_QUOTES_JOB), signal);
+  expect(xApi.requests[1].url.searchParams.get('since_id')).toBe(quoteId);
+  expect(await quotes()).toHaveLength(1);
+
+  await sql`UPDATE agent_configurations SET config=config || ${sql.json(settings(false))} WHERE agent_id=${agent.id}`;
+  await processXQuotes(await check(agent, X_QUOTES_JOB), signal);
+  expect(xApi.requests).toHaveLength(2);
 });
 
 test('nothing is read for an agent that is paused or has no use for it', async () => {
@@ -727,7 +886,7 @@ test('only the checks a connection needs are scheduled, and settings of the past
     SELECT type FROM jobs WHERE payload->>'agentId'=${agent.id} AND status='pending' AND type LIKE 'x%'
     ORDER BY type`;
   expect(jobs.map(({ type }) => type)).toEqual(
-    [X_FOLLOWING_JOB, X_MENTIONS_JOB, X_OWN_REPLIES_JOB].sort(),
+    [X_FOLLOWING_JOB, X_MENTIONS_JOB, X_OWN_REPLIES_JOB, X_QUOTES_JOB].sort(),
   );
   expect(config.xSearchQueries).toEqual(['work history']);
   expect(config).not.toHaveProperty('xDiscoveryFilters');

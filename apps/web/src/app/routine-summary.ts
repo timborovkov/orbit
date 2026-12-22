@@ -64,7 +64,7 @@ function missing(routine: string, sends: boolean, { connection, manualXReplyRevi
     : undefined;
 }
 
-/** Whether what comes in reaches the agent at all. It finds everything else itself. */
+/** Whether what comes in reaches the agent at all, and whether it may go looking itself. */
 function watched(
   routine: Routine,
   config: AgentConfig,
@@ -75,6 +75,7 @@ function watched(
   if (routine.id === X_DM_ROUTINE) return Boolean(connection?.dmEnabledAt);
   if (routine.id === X_REPLY_ROUTINE)
     return configuredRoutine(config, routine.id).enabled ?? Boolean(connection?.mentionsEnabled);
+  if (routine.id === X_DISCOVERY_ROUTINE) return !config.xDiscoveryPaused;
   return true;
 }
 
@@ -91,9 +92,7 @@ export function routineState(
   const replies = routine.id === X_REPLY_ROUTINE || routine.id === X_DISCOVERY_ROUTINE;
   // An administrator who posts the replies by hand needs no permission for the agent to write them.
   const byHand = replies && xAccount.manualXReplyReview;
-  const allowed =
-    permissions.some((permission) => enabledTools.has(permission)) ||
-    (byHand && !(routine.id === X_DISCOVERY_ROUTINE && config.xDiscoveryPaused));
+  const allowed = byHand || permissions.some((permission) => enabledTools.has(permission));
   const asks =
     byHand ||
     permissions.some(

@@ -6,6 +6,18 @@ const photo = z.object({
   url: z.url(),
   alt_text: z.string().max(1000).optional(),
 });
+/** What `postMedia` found, read back from a stored post. */
+export const storedPostMedia = z.object({
+  images: z
+    .array(
+      z.object({
+        url: z.string().regex(/^https:\/\/pbs\.twimg\.com\/media\//),
+        alt: z.string().optional(),
+      }),
+    )
+    .max(4),
+  destinations: z.array(z.string()).max(8),
+});
 const links = z.array(z.object({ expanded_url: z.string().optional() }));
 export function postMedia(
   post: { attachments?: { media_keys?: string[] }; entities?: { urls?: unknown[] } },

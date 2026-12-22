@@ -41,7 +41,9 @@ export const xApi = {
 const fixtureFetch = Object.assign(
   async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : input);
-    if (url.hostname !== 'api.x.com') throw new Error(`Unexpected request to ${url.hostname}`);
+    // A tool that looks at images asks the model itself.
+    if (!['api.x.com', 'openrouter.ai'].includes(url.hostname))
+      throw new Error(`Unexpected request to ${url.hostname}`);
     const text = init?.body ? await new Response(init.body).text() : '';
     const body: unknown = text.startsWith('{') ? JSON.parse(text) : text || undefined;
     const method = init?.method ?? 'GET';

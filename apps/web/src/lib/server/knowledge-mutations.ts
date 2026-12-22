@@ -241,7 +241,7 @@ export async function addKnowledgePage(actor: string, scope: KnowledgeScope, add
     if (!(await isPublicPage(url, signal))) return { error: 'This page is not public.' };
     const connection =
       scope.kind === 'agent' ? await loadFirecrawlConfig(scope.id) : parseFirecrawlEnv(process.env);
-    page = await firecrawlClient(connection).read(url, signal);
+    page = await firecrawlClient(connection).read(url, signal, true);
   } catch (error) {
     return {
       error:

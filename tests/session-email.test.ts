@@ -12,6 +12,7 @@ import { processEmailReceiveJob } from '@/lib/runtime/email/receive';
 import { processEmailSendJob } from '@/lib/runtime/email/send';
 import { EMAIL_RECEIVE_JOB } from '@/lib/runtime/email/settings';
 import { createStubEmailTransport } from '@/lib/runtime/email/transport';
+import { saveEvaluationCase, startEvaluationComparison } from '@/lib/runtime/evaluation';
 import { PEOPLE_SEARCH } from '@/lib/runtime/introductions/types';
 import { EMAIL_SEND_JOB } from '@/lib/runtime/outbound/types';
 import { encryptCredential } from '@/lib/runtime/secrets';
@@ -393,6 +394,80 @@ test('automatic mail, copies, opt-outs and blocked senders are kept but never wa
     await sql`DELETE FROM do_not_contact WHERE recipient=${from}`;
     await sql`DELETE FROM audit WHERE action LIKE ${`%${from}%`}`;
   }
+});
+
+test('a forged request to stop is left to the administrator', async () => {
+  const agent = await seed();
+  const from = `forged-${randomUUID()}@example.test`;
+  const forged = await receive(agent, {
+    from,
+    body: 'Please stop emailing me.',
+    senderAuthentication: 'fail',
+  });
+  expect(forged).toMatchObject({
+    session_id: null,
+    skip_reason: expect.stringContaining('could not be verified'),
+  });
+  expect(await sql`SELECT 1 FROM do_not_contact WHERE recipient=${from}`).toHaveLength(0);
+  expect((await receive(agent, { from, body: 'Any news?' })).session_id).not.toBeNull();
+});
+
+test('an evaluation of an email sees the mailbox as it was then', async () => {
+  const agent = await seed();
+  const earlier = await receive(agent, { body: 'Hello there.' });
+  const message = await receive(agent, {
+    inReplyTo: [earlier.message_id],
+    body: 'And my invoice?',
+  });
+  const mission = await missionOf(agent.id);
+  await turn(mission, [[['reply_to_email', { messageId: message.id, text: 'The real answer.' }]]]);
+  await deliver(agent.id);
+  const later = await receive(agent, { inReplyTo: [message.message_id], body: 'Found it since.' });
+  await receive(agent, { body: 'An unrelated later thread.' });
+
+  const [second] = await sql`
+    INSERT INTO agent_configurations(agent_id, version, config, actor)
+    SELECT agent_id, 2, config, 'test' FROM agent_configurations WHERE id=${agent.versionId}
+    RETURNING id`;
+  const saved = await saveEvaluationCase({
+    actor,
+    agentId: agent.id,
+    title: 'Invoice',
+    source: { emailMessageId: message.id as string },
+  });
+  if ('error' in saved) throw new Error(saved.error);
+  const started = await startEvaluationComparison({
+    actor,
+    agentId: agent.id,
+    caseId: saved.caseId,
+    leftConfigurationId: agent.versionId,
+    rightConfigurationId: second!.id as string,
+  });
+  if ('error' in started) throw new Error(started.error);
+  const [comparison] =
+    await sql`SELECT left_session_id FROM evaluation_comparisons WHERE id=${started.comparisonId}`;
+  const sessionId = comparison!.left_session_id as string;
+  const [event] = await sql`SELECT body FROM session_inbox WHERE session_id=${sessionId}`;
+  expect(JSON.parse(event!.body as string)).toMatchObject({
+    currentMessage: { messageId: message.id, threadId: message.thread_id },
+  });
+  const { results } = await turn(sessionId, [
+    [
+      ['list_email_threads', {}],
+      ['read_email_thread', { threadId: message.thread_id }],
+      ['reply_to_email', { messageId: later.id, text: 'From the future.' }],
+      ['reply_to_email', { messageId: message.id, text: 'A tested answer.' }],
+    ],
+  ]);
+  const seen = JSON.stringify(results.slice(0, 2));
+  expect(seen).toContain('And my invoice?');
+  for (const text of ['The real answer.', 'Found it since.', 'An unrelated later thread.'])
+    expect(seen).not.toContain(text);
+  expect(results[2]).toMatchObject({ error: 'There is no such email in your mailbox.' });
+  expect((await intentsOf(agent.id)).at(-1)).toMatchObject({
+    decision: 'suppressed',
+    payload: { draft: 'A tested answer.' },
+  });
 });
 
 test('an agent sees only its own mail, never a site’s log-in code, and searches by phrase', async () => {

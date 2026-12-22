@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNotNull, isNull, like, ne, or, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, like, lte, ne, or, sql } from 'drizzle-orm';
 
 import { db, type Tx } from '@/lib/db';
 import { inOrder } from '@/lib/in-order';
@@ -152,10 +152,15 @@ async function snapshot(
       const target = await loadXReplyTarget(tx, agentId, { runId: run.id });
       if (target) recipients = [target.recipient];
     }
+    const [received] = await tx
+      .select({ id: emailMessages.id })
+      .from(emailMessages)
+      .where(and(eq(emailMessages.runId, run.id), eq(emailMessages.agentId, agentId)));
     return {
       sourceKind: channel ? 'channel' : 'playground',
       sourceChannel: channel,
       sourceRunId: run.id,
+      sourceEmailMessageId: received?.id,
       events: [outside(channel ?? 'test', run.input, recipients)],
       recorded: run.result.toolFixtures ?? [],
     };
@@ -431,15 +436,48 @@ export async function failEvaluationsForStop(tx: Tx, agentId: string) {
     );
 }
 
-/** The recorded results a session may use, or null when it is not part of an evaluation. */
-export async function evaluationResults({ id, kind, parentId }: Session) {
+/** The case a session answers, or null when it is not part of an evaluation. */
+async function evaluatedCase({ id, kind, parentId }: Session) {
   const root = kind === 'child' ? parentId : kind === 'evaluation' ? id : null;
   if (!root) return null;
   const [found] = await db()
-    .select({ kind: agentSessions.kind, recorded: evaluationCases.toolFixtures })
+    .select({
+      kind: agentSessions.kind,
+      recorded: evaluationCases.toolFixtures,
+      createdAt: evaluationCases.createdAt,
+      emailMessageId: evaluationCases.sourceEmailMessageId,
+    })
     .from(agentSessions)
     .leftJoin(evaluationComparisons, comparisonOf(root))
     .leftJoin(evaluationCases, eq(evaluationCases.id, evaluationComparisons.caseId))
     .where(eq(agentSessions.id, root));
-  return found?.kind === 'evaluation' ? (found.recorded ?? []) : null;
+  return found?.kind === 'evaluation' ? found : null;
+}
+
+/** The recorded results a session may use, or null when it is not part of an evaluation. */
+export async function evaluationResults(session: Session) {
+  const found = await evaluatedCase(session);
+  return found && (found.recorded ?? []);
+}
+
+/**
+ * The part of the mailbox an evaluation may see: what was there when the case happened. Later
+ * messages, and the answer the agent really gave, would tell a version what to write.
+ */
+export async function evaluationMailbox(session: Session) {
+  const found = await evaluatedCase(session);
+  if (!found) return;
+  const { emailMessageId, createdAt } = found;
+  if (emailMessageId)
+    return {
+      messages: sql`(${emailMessages.receivedAt}, ${emailMessages.id}) <= (
+        select received_at, id from email_messages where id = ${emailMessageId})`,
+      answers: sql`${actionIntents.createdAt} < (
+        select coalesce(ingested_at, received_at) from email_messages where id = ${emailMessageId})`,
+    };
+  const at = createdAt ?? session.createdAt;
+  return {
+    messages: lte(sql`coalesce(${emailMessages.ingestedAt}, ${emailMessages.receivedAt})`, at),
+    answers: lte(actionIntents.createdAt, at),
+  };
 }

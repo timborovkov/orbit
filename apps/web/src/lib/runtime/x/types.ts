@@ -57,4 +57,5 @@ export const X_READ_USES = [
 export const X_FOLLOWING_JOB = 'x.following.sync';
 export const X_DISCOVERY_ACTOR = 'system:x-discovery';
 export const X_OWN_REPLIES_JOB = 'x.own-replies.poll';
+export const X_QUOTES_JOB = 'x.quotes.poll';
 export const X_MENTIONS_JOB = 'x.mentions.poll';

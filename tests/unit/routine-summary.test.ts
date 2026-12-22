@@ -85,6 +85,11 @@ test('joining conversations and answering people are allowed separately', () => 
   expect(state(X_REPLY_ROUTINE, { ...settings, config }).choice).toBe('read');
 });
 
+test('looking for conversations that was switched off shows as off whatever is allowed', () => {
+  const paused = { config: { xDiscoveryPaused: true }, connection: connected };
+  expect(state(X_DISCOVERY_ROUTINE, { ...paused, may: [X_ENGAGE_GRANT] }).choice).toBe('off');
+});
+
 test('replies the administrator posts by hand count as asking', () => {
   const byHand = { byHand: true, connection: connected };
   expect(state(X_DISCOVERY_ROUTINE, byHand)).toMatchObject({

@@ -113,7 +113,7 @@ export async function proposeFollowing(
       or exists(select 1 from x_following_dispatch h where h.intent_id=i.id)
       or (${type}='x.follow' and i.action_type='x.follow' and o.status='failed'
         and o.completed_at > now() - interval '24 hours')
-      or (i.review_status='rejected' and i.payload->>'fingerprint'=${fingerprint})
+      or (i.review_status='rejected' and i.review_note is distinct from 'expired' and i.payload->>'fingerprint'=${fingerprint})
     ) limit 1`,
   );
   if (existing)

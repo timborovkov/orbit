@@ -183,6 +183,8 @@ export async function buildEmailDraftInput(tx: Tx, message: Message) {
     .limit(5);
   return JSON.stringify({
     currentMessage: {
+      messageId: message.id,
+      threadId: message.threadId,
       subject: message.subject,
       body: message.body?.slice(0, 8_000),
       sender: message.sender,
@@ -282,7 +284,10 @@ export async function processEmailReceiveJob(
     ).at(0);
     const from = extractEmailAddress(message.sender);
     // Recorded whatever else happens to the message: a paused agent's inbox still counts.
-    if (from && emailOptOut(message.subject, message.body))
+    const optsOut = emailOptOut(message.subject, message.body);
+    // Anyone can write a forged address, and the list stops every agent for good.
+    const forged = message.senderAuthentication === 'fail';
+    if (from && optsOut && !forged)
       await recordOptOut(tx, {
         recipient: from,
         evidence: `Email “${message.subject.slice(0, 200)}” (${message.id})`,
@@ -292,6 +297,9 @@ export async function processEmailReceiveJob(
     let skipReason = message.skipReason;
     if (!skipReason && from && (await isDoNotContact(tx, from)))
       skipReason = 'The sender is on the do-not-contact list.';
+    if (!skipReason && optsOut && forged)
+      skipReason =
+        'It asks not to be contacted, but the sender could not be verified. If it is really from them, add the address under Do not contact.';
     if (!skipReason && !mailbox?.enabled) skipReason = 'Agent email is disabled.';
     // A paused agent reads it after it resumes.
     if (!skipReason && !canAcceptBackgroundWork(agent.lifecycle) && agent.lifecycle !== 'paused')

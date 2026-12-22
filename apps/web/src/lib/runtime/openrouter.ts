@@ -16,6 +16,8 @@ export interface InferenceQuote {
   maxPrice: { prompt: number; completion: number; request: number };
 }
 
+/** More than any current model counts for one image, whose address says nothing about its size. */
+const maxImageTokens = 50_000;
 const microsPerDollar = 1_000_000;
 const rate = z
   .string()
@@ -26,6 +28,7 @@ const priceFields = z.object({
   prompt: rate,
   completion: rate,
   request: rate.optional(),
+  image: rate.optional(),
   input_cache_read: rate.optional(),
   input_cache_write: rate.optional(),
   input_cache_write_1h: rate.optional(),
@@ -69,6 +72,7 @@ export async function quoteOpenRouter(
     requireTools?: boolean;
     /** An upper bound on this request's input, when known. Otherwise the full context is priced. */
     maxInputTokens?: number;
+    imageCount?: number;
   } = {},
   fetchImpl = fetch,
 ): Promise<InferenceQuote | undefined> {
@@ -77,6 +81,11 @@ export async function quoteOpenRouter(
   if (!/^[\w.-]+\/[\w.-]+(?::[\w.-]+)?$/.test(model)) return;
   const required = ['tool_choice', 'max_tokens', ...explicitParameters(profile)];
   if (options.requireTools) required.push('tools');
+  const images = options.imageCount ?? 0;
+  const inputTokens =
+    options.maxInputTokens === undefined
+      ? Infinity
+      : options.maxInputTokens + images * maxImageTokens;
   try {
     const response = await fetchImpl(`https://openrouter.ai/api/v1/models/${model}/endpoints`, {
       signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
@@ -111,12 +120,14 @@ export async function quoteOpenRouter(
       const completionRate = Math.max(...rates.map((entry) => entry.completion ?? 0));
       const reasoningRate = Math.max(...rates.map((entry) => entry.internal_reasoning ?? 0));
       const requestRate = Math.max(...rates.map((entry) => entry.request ?? 0));
+      const imageRate = Math.max(...rates.map((entry) => entry.image ?? 0));
       // Bound separately priced reasoning without assuming that it replaces completion charges.
       const outputRate = completionRate + reasoningRate;
       const upperBoundMicros = Math.ceil(
-        (Math.min(context_length, options.maxInputTokens ?? context_length) * inputRate +
+        (Math.min(context_length, inputTokens) * inputRate +
           profile.maxOutputTokens * outputRate +
-          requestRate) *
+          requestRate +
+          images * imageRate) *
           microsPerDollar,
       );
       if (!Number.isSafeInteger(upperBoundMicros)) return [];

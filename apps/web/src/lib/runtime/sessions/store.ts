@@ -426,6 +426,11 @@ export async function recordSummary(
   );
 }
 
+/** Count a model call that a tool made towards what the session has cost. */
+export async function addSpend(tx: Tx, session: Session, costMicros: number) {
+  await change(tx, session.id, { spendMicros: session.spendMicros + costMicros });
+}
+
 export async function callsOf(sessionId: string, seq: number) {
   return await db()
     .select()
