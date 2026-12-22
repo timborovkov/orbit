@@ -1,4 +1,4 @@
-import { and, eq, isNull, or, sql } from 'drizzle-orm';
+import { and, eq, isNull, ne, or, sql } from 'drizzle-orm';
 
 import type { Db, Tx } from '@/lib/db';
 import { browserReplyExists } from '@/lib/runtime/browser/submit';
@@ -24,6 +24,19 @@ import {
   xReplyReviewOutcomes,
   xReplyReviews,
 } from '@/lib/schema';
+
+export const OTHER_AGENT_ACCOUNT =
+  'Another Orbit agent runs this X account. Orbit agents do not engage with each other.';
+
+/** Two agents that answer each other would never stop. */
+export async function runByAnotherAgent(store: Db | Tx, agentId: string, xUserId: string) {
+  const [other] = await store
+    .select({ agentId: xReplyCredentials.agentId })
+    .from(xReplyCredentials)
+    .where(and(ne(xReplyCredentials.agentId, agentId), eq(xReplyCredentials.userId, xUserId)))
+    .limit(1);
+  return Boolean(other);
+}
 
 /** The recorded post a reply answers, if it belongs to the account that is connected now. */
 export async function loadXReplyTarget(
@@ -79,8 +92,9 @@ export async function loadXReplyTarget(
     recipient: `x:${event.authorId}`,
     /** When a post that addressed the account was recorded. */
     arrivedAt: X_ARRIVAL_KINDS.some((kind) => kind === event.kind) ? event.ingestedAt : undefined,
-    restriction:
-      typeof event.sourcePayload.replyRestriction === 'string'
+    restriction: (await runByAnotherAgent(store, agentId, event.authorId))
+      ? OTHER_AGENT_ACCOUNT
+      : typeof event.sourcePayload.replyRestriction === 'string'
         ? event.sourcePayload.replyRestriction
         : null,
   };

@@ -808,3 +808,35 @@ test('a draft an administrator may still post by hand keeps the agent from reply
     error: expect.stringContaining('waits for review'),
   });
 });
+
+test('two Orbit agents do not reply to or follow each other', async () => {
+  const [agent, other] = [
+    await seed({
+      tools: ['x.reply', 'x.follow'],
+      scopes: ['follows.read', 'follows.write', 'users.read', 'tweet.read'],
+    }),
+    await seed(),
+  ];
+  await consent(agent, other.account);
+  const postId = await receiveMention(agent, other.account);
+  const refusal = { error: expect.stringContaining('Another Orbit agent') };
+  expect(
+    (await call(agent, 'x_reply', { postId, text: 'Hello.', reason: 'They asked.' })).result,
+  ).toEqual(refusal);
+
+  await sql`INSERT INTO x_following_sync(agent_id,account_id,synced_at)
+    VALUES(${agent.id},${agent.account},now())`;
+  xApi.answer = () => ({ data: { id: other.account, username: 'twin' } });
+  expect((await call(agent, 'x_follow', { username: 'twin', reason: 'Fixture' })).result).toEqual(
+    refusal,
+  );
+
+  // An account that becomes an agent's after the proposal is refused at delivery.
+  const author = newId();
+  await consent(agent, author);
+  const later = await receiveMention(agent, author);
+  await call(agent, 'x_reply', { postId: later, text: 'Hello.', reason: 'They asked.' });
+  await sql`UPDATE x_reply_credentials SET user_id=${author} WHERE agent_id=${other.id}`;
+  acceptWrites(agent, author);
+  expect(await deliver(agent)).toMatchObject({ status: 'blocked' });
+});
