@@ -248,9 +248,7 @@ export function McpLibrary({ items, agents }: { items: McpListItem[]; agents: Ag
       <ConfirmDialog
         open={Boolean(deleting)}
         title="Delete connection?"
-        description={
-          <>Delete “{deleting?.name}”? Attached agents lose these tools on their next run.</>
-        }
+        description={<>Delete “{deleting?.name}”? Attached agents lose these tools at once.</>}
         confirmLabel="Delete"
         pendingLabel="Deleting…"
         onConfirm={async () => {

@@ -470,6 +470,8 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
       .select({
         id: actionIntents.id,
         dmThreadId: sql<string | null>`${actionIntents.payload}->>'threadId'`,
+        runId: actionIntents.runId,
+        logEntry: actionLogEntry,
         actionType: actionIntents.actionType,
         tregWriteReview,
         richDraft: sql<boolean>`coalesce(${actionIntents.payload}->>'richDraft','false')='true'`,

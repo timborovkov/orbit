@@ -3145,6 +3145,24 @@ p.routine-note a {
 }
 
 /* What the agent plans, is reminded of and did. */
+.session-step {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.session-step > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  cursor: pointer;
+}
+.session-step-title {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 500;
+}
 .mission-log,
 .schedules {
   display: grid;

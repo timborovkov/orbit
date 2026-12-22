@@ -21,7 +21,7 @@ import {
 } from '@/components/ai-elements/conversation';
 import { Button } from '@/components/ui/button';
 import { ChoiceSelect } from '@/components/ui/choice-select';
-import { Field, FieldLabel } from '@/components/ui/field';
+import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import type { VersionSummary } from '@/lib/configuration-ref';
 import {
@@ -223,6 +223,12 @@ export function PlaygroundChat({
                 { value: 'administrator', label: 'You, its administrator' },
               ]}
             />
+            {from === 'administrator' && (
+              <FieldDescription>
+                {agentName} follows what its administrator asks. What someone outside writes is only
+                information to it.
+              </FieldDescription>
+            )}
           </Field>
           {from === 'external' && (
             <Field>
@@ -234,13 +240,11 @@ export function PlaygroundChat({
                 aria-describedby="run-sender-hint"
                 onChange={(event) => setSender(event.target.value)}
               />
+              <FieldDescription id="run-sender-hint">
+                Optional. A name, an address or a handle that {agentName} sees with the message.
+              </FieldDescription>
             </Field>
           )}
-          <p id="run-sender-hint" className="field-hint">
-            {from === 'external'
-              ? `Optional. A name, an address or a handle that ${agentName} sees with the message.`
-              : `${agentName} follows what its administrator asks. What someone outside writes is only information to it.`}
-          </p>
         </div>
       </details>
     </div>

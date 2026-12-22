@@ -165,11 +165,9 @@ function LogCall({ call }: { call: SessionLogCall }) {
   const { action } = call;
   return (
     // What would go out is the point of a proposal, so it shows without opening anything.
-    <details className="run-detail rounded-md border border-border" open={Boolean(action)}>
+    <details className="session-step" open={Boolean(action)}>
       <summary>
-        <div>
-          <span className="run-title">{words(call.tool)}</span>
-        </div>
+        <span className="session-step-title">{words(call.tool)}</span>
         <span className="state-label">{callState(call)}</span>
         <ChevronDown size={14} className="disclosure-chevron" aria-hidden="true" />
       </summary>
@@ -259,11 +257,9 @@ export function SessionWork({
           <ul className="grid min-w-0 gap-2" role="list">
             {session.tasks.map((task) => (
               <li key={task.id} className="min-w-0">
-                <details className="run-detail rounded-md border border-border">
+                <details className="session-step">
                   <summary>
-                    <div>
-                      <span className="run-title">{task.objective}</span>
-                    </div>
+                    <span className="session-step-title">{task.objective}</span>
                     <span className="state-label">{sessionStatusLabel(task.status)}</span>
                     <ChevronDown size={14} className="disclosure-chevron" aria-hidden="true" />
                   </summary>

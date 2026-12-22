@@ -20,7 +20,7 @@ import {
   sourceEvents,
 } from '@/lib/schema';
 import { actionLogEntry } from '@/lib/server/action-log-entry';
-import { logEntryQuery } from '@/lib/session-display';
+import { originQuery } from '@/lib/session-display';
 
 export async function listActivityEventsForAgent(agentId: string, limit = 50) {
   await requireAdmin();
@@ -72,9 +72,7 @@ export async function listActivityEventsForAgent(agentId: string, limit = 50) {
       const fixture = delivery.provider && delivery.provider === activity?.fixtureProvider;
       const action = registered?.action.label ?? delivery.actionType;
       const label = email ? 'Email introduction' : fixture ? `Fixture ${action}` : action;
-      const origin = delivery.runId
-        ? `?run=${delivery.runId}#run-${delivery.runId}`
-        : delivery.logEntry && logEntryQuery(delivery.logEntry);
+      const origin = originQuery(delivery);
       const link =
         email && delivery.introductionId
           ? { label: 'View introduction', href: `/people/introductions/${delivery.introductionId}` }

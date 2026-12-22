@@ -147,7 +147,7 @@ export function AgentSetupPanel({
         </span>
       </div>
       <p className="panel-body muted setup-intro">
-        {agentName} is in practice until you press Go live, so nothing you do here reaches anyone.
+        Nothing you do here reaches anyone until you press Go live.
       </p>
       <ol className="setup-steps">
         {setup.steps.map(({ id, done }, index) => {

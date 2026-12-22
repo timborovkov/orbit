@@ -40,7 +40,7 @@ import { INTRODUCTION_REVIEW } from '@/lib/runtime/introductions/types';
 import { EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
 import { dmReviewHref } from '@/lib/runtime/x/dm/input';
 import { parsePublication, X_POST_ACTION } from '@/lib/runtime/x/publication-input';
-import { logEntryQuery } from '@/lib/session-display';
+import { originQuery } from '@/lib/session-display';
 import type { TregWriteReview } from '@/lib/treg';
 import { cn } from '@/lib/utils';
 
@@ -115,9 +115,7 @@ function AgeWithTooltip({ value, renderedAt }: { value: Date | string; renderedA
 }
 
 function ProposalContext({ item }: { item: ApprovalItem }) {
-  const source = item.runId
-    ? `?run=${item.runId}#run-${item.runId}`
-    : item.logEntry && logEntryQuery(item.logEntry);
+  const source = originQuery(item);
   if (!source && !item.introductionId) return null;
   return (
     <div className="approvals-proposal-context">

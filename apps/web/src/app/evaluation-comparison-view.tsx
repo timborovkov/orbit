@@ -43,7 +43,7 @@ function SideColumn({
         </span>
       </header>
       {session && (
-        <>
+        <div className="grid min-w-0 gap-4">
           <p className="muted text-sm">AI spend {sessionCost(session.spendMicros)}</p>
           {session.lastError && <p className="form-error">{session.lastError}</p>}
           <div className="grid min-w-0 gap-5">
@@ -53,7 +53,7 @@ function SideColumn({
             <summary>Plan and notes</summary>
             <SessionWork session={session} />
           </details>
-        </>
+        </div>
       )}
       {run && (
         <RunContent

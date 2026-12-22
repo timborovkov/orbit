@@ -21,16 +21,8 @@ import {
   InputGroupText,
 } from '@/components/ui/input-group';
 import { Switch } from '@/components/ui/switch';
-import { proposalTypes } from '@/lib/policy/scopes';
 
 const actionLabels: Record<string, string> = {
-  reply: 'Answer someone',
-  like: 'Like a post',
-  repost: 'Repost',
-  follow: 'Follow an account',
-  bookmark: 'Bookmark a post',
-  introduce: 'Introduce two people',
-  escalate: 'Hand over to a person',
   'x.reply': 'Answer someone on X',
   'x.engage': 'Join a conversation on X',
   'x.post': 'Post on X',
@@ -39,12 +31,6 @@ const actionLabels: Record<string, string> = {
   'x.unfollow': 'Unfollow on X',
   'email.send': 'Send an email reply',
 };
-
-/** What it sends comes first. The rest are steps it takes along the way. */
-const groups = [
-  { title: 'On its channels', includes: (type: string) => type.includes('.') },
-  { title: 'Everything else', includes: (type: string) => !type.includes('.') },
-];
 
 export function ApprovalToolsForm({
   agentId,
@@ -63,10 +49,10 @@ export function ApprovalToolsForm({
   approvalSpendCents: number | null;
   channelActions: { type: string; label: string }[];
 }) {
-  const tools = [
-    ...channelActions.map(({ type, label }) => ({ type, label: actionLabels[type] ?? label })),
-    ...proposalTypes.map((type) => ({ type, label: actionLabels[type] })),
-  ];
+  const tools = channelActions.map(({ type, label }) => ({
+    type,
+    label: actionLabels[type] ?? label,
+  }));
   const [checked, setChecked] = useState<Record<string, boolean>>(() => {
     const initial = new Set(approvalTools);
     return Object.fromEntries(tools.map(({ type }) => [type, initial.has(type)]));
@@ -87,35 +73,31 @@ export function ApprovalToolsForm({
           <input key={`hidden-${tool}`} type="hidden" name="tool" value={tool} />
         ) : null,
       )}
-      {groups.map((group) => (
-        <FieldSet key={group.title}>
-          <FieldLegend variant="label">{group.title}</FieldLegend>
-          <FieldGroup className="approval-tool-list gap-0" data-slot="checkbox-group">
-            {tools
-              .filter(({ type }) => group.includes(type))
-              .map(({ type: tool, label }) => {
-                const id = `approval-tool-${tool}`;
-                return (
-                  <Field key={tool} orientation="horizontal" className="approval-tool-row">
-                    <div className="approval-tool-copy">
-                      <FieldLabel htmlFor={id} className="font-medium">
-                        {label}
-                      </FieldLabel>
-                    </div>
-                    <Switch
-                      id={id}
-                      checked={checked[tool]}
-                      onCheckedChange={(value) => {
-                        setChecked((previous) => ({ ...previous, [tool]: value }));
-                      }}
-                      aria-label={label}
-                    />
-                  </Field>
-                );
-              })}
-          </FieldGroup>
-        </FieldSet>
-      ))}
+      <FieldSet>
+        <FieldLegend variant="label">What it does</FieldLegend>
+        <FieldGroup className="approval-tool-list gap-0" data-slot="checkbox-group">
+          {tools.map(({ type: tool, label }) => {
+            const id = `approval-tool-${tool}`;
+            return (
+              <Field key={tool} orientation="horizontal" className="approval-tool-row">
+                <div className="approval-tool-copy">
+                  <FieldLabel htmlFor={id} className="font-medium">
+                    {label}
+                  </FieldLabel>
+                </div>
+                <Switch
+                  id={id}
+                  checked={checked[tool]}
+                  onCheckedChange={(value) => {
+                    setChecked((previous) => ({ ...previous, [tool]: value }));
+                  }}
+                  aria-label={label}
+                />
+              </Field>
+            );
+          })}
+        </FieldGroup>
+      </FieldSet>
 
       <details className="form-disclosure">
         <summary>Money, waiting time and what a no means</summary>

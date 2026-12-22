@@ -71,7 +71,7 @@ export function KnowledgeWorkbench({
           fields={{ agentId }}
           enabled={searchEnabled}
           title="Look things up before answering"
-          description="Searches the documents and libraries below for every message it handles."
+          description="Searches the documents and libraries below when it needs a fact."
         />
       </div>
       <KnowledgeDocumentsSection

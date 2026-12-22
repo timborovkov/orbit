@@ -238,9 +238,7 @@ export function SkillsLibrary({
       <ConfirmDialog
         open={Boolean(deleting)}
         title="Delete skill?"
-        description={
-          <>Delete “{deleting?.title}”? Attached agents lose access on their next run.</>
-        }
+        description={<>Delete “{deleting?.title}”? Attached agents lose access at once.</>}
         confirmLabel="Delete"
         pendingLabel="Deleting…"
         onConfirm={async () => {

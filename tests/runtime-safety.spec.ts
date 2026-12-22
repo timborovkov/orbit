@@ -151,26 +151,26 @@ test('administrators control independent spend caps, consent and proposal review
   await expect(page.getByRole('list', { name: 'Recent consent records' })).toContainText('· No');
 
   await openAccessSection(page, 'Ask me first');
-  const replyApproval = page.getByRole('switch', { name: 'Answer someone', exact: true });
+  const replyApproval = page.getByRole('switch', { name: 'Answer someone on X', exact: true });
   await replyApproval.click();
   await expect(replyApproval).toHaveAttribute('aria-checked', 'true');
-  const introduceApproval = page.getByRole('switch', { name: 'Introduce two people', exact: true });
-  await expect(introduceApproval).toHaveAttribute('aria-checked', 'false');
-  await introduceApproval.click();
+  const followApproval = page.getByRole('switch', { name: 'Follow on X', exact: true });
+  await expect(followApproval).toHaveAttribute('aria-checked', 'false');
+  await followApproval.click();
   await expect(
-    page.getByRole('switch', { name: 'Hand over to a person', exact: true }),
+    page.getByRole('switch', { name: 'Join a conversation on X', exact: true }),
   ).toHaveAttribute('aria-checked', 'false');
   await page.getByRole('button', { name: 'Save rules', exact: true }).click();
   await expect(page.getByText('Approval requirements saved.')).toBeVisible();
   await expect(replyApproval).toBeChecked();
-  await expect(introduceApproval).toBeChecked();
+  await expect(followApproval).toBeChecked();
   const [approvalPolicy] = await sql`SELECT approval_tools FROM agents WHERE id=${agent.id}`;
   // What a new agent sends under its own name asks first from the start.
   expect(approvalPolicy.approval_tools.toSorted()).toEqual([
     'email.send',
-    'introduce',
-    'reply',
+    'x.follow',
     'x.post',
+    'x.reply',
     'x_dm.reply',
   ]);
   await sql`UPDATE controls SET paused=false`;

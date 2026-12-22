@@ -5,7 +5,7 @@ import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 
 import { checkOrigin, requireAdmin } from '@/lib/auth';
-import { consentScope, proposalTypes, recipientId } from '@/lib/policy/scopes';
+import { consentScope, recipientId } from '@/lib/policy/scopes';
 import { channelGrantOptions } from '@/lib/runtime/channels/registry';
 import { X_REPLY_ACTION, xRecipientId } from '@/lib/runtime/x/reply-input';
 import { persistApprovalTools } from '@/lib/server/lifecycle-mutations';
@@ -28,12 +28,9 @@ export async function saveApprovalTools(form: FormData) {
     .safeParse(Object.fromEntries(form));
   if (!fields.success) return { error: 'Choose a valid agent and configuration.' };
   const { agentId, configurationVersion } = fields.data;
-  const allowed = [
-    ...proposalTypes,
-    ...channelGrantOptions()
-      .filter((option) => !option.alwaysRequiresApproval)
-      .map(({ type }) => type),
-  ];
+  const allowed = channelGrantOptions()
+    .filter((option) => !option.alwaysRequiresApproval)
+    .map(({ type }) => type);
   const tools = z
     .array(
       z

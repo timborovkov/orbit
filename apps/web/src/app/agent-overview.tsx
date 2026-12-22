@@ -22,7 +22,7 @@ import { plainTextSnippet } from '@/lib/text/plain-snippet';
 const lifecycleSummary: Record<LifecycleState, string> = {
   shadow: 'It reads, decides and drafts as it would for real. Nothing is sent.',
   live: 'It is working and can send wherever you allowed it to.',
-  paused: 'It takes no new work. Anything already in progress finishes.',
+  paused: 'It does nothing and sends nothing. It continues where it was when you resume it.',
   stopped: 'Waiting work was cancelled and nothing is sent.',
 };
 
