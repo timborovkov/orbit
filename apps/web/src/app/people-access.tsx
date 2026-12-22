@@ -22,7 +22,7 @@ const consentLabels: Record<ConsentScope, string> = {
 };
 const consentScopes = Object.keys(consentLabels) as ConsentScope[];
 /** An X reply always needs the author's yes, so there is nothing to choose about it. */
-const chosenScopes: ConsentScope[] = consentScopes.filter((scope) => scope !== X_REPLY_ACTION);
+const chosenScopes = consentScopes.filter((scope) => scope !== X_REPLY_ACTION);
 
 /** Whom the agent may look up and bring together. */
 export function PeoplePlace({
@@ -109,7 +109,7 @@ export function PeoplePlace({
         values={[
           ['agentId', agentId],
           ...consentRequiredTools
-            .filter((scope) => !chosenScopes.includes(scope))
+            .filter((scope) => scope === X_REPLY_ACTION)
             .map((scope): [string, string] => ['tool', scope]),
         ]}
         action={saveConsentRequirements}

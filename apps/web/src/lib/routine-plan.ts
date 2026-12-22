@@ -1,5 +1,4 @@
 import type { AgentLimits } from '@/lib/runtime/config';
-import { type Cadence, nextOccurrence } from '@/lib/runtime/schedules/cadence';
 import type { EditorialPolicy } from '@/lib/runtime/x/editorial-policy';
 
 export function waitText(seconds: number) {
@@ -24,18 +23,6 @@ export function rhythmText(
       ? `${most} a week`
       : `${least} to ${most} a week`;
   return maxPostsPerDay ? `${weekly}, at most ${maxPostsPerDay} a day` : weekly;
-}
-
-/** When a reminder comes back after its next time. Only the first is certain. */
-export function laterTimes(next: Date, cadence: Cadence | null, timeZone: string, until: Date) {
-  const later: Date[] = [];
-  let at = next;
-  while (cadence && later.length < 40) {
-    at = nextOccurrence(cadence, at, timeZone);
-    if (at >= until) break;
-    later.push(at);
-  }
-  return later;
 }
 
 /** What became of one thing the agent looked at. */

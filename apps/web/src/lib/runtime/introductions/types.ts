@@ -5,19 +5,6 @@ export const PEOPLE_INTRODUCE = 'people.introduce';
 export const INTRODUCTION_REVIEW = 'people.introduction.review';
 export const INTRODUCTION_DISMISSED_REASON = 'An administrator dismissed this introduction.';
 
-export const peopleGrants = [
-  {
-    type: PEOPLE_SEARCH,
-    label: 'Look people up',
-    description: 'Find the names of people it has already been in touch with.',
-  },
-  {
-    type: PEOPLE_INTRODUCE,
-    label: 'Suggest introductions',
-    description: 'Match any two people it knows, not only with the person chosen above.',
-  },
-] as const;
-
 export const peopleGrant = z.enum([PEOPLE_SEARCH, PEOPLE_INTRODUCE]);
 export type PeopleGrant = z.infer<typeof peopleGrant>;
 

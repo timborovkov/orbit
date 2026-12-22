@@ -1,4 +1,5 @@
 import { removeBrowserAccountAction, saveBrowserAccountAction } from '@/actions/browser';
+import { loginProblem } from '@/app/browser-login-problem';
 import { Moment } from '@/app/moment';
 import { CheckField } from '@/app/routine-fields';
 import { SaveButton } from '@/app/save-button';
@@ -26,12 +27,6 @@ export function LoginState({ account }: { account: NonNullable<Account> }) {
     </>
   );
 }
-
-export const loginProblem = (account: Account) =>
-  Boolean(
-    account &&
-    (!account.disclosed || (account.status !== 'active' && account.status !== 'unknown')),
-  );
 
 /** The agent's own log-in on one site. */
 export function BrowserLogin({

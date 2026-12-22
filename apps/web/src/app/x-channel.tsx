@@ -35,7 +35,7 @@ export function XPlace({
   routines: AgentRoutine[];
 }) {
   const { agentId, agentName, xAccount } = input;
-  const { connection, connectionHealth, oauthConfigured, oauthStatus } = xAccount;
+  const { connection, connectionHealth, oauthStatus } = xAccount;
   const reading = input.enabledTools.includes('social.feed');
   const healthy = Boolean(connection && !connection.revokedAt);
   const unused =
@@ -44,13 +44,6 @@ export function XPlace({
     !reading &&
     routines.every(({ tone }) => tone === 'off') &&
     !xAccount.manualXReplyReview;
-  const needsApproval =
-    !xAccount.manualXReplyReview &&
-    routines.some(
-      ({ routine: { id }, state: { choice } }) =>
-        (id === X_REPLY_ROUTINE || id === X_DISCOVERY_ROUTINE) &&
-        (choice === 'ask' || choice === 'auto'),
-    );
   return (
     <AbilityPlace
       id="x"
@@ -67,66 +60,114 @@ export function XPlace({
         )
       }
       action={
-        <div className="ability-actions">
-          {!healthy && oauthConfigured && (
-            <ConnectButton agentId={agentId} connection={connection} />
-          )}
-          <AccountPanel
-            id={X_ACCOUNT_PANEL}
-            label={healthy || oauthConfigured ? 'Account' : connection ? 'Reconnect' : 'Connect'}
-            title={connection ? `@${connection.username}` : 'Connect an X account'}
-            description={
-              connection
-                ? connectionHealth
-                : `Use an account that belongs to ${agentName}, not your personal one.`
-            }
-          >
-            <XAccountOptions
-              agentId={agentId}
-              agentName={agentName}
-              xAccount={xAccount}
-              needsApproval={needsApproval}
-            />
-          </AccountPanel>
-        </div>
+        <XAccountPanel
+          agentId={agentId}
+          agentName={agentName}
+          xAccount={xAccount}
+          routines={routines}
+        />
       }
     >
-      {oauthStatus === 'failed' && (
-        <p role="alert" className="ability-answer" data-refused>
-          X authorization could not be completed. Try connecting again.
-        </p>
-      )}
-      {oauthStatus === 'cancelled' && (
-        <p role="status" className="ability-answer">
-          X authorization cancelled.
-        </p>
-      )}
+      <SignInResult status={oauthStatus} />
       <RoutineRows {...input} routines={routines} />
-      <AbilityRow
-        id={TIMELINE}
-        title="Read the home timeline"
-        line={
-          !reading
-            ? undefined
-            : healthy
-              ? 'When it wants to'
-              : connection
-                ? 'Reconnect the X account'
-                : 'Needs an X account'
-        }
-        problem={reading && !healthy}
-        choice={{
-          value: String(reading),
-          options: [
-            { value: 'false', label: 'Off' },
-            { value: 'true', label: 'On' },
-          ],
-          name: 'enabled',
-          values: [['agentId', agentId]],
-          action: saveFeedGrant,
-        }}
-      />
+      <TimelineRow agentId={agentId} reading={reading} connection={connection} />
     </AbilityPlace>
+  );
+}
+
+/** The account in the header: signing in at X, and behind a button everything else about it. */
+function XAccountPanel({
+  agentId,
+  agentName,
+  xAccount,
+  routines,
+}: {
+  agentId: string;
+  agentName: string;
+  xAccount: XAccount;
+  routines: AgentRoutine[];
+}) {
+  const { connection, connectionHealth, oauthConfigured } = xAccount;
+  const healthy = Boolean(connection && !connection.revokedAt);
+  const needsApproval =
+    !xAccount.manualXReplyReview &&
+    routines.some(
+      ({ routine: { id }, state: { choice } }) =>
+        (id === X_REPLY_ROUTINE || id === X_DISCOVERY_ROUTINE) &&
+        (choice === 'ask' || choice === 'auto'),
+    );
+  return (
+    <div className="ability-actions">
+      {!healthy && oauthConfigured && <ConnectButton agentId={agentId} connection={connection} />}
+      <AccountPanel
+        id={X_ACCOUNT_PANEL}
+        label={healthy || oauthConfigured ? 'Account' : connection ? 'Reconnect' : 'Connect'}
+        title={connection ? `@${connection.username}` : 'Connect an X account'}
+        description={
+          connection
+            ? connectionHealth
+            : `Use an account that belongs to ${agentName}, not your personal one.`
+        }
+      >
+        <XAccountOptions
+          agentId={agentId}
+          agentName={agentName}
+          xAccount={xAccount}
+          needsApproval={needsApproval}
+        />
+      </AccountPanel>
+    </div>
+  );
+}
+
+/** What came of signing in at X, said once on the way back. */
+function SignInResult({ status }: { status: XAccount['oauthStatus'] }) {
+  if (status !== 'failed' && status !== 'cancelled') return null;
+  const failed = status === 'failed';
+  return (
+    <p
+      role={failed ? 'alert' : 'status'}
+      className="ability-answer"
+      data-refused={failed || undefined}
+    >
+      {failed
+        ? 'X authorization could not be completed. Try connecting again.'
+        : 'X authorization cancelled.'}
+    </p>
+  );
+}
+
+function TimelineRow({
+  agentId,
+  reading,
+  connection,
+}: {
+  agentId: string;
+  reading: boolean;
+  connection: XAccount['connection'];
+}) {
+  const problem = !connection
+    ? 'Needs an X account'
+    : connection.revokedAt
+      ? 'Reconnect the X account'
+      : undefined;
+  return (
+    <AbilityRow
+      id={TIMELINE}
+      title="Read the home timeline"
+      line={reading ? (problem ?? 'When it wants to') : undefined}
+      problem={reading && Boolean(problem)}
+      choice={{
+        value: String(reading),
+        options: [
+          { value: 'false', label: 'Off' },
+          { value: 'true', label: 'On' },
+        ],
+        name: 'enabled',
+        values: [['agentId', agentId]],
+        action: saveFeedGrant,
+      }}
+    />
   );
 }
 

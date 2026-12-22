@@ -28,7 +28,7 @@ export function useTimeZone() {
 }
 
 /** A calendar day in one timezone, for telling today from tomorrow. */
-export function dayKey(at: number, timeZone: string) {
+function dayKey(at: number, timeZone: string) {
   return new Intl.DateTimeFormat('sv-SE', { timeZone }).format(at);
 }
 
@@ -55,12 +55,6 @@ export function dayName(at: number, now: number, timeZone: string, within: boole
     timeZone,
     ...(close ? { weekday: 'long' } : { day: 'numeric', month: 'short' }),
   }).format(at);
-}
-
-export function shortDay(at: number, timeZone: string) {
-  return new Intl.DateTimeFormat('en-GB', { timeZone, weekday: 'short', day: 'numeric' }).format(
-    at,
-  );
 }
 
 export function fullTime(at: number, timeZone: string) {

@@ -61,6 +61,8 @@ export function LookupsPlace({
   keySource: TregKeySource;
 }) {
   const suggested = enabledTools.filter(isTregOperation);
+  const asks = new Set(asksFirst);
+  const workspaceAsks = new Set(workspaceAsksFirst);
   const missing = keySource === 'missing';
   const using = suggested.length + grants.length > 0;
   const unused =
@@ -124,8 +126,8 @@ export function LookupsPlace({
           agentId={agentId}
           grant={grant}
           access={access}
-          asks={asksFirst.includes(grant.id)}
-          workspaceAsks={workspaceAsksFirst.includes(grant.id)}
+          asks={asks.has(grant.id)}
+          workspaceAsks={workspaceAsks.has(grant.id)}
         />
       ))}
       <AbilityRow

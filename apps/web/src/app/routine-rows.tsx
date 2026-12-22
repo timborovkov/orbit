@@ -37,7 +37,7 @@ import { plainTextSnippet } from '@/lib/text/plain-snippet';
 type XAccount = Awaited<ReturnType<typeof getXReplyConnection>>;
 type Routine = ReturnType<typeof channelRoutines>[number];
 
-export interface PendingDraft {
+interface PendingDraft {
   id: string;
   actionType: string;
   draft: string | null;

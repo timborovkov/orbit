@@ -50,13 +50,10 @@ export async function persistWebResearchAccess(
   return db().transaction(async (tx) => {
     const agent = await lockAgent(tx, agentId);
     if (!agent) return { error: 'Agent not found.' };
-    const wanted = { ...change.tools };
-    const tools = [
-      ...agent.enabledTools.filter((tool) => isWebTool(tool) && wanted[tool] !== false),
-      ...(Object.keys(wanted) as WebTool[]).filter(
-        (tool) => wanted[tool] && !agent.enabledTools.includes(tool),
-      ),
-    ];
+    const tools = new Set(agent.enabledTools.filter(isWebTool));
+    for (const [tool, enabled] of Object.entries(change.tools ?? {}) as [WebTool, boolean][])
+      if (enabled) tools.add(tool);
+      else tools.delete(tool);
     const scopes = change.scopes ?? agent.scopes;
     const seeds = { ...agent.seeds, ...change.seeds };
     await tx
@@ -73,7 +70,7 @@ export async function persistWebResearchAccess(
       .where(and(eq(webCrawls.agentId, agentId), inArray(webCrawls.status, ACTIVE_CRAWL_STATES)));
     if (active) {
       const seed = publicPageUrl(active.seedUrl);
-      if (!tools.includes(WEB_CRAWL) || !seed || !crawlAllowed(seed, scopes)) {
+      if (!tools.has(WEB_CRAWL) || !seed || !crawlAllowed(seed, scopes)) {
         await requestCrawlCancellation(tx, agentId, 'Crawl access was removed.', active.id);
       }
     }

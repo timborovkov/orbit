@@ -8,7 +8,8 @@ import {
 import { saveActionMode, saveBrowserTaskGrant } from '@/actions/policy';
 import { AbilityPlace } from '@/app/ability-place';
 import { type AbilityChoice, AbilityRow } from '@/app/ability-row';
-import { BrowserLogin, loginProblem, LoginState } from '@/app/browser-login';
+import { BrowserLogin, LoginState } from '@/app/browser-login';
+import { loginProblem } from '@/app/browser-login-problem';
 import { MoreOptions } from '@/app/more-options';
 import { NumberField } from '@/app/routine-fields';
 import { SaveButton } from '@/app/save-button';
