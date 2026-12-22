@@ -15,7 +15,7 @@ import {
   reconcileSuspendedApprovals,
 } from '@/lib/runtime/approval-work';
 import { handleBrowserLiveRequest, stopAllTakeovers } from '@/lib/runtime/browser/live';
-import { closeBrowser } from '@/lib/runtime/browser/session';
+import { closeBrowser, saveOpenSessions } from '@/lib/runtime/browser/session';
 import { pruneBrowserScreenshots } from '@/lib/runtime/browser/store';
 import { CHANNEL_EVENT_JOB, processChannelEventJob } from '@/lib/runtime/channels/ingest';
 import {
@@ -265,10 +265,14 @@ const live =
 
 const shutdown = async (signal: string) => {
   console.info(`Orbit worker received ${signal}; draining in-flight jobs`);
+  // Stop claiming jobs now; the ones in flight drain while the browsers are saved.
+  const drained = worker.stop();
+  // The platform may kill the worker before a long browser job drains, so save log-ins first.
+  await saveOpenSessions();
   await stopAllTakeovers().catch(() => undefined);
   // Open live views would otherwise hold the drain until they expire.
   await live?.stop(true);
-  await worker.stop();
+  await drained;
   await closeBrowser();
   await closeDb();
   await shutdownTelemetry();
@@ -277,15 +281,16 @@ const shutdown = async (signal: string) => {
 };
 
 await new Promise<void>((resolve) => {
-  const onSignal = (signal: string) => {
-    void shutdown(signal).finally(() => {
-      resolve();
+  let stopping = false;
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
+    process.on(signal, () => {
+      // A second signal cuts the drain short. Exit explicitly: the signal's default action would
+      // skip the exit hooks that kill Chromium and Xvfb.
+      if (stopping) process.exit(1);
+      stopping = true;
+      void shutdown(signal).finally(() => {
+        resolve();
+      });
     });
-  };
-  process.once('SIGINT', () => {
-    onSignal('SIGINT');
-  });
-  process.once('SIGTERM', () => {
-    onSignal('SIGTERM');
-  });
+  }
 });

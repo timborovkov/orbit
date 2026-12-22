@@ -116,6 +116,11 @@ async function browser() {
     chromium.launch({
       headless: false,
       env: { ...process.env, ...(display && { DISPLAY: display }) },
+      // The worker owns shutdown: it saves open sessions, then calls closeBrowser. Playwright's
+      // own handlers would close Chromium on the signal, before the profiles are saved.
+      handleSIGINT: false,
+      handleSIGTERM: false,
+      handleSIGHUP: false,
       executablePath: process.env.BROWSER_EXECUTABLE_PATH || undefined,
       // Every connection, WebSockets included, leaves through Orbit's egress proxy, which
       // resolves the host itself and connects only to public addresses.
@@ -161,8 +166,24 @@ async function slot(signal: AbortSignal) {
   active++;
 }
 
-/** Close the shared Chromium on worker shutdown. */
+/** A hung page can keep Chromium from answering, so shutdown waits for sessions only this long. */
+const shutdownSaveMs = 5_000;
+
+async function forOpenSessions(run: (session: BrowserSession) => Promise<void>) {
+  await Promise.race([
+    Promise.allSettled([...open.values()].map(run)),
+    new Promise((resolve) => setTimeout(resolve, shutdownSaveMs).unref()),
+  ]);
+}
+
+/** Save the log-ins of every open session, which stays open. */
+export async function saveOpenSessions() {
+  await forOpenSessions((session) => session.saveProfile());
+}
+
+/** Close the shared Chromium on worker shutdown, saving any session still open. */
 export async function closeBrowser() {
+  await forOpenSessions((session) => session.close());
   const current = shared;
   shared = undefined;
   await (await current?.catch(() => undefined))?.close().catch(() => undefined);
@@ -1461,6 +1482,9 @@ export class BrowserSession {
 
   async saveProfile() {
     if (this.site.key === OPEN_WEB) return;
-    await saveBrowserProfile(this.agentId, await this.context.storageState(), this.generation);
+    const state = await this.context.storageState();
+    // A session that closed meanwhile saved a newer state itself.
+    if (this.closed) return;
+    await saveBrowserProfile(this.agentId, state, this.generation);
   }
 }

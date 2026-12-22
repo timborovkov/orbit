@@ -6,13 +6,15 @@ let server: ChildProcess | undefined;
 
 function start() {
   return new Promise<string>((resolve, reject) => {
-    // Xvfb picks a free display itself and reports its number on descriptor 3.
+    // Xvfb picks a free display itself and reports its number on descriptor 3. A killed worker
+    // cannot stop it, so it also ends itself a few seconds after its last window closes.
     const child = spawn(
       'Xvfb',
-      ['-displayfd', '3', '-screen', '0', '1440x1100x24', '-nolisten', 'tcp'],
+      ['-displayfd', '3', '-screen', '0', '1440x1100x24', '-nolisten', 'tcp', '-terminate', '5'],
       { stdio: ['ignore', 'ignore', 'ignore', 'pipe'] },
     );
     server = child;
+    process.once('exit', closeBrowserDisplay);
     const timer = setTimeout(() => {
       child.kill();
       reject(new Error('The virtual display did not start in time.'));
@@ -27,6 +29,7 @@ function start() {
       if (server === child) {
         server = undefined;
         shared = undefined;
+        process.off('exit', closeBrowserDisplay);
       }
       reject(new Error('The virtual display stopped.'));
     });
@@ -54,5 +57,6 @@ export function closeBrowserDisplay() {
   const current = server;
   server = undefined;
   shared = undefined;
+  process.off('exit', closeBrowserDisplay);
   current?.kill();
 }

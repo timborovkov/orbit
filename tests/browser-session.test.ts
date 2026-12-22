@@ -20,6 +20,7 @@ import {
   BrowserSession,
   BrowserSessionError,
   openSession,
+  saveOpenSessions,
   useTestBrowserNetwork,
 } from '@/lib/runtime/browser/session';
 import {
@@ -2178,3 +2179,197 @@ test('a page the agent opens itself reports the site’s answer', async () => {
     await session.close(false);
   }
 });
+
+test('the early shutdown save neither replaces a newer profile nor waits for a hung page', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'read');
+  const session = await open(agentId, 'example.com', 'task');
+  const context = session.page.context();
+  const storageState = context.storageState.bind(context);
+  const read = Promise.withResolvers<void>();
+  const written = Promise.withResolvers<void>();
+  try {
+    await session.goto('https://example.com/');
+    // The early save reads its cookies, and the session then changes them and closes.
+    context.storageState = async () => {
+      const state = await storageState();
+      read.resolve();
+      await written.promise;
+      return state;
+    };
+    const early = saveOpenSessions();
+    await read.promise;
+    context.storageState = storageState;
+    await context.addCookies([{ name: 'newer', value: '1', url: 'https://example.com/' }]);
+    await session.close();
+    written.resolve();
+    await early;
+    expect((await loadBrowserProfile(agentId))?.cookies?.map(({ name }) => name)).toContain(
+      'newer',
+    );
+  } finally {
+    await session.close(false);
+  }
+  const hung = await open(agentId, 'example.com', 'task');
+  try {
+    hung.page.context().storageState = () => new Promise(() => undefined);
+    const started = Date.now();
+    await saveOpenSessions();
+    expect(Date.now() - started).toBeLessThan(8_000);
+  } finally {
+    await hung.close(false);
+  }
+}, 30_000);
+
+/** Run `work` while a transaction holds the rows `lock` selects. */
+async function holding(
+  lock: (tx: postgres.TransactionSql) => Promise<unknown>,
+  work: () => Promise<void>,
+) {
+  await sql.begin(async (tx) => {
+    await lock(tx);
+    await work();
+  });
+}
+
+async function until(check: () => boolean | Promise<boolean>, what: string) {
+  for (const deadline = Date.now() + 15_000; Date.now() < deadline; await Bun.sleep(50))
+    if (await check()) return;
+  throw new Error(`Timed out waiting: ${what}.`);
+}
+
+/** Every live process below `root`. Chromium leads its own process group, so follow parents. */
+function descendants(root: number) {
+  const rows = Bun.spawnSync(['ps', '-eo', 'pid=,ppid=,stat='])
+    .stdout.toString()
+    .trim()
+    .split('\n')
+    .map((line) => line.trim().split(/\s+/))
+    .filter(([, , stat]) => !stat.startsWith('Z'));
+  const found = [root];
+  for (const parent of found)
+    found.push(...rows.filter(([, ppid]) => Number(ppid) === parent).map(([pid]) => Number(pid)));
+  return found.slice(1);
+}
+
+const alive = (pids: number[]) => {
+  const result = Bun.spawnSync(['ps', '-o', 'stat=', '-p', pids.join(',')]);
+  return result.stdout
+    .toString()
+    .split('\n')
+    .some((stat) => stat.trim() && !stat.trim().startsWith('Z'));
+};
+
+const signedIn = async (agentId: string) =>
+  !!(await loadBrowserProfile(agentId))?.cookies?.some(({ name }) => name === 'forum_session');
+
+/** The real worker with two open sessions: one an agent's, one an administrator's takeover. */
+async function workerWithSessions(
+  run: (worker: {
+    process: Bun.Subprocess;
+    browser: number[];
+    agentId: string;
+    takeoverId: string;
+  }) => Promise<void>,
+) {
+  const [agentId, takeoverId] = [await agent(), await agent()];
+  await addedSite(agentId, 'example.com', 'read');
+  await addedSite(takeoverId, 'example.com', 'read');
+  const probe = Bun.serve({ port: 0, fetch: () => new Response() });
+  const port = probe.port!;
+  await probe.stop(true);
+  // The worker must not pick up jobs another suite left in the test database.
+  await holding(
+    (tx) => tx`select id from jobs for update`,
+    async () => {
+      const worker = Bun.spawn(
+        [
+          process.execPath,
+          '--no-env-file',
+          '--preload',
+          './tests/fixtures/worker-browser.ts',
+          'apps/worker/src/index.ts',
+        ],
+        {
+          cwd: join(import.meta.dir, '..'),
+          env: {
+            ...process.env,
+            BROWSER_LIVE_PORT: String(port),
+            BROWSER_MAX_SESSIONS: '2',
+            TEST_BROWSER_PROXY: proxy!.url,
+            TEST_BROWSER_AGENT: agentId,
+          },
+          stdout: 'ignore',
+          stderr: 'inherit',
+        },
+      );
+      let browser: number[] = [];
+      try {
+        const live = `http://127.0.0.1:${port}`;
+        await until(
+          () =>
+            fetch(live).then(
+              () => true,
+              () => worker.exitCode !== null,
+            ),
+          'the worker listens',
+        );
+        const target = { agentId: takeoverId, method: 'POST', path: 'takeover' };
+        const started = await fetch(`${live}/agents/${takeoverId}/takeover`, {
+          method: 'POST',
+          headers: { 'x-orbit-live-token': browserLiveToken(target) },
+          body: JSON.stringify({ site: 'example.com', admin: actor }),
+        });
+        expect(started.status).toBe(200);
+        browser = descendants(worker.pid);
+        expect(browser.length).toBeGreaterThan(0);
+        if (process.platform === 'linux' && !process.env.DISPLAY)
+          expect(
+            Bun.spawnSync(['ps', '-o', 'comm=', '-p', browser.join(',')]).stdout.toString(),
+          ).toContain('Xvfb');
+        // Nothing is saved while the sessions are open, so what the test finds came from shutdown.
+        expect([await signedIn(agentId), await signedIn(takeoverId)]).toEqual([false, false]);
+        await run({ process: worker, browser, agentId, takeoverId });
+        await until(() => !alive(browser), 'Chromium and Xvfb exit with the worker');
+      } finally {
+        worker.kill('SIGKILL');
+        await worker.exited;
+      }
+    },
+  );
+}
+
+test.each(['SIGTERM', 'SIGINT', 'SIGHUP'] as const)(
+  'a worker stopped by %s saves its open browser sessions',
+  async (signal) => {
+    await workerWithSessions(async ({ process: worker, agentId, takeoverId }) => {
+      worker.kill(signal);
+      await until(() => worker.exitCode !== null, 'the worker exits');
+      expect(worker.exitCode).toBe(0);
+      expect(await signedIn(takeoverId)).toBe(true);
+      expect(await signedIn(agentId)).toBe(true);
+    });
+  },
+  60_000,
+);
+
+test.each(['SIGTERM', 'SIGKILL'] as const)(
+  'a drain cut short by %s keeps the saved sessions and leaves no browser process',
+  async (signal) => {
+    await workerWithSessions(async ({ process: worker, agentId, takeoverId }) => {
+      // Closing the takeover cannot finish while its lease row is locked, so the drain hangs.
+      await holding(
+        (tx) => tx`select agent_id from browser_leases where agent_id = ${takeoverId} for update`,
+        async () => {
+          worker.kill('SIGTERM');
+          await until(() => signedIn(agentId), 'the agent’s session is saved during the drain');
+          await until(() => signedIn(takeoverId), 'the takeover is saved during the drain');
+          expect(worker.exitCode).toBe(null);
+          worker.kill(signal);
+          await worker.exited;
+        },
+      );
+    });
+  },
+  60_000,
+);
