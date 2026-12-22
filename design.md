@@ -350,9 +350,9 @@ with one save action. What few administrators change sits in a closed disclosure
 named after its contents.
 
 - **On, off and practice** shows the current mode and a button for each alternative. Explain that the choice applies immediately. Going live is refused with a reason until the version in use has been tried to the end and its newest evaluation has not failed.
-- **Ask me first** lists what must wait in Approvals whatever a routine chose. Answering someone on X and joining a conversation there are separate entries. Split the list into what happens on its channels and everything else. The spend threshold, expiry and rejection behavior sit in a disclosure. Whether an agent may do something at all belongs to the channel that does it.
+- **Ask me first** lists what must wait in Approvals whatever a routine chose. Answering someone on X and joining a conversation there are separate entries. Split the list into what happens on its channels and everything else. The spend threshold and expiry sit in a disclosure. Whether an agent may do something at all belongs to the channel that does it.
 - **Spending limits** leads with money per day and per month, each with a No limit switch and what was spent so far beside it. Counts of calls, messages and searches sit in a disclosure. Spend totals include reservations and use UTC accounting periods.
-- **AI model** holds the key and the models together. Identify the active key as the agent’s own, the server’s or missing; clear the password input after submission and display only the source. Keep Inherit and Provider default distinct so operators can omit a parameter explicitly. Put validation beside the affected row, and stack fields when space is tight.
+- **AI model** holds the key and the models together. Identify the active key as the agent’s own, the server’s or missing; clear the password input after submission and display only the source. Provider default omits the parameter. Put validation beside the affected row, and stack fields when space is tight.
 - **People and introductions** shows the person the agent introduces others to and their confirmed email, with
   a People link, controls to change or remove them, and a blocker when the
   confirmation changes. Keep looking people up and suggesting introductions as

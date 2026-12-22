@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import postgres from 'postgres';
 
 import { completeTry } from './completed-try';
+import { heldMission } from './session-harness';
 import './shim-server-only';
 
 import { db } from '@/lib/db';
@@ -64,7 +65,7 @@ async function agent(lifecycle = 'shadow') {
   const id = randomUUID();
   agents.push(id);
   await sql`insert into agents (id, name, mission, lifecycle, enabled_tools)
-    values (${id}, ${`Go-live fixture ${id}`}, 'Test safety.', ${lifecycle}, '["reply"]')`;
+    values (${id}, ${`Go-live fixture ${id}`}, 'Test safety.', ${lifecycle}, '["x.post"]')`;
   await sql`insert into agent_configurations (agent_id, version, config, actor)
     select ${id}, 1, config || '{"name":"Go-live fixture"}', ${actor} from templates where id = 'support'`;
   return id;
@@ -123,8 +124,15 @@ test('contacts are added once, audited, and removed only by an administrator', a
 test('a refusal ends with its cause, but a person’s rejection stays', async () => {
   const id = await agent('paused');
   const idempotencyKey = `go-live:${randomUUID()}`;
-  const action = { type: 'reply', idempotencyKey, payload: { draft: 'Hello' } };
-  const attempt = async () => authorizeAction((await loadPolicyContext(id, actor))!, action);
+  const { sessionId, executionToken } = await heldMission(sql, id);
+  const action = {
+    type: 'x.post',
+    idempotencyKey,
+    executionToken,
+    payload: { segments: [{ text: 'Hello' }] },
+  };
+  const attempt = async () =>
+    authorizeAction((await loadPolicyContext(id, actor, { sessionId }))!, action);
   const first = await attempt();
   expect(first.decision).toBe('deny');
   await sql`update agents set lifecycle = 'shadow' where id = ${id}`;

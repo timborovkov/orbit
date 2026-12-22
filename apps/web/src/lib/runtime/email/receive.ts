@@ -11,10 +11,6 @@ import { emailOptOut } from '@/lib/runtime/email/opt-out';
 import type { fetchReceivedEmail } from '@/lib/runtime/email/provider';
 import { withdrawOutdatedReplies } from '@/lib/runtime/email/replies';
 import { EMAIL_ACTOR, EMAIL_RECEIVE_JOB } from '@/lib/runtime/email/settings';
-import {
-  mergeCommitmentConversations,
-  resolveConversationReply,
-} from '@/lib/runtime/follow-ups/replies';
 import { emailXClaim, reconcilePeople } from '@/lib/runtime/people/identity';
 import { ensureMission, postEvent } from '@/lib/runtime/sessions/store';
 import {
@@ -89,7 +85,6 @@ async function storeMessage(tx: Tx, message: Message, received: Received) {
     : [];
 
   const threadId = parentThread ?? lateChildren.at(0)?.id ?? message.threadId;
-  const conversation = { agentId, channel: 'email', accountId: null, conversationId: threadId };
   if (!parentThread) {
     await tx
       .update(emailThreads)
@@ -116,7 +111,6 @@ async function storeMessage(tx: Tx, message: Message, received: Received) {
     ...new Set([message.threadId, ...lateChildren.map((thread) => thread.id)]),
   ].filter((id) => id !== threadId);
   if (mergedIds.length) {
-    await mergeCommitmentConversations(tx, conversation, mergedIds);
     await tx
       .update(emailMessages)
       .set({ threadId })
@@ -131,17 +125,6 @@ async function storeMessage(tx: Tx, message: Message, received: Received) {
     await tx
       .delete(emailThreads)
       .where(and(eq(emailThreads.agentId, agentId), inArray(emailThreads.id, mergedIds)));
-  }
-  if (
-    parentThread &&
-    !automatic &&
-    !(await earlierCopy(tx, agentId, message.id, received, sender))
-  ) {
-    await resolveConversationReply(tx, conversation, {
-      kind: 'email',
-      id: message.id,
-      messageId: received.messageId,
-    });
   }
 }
 
@@ -176,11 +159,7 @@ async function earlierCopy(
 }
 
 /** Structured snapshot of a message and what came before it, for a saved evaluation case. */
-export async function buildEmailDraftInput(
-  tx: Tx,
-  message: Message,
-  followUp?: { subject: string; note: string },
-) {
+export async function buildEmailDraftInput(tx: Tx, message: Message) {
   const history = await tx
     .select({
       sender: emailMessages.sender,
@@ -215,7 +194,6 @@ export async function buildEmailDraftInput(
     previousMessages: history
       .reverse()
       .map((prior) => ({ ...prior, body: prior.body?.slice(0, 2_000) })),
-    followUp: followUp && { subject: followUp.subject, note: followUp.note },
   });
 }
 

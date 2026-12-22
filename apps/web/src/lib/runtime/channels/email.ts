@@ -1,16 +1,11 @@
-import { and, eq, isNotNull } from 'drizzle-orm';
-
 import type { ChannelAdapter } from '@/lib/runtime/channels/types';
-import { extractEmailAddress } from '@/lib/runtime/email/headers';
-import { emailKnowledgeQuery, emailMessageText } from '@/lib/runtime/email/input';
-import { EMAIL_DRAFT_JOB, EMAIL_RECEIVE_JOB } from '@/lib/runtime/email/settings';
+import { EMAIL_RECEIVE_JOB } from '@/lib/runtime/email/settings';
 import {
   EMAIL_INTRODUCTION_ACTION,
   EMAIL_SEND_ACTION,
   EMAIL_SEND_JOB,
 } from '@/lib/runtime/outbound/types';
 import { EMAIL_REPLY_ROUTINE } from '@/lib/runtime/routines/settings';
-import { emailMailboxes, emailMessages } from '@/lib/schema';
 
 export const emailChannel: ChannelAdapter = {
   id: 'email',
@@ -20,64 +15,17 @@ export const emailChannel: ChannelAdapter = {
       label: 'Email replies',
       trigger: 'inbound',
       action: EMAIL_SEND_ACTION,
-      sourceField: 'emailMessageId',
-      approvalOutsideRoutine: true,
     },
   ],
   label: 'Email',
   legacyOrigin: 'email',
   activity: { receivedLabel: 'Received email', sentLabel: 'Sent email reply' },
-  run: {
-    mode: 'draft',
-    stages: ['evaluator', 'main'],
-    jobType: EMAIL_DRAFT_JOB,
-    allowContentCapture: false,
-    knowledgeQuery: emailKnowledgeQuery,
-    recallQuery: emailMessageText,
-    async evaluationInput(tx, agentId, sourceId) {
-      const [source] = await tx
-        .select()
-        .from(emailMessages)
-        .where(and(eq(emailMessages.id, sourceId), eq(emailMessages.agentId, agentId)));
-      if (!source) return null;
-      const { buildEmailDraftInput } = await import('@/lib/runtime/email/receive');
-      return { input: await buildEmailDraftInput(tx, source), runId: source.runId };
-    },
-  },
-  followUp: {
-    actionType: EMAIL_SEND_ACTION,
-    async prepare(tx, anchor, commitment) {
-      const [message] = await tx
-        .select({ message: emailMessages })
-        .from(emailMessages)
-        .innerJoin(emailMailboxes, eq(emailMailboxes.agentId, emailMessages.agentId))
-        .where(
-          and(
-            eq(emailMessages.id, anchor.anchorId),
-            eq(emailMessages.agentId, anchor.agentId),
-            eq(emailMessages.threadId, anchor.conversationId),
-            eq(emailMailboxes.enabled, true),
-            isNotNull(emailMessages.body),
-          ),
-        );
-      if (!message) return null;
-      const recipient = extractEmailAddress(message.message.sender);
-      if (!recipient) return null;
-      const { buildEmailDraftInput } = await import('@/lib/runtime/email/receive');
-      return {
-        input: await buildEmailDraftInput(tx, message.message, commitment),
-        recipients: [recipient],
-        payload: { emailMessageId: message.message.id, threadId: message.message.threadId },
-      };
-    },
-  },
   actions: [
     {
       type: EMAIL_INTRODUCTION_ACTION,
       label: 'Email introductions',
       provider: 'resend',
       alwaysRequiresApproval: true,
-      standalone: true,
       idempotencyWindowMs: 23 * 60 * 60 * 1000, // Resend retains keys for 24 hours.
       async validateApproval(tx, intent) {
         const { validateIntroductionApproval } = await import('@/lib/runtime/email/introduction');

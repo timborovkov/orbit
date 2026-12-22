@@ -34,25 +34,7 @@ export const introductionBlurb = z
     'Use one line of match context without contact details.',
   );
 
-const partyInput = z.object({ personId: z.uuid(), blurb: introductionBlurb });
 export const introductionRationale = z.string().trim().min(1).max(500);
-
-export const introductionInput = z
-  .object({
-    first: partyInput,
-    second: partyInput,
-    rationale: introductionRationale,
-  })
-  .refine(({ first, second }) => first.personId !== second.personId, {
-    message: 'Choose two distinct people.',
-  });
-
-export const assignedIntroductionInput = z.strictObject({
-  personId: z.uuid().optional(),
-  personBlurb: introductionBlurb,
-  recipientBlurb: introductionBlurb,
-  rationale: introductionRationale,
-});
 
 export const internalPersonName = z
   .string()

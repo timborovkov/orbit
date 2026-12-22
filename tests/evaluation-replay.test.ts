@@ -5,20 +5,11 @@ import postgres from 'postgres';
 
 import { budgetDefaults } from '@/lib/budgets';
 import { closeDb, db } from '@/lib/db';
-import { cancelWorkForLifecycle } from '@/lib/lifecycle-work';
-import { authorizeAction, loadPolicyContext } from '@/lib/policy/gateway';
-import { authorizeOutboundDispatch } from '@/lib/policy/outbound';
 import { activeConfigurationId } from '@/lib/runtime/active-configuration';
-import { emailKnowledgeQuery } from '@/lib/runtime/email/input';
 import { saveEvaluationCase, startEvaluationComparison } from '@/lib/runtime/evaluation';
-import { processSimulationRunForOrigin } from '@/lib/runtime/execute';
-import { knowledgeEmbeddingModelId } from '@/lib/runtime/knowledge/embed';
-import { CHANNEL_OUTBOUND_JOB } from '@/lib/runtime/outbound/types';
 import { encryptCredential } from '@/lib/runtime/secrets';
-import { draftAnswerFromResult, type ModelCall } from '@/lib/runtime/simulation';
 import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 import { X_PROVIDER } from '@/lib/runtime/x/types';
-import { DEMO_SARAH_EMAIL_CASE_INPUT } from '@/lib/seed/modules/evaluations';
 import { recordConsent } from '@/lib/server/policy-mutations';
 import { changeRef } from '@/lib/server/version-refs';
 import { persistConfigurationSection } from '@/lib/server/workspace-mutations';
@@ -58,20 +49,6 @@ afterAll(async () => {
   await sql.end();
 });
 
-function fixtureInference(): (key: string) => ModelCall {
-  return () => async () => ({
-    decision: {
-      relevant: true,
-      priority: 0.7,
-      reason: 'fixture',
-      actions: [{ type: 'reply', reason: 'Fixture reply', draft: 'Draft reply' }],
-    },
-    inputTokens: 3,
-    outputTokens: 5,
-    costMicros: 0,
-  });
-}
-
 async function seedAgent() {
   const id = randomUUID();
   ids.push(id);
@@ -98,8 +75,9 @@ async function seedAgent() {
         mission: 'Compare configurations',
         instructions: 'Be concise',
         engagementCriteria: 'B2B leads',
-        mainModel: 'fixture/main',
-        evaluatorModel: 'fixture/eval',
+        models: {
+          defaults: { main: { modelId: 'fixture/main' }, reading: { modelId: 'fixture/reading' } },
+        },
       })},
       ${admin}
     )
@@ -117,8 +95,9 @@ async function seedAgent() {
         mission: 'Compare configurations',
         instructions: 'Be helpful',
         engagementCriteria: 'B2B leads',
-        mainModel: 'fixture/main',
-        evaluatorModel: 'fixture/eval',
+        models: {
+          defaults: { main: { modelId: 'fixture/main' }, reading: { modelId: 'fixture/reading' } },
+        },
       })},
       ${admin}
     )
@@ -129,67 +108,8 @@ async function seedAgent() {
   return { id, v1, v2 };
 }
 
-test('replay runs cannot dispatch an external write through the policy gateway', async () => {
+test('X discovery evaluation cases keep who wrote the post', async () => {
   const { id, v1 } = await seedAgent();
-  const [run] = await sql`
-    INSERT INTO simulation_runs(
-      agent_id, configuration_id, origin, input, status, result, actor, expires_at, execution_token
-    )
-    VALUES (
-      ${id},
-      ${v1.id},
-      'replay',
-      'fixture',
-      'running',
-      ${sql.json({ steps: [], actions: [], error: null })},
-      ${admin},
-      now() + interval '10 minutes',
-      ${randomUUID()}
-    )
-    RETURNING id, execution_token
-  `;
-
-  const ctx = await loadPolicyContext(id, admin, run.id);
-  expect(ctx?.executionContext).toBe('replay');
-
-  const decision = await authorizeAction(ctx!, {
-    type: 'reply',
-    idempotencyKey: `replay-dispatch-${run.id}`,
-    executionToken: run.execution_token,
-    payload: { draft: 'Would send externally' },
-  });
-  expect(decision.decision).toBe('suppressed');
-  expect(decision.reasons.join(' ')).toContain('Replay');
-
-  // Structural outbound gate used by future adapters.
-  expect(
-    authorizeOutboundDispatch({
-      executionContext: 'replay',
-      lifecycle: 'live',
-      adapterAvailable: true,
-    }).allowed,
-  ).toBe(false);
-
-  const [intent] = await sql`
-    SELECT decision FROM action_intents WHERE run_id=${run.id} ORDER BY created_at DESC LIMIT 1
-  `;
-  expect(intent.decision).toBe('suppressed');
-});
-
-test('X discovery evaluation cases preserve the author binding for suppressed replay', async () => {
-  const { id, v1 } = await seedAgent();
-  await sql`UPDATE agent_configurations SET config=config || ${sql.json({
-    models: {
-      defaults: {
-        evaluator: { modelId: 'fixture/default-eval' },
-        main: { modelId: 'fixture/main' },
-      },
-      overrides: {
-        x: { evaluator: { modelId: 'fixture/cheap' } },
-        email: { evaluator: { modelId: 'fixture/strong' } },
-      },
-    },
-  })}::jsonb WHERE id=${v1.id}`;
   await sql`UPDATE agents SET enabled_tools=${sql.json([X_REPLY_ACTION, 'x.engage'])} WHERE id=${id}`;
   const input = 'X post 1001 by @ops_lead: Looking for a work-history product.';
   const [sourceRun] = await sql`
@@ -251,95 +171,6 @@ test('X discovery evaluation cases preserve the author binding for suppressed re
       { source: 'external', type: `${X_PROVIDER}.event`, body: `With: x:12001\n\n${input}` },
     ],
   });
-
-  const [replay] = await sql`
-    INSERT INTO simulation_runs(
-      agent_id, configuration_id, origin, channel, input, status, result, actor, expires_at, recipients
-    )
-    VALUES (
-      ${id},
-      ${v1.id},
-      'replay',
-      ${X_PROVIDER},
-      ${input},
-      'queued',
-      ${sql.json({ steps: [], actions: [], error: null })},
-      ${admin},
-      now() + interval '1 hour',
-      ${sql.json(['x:12001'])}
-    )
-    RETURNING id
-  `;
-  const xReplyInference: ModelCall = Object.assign<ModelCall, Pick<ModelCall, 'quote'>>(
-    async ({ stage }) => ({
-      decision: {
-        relevant: true,
-        priority: 0.9,
-        reason: 'fixture',
-        actions: [
-          {
-            type: X_REPLY_ACTION,
-            reason: 'Answer the discovery post',
-            draft: stage === 'main' ? 'Happy to walk through Acme Worklog.' : null,
-          },
-        ],
-      },
-      inputTokens: 3,
-      outputTokens: 5,
-      costMicros: 0,
-    }),
-    {
-      quote: async () => ({
-        upperBoundMicros: 1,
-        endpoint: 'fixture',
-        maxPrice: { prompt: 0, completion: 0, request: 0 },
-      }),
-    },
-  );
-  const priorKey = process.env.OPENROUTER_API_KEY;
-  process.env.OPENROUTER_API_KEY = 'eval-x-fixture';
-  try {
-    await processSimulationRunForOrigin(
-      replay.id,
-      'replay',
-      () => xReplyInference,
-      undefined,
-      undefined,
-      { channel: X_PROVIDER, recallQuery: input },
-    );
-  } finally {
-    if (priorKey === undefined) delete process.env.OPENROUTER_API_KEY;
-    else process.env.OPENROUTER_API_KEY = priorKey;
-  }
-
-  const [called] = await sql`SELECT result FROM simulation_runs WHERE id=${replay.id}`;
-  expect(called?.result.modelCalls).toMatchObject([
-    {
-      channel: 'x',
-      stage: 'evaluator',
-      profile: { modelId: 'fixture/cheap', maxOutputTokens: 3000 },
-    },
-    { channel: 'x', stage: 'main', profile: { modelId: 'fixture/main', maxOutputTokens: 3000 } },
-  ]);
-  const intents = await sql`
-    SELECT action_type, recipients, decision, reasons
-    FROM action_intents
-    WHERE run_id=${replay.id}
-    ORDER BY created_at
-  `;
-  expect(intents).toHaveLength(1);
-  expect(intents[0]).toMatchObject({
-    action_type: X_REPLY_ACTION,
-    recipients: ['x:12001'],
-    decision: 'suppressed',
-  });
-  expect(String(intents[0]?.reasons ?? '')).toContain('Replay');
-  expect(String(intents[0]?.reasons ?? '')).not.toContain('one author');
-});
-
-test('demo Sarah email case seed is a structured drafting snapshot', () => {
-  // knowledge.search replay parses case input as JSON; plain text would throw before inference.
-  expect(emailKnowledgeQuery(DEMO_SARAH_EMAIL_CASE_INPUT)).toContain('invoices');
 });
 
 test('email case saves the structured message with the results its draft had', async () => {

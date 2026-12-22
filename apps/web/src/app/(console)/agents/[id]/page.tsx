@@ -14,11 +14,7 @@ import { PendingRunRefresh } from '@/app/pending-run-refresh';
 import { DmInbox } from '@/app/x-dm-inbox';
 import { XReplyReviewTab } from '@/app/x-reply-review';
 import { requireAdmin } from '@/lib/auth';
-import {
-  canAcceptBackgroundWork,
-  canEnqueueSimulation,
-  type LifecycleState,
-} from '@/lib/lifecycle';
+import { canAcceptBackgroundWork, canStartSession, type LifecycleState } from '@/lib/lifecycle';
 import { ACTIVE_CRAWL_STATES, type CrawlStatus } from '@/lib/research';
 import { listActivityEventsForAgent } from '@/lib/server/activity-queries';
 import { getEmailInbox } from '@/lib/server/email-queries';
@@ -192,7 +188,7 @@ export default async function AgentWorkspace({
     listTries(id),
   ]);
   const lifecycle = agent.lifecycle;
-  const canSimulate = canEnqueueSimulation(lifecycle);
+  const canSimulate = canStartSession(lifecycle);
   const today = now.toISOString().slice(0, 10);
   const activeCrawlStates = new Set<CrawlStatus>(ACTIVE_CRAWL_STATES);
   const activeCrawls = webResearch.crawls.some((crawl) => activeCrawlStates.has(crawl.status));

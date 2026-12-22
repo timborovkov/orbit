@@ -2,7 +2,7 @@ import 'server-only';
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 
 import { requireAdmin } from '@/lib/auth';
-import { budgetViolationMessage, parseBudgets } from '@/lib/budgets';
+import { parseBudgets } from '@/lib/budgets';
 import { db } from '@/lib/db';
 import { ACTIVE_CRAWL_STATES } from '@/lib/research';
 import { runTitle } from '@/lib/run-status';
@@ -10,7 +10,6 @@ import { channelForRun, channelItemHref, channelLabel } from '@/lib/runtime/chan
 import { emailIntroductionReviewFailure } from '@/lib/runtime/email/introduction';
 import { openRouterKeySource } from '@/lib/runtime/openrouter-key';
 import { EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
-import { isExpiredSimulationRun } from '@/lib/runtime/simulation-watch';
 import { environmentTregKey } from '@/lib/runtime/treg/settings';
 import { readXThreadContext } from '@/lib/runtime/x/thread-context';
 import {
@@ -130,7 +129,7 @@ export async function getGlobalPause() {
   return { paused: row?.paused ?? true };
 }
 
-/** One run of an agent, for external management clients that poll a queued simulation. */
+/** One recorded run of an agent, for external management clients. */
 export async function getAgentRun(agentId: string, runId: string) {
   await requireAdmin();
   const [run] = await db()
@@ -560,9 +559,7 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
     sourceProviderId,
     replyRestriction,
   }: (typeof history)[number]) => {
-    // awaiting_approval waits on reviewExpiresAt, not the execution deadline.
-    const expired = isExpiredSimulationRun(run);
-    const deferred = Boolean(run.deferReason) && (run.status === 'failed' || expired);
+    const deferred = Boolean(run.deferReason) && run.status === 'failed';
     return {
       ...run,
       personId,
@@ -579,14 +576,9 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
       sourceLinkLabel: dmThreadId ? 'View X DM thread' : sourceLinkLabel,
       externalSourceHref: channelItemHref(sourceProvider, sourceProviderId),
       channelName: channelForRun(run)?.label ?? run.channel ?? 'Try-out',
-      preferDraftAnswer: channelForRun(run)?.run.mode === 'draft',
-      deferReason: run.deferReason ?? (expired ? budgetViolationMessage('run-deadline') : null),
-      interrupted: expired || run.status === 'interrupted',
-      displayStatus: expired
-        ? ('interrupted' as const)
-        : deferred
-          ? ('deferred' as const)
-          : run.status,
+      preferDraftAnswer: channelForRun(run)?.id === 'email',
+      interrupted: run.status === 'interrupted',
+      displayStatus: deferred ? ('deferred' as const) : run.status,
       job: run.jobId ? (jobsById.get(run.jobId) ?? null) : null,
     };
   };

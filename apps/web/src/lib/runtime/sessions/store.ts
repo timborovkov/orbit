@@ -201,14 +201,34 @@ export async function reportToSession(tx: Tx, sessionId: string, event: SessionE
   if (session?.parentId) await postEvent(tx, session.parentId, event);
 }
 
-/** Tell whichever session proposed an action what became of it. */
+/** The agent's mission answers for what a run before sessions left unfinished. */
+export async function reportToOwner(
+  tx: Tx,
+  work: { agentId: string; sessionId: string | null; runId: string | null },
+  event: SessionEvent,
+) {
+  if (work.sessionId) return await reportToSession(tx, work.sessionId, event);
+  if (!work.runId) return;
+  const [mission] = await tx
+    .select({ id: agentSessions.id })
+    .from(agentSessions)
+    .where(and(eq(agentSessions.agentId, work.agentId), eq(agentSessions.kind, 'mission')));
+  if (mission) await postEvent(tx, mission.id, event);
+}
+
+/** Tell whoever proposed an action what became of it. */
 export async function reportAction(
   tx: Tx,
-  intent: { id: string; sessionId: string | null; actionType: string },
+  intent: {
+    id: string;
+    agentId: string;
+    sessionId: string | null;
+    runId: string | null;
+    actionType: string;
+  },
   outcome: { type: string; text: string },
 ) {
-  if (!intent.sessionId) return;
-  await reportToSession(tx, intent.sessionId, {
+  await reportToOwner(tx, intent, {
     key: `${outcome.type}:${intent.id}`,
     source: 'orbit',
     type: outcome.type,

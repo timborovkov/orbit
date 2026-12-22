@@ -2,7 +2,7 @@ import { saveConfiguration } from '@/actions/workspace';
 import { ProfilePictureEditor } from '@/app/profile-picture-editor';
 import { WorkspaceField } from '@/app/workspace-field';
 import { WorkspaceForm } from '@/app/workspace-form';
-import type { StoredAgentConfig } from '@/lib/runtime/config';
+import type { AgentConfig } from '@/lib/runtime/config';
 
 /** Who the agent is and how it should work, written the way you would brief a new colleague. */
 export function AgentBrief({
@@ -19,7 +19,7 @@ export function AgentBrief({
   pictureKey: string | null;
   configurationId: string;
   version: number;
-  config: StoredAgentConfig;
+  config: AgentConfig;
   storageReady: boolean;
 }) {
   return (

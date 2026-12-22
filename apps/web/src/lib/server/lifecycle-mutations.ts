@@ -220,15 +220,13 @@ export async function persistApprovalTools(
     if (current?.version !== version) {
       return { error: 'Configuration changed. Refresh the workspace and try again.' };
     }
-    const { approvalTools, approvalExpiresAfterHours, approvalOnReject, approvalSpendCents } =
-      agent;
+    const { approvalTools, approvalExpiresAfterHours, approvalSpendCents } = agent;
     await tx
       .update(configurations)
       .set({
         approvalSettings: {
           approvalTools,
           approvalExpiresAfterHours,
-          approvalOnReject,
           approvalSpendCents,
         },
       })

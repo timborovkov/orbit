@@ -16,7 +16,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { rhythmText, waitText } from '@/lib/routine-plan';
 import type { channelRoutines } from '@/lib/runtime/channels/registry';
-import { defaultLimits, type StoredAgentConfig } from '@/lib/runtime/config';
+import { type AgentConfig, type AgentLimits, defaultLimits } from '@/lib/runtime/config';
 import {
   X_DISCOVERY_ROUTINE,
   X_PUBLISH_ROUTINE,
@@ -34,7 +34,7 @@ export interface RoutineSettingsInput {
   agentId: string;
   routine: ReturnType<typeof channelRoutines>[number];
   state: RoutineState;
-  config: StoredAgentConfig;
+  config: AgentConfig;
   connection: XConnection;
   values: FormValues;
 }
@@ -198,11 +198,77 @@ function TopicFields({
   );
 }
 
+function PostRhythmRow({
+  policy,
+  limits,
+  values,
+}: {
+  policy?: EditorialPolicy;
+  limits: AgentLimits;
+  values: RoutineSettingsInput['values'];
+}) {
+  const field = new Map(values);
+  return (
+    <RoutineSetting
+      label="How often"
+      value={rhythmText(limits, policy)}
+      unset={!policy && !limits.maxPostsPerDay}
+      hint="It aims for the number a week. The other two are limits it cannot pass."
+      values={values}
+      owns={[
+        'editorialEnabled',
+        'weeklyMinimum',
+        'weeklyMaximum',
+        'maxPostsPerDay',
+        'postSpacingHours',
+      ]}
+      action={saveRoutine}
+    >
+      <input type="hidden" name="editorialEnabled" value="on" />
+      <div className="field-pair">
+        <NumberField
+          name="weeklyMinimum"
+          label="At least per week"
+          value={field.get('weeklyMinimum') ?? ''}
+          min={0}
+          max={168}
+        />
+        <NumberField
+          name="weeklyMaximum"
+          label="At most per week"
+          value={field.get('weeklyMaximum') ?? ''}
+          min={1}
+          max={168}
+        />
+      </div>
+      <div className="field-pair">
+        <NumberField
+          name="maxPostsPerDay"
+          label="Never more per day than"
+          value={field.get('maxPostsPerDay') ?? ''}
+          min={1}
+          max={24}
+          required={false}
+          placeholder="No limit"
+        />
+        <NumberField
+          name="postSpacingHours"
+          label="Hours apart, at least"
+          value={field.get('postSpacingHours') ?? ''}
+          min={0}
+          max={168}
+          required={false}
+          placeholder="No limit"
+        />
+      </div>
+    </RoutineSetting>
+  );
+}
+
 function PublishingRows({ agentId, state, config, connection, values }: RoutineSettingsInput) {
   const { settings } = state;
   const policy = settings.editorialPolicy;
   const limits = config.limits ?? defaultLimits;
-  const field = new Map(values);
   const topics = [
     policy?.topics && plainTextSnippet(policy.topics, 90),
     policy?.formats?.length && policy.formats.map((format) => formatNames[format]).join(', '),
@@ -229,59 +295,7 @@ function PublishingRows({ agentId, state, config, connection, values }: RoutineS
           placeholder="Share one practical lesson per post. Plain words, no hashtags."
         />
       </RoutineSetting>
-      <RoutineSetting
-        label="How often"
-        value={rhythmText(limits, policy)}
-        unset={!policy && !limits.maxPostsPerDay}
-        hint="It aims for the number a week. The other two are limits it cannot pass."
-        values={values}
-        owns={[
-          'editorialEnabled',
-          'weeklyMinimum',
-          'weeklyMaximum',
-          'maxPostsPerDay',
-          'postSpacingHours',
-        ]}
-        action={saveRoutine}
-      >
-        <input type="hidden" name="editorialEnabled" value="on" />
-        <div className="field-pair">
-          <NumberField
-            name="weeklyMinimum"
-            label="At least per week"
-            value={field.get('weeklyMinimum') ?? ''}
-            min={0}
-            max={168}
-          />
-          <NumberField
-            name="weeklyMaximum"
-            label="At most per week"
-            value={field.get('weeklyMaximum') ?? ''}
-            min={1}
-            max={168}
-          />
-        </div>
-        <div className="field-pair">
-          <NumberField
-            name="maxPostsPerDay"
-            label="Never more per day than"
-            value={field.get('maxPostsPerDay') ?? ''}
-            min={1}
-            max={24}
-            required={false}
-            placeholder="No limit"
-          />
-          <NumberField
-            name="postSpacingHours"
-            label="Hours apart, at least"
-            value={field.get('postSpacingHours') ?? ''}
-            min={0}
-            max={168}
-            required={false}
-            placeholder="No limit"
-          />
-        </div>
-      </RoutineSetting>
+      <PostRhythmRow policy={policy} limits={limits} values={values} />
       <RoutineSetting
         label="Best time to post"
         value={hoursText(policy?.preferred, config.timeZone, 'Any time of day')}

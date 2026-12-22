@@ -357,7 +357,10 @@ test('test sessions read memory without changing it, and evaluations read only t
   for (const sessionId of [evaluation, child]) {
     const { results, tools } = await act(sql, sessionId, calls);
     expect(results[0]).toMatchObject(found);
-    for (const write of results.slice(1)) expect(write).toHaveProperty('status', 'suppressed');
+    // The case records what the agent wanted to save. A delegated task is offered no such tool.
+    for (const write of results.slice(1))
+      expect(write).toHaveProperty(sessionId === child ? 'error' : 'status');
+    expect(tools.includes('save_memory')).toBe(sessionId === evaluation);
     expect(tools).not.toContain('search_conversations');
   }
   const [none] = await use(await openSession(agent, { kind: 'evaluation' }), calls[0]);

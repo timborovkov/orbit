@@ -6,14 +6,8 @@ import { activeJobClaim, enqueueJob } from '@/lib/queue/jobs';
 import type { EnqueueInput, JobRecord } from '@/lib/queue/types';
 import { activeConfiguration } from '@/lib/runtime/active-configuration';
 import { lockApprovalAgent, recordApprovalReviews } from '@/lib/runtime/approval-work';
-import { latestRoutineSetting } from '@/lib/runtime/routines/responses';
-import {
-  configuredRoutine,
-  X_PUBLISH_ROUTINE,
-  X_REPLY_ROUTINE,
-} from '@/lib/runtime/routines/settings';
+import { configuredRoutine, X_REPLY_ROUTINE } from '@/lib/runtime/routines/settings';
 import { DM_ACTION, DM_POLL } from '@/lib/runtime/x/dm/input';
-import { xPublishingSettings } from '@/lib/runtime/x/publication-input';
 import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 import { X_FOLLOWING_JOB, X_MENTIONS_JOB, X_OWN_REPLIES_JOB } from '@/lib/runtime/x/types';
 import { actionIntents, agents, configurations, jobs, xReplyCredentials } from '@/lib/schema';
@@ -104,20 +98,6 @@ export async function recordXPoll(
     );
 }
 
-export async function xPublicationSettings(tx: Tx, connection: Connection) {
-  const settings = await latestRoutineSetting(tx, connection.agentId, X_PUBLISH_ROUTINE);
-  const interval = xPublishingSettings.shape.postIntervalHours.safeParse(settings.intervalHours);
-  const intervalHours = interval.success ? interval.data : connection.postIntervalHours;
-  const mode = settings.mode ?? (connection.postAutomatic ? 'automatic' : 'approval');
-  return {
-    enabled: settings.enabled !== false && mode !== 'disabled',
-    mode,
-    intervalHours,
-    editorialPolicy: settings.editorialPolicy,
-    explicitlyEnabled: settings.enabled === true,
-  };
-}
-
 const workPayload = z.object({
   agentId: z.uuid(),
   connectionId: z.uuid(),
@@ -157,6 +137,7 @@ export async function cancelXWork(tx: Tx, agentId: string, agentName: string, ac
       id: actionIntents.id,
       agentId: actionIntents.agentId,
       runId: actionIntents.runId,
+      sessionId: actionIntents.sessionId,
       actionType: actionIntents.actionType,
     })
     .from(actionIntents)

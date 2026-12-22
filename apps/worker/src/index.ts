@@ -9,17 +9,11 @@ import { registerErrorCapture } from '@/lib/observability/errors';
 import { sentryInitOptions } from '@/lib/observability/sentry-runtime';
 import type { JobRecord } from '@/lib/queue/types';
 import { startJobWorker } from '@/lib/queue/worker';
-import { expireStaleApprovals, reconcileSuspendedApprovals } from '@/lib/runtime/approval-work';
+import { expireStaleApprovals } from '@/lib/runtime/approval-work';
 import { handleBrowserLiveRequest, stopAllTakeovers } from '@/lib/runtime/browser/live';
 import { closeBrowser } from '@/lib/runtime/browser/session';
 import { pruneBrowserScreenshots } from '@/lib/runtime/browser/store';
-import { CHANNEL_EVENT_JOB, processChannelEventJob } from '@/lib/runtime/channels/ingest';
-import {
-  channelJobs,
-  channelOutboundJobTypes,
-  channelRunJobTypes,
-} from '@/lib/runtime/channels/registry';
-import { processSimulationJob } from '@/lib/runtime/execute';
+import { channelJobs, channelOutboundJobTypes } from '@/lib/runtime/channels/registry';
 import {
   finalizeFailedKnowledgeJob,
   processKnowledgeDocument,
@@ -39,15 +33,10 @@ import { MEMORY_EMBED_JOB } from '@/lib/runtime/memory/types';
 import {
   finalizeExhaustedOutboundJob,
   processOutboundJob,
-  reconcileDeadOutboundJobs,
+  reconcileOutboundJobs,
 } from '@/lib/runtime/outbound/process';
 import { pendingWork } from '@/lib/runtime/pending-work';
 import { processPublicationMetrics, PUBLICATION_METRICS_JOB } from '@/lib/runtime/routines/metrics';
-import {
-  finalizeExhaustedSimulationJob,
-  reconcileOrphanedSimulationRuns,
-} from '@/lib/runtime/run/reconcile';
-import { SIMULATION_JOB_TYPE } from '@/lib/runtime/simulation';
 import { ensureTelemetryContext, reportFailure, shutdownTelemetry } from '@/lib/runtime/telemetry';
 import { workerEnvConfig } from '@/lib/worker-env';
 
@@ -94,18 +83,15 @@ console.info(`Orbit worker started (${workerId})`);
 function jobCorrelation(job: { id: string; payload: Record<string, unknown> }) {
   return {
     jobId: job.id,
-    runId: typeof job.payload.runId === 'string' ? job.payload.runId : undefined,
+    sessionId: typeof job.payload.sessionId === 'string' ? job.payload.sessionId : undefined,
     agentId: typeof job.payload.agentId === 'string' ? job.payload.agentId : undefined,
     documentId: typeof job.payload.documentId === 'string' ? job.payload.documentId : undefined,
   };
 }
 
-const runJobTypes = channelRunJobTypes(SIMULATION_JOB_TYPE);
 const outboundJobTypes = channelOutboundJobTypes();
 const providerJobs = channelJobs(workerId, [
-  ...runJobTypes,
   ...outboundJobTypes,
-  CHANNEL_EVENT_JOB,
   PUBLICATION_METRICS_JOB,
   MEMORY_EMBED_JOB,
   MEMORY_MAINTENANCE_JOB,
@@ -145,27 +131,8 @@ const worker = startJobWorker({
   workerId,
   handlers: {
     ...providerJobs,
-    [CHANNEL_EVENT_JOB]: processChannelEventJob,
     [PUBLICATION_METRICS_JOB]: processPublicationMetrics,
     ...Object.fromEntries(outboundJobTypes.map((type) => [type, processOutboundJob])),
-    ...Object.fromEntries(
-      runJobTypes.map((type) => [
-        type,
-        async (job: JobRecord, signal: AbortSignal) => {
-          try {
-            await processSimulationJob(job.payload, undefined, signal, {
-              jobId: job.id,
-              workerId,
-              lease: job,
-              jobType: job.type,
-            });
-          } catch (error) {
-            reportFailure('worker.queue', jobCorrelation(job), error);
-            throw error;
-          }
-        },
-      ]),
-    ),
     [MEMORY_MAINTENANCE_JOB]: async (job) => {
       if (typeof job.payload.agentId !== 'string')
         throw new Error('Memory maintenance job is missing its agent');
@@ -178,10 +145,6 @@ const worker = startJobWorker({
   },
   onDeadLetter: async (job, error) => {
     reportFailure('worker.dead_letter', jobCorrelation(job), error);
-    if (runJobTypes.includes(job.type)) {
-      await finalizeExhaustedSimulationJob(job.payload, error);
-      return;
-    }
     if (outboundJobTypes.includes(job.type)) {
       await finalizeExhaustedOutboundJob(job.payload, error);
       return;
@@ -194,14 +157,12 @@ const worker = startJobWorker({
   },
   reconcileDeadLetters: async () => {
     await Promise.all([
-      reconcileOrphanedSimulationRuns(),
       reconcileDeadKnowledgeJobs(),
       ...pendingWork.map(({ reconcile }) => reconcile()),
-      reconcileDeadOutboundJobs(),
+      reconcileOutboundJobs(),
       scheduleMemoryMaintenance(),
       expireStaleApprovals(),
       pruneBrowserScreenshots(),
-      reconcileSuspendedApprovals(),
     ]);
   },
   onError: (error) => {

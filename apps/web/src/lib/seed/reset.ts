@@ -40,7 +40,6 @@ import {
   DEMO_EVAL_CASE_IDS,
   DEMO_EVAL_COMPARISON_IDS,
   DEMO_INTENTS,
-  DEMO_JOBS,
   DEMO_KNOWLEDGE_CHUNK_IDS,
   DEMO_KNOWLEDGE_DOC_IDS,
   DEMO_KNOWLEDGE_LIBRARY_ID,
@@ -51,7 +50,6 @@ import {
 } from '@/lib/seed/ids';
 import type { SeedContext } from '@/lib/seed/types';
 
-const demoJobIds = Object.values(DEMO_JOBS);
 const demoMissionIds = Object.values(DEMO_MISSIONS);
 const demoRunIds = Object.values(DEMO_RUNS);
 const demoIntentIds = Object.values(DEMO_INTENTS);
@@ -61,16 +59,13 @@ const demoAgentIds = [...DEMO_AGENT_IDS];
 const demoKnowledgeDocIds = [...DEMO_KNOWLEDGE_DOC_IDS];
 
 /**
- * Whether a job row belongs to the demo seed. Matches fixed demo job IDs,
- * `orbit-demo:` keys, and runtime jobs whose payload references a demo run,
- * agent, or knowledge document (e.g. `simulation:<runId>:resume:…`).
+ * Whether a job row belongs to the demo seed: `orbit-demo:` keys, and runtime jobs whose payload
+ * references a demo agent, session, run or knowledge document.
  */
 export function isDemoOwnedJob(job: {
-  id: string;
   idempotencyKey: string | null;
   payload: Record<string, unknown>;
 }): boolean {
-  if ((demoJobIds as readonly string[]).includes(job.id)) return true;
   if (job.idempotencyKey?.startsWith('orbit-demo:')) return true;
   const runId = typeof job.payload.runId === 'string' ? job.payload.runId : null;
   const agentId = typeof job.payload.agentId === 'string' ? job.payload.agentId : null;
@@ -102,7 +97,6 @@ export async function resetDemoData(ctx: SeedContext): Promise<void> {
   const { tx } = ctx;
 
   await tx.delete(outboundActions).where(inArray(outboundActions.agentId, demoAgentIds));
-  await tx.delete(outboundActions).where(inArray(outboundActions.id, [DEMO_EMAIL.outboundId]));
 
   await tx.delete(policyDecisions).where(inArray(policyDecisions.id, demoPolicyIds));
   await tx.delete(policyDecisions).where(inArray(policyDecisions.id, [DEMO_EMAIL.policyId]));
@@ -132,26 +126,15 @@ export async function resetDemoData(ctx: SeedContext): Promise<void> {
   await tx.delete(emailThreads).where(inArray(emailThreads.agentId, demoAgentIds));
   await tx.delete(emailMailboxes).where(inArray(emailMailboxes.agentId, demoAgentIds));
 
-  // Clear run → job FK before deleting jobs.
-  const discoveryRunIds = [...DEMO_DISCOVERY_RUN_IDS];
-  await tx.update(runs).set({ jobId: null }).where(inArray(runs.id, demoRunIds));
-  await tx.update(runs).set({ jobId: null }).where(inArray(runs.id, discoveryRunIds));
-  await tx
-    .update(runs)
-    .set({ jobId: null })
-    .where(inArray(runs.id, [DEMO_EMAIL.runId]));
   await tx.delete(runs).where(inArray(runs.id, demoRunIds));
-  await tx.delete(runs).where(inArray(runs.id, discoveryRunIds));
-  await tx.delete(runs).where(inArray(runs.id, [DEMO_EMAIL.runId]));
+  await tx.delete(runs).where(inArray(runs.id, [...DEMO_DISCOVERY_RUN_IDS]));
   await tx.delete(runs).where(inArray(runs.agentId, demoAgentIds));
 
-  // Fixed seed jobs, orbit-demo keys, and runtime jobs for demo runs/agents
-  // (resume keys use `simulation:…`, not `orbit-demo:`).
+  // Jobs that a worker made for demo agents, sessions and documents.
   await tx
     .delete(jobs)
     .where(
       or(
-        inArray(jobs.id, demoJobIds),
         sql`${jobs.idempotencyKey} LIKE ${'orbit-demo:%'}`,
         sqlTextInList(sql`${jobs.payload}->>'runId'`, demoRunIds),
         sqlTextInList(sql`${jobs.payload}->>'sessionId'`, demoMissionIds),

@@ -14,7 +14,6 @@ test('approval notifier hook can be replaced and reset', async () => {
   await notifyApprovalPending({
     intentId: '00000000-0000-4000-8000-000000000001',
     agentId: '00000000-0000-4000-8000-000000000002',
-    runId: null,
     actionType: 'reply',
     reason: 'test',
     createdAt: new Date(),
@@ -24,7 +23,6 @@ test('approval notifier hook can be replaced and reset', async () => {
   await notifyApprovalPending({
     intentId: '00000000-0000-4000-8000-000000000003',
     agentId: '00000000-0000-4000-8000-000000000002',
-    runId: null,
     actionType: 'reply',
     reason: 'ignored',
     createdAt: new Date(),

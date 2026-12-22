@@ -10,15 +10,14 @@ import { db } from '@/lib/db';
 import { cancelWorkForLifecycle } from '@/lib/lifecycle-work';
 import { claimJobs, completeJob, enqueueJob } from '@/lib/queue/jobs';
 import { processEmailReceiveJob } from '@/lib/runtime/email/receive';
-import {
-  finalizeExhaustedOutboundJob,
-  processEmailSendJob,
-  reconcileCancelledOutboundJobs,
-  reconcileDeadOutboundJobs,
-} from '@/lib/runtime/email/send';
+import { processEmailSendJob } from '@/lib/runtime/email/send';
 import { EMAIL_RECEIVE_JOB } from '@/lib/runtime/email/settings';
 import { createStubEmailTransport } from '@/lib/runtime/email/transport';
 import { isRetryableInfrastructureError, retryableStore } from '@/lib/runtime/errors';
+import {
+  finalizeExhaustedOutboundJob,
+  reconcileOutboundJobs,
+} from '@/lib/runtime/outbound/process';
 import { EMAIL_SEND_JOB } from '@/lib/runtime/outbound/types';
 import { setEmailEnabled } from '@/lib/server/email-mutations';
 import { getEmailInbox } from '@/lib/server/email-queries';
@@ -334,7 +333,7 @@ test('dead-lettered email.send finalizes outbound as failed', async () => {
 
   // Reconcile path repairs stranded sending rows when the callback previously failed.
   await sql`UPDATE outbound_actions SET status='sending', reason=null, completed_at=null WHERE id=${outbound!.id}`;
-  await reconcileDeadOutboundJobs();
+  await reconcileOutboundJobs();
   const [reconciled] =
     await sql`SELECT status, reason, completed_at FROM outbound_actions WHERE id=${outbound!.id}`;
   expect(reconciled?.status).toBe('failed');
@@ -581,7 +580,7 @@ test('mailbox disabled under the dispatch lock blocks send', async () => {
   expect(String(outbound?.reason)).toContain('mailbox');
 });
 
-test('reconcileCancelledOutboundJobs repairs stranded queued rows after cancelled jobs', async () => {
+test('reconciliation repairs stranded queued rows after cancelled jobs', async () => {
   await releasePause();
   const agent = await createAgent('live');
   const seeded = await seedDraft(agent.id, agent.version);
@@ -595,7 +594,7 @@ test('reconcileCancelledOutboundJobs repairs stranded queued rows after cancelle
   // Simulate a lifecycle cancel that updated jobs but failed before outbound finalize.
   await sql`UPDATE outbound_actions SET status='queued', reason=null, completed_at=null WHERE id=${outbound!.id}`;
 
-  await reconcileCancelledOutboundJobs();
+  await reconcileOutboundJobs();
   const [repaired] =
     await sql`SELECT status, reason, completed_at FROM outbound_actions WHERE id=${outbound!.id}`;
   expect(repaired?.status).toBe('blocked');

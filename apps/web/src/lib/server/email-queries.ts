@@ -5,7 +5,7 @@ import { and, asc, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import { requireAdmin } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { EMAIL_SEND_ACTION } from '@/lib/runtime/outbound/types';
-import { draftAnswerFromResult } from '@/lib/runtime/simulation';
+import { draftAnswerFromResult } from '@/lib/runtime/run-history';
 import {
   actionIntents,
   emailMailboxes,

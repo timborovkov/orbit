@@ -15,7 +15,6 @@ const optionalTables = [
   'x_oauth_attempts',
   'person_email_confirmations',
   'agent_introduction_recipients',
-  'routine_responses',
   'publication_metrics',
   'x_reply_review_edits',
   'x_reply_review_outcomes',

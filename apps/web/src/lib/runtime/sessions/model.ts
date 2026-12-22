@@ -26,7 +26,8 @@ import { resolveOpenRouterApiKey } from '@/lib/runtime/openrouter-key';
 import { upstreamProvider } from '@/lib/runtime/openrouter-routing';
 import { inputTokenBound } from '@/lib/runtime/sessions/context';
 import type { RequestedCall } from '@/lib/runtime/sessions/store';
-import type { SessionTool } from '@/lib/runtime/sessions/types';
+import type { Session, SessionTool } from '@/lib/runtime/sessions/types';
+import { traceModelCall } from '@/lib/runtime/telemetry';
 import { agents, credentials } from '@/lib/schema';
 
 const CALL_TIMEOUT_MS = 180_000;
@@ -47,8 +48,7 @@ export interface ModelStep {
  * neither paused nor stopped, so either takes effect before the next call.
  */
 export async function callSessionModel(options: {
-  agentId: string;
-  sessionId: string;
+  session: Pick<Session, 'id' | 'agentId' | 'kind' | 'configurationId'>;
   token: string;
   profile: ResolvedModelProfile;
   system: string;
@@ -61,7 +61,8 @@ export async function callSessionModel(options: {
   onPreview?: (text: string) => Promise<void>;
   fetchImpl?: typeof fetch;
 }): Promise<ModelStep | undefined> {
-  const { agentId, profile, system, messages } = options;
+  const { session, profile, system, messages } = options;
+  const { agentId } = session;
   const [agent] = await db()
     .select({ budgets: agents.budgets, encryptedKey: credentials.encryptedKey })
     .from(agents)
@@ -91,21 +92,15 @@ export async function callSessionModel(options: {
   for (;;) {
     const quote = hasSpendCap(parseBudgets(agent.budgets))
       ? await quoteOpenRouter(
-          profile.modelId,
+          profile,
           options.signal,
-          {
-            throttledProviders: [...rejected],
-            requireTools: hasTools,
-            plannerLoop: true,
-            profile,
-            maxInputTokens,
-          },
+          { throttledProviders: [...rejected], requireTools: hasTools, maxInputTokens },
           options.fetchImpl,
         )
       : undefined;
     if (options.onContextLength?.(quote?.contextLength)) return;
     const settle = await reserveRequestQuota(agentId, quote?.upperBoundMicros, {
-      sessionId: options.sessionId,
+      sessionId: session.id,
       token: options.token,
       signal: options.signal,
     });
@@ -134,12 +129,23 @@ export async function callSessionModel(options: {
         presencePenalty: profile.presencePenalty,
         maxRetries: 0,
         abortSignal: AbortSignal.any([options.signal, AbortSignal.timeout(CALL_TIMEOUT_MS)]),
-        telemetry: { isEnabled: false },
       };
-      const response = options.onPreview
-        ? await streamReply(request, options.onPreview)
-        : await generateText(request);
-      const billed = costMicrosFromSteps(response.steps);
+      const { onPreview } = options;
+      const { response, costMicros: billed } = await traceModelCall(
+        session,
+        profile.modelId,
+        async (telemetry) => {
+          const response = onPreview
+            ? await streamReply({ ...request, telemetry }, onPreview)
+            : await generateText({ ...request, telemetry });
+          return {
+            response,
+            costMicros: costMicrosFromSteps(response.steps),
+            inputTokens: response.usage.inputTokens,
+            outputTokens: response.usage.outputTokens,
+          };
+        },
+      );
       // Without a billed cost the full reservation stands.
       if (billed !== undefined) await settle(billed);
       return {
@@ -196,6 +202,7 @@ async function streamReply(
   return {
     steps: await stream.steps,
     text: await stream.text,
+    usage: await stream.usage,
     responseMessages: await stream.responseMessages,
   };
 }

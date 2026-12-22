@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+import { randomUUID } from 'node:crypto';
 
-import { actionIdempotencyKey } from '@/lib/runtime/action-idempotency';
 import {
   assertSafeToSeed,
   DEMO_ACTOR,
@@ -12,15 +12,13 @@ import {
   listSeedModuleNames,
 } from '@/lib/seed';
 import {
-  DEMO_SARAH_SUSPENDED_ESCALATE,
   demoAgents,
   demoConfigurations,
   demoConsents,
   demoKnowledgeDocuments,
   demoRuns,
-  demoSarahSuspendedEscalateKey,
 } from '@/lib/seed/catalog';
-import { DEMO_CONFIGS, DEMO_JOBS, DEMO_RUNS } from '@/lib/seed/ids';
+import { DEMO_CONFIGS, DEMO_RUNS } from '@/lib/seed/ids';
 import { isDemoOwnedJob } from '@/lib/seed/reset';
 
 describe('demo seed guards', () => {
@@ -112,20 +110,18 @@ describe('demo seed idempotency and markers', () => {
     expect(agents.some((agent) => agent.fakeOpenRouterKey?.includes('demo'))).toBe(true);
   });
 
-  test('runs include succeeded, failed, interrupted and awaiting_approval', () => {
+  test('old runs that succeeded, failed or were interrupted stay as history', () => {
     const runs = demoRuns();
     const statuses = new Set(runs.map((run) => run.status));
-    expect(statuses).toEqual(new Set(['completed', 'failed', 'interrupted', 'awaiting_approval']));
+    expect(statuses).toEqual(new Set(['completed', 'failed', 'interrupted']));
     expect(runs.some((run) => run.result.steps.length >= 2)).toBe(true);
     expect(runs.some((run) => run.result.error)).toBe(true);
-    expect(runs.some((run) => run.status === 'awaiting_approval' && run.deferReason)).toBe(true);
     expect(runs.every((run) => run.id.startsWith('00000000-0000-4000-a200-'))).toBe(true);
   });
 
   test('agents and configurations carry durable approval settings', () => {
     const sarah = demoAgents().find((agent) => agent.id === DEMO_AGENTS.sarah);
     expect(sarah?.approvalExpiresAfterHours).toBe(48);
-    expect(sarah?.approvalOnReject).toBe('continue');
     expect(sarah?.approvalSpendCents).toBe(2_500);
     expect(sarah?.enabledTools).toContain('knowledge.search');
 
@@ -169,68 +165,19 @@ describe('demo seed idempotency and markers', () => {
   });
 });
 
-describe('demo seed suspended approval key', () => {
-  test('matches the runtime action idempotency formula for Sarah’s escalate', () => {
-    const run = demoRuns().find((row) => row.id === DEMO_RUNS.sarahAwaitingApproval);
-    expect(run).toBeDefined();
-    const mainEscalate = run?.result.steps
-      .find((step) => step.stage === 'main')
-      ?.decision.actions.find((action) => action.type === 'escalate');
-    expect(mainEscalate?.reason).toBe(DEMO_SARAH_SUSPENDED_ESCALATE.reason);
-    expect(demoSarahSuspendedEscalateKey()).toBe(
-      actionIdempotencyKey({
-        runId: DEMO_RUNS.sarahAwaitingApproval,
-        stage: 'main',
-        actionType: 'escalate',
-        index: 0,
-        reason: DEMO_SARAH_SUSPENDED_ESCALATE.reason,
-      }),
-    );
-    expect(demoSarahSuspendedEscalateKey()).toMatch(/^[a-f0-9]{64}$/);
-    expect(demoSarahSuspendedEscalateKey()).not.toContain('orbit-demo:');
-  });
-});
-
 describe('demo seed reset job ownership', () => {
-  test('includes runtime resume jobs for demo runs regardless of key prefix', () => {
-    const resumeKey = `simulation:${DEMO_RUNS.sarahAwaitingApproval}:resume:${DEMO_JOBS.sarahAwaitingApproval}`;
-    expect(
-      isDemoOwnedJob({
-        id: '11111111-1111-4111-a111-111111111111',
-        idempotencyKey: resumeKey,
-        payload: {
-          runId: DEMO_RUNS.sarahAwaitingApproval,
-          agentId: DEMO_AGENTS.sarah,
-        },
-      }),
-    ).toBe(true);
+  const owned = (payload: Record<string, unknown>, idempotencyKey: string | null = null) =>
+    isDemoOwnedJob({ idempotencyKey, payload });
 
-    expect(
-      isDemoOwnedJob({
-        id: '11111111-1111-4111-a111-111111111112',
-        idempotencyKey: `simulation:${DEMO_RUNS.sarahAwaitingApproval}`,
-        payload: { runId: DEMO_RUNS.sarahAwaitingApproval, agentId: DEMO_AGENTS.sarah },
-      }),
-    ).toBe(true);
-
-    expect(
-      isDemoOwnedJob({
-        id: DEMO_JOBS.sarahAwaitingApproval,
-        idempotencyKey: `orbit-demo:run:${DEMO_RUNS.sarahAwaitingApproval}`,
-        payload: { runId: DEMO_RUNS.sarahAwaitingApproval, agentId: DEMO_AGENTS.sarah },
-      }),
-    ).toBe(true);
+  test('includes whatever the runtime queued for a demo agent, session or run', () => {
+    expect(owned({ agentId: DEMO_AGENTS.sarah, sessionId: randomUUID() })).toBe(true);
+    expect(owned({ runId: DEMO_RUNS.sarahSucceeded })).toBe(true);
+    expect(owned({}, 'orbit-demo:anything')).toBe(true);
   });
 
-  test('excludes unrelated agents and runs', () => {
-    const otherRun = '11111111-1111-4111-b111-111111111111';
-    const otherAgent = '11111111-1111-4111-b111-111111111222';
+  test('excludes unrelated agents, sessions and runs', () => {
     expect(
-      isDemoOwnedJob({
-        id: '11111111-1111-4111-a111-111111111113',
-        idempotencyKey: `simulation:${otherRun}:resume:initial`,
-        payload: { runId: otherRun, agentId: otherAgent },
-      }),
+      owned({ agentId: randomUUID(), sessionId: randomUUID(), runId: randomUUID() }, 'other'),
     ).toBe(false);
   });
 });

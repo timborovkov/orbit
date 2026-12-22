@@ -9,17 +9,15 @@ import { configurationDiff } from '@/lib/configuration-diff';
 import { db, type Tx } from '@/lib/db';
 import { canAcceptBackgroundWork, type LifecycleState } from '@/lib/lifecycle';
 import { requirePrincipalScope } from '@/lib/principal';
-import { channelModelOptions, scheduleChannelWork } from '@/lib/runtime/channels/registry';
+import { scheduleChannelWork } from '@/lib/runtime/channels/registry';
 import { type ChatConfigChanges, reviewableChatConfig } from '@/lib/runtime/chat-config-proposal';
 import {
   type AgentConfig,
   configSchema,
   type ConfigSection,
   configSections,
-  type StoredAgentConfig,
 } from '@/lib/runtime/config';
 import { modelProfileIssueLabel, modelProfileIssues } from '@/lib/runtime/model-capabilities';
-import { modelProfiles } from '@/lib/runtime/model-profiles';
 import { environmentOpenRouterKey } from '@/lib/runtime/openrouter-key';
 import { encryptCredential } from '@/lib/runtime/secrets';
 import { activeConfig, configurationActivated } from '@/lib/runtime/sessions/mission';
@@ -34,29 +32,21 @@ import {
 } from '@/lib/schema';
 import { loadModelCatalog } from '@/lib/server/model-catalog';
 
-export async function validateModels(config: StoredAgentConfig, previous: StoredAgentConfig) {
-  const baseline = modelProfiles(previous);
-  const proposed = modelProfiles(config);
-  const channels = channelModelOptions();
+export async function validateModels(config: AgentConfig, previous: AgentConfig) {
+  const baseline = previous.models;
+  const proposed = config.models;
   const catalog =
     JSON.stringify(proposed) === JSON.stringify(baseline) ? undefined : await loadModelCatalog();
-  const issues = modelProfileIssues(
-    proposed,
-    baseline,
-    channels,
-    catalog?.available ? catalog.models : [],
-  );
+  const issues = modelProfileIssues(proposed, baseline, catalog?.available ? catalog.models : []);
   return issues.length
     ? [
-        ...new Set(
-          issues.map((issue) => `${modelProfileIssueLabel(issue, channels)} — ${issue.message}`),
-        ),
+        ...new Set(issues.map((issue) => `${modelProfileIssueLabel(issue)} — ${issue.message}`)),
       ].join(' ')
     : undefined;
 }
 
 // Internal mutations: callers must authenticate, validate inputs and supply the audit actor.
-const sectionValues = (config: StoredAgentConfig, section: ConfigSection) => {
+const sectionValues = (config: AgentConfig, section: ConfigSection) => {
   const parsed = configSchema.parse(config);
   return configSections[section].map((key) => parsed[key]);
 };
@@ -116,7 +106,6 @@ export async function lockConfiguration(tx: Tx, agentId: string) {
       approvalSettings: {
         approvalTools: agents.approvalTools,
         approvalExpiresAfterHours: agents.approvalExpiresAfterHours,
-        approvalOnReject: agents.approvalOnReject,
         approvalSpendCents: agents.approvalSpendCents,
       },
     })
@@ -142,7 +131,7 @@ export async function saveNextConfiguration(
   tx: Tx,
   actor: string,
   current: NonNullable<Awaited<ReturnType<typeof lockConfiguration>>>,
-  config: StoredAgentConfig,
+  config: AgentConfig,
   options: {
     resetDiscovery?: boolean;
     keepDraftHold?: boolean;
@@ -214,7 +203,7 @@ export async function releaseDraftHold(
   actor: string,
   agent: { id: string; lifecycle: LifecycleState },
   version: number,
-  config: StoredAgentConfig,
+  config: AgentConfig,
   approvalSettings: ApprovalSettings | null,
 ) {
   const previous = await activeConfig(tx, agent.id);

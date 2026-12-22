@@ -18,6 +18,7 @@ import { encryptCredential } from '@/lib/runtime/secrets';
 import { budgetRenewal, type EngineOptions, runSession } from '@/lib/runtime/sessions/engine';
 import {
   abandonSession,
+  ensureMission,
   postToMission,
   reconcileSessions,
   SessionLostError,
@@ -25,11 +26,14 @@ import {
 } from '@/lib/runtime/sessions/store';
 import { loadTools } from '@/lib/runtime/sessions/tools';
 import { SESSION_JOB_TYPE, type SessionTool, sessionTool } from '@/lib/runtime/sessions/types';
+import { createAgentFromTemplate } from '@/lib/server/agents-mutations';
 import { persistLifecycle } from '@/lib/server/lifecycle-mutations';
 import { operations } from '@/lib/server/operations';
 import { runOperation } from '@/lib/server/operations/registry';
 import { reviewProposedAction } from '@/lib/server/policy-mutations';
 import { messageTestSession, startTestSession } from '@/lib/server/sessions';
+
+import { openSession } from './session-harness';
 
 const databaseUrl =
   process.env.TEST_DATABASE_URL ??
@@ -80,13 +84,17 @@ async function start(
 
 type Reply = { text?: string; calls?: [name: string, input: unknown][]; status?: number };
 type Body = {
+  model: string;
   messages: { role: string; content: unknown; tool_calls?: unknown[] }[];
-  tools?: { function: { name: string } }[];
+  tools?: { function: { name: string; description: string } }[];
   provider?: { only?: string[] };
 };
 
 /** Answers OpenRouter requests from a script and keeps what the engine sent. */
-function scripted(replies: (Reply | ((body: Body) => Reply | Promise<Reply>))[]) {
+function scripted(
+  replies: (Reply | ((body: Body) => Reply | Promise<Reply>))[],
+  endpoints = [{ tag: 'fixture', price: 0.000003 }],
+) {
   const requests: Body[] = [];
   const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = input instanceof Request ? input.url : String(input);
@@ -95,14 +103,12 @@ function scripted(replies: (Reply | ((body: Body) => Reply | Promise<Reply>))[])
       return Response.json({
         data: {
           id: quoted[1],
-          endpoints: [
-            {
-              tag: 'fixture',
-              context_length: 200_000,
-              supported_parameters: ['tools', 'tool_choice', 'max_tokens'],
-              pricing: { prompt: '0.000003', completion: '0.000015' },
-            },
-          ],
+          endpoints: endpoints.map(({ tag, price }) => ({
+            tag,
+            context_length: 200_000,
+            supported_parameters: ['tools', 'tool_choice', 'max_tokens'],
+            pricing: { prompt: String(price), completion: String(price * 5) },
+          })),
         },
       });
     const body = JSON.parse(init?.body as string) as Body;
@@ -352,7 +358,7 @@ test('a worker that lost the session can neither write to it nor act for it', as
   expect(await refused(withSession(sessionId, stale, () => Promise.resolve()))).toBeInstanceOf(
     SessionLostError,
   );
-  const context = await loadPolicyContext(agent.id, actor, null, undefined, { sessionId });
+  const context = await loadPolicyContext(agent.id, actor, { sessionId });
   expect(
     await refused(
       authorizeAction(context!, {
@@ -487,6 +493,74 @@ test('a delegated task runs in its own session and reports to the parent once', 
   ).toHaveLength(1);
 });
 
+test('a delegated task reads with the cheaper model and can change nothing', async () => {
+  const templateId = `models-${randomUUID()}`;
+  const models = {
+    defaults: { main: { modelId: 'fixture/main' }, reading: { modelId: 'fixture/reading' } },
+  };
+  await sql`INSERT INTO templates(id, title, config)
+    SELECT ${templateId}, 'Fixture', config || ${sql.json({ models })} FROM templates WHERE id='support'`;
+  const created = await createAgentFromTemplate(actor, templateId, {
+    name: 'Reader',
+    mission: 'Fixture',
+  });
+  await sql`DELETE FROM templates WHERE id=${templateId}`;
+  if (!created.ok) throw new Error('The agent was not created.');
+  const id = created.agentId;
+  agentIds.push(id);
+  await sql`UPDATE agents SET lifecycle='shadow', budgets=${sql.json(uncapped)},
+    enabled_tools=${sql.json(['email.send', 'web.search'])} WHERE id=${id}`;
+  await sql`INSERT INTO agent_credentials VALUES (${id}, ${encryptCredential(id, 'fixture')})
+    ON CONFLICT DO NOTHING`;
+  await sql`INSERT INTO email_mailboxes(agent_id, address, enabled)
+    VALUES (${id}, ${`reader-${id}@example.test`}, true)`;
+  const [version] = await sql<{ id: string }[]>`
+    SELECT id FROM agent_configurations WHERE agent_id=${id}`;
+
+  const offered = new Map<string, readonly SessionTool[]>();
+  const options = (model: ReturnType<typeof scripted>): EngineOptions => ({
+    ...model,
+    loadTools: async (context) => {
+      const box = await loadTools(context);
+      offered.set(context.session.id, box.tools);
+      return box;
+    },
+  });
+  const effects = (sessionId: string) =>
+    new Set(offered.get(sessionId)!.map(({ effect }) => effect));
+  const mission = await db().transaction((tx) => ensureMission(tx, id));
+  const evaluation = await openSession(
+    { id, configurationId: version.id },
+    { kind: 'evaluation', memorySnapshot: [] },
+  );
+  for (const parentId of [mission!, evaluation, await start({ id, versionId: version.id })]) {
+    const parent = scripted([
+      { calls: [['delegate', { task: 'Read this' }]] },
+      { text: 'Waiting.' },
+    ]);
+    await turn(parentId, options(parent));
+    expect(parent.requests[0].model).toBe('fixture/main');
+    expect(effects(parentId)).toEqual(new Set(['internal', 'read', 'write', 'outbound']));
+    const delegate = parent.requests[0].tools!.find((entry) => entry.function.name === 'delegate')!;
+    expect(delegate.function.description).toContain('cannot send, change or remember anything');
+
+    const [child] = await sql<{ id: string }[]>`
+      SELECT id FROM agent_sessions WHERE parent_id=${parentId}`;
+    const reader = scripted([
+      { calls: [['save_memory', { kind: 'fact', subject: 'A', topic: 'B', fact: 'C' }]] },
+      { calls: [['finish', { report: 'Read' }]] },
+    ]);
+    await turn(child.id, options(reader));
+    expect(reader.requests[0].model).toBe('fixture/reading');
+    expect(effects(child.id)).toEqual(new Set(['internal', 'read']));
+    // Naming a tool that was not offered does not reach it.
+    const answer = reader.requests[1].messages.findLast(({ role }) => role === 'tool');
+    expect(JSON.stringify(answer)).toContain('error');
+  }
+  expect(await sql`SELECT id FROM agent_memories WHERE agent_id=${id}`).toHaveLength(0);
+  expect(await sql`SELECT id FROM action_intents WHERE agent_id=${id}`).toHaveLength(0);
+});
+
 test('spend is reserved by request size and settled, and a used-up budget waits for renewal', async () => {
   const agent = await seed({ budgets: { dailySpendCents: 100, monthlySpendCents: 1000 } });
   const sessionId = await start(agent);
@@ -548,6 +622,25 @@ test('a refused model call costs nothing, backs off and finally fails', async ()
   await messageTestSession(agent.id, sessionId, { text: 'Try again', from: 'external' });
   await turn(sessionId, scripted([{ text: 'Working.' }]));
   expect(await read(sessionId)).toMatchObject({ status: 'sleeping', failures: 0 });
+});
+
+test('a provider that refuses is replaced by the next one the budget allows', async () => {
+  const endpoints = [
+    { tag: 'cheap/prime', price: 0.000003 },
+    { tag: 'dear/us', price: 0.000006 },
+  ];
+  const tried = (model: ReturnType<typeof scripted>) =>
+    model.requests.map((body) => body.provider?.only);
+  const agent = await seed({ budgets: { dailySpendCents: 100 } });
+  const sessionId = await start(agent);
+  const model = scripted([{ status: 429 }, { text: 'Answered.' }], endpoints);
+  await turn(sessionId, model);
+  expect(tried(model)).toEqual([['cheap/prime'], ['dear/us']]);
+  expect(await read(sessionId)).toMatchObject({ status: 'sleeping', failures: 0 });
+  // Only the answered request counts.
+  const [day] = await sql`SELECT requests, spend_micros FROM usage_counters
+    WHERE agent_id=${agent.id} AND period='day'`;
+  expect(day).toMatchObject({ requests: 1, spend_micros: '1000' });
 });
 
 test('a long log is summarised, stays searchable and keeps calls with their results', async () => {
@@ -642,7 +735,6 @@ test('a mission proposes an action, hears the decision and the delivery, and nev
   const unregister = registerChannel({
     id: channel,
     label: 'Fixture',
-    run: { mode: 'evaluate', stages: ['main'] },
     actions: [
       {
         type,

@@ -70,12 +70,12 @@ export default async function Templates() {
               />
             </WorkspaceForm>
             <details className="template-tool-settings form-disclosure">
-              <summary>Starting tools and flow exceptions</summary>
+              <summary>Starting tools</summary>
               <StartingTools
                 options={options}
                 key={template.revision + ':tools'}
                 initial={template.toolDefaults}
-                workspace={workspace?.defaults}
+                workspaceGrant={workspace?.defaults.grant}
                 template={template.id}
                 revision={template.revision}
               />

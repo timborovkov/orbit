@@ -256,7 +256,7 @@ export async function getRoutineBoard(agentId: string, now: Date) {
     getMission(agentId),
     listSchedules(db(), agentId),
     routineWeeks(agentId, new Date(now.getTime() - 7 * 86_400_000)),
-    publishingHistory(agentId, { limit: 12, sentOnly: true }),
+    publishingHistory(agentId, 12),
     delayedDeliveries(agentId),
     db().execute<{ at: string | null }>(
       sql`SELECT max(synced_at) AS at FROM x_following_sync WHERE agent_id = ${agentId}`,
@@ -266,7 +266,7 @@ export async function getRoutineBoard(agentId: string, now: Date) {
     mission,
     schedules,
     weeks,
-    published: published.actions,
+    published,
     delayed,
     followingCheckedAt: following?.at ? new Date(following.at) : null,
   };

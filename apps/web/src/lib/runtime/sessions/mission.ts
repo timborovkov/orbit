@@ -8,7 +8,7 @@ import { canAcceptBackgroundWork } from '@/lib/lifecycle';
 import { activeConfiguration } from '@/lib/runtime/active-configuration';
 import { agentTimeZone } from '@/lib/runtime/agent-clock';
 import { lockApprovalAgent } from '@/lib/runtime/approval-work';
-import { configSchema, defaultLimits, type StoredAgentConfig } from '@/lib/runtime/config';
+import { type AgentConfig, configSchema, defaultLimits } from '@/lib/runtime/config';
 import { environmentOpenRouterKey } from '@/lib/runtime/openrouter-key';
 import { deliverSchedules, moveSchedules } from '@/lib/runtime/schedules/store';
 import {
@@ -102,14 +102,14 @@ const shown = [
   ['routines', 'the guidance for your routines'],
   ['timeZone', 'your time zone'],
   ['limits', 'your limits'],
-] as const satisfies readonly (readonly [keyof StoredAgentConfig, string])[];
+] as const satisfies readonly (readonly [keyof AgentConfig, string])[];
 
 /** Called with the agent locked, once another configuration is the active one. */
 export async function configurationActivated(
   tx: Tx,
   agentId: string,
-  before: StoredAgentConfig,
-  after: StoredAgentConfig,
+  before: AgentConfig,
+  after: AgentConfig,
   version: number,
 ) {
   if (agentTimeZone(before) !== agentTimeZone(after))

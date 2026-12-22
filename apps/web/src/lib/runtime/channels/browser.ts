@@ -4,15 +4,12 @@ import type { ChannelAdapter } from '@/lib/runtime/channels/types';
 export const browserChannel: ChannelAdapter = {
   id: 'browser',
   label: 'Browser',
-  // No channel runs: the browser model is chosen under the agent's default models.
-  run: { mode: 'evaluate', stages: [], proposalTypes: [] },
   actions: [
     {
       type: 'browser.submit',
       label: 'Browser action',
       provider: 'browser',
       jobType: 'browser.submit',
-      standalone: true,
       reviewInShadow: true,
       alwaysRequiresApproval: false,
       // A site write has no idempotency key; an interrupted click is reported, never repeated.

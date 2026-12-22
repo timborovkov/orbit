@@ -1,58 +1,37 @@
 import { expect, test } from 'bun:test';
 
-import { channelModelOptions, registerChannel } from '@/lib/runtime/channels/registry';
 import { modelProfileIssues, parseModelCatalog } from '@/lib/runtime/model-capabilities';
 import {
   type ModelProfiles,
-  modelProfiles,
+  modelProfilesSchema,
   reasoningEfforts,
   resolveModelProfile,
 } from '@/lib/runtime/model-profiles';
 
 const defaults = {
-  evaluator: { modelId: 'example/cheap', reasoning: { mode: 'effort', effort: 'high' } as const },
+  reading: { modelId: 'example/cheap', reasoning: { mode: 'effort', effort: 'high' } as const },
   main: { modelId: 'example/main', temperature: 0 },
 };
 
-test('legacy IDs keep the default cap and omit provider parameters', () => {
-  const profiles = modelProfiles({ evaluatorModel: 'example/cheap', mainModel: 'example/main' });
-  expect(resolveModelProfile(profiles, 'main')).toEqual({
+test('each kind of work uses its own model, and the browser the main one unless it has its own', () => {
+  expect(resolveModelProfile({ defaults }, 'main')).toEqual({
     modelId: 'example/main',
+    temperature: 0,
     maxOutputTokens: 3000,
   });
+  expect(resolveModelProfile({ defaults }, 'reading')).toMatchObject(defaults.reading);
+  expect(resolveModelProfile({ defaults }, 'browser').modelId).toBe('example/main');
+  const browser = { modelId: 'example/browser', maxOutputTokens: 500 };
+  expect(resolveModelProfile({ defaults: { ...defaults, browser } }, 'browser')).toEqual(browser);
 });
 
-test('an override keeps following its default model and can omit an inherited parameter', () => {
-  const profiles = {
-    defaults,
-    overrides: { email: { main: { maxOutputTokens: 8000 }, evaluator: { reasoning: null } } },
-  };
-  expect(resolveModelProfile(profiles, 'evaluator', 'email').reasoning).toBeUndefined();
-  expect(resolveModelProfile(profiles, 'evaluator', 'reddit').reasoning).toEqual(
-    defaults.evaluator.reasoning,
-  );
-  expect(resolveModelProfile(profiles, 'main', 'email')).toEqual({
-    modelId: 'example/main',
-    maxOutputTokens: 8000,
-    temperature: 0,
-  });
-  const updated = { ...profiles, defaults: { ...defaults, main: { modelId: 'example/new' } } };
-  expect(resolveModelProfile(updated, 'main', 'email')).toEqual({
-    modelId: 'example/new',
-    maxOutputTokens: 8000,
-  });
-});
-
-test('a different model inherits only the output cap and uses its own explicit parameters', () => {
-  const profiles = {
-    defaults: { ...defaults, main: { ...defaults.main, maxOutputTokens: 8000 } },
-    overrides: { email: { main: { modelId: 'example/new', topP: 0.5 } } },
-  };
-  expect(resolveModelProfile(profiles, 'main', 'email')).toEqual({
-    modelId: 'example/new',
-    maxOutputTokens: 8000,
-    topP: 0.5,
-  });
+test('the settings of earlier versions are not accepted any more', () => {
+  expect(modelProfilesSchema.safeParse({ defaults }).success).toBe(true);
+  expect(modelProfilesSchema.safeParse({ defaults, overrides: {} }).success).toBe(false);
+  expect(
+    modelProfilesSchema.safeParse({ defaults: { ...defaults, evaluator: defaults.reading } })
+      .success,
+  ).toBe(false);
 });
 
 test('catalog metadata distinguishes omitted efforts, unrestricted efforts and mandatory reasoning', () => {
@@ -74,73 +53,38 @@ test('catalog metadata distinguishes omitted efforts, unrestricted efforts and m
   ]);
   expect(catalog[2]?.reasoning?.budget).toBe(true);
   const saved = {
-    defaults: { evaluator: { modelId: 'example/none' }, main: { modelId: 'example/all' } },
-    overrides: {},
+    defaults: { reading: { modelId: 'example/none' }, main: { modelId: 'example/all' } },
   };
   const edited: ModelProfiles = {
     defaults: {
       ...saved.defaults,
       main: { ...saved.defaults.main, reasoning: { mode: 'toggle', enabled: false } },
     },
-    overrides: {},
   };
-  expect(modelProfileIssues(edited, saved, [], catalog)).toMatchObject([{ stage: 'main' }]);
+  expect(modelProfileIssues(edited, saved, catalog)).toMatchObject([{ stage: 'main' }]);
 });
 
-test('outages allow unrelated changes but flag new parameters and rows made invalid by a default', () => {
+test('during an outage unrelated changes save, and new parameters are flagged', () => {
   const saved: ModelProfiles = {
-    defaults: { ...defaults, main: { ...defaults.main, maxOutputTokens: 8000 } },
-    overrides: { email: { main: { reasoning: { mode: 'budget', tokens: 4000 } } } },
-  };
-  const channels = [{ id: 'email', label: 'Email', stages: ['evaluator', 'main'] as const }];
-  expect(modelProfileIssues(saved, saved, channels, [])).toEqual([]);
-  const edited: ModelProfiles = {
-    ...saved,
-    defaults: { ...saved.defaults, main: { ...saved.defaults.main, maxOutputTokens: 3000 } },
-  };
-  expect(modelProfileIssues(edited, saved, channels, [])).toMatchObject([
-    {
-      stage: 'main',
-      channel: 'email',
-      message: 'The reasoning budget must be lower than the output cap.',
-    },
-  ]);
-  expect(
-    modelProfileIssues(
-      {
-        ...saved,
-        overrides: {
-          ...saved.overrides,
-          email: { ...saved.overrides.email, evaluator: { temperature: 0 } },
-        },
+    defaults: {
+      ...defaults,
+      main: {
+        ...defaults.main,
+        maxOutputTokens: 8000,
+        reasoning: { mode: 'budget', tokens: 4000 },
       },
-      saved,
-      channels,
-      [],
-    ),
-  ).toMatchObject([{ channel: 'email', stage: 'evaluator' }]);
-});
-
-test('a new channel contributes eligible stages without adding configuration rows', () => {
-  const remove = registerChannel({
-    id: 'reddit-fixture',
-    label: 'Reddit fixture',
-    run: { mode: 'evaluate', stages: ['evaluator', 'main'] },
+    },
+  };
+  expect(modelProfileIssues(saved, saved, [])).toEqual([]);
+  const edited = (stage: 'main' | 'reading', values: object): ModelProfiles => ({
+    defaults: { ...saved.defaults, [stage]: { ...saved.defaults[stage], ...values } },
   });
-  try {
-    const profiles: ModelProfiles = { defaults, overrides: {} };
-    expect(channelModelOptions().find(({ id }) => id === 'reddit-fixture')?.stages).toEqual([
-      'evaluator',
-      'main',
-    ]);
-    expect(resolveModelProfile(profiles, 'main', 'reddit-fixture')).toEqual(
-      resolveModelProfile(profiles, 'main'),
-    );
-    expect(profiles.overrides).toEqual({});
-    expect(channelModelOptions().find(({ id }) => id === 'x_dm')?.stages).toEqual(['main']);
-  } finally {
-    remove();
-  }
+  expect(modelProfileIssues(edited('main', { maxOutputTokens: 3000 }), saved, [])).toEqual([
+    { stage: 'main', message: 'The reasoning budget must be lower than the output cap.' },
+  ]);
+  expect(modelProfileIssues(edited('reading', { temperature: 0 }), saved, [])).toMatchObject([
+    { stage: 'reading' },
+  ]);
 });
 
 test('a changed browser model must be listed with tool calling', () => {
@@ -151,17 +95,16 @@ test('a changed browser model must be listed with tool calling', () => {
     ],
   });
   expect(catalog.map(({ tools }) => tools)).toEqual([true, false]);
-  const saved: ModelProfiles = { defaults, overrides: {} };
+  const saved: ModelProfiles = { defaults };
   const withBrowser = (modelId: string): ModelProfiles => ({
     defaults: { ...defaults, browser: { modelId } },
-    overrides: {},
   });
-  expect(modelProfileIssues(withBrowser('example/main'), saved, [], catalog)).toEqual([]);
-  expect(modelProfileIssues(withBrowser('example/plain'), saved, [], catalog)).toEqual([
+  expect(modelProfileIssues(withBrowser('example/main'), saved, catalog)).toEqual([]);
+  expect(modelProfileIssues(withBrowser('example/plain'), saved, catalog)).toEqual([
     { stage: 'browser', message: 'The browser model must support tool calling.' },
   ]);
-  expect(modelProfileIssues(withBrowser('example/missing'), saved, [], catalog)).toMatchObject([
+  expect(modelProfileIssues(withBrowser('example/missing'), saved, catalog)).toMatchObject([
     { stage: 'browser' },
   ]);
-  expect(modelProfileIssues(withBrowser('example/plain'), saved, [], [])).toEqual([]);
+  expect(modelProfileIssues(withBrowser('example/plain'), saved, [])).toEqual([]);
 });

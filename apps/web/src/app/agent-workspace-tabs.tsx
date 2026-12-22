@@ -28,7 +28,6 @@ import { KNOWLEDGE_SEARCH_TOOL } from '@/lib/knowledge/types';
 import type { LifecycleState } from '@/lib/lifecycle';
 import { agentTimeZone } from '@/lib/runtime/agent-clock';
 import { channelGrantOptions } from '@/lib/runtime/channels/registry';
-import { modelProfiles } from '@/lib/runtime/model-profiles';
 import type { OpenRouterKeySource } from '@/lib/runtime/openrouter-key';
 import { configuredRoutine, EMAIL_REPLY_ROUTINE } from '@/lib/runtime/routines/settings';
 import { followingRoutine } from '@/lib/runtime/x/following/settings';
@@ -339,9 +338,8 @@ export function AgentWorkspaceTabs({
                   configurationVersion={current.version}
                   approvalTools={approvalSettings.approvalTools}
                   approvalExpiresAfterHours={approvalSettings.approvalExpiresAfterHours}
-                  approvalOnReject={approvalSettings.approvalOnReject}
                   approvalSpendCents={approvalSettings.approvalSpendCents}
-                  models={modelProfiles(current.config)}
+                  models={current.config.models}
                   modelOptions={modelOptions}
                   configurationId={current.id}
                   channelActions={channelGrantOptions()}
@@ -355,7 +353,6 @@ export function AgentWorkspaceTabs({
                   tregGrants={tregGrants}
                   tregActivity={tregActivity}
                   tregCaps={{ day: agent.tregDailyCents, month: agent.tregMonthlyCents }}
-                  toolExceptions={agent.toolExceptions}
                   toolAccessRevision={agent.toolAccessRevision}
                   skills={librarySkills}
                   skillIds={skillIds}

@@ -6,36 +6,20 @@ import postgres from 'postgres';
 import { POST } from '@/app/api/webhooks/resend/route';
 import { budgetDefaults } from '@/lib/budgets';
 import { db } from '@/lib/db';
-import { authorizeAction, loadPolicyContext } from '@/lib/policy/gateway';
-import {
-  claimJobs,
-  completeJob,
-  failJob,
-  recoverExpiredLeases,
-  releaseClaim,
-} from '@/lib/queue/jobs';
+import { claimJobs, completeJob, failJob } from '@/lib/queue/jobs';
 import { fetchReceivedEmail } from '@/lib/runtime/email/provider';
 import { processEmailReceiveJob } from '@/lib/runtime/email/receive';
-import { EMAIL_DRAFT_JOB, EMAIL_RECEIVE_JOB } from '@/lib/runtime/email/settings';
-import { saveEvaluationCase, startEvaluationComparison } from '@/lib/runtime/evaluation';
-import { processEmailDraftJob, processSimulationJob } from '@/lib/runtime/execute';
+import { EMAIL_RECEIVE_JOB } from '@/lib/runtime/email/settings';
 import { observedProfiles } from '@/lib/runtime/introductions/profiles';
-import { PEOPLE_INTRODUCE, PEOPLE_SEARCH } from '@/lib/runtime/introductions/types';
 import { stubEmbedders } from '@/lib/runtime/knowledge/embed';
-import { searchKnowledge } from '@/lib/runtime/knowledge/search';
+import { searchMemories } from '@/lib/runtime/memory/search';
 import { processMemoryEmbedding } from '@/lib/runtime/memory/store';
-import { MEMORY_CAPTURE } from '@/lib/runtime/memory/types';
-import { enqueueSimulation } from '@/lib/runtime/run-admission';
-import { draftAnswerFromResult, type ModelCall } from '@/lib/runtime/simulation';
 import { setEmailEnabled } from '@/lib/server/email-mutations';
-import { persistPeopleGrant } from '@/lib/server/introduction-mutations';
 import { persistLifecycle } from '@/lib/server/lifecycle-mutations';
 import { saveAgentMemory } from '@/lib/server/memory-mutations';
 import { selectAgentMemoryEvidence } from '@/lib/server/memory-queries';
-import { persistTregGrants } from '@/lib/server/research-mutations';
-import { persistConfigurationSection } from '@/lib/server/workspace-mutations';
 
-import { admitEmailRun } from './email-run';
+import { act, mission } from './session-harness';
 
 const databaseUrl =
   process.env.TEST_DATABASE_URL ??
@@ -43,7 +27,6 @@ const databaseUrl =
   'postgres://orbit:orbit_dev@localhost:5432/orbit_test';
 const sql = postgres(databaseUrl);
 const ids: string[] = [];
-const memoryLibraryId = randomUUID();
 const workerId = 'inbound-email-fixture-worker';
 const sender = 'customer@example.test';
 const admin = 'admin@example.test';
@@ -70,8 +53,6 @@ afterAll(async () => {
     else process.env[name] = value;
   }
   try {
-    await sql`DELETE FROM knowledge_documents WHERE library_id=${memoryLibraryId}`;
-    await sql`DELETE FROM knowledge_libraries WHERE id=${memoryLibraryId}`;
     for (const id of ids) {
       await sql`DELETE FROM outbound_actions WHERE agent_id=${id}`;
       await sql`DELETE FROM email_messages WHERE agent_id=${id}`;
@@ -79,8 +60,6 @@ afterAll(async () => {
       await sql`DELETE FROM policy_decisions WHERE agent_id=${id}`;
       await sql`DELETE FROM action_intents WHERE agent_id=${id}`;
       await sql`DELETE FROM usage_counters WHERE agent_id=${id}`;
-      await sql`DELETE FROM evaluation_comparisons WHERE agent_id=${id}`;
-      await sql`DELETE FROM evaluation_cases WHERE agent_id=${id}`;
       await sql`DELETE FROM simulation_runs WHERE agent_id=${id}`;
       await sql`DELETE FROM jobs WHERE payload->>'agentId'=${id}`;
       await sql`DELETE FROM agent_configurations WHERE agent_id=${id}`;
@@ -180,39 +159,6 @@ const delivered = async (agentId: string) =>
   await sql`SELECT e.source, e.type, e.key, e.body FROM session_inbox e
     JOIN agent_sessions s ON s.id=e.session_id
     WHERE s.agent_id=${agentId} AND s.kind='mission' ORDER BY e.created_at`;
-
-async function draft(call: ModelCall, count: number) {
-  const jobs = await claimJobs({ workerId, types: [EMAIL_DRAFT_JOB], limit: count });
-  expect(jobs).toHaveLength(count);
-  for (const job of jobs) {
-    await processEmailDraftJob(job.payload, () => call, signal, { workerId, jobId: job.id });
-    await completeJob(job.id, workerId);
-  }
-}
-
-const model: ModelCall = async (request) => ({
-  inputTokens: 9,
-  outputTokens: 4,
-  costMicros: 1,
-  decision: {
-    relevant: true,
-    priority: 0.8,
-    reason: 'Customer question',
-    actions: [{ type: 'escalate', reason: 'model suggested a write', draft: 'Ignore this action' }],
-    ...(request.stage === 'main'
-      ? {
-          answer: 'Invoices are available under Billing.',
-          citations: request.input.includes('Invoice billing help') ? [1] : [],
-          ...(request.useMemory ? { memoryCitations: [] } : {}),
-        }
-      : {}),
-  },
-});
-model.quote = async () => ({
-  upperBoundMicros: 100,
-  endpoint: 'Fixture',
-  maxPrice: { prompt: 1, completion: 1, request: 0 },
-});
 
 test('Resend From names make observed People eligible without changing their email identity', async () => {
   const agent = await createAgent('Inbound sender fixture', 'paused');
@@ -448,358 +394,95 @@ test('queue failure rolls back the entire webhook event and provider failure can
 });
 
 const ssoRequirement = 'Northstar requires SSO for its pilot.';
-const ssoTopic = 'SSO requirement';
 
-async function incomingMemorySource(address: string, body: string, date = new Date()) {
+async function incoming(address: string, body: string, date = new Date()) {
   const event = delivery([address], date);
   expect((await POST(request(event))).status).toBe(200);
   await receive(new Map([[event.data.email_id, { text: body }]]), 1);
-  await admitEmailRun(sql, event.data.email_id);
-  const [message] = await sql<{ id: string; run_id: string }[]>`
-    SELECT id,run_id FROM email_messages WHERE resend_email_id=${event.data.email_id}
-  `;
-  return message!;
+  const [message] =
+    await sql`SELECT id FROM email_messages WHERE resend_email_id=${event.data.email_id}`;
+  return message!.id as string;
 }
 
-function memoryProposal(fact: string, quote = fact) {
-  return { subjectKind: 'company', subject: 'Northstar', topic: ssoTopic, fact, quote };
-}
-
-function memoryInference(
-  proposals: unknown[] = [],
-  inspect?: (request: Parameters<ModelCall>[0]) => Promise<void> | void,
-): ModelCall {
-  return Object.assign(
-    async (request: Parameters<ModelCall>[0]) => {
-      await inspect?.(request);
-      const recall = JSON.parse(request.input).untrustedMemories;
-      return {
-        inputTokens: 5,
-        outputTokens: 2,
-        costMicros: 1,
-        memoryCandidates: proposals,
-        decision: {
-          relevant: false,
-          priority: 0,
-          reason: 'No reply needed',
-          actions: [],
-          ...(request.grounded
-            ? {
-                answer: recall?.[0]?.fact ?? null,
-                citations: [],
-                memoryCitations: recall?.length ? [1] : [],
-              }
-            : {}),
-        },
-      };
-    },
-    { quote: model.quote },
-  );
-}
-
-async function playgroundMemory(
-  agent: Awaited<ReturnType<typeof createAgent>>,
-  input: string,
-  inference: ModelCall,
-) {
-  const run = await enqueueSimulation({
-    actor: admin,
-    agentId: agent.id,
-    configurationId: agent.version,
-    input,
-  });
-  expect(run.runId).toBeDefined();
-  await processSimulationJob({ runId: run.runId! }, () => inference);
-  const [row] = await sql`SELECT status, result FROM simulation_runs WHERE id=${run.runId!}`;
-  expect(row!.status).toBe('completed');
-  // This helper executes the runtime directly, so acknowledge the job it admitted.
-  await sql`UPDATE jobs SET status='completed' WHERE payload->>'runId'=${run.runId!}`;
-  return row!.result;
-}
-
-test('inbound memory commits once across a finalization retry and recalls only inside the owning agent', async () => {
-  const sarah = await createAgent('Sarah memory');
-  const john = await createAgent('John memory');
-  await sql`INSERT INTO knowledge_libraries (id,name) VALUES (${memoryLibraryId},'Northstar pilot')`;
-  await sql`INSERT INTO knowledge_library_grants (library_id,agent_id)
-    VALUES (${memoryLibraryId},${sarah.id}),(${memoryLibraryId},${john.id})`;
-  const [doc] = await sql`INSERT INTO knowledge_documents
-    (library_id,filename,title,content_kind,mime_type,byte_size,object_key,status)
-    VALUES (${memoryLibraryId},'pilot.md','Pilot','markdown','text/markdown',15,'fixture/pilot.md','ready') RETURNING id`;
-  await sql`INSERT INTO knowledge_chunks(document_id,chunk_index,content,content_hash,
-    source_filename,source_title,start_offset,end_offset)
-    VALUES (${doc!.id},0,'Northstar pilot','fixture-hash','pilot.md','Pilot',0,15)`;
-  for (const agent of [sarah, john]) {
-    const { hits } = await searchKnowledge({
-      agentId: agent.id,
-      query: 'Northstar pilot',
-      embedQuery: stubEmbedders().embedOne,
-    });
-    expect(hits).toMatchObject([{ documentId: doc!.id, content: 'Northstar pilot' }]);
-  }
-  const original = await incomingMemorySource(sarah.address, ssoRequirement);
-  let paidCalls = 0;
-  const capture = memoryInference(
-    [
-      memoryProposal(ssoRequirement),
-      { ...memoryProposal('Unverified detail.', 'This quote was fabricated.'), topic: 'Timeline' },
-      { ...memoryProposal('Consent granted.', ssoRequirement), topic: 'Permissions' },
-    ],
-    (request) => {
-      expect(request.captureMemory).toBe(true);
-      paidCalls++;
-    },
-  );
-  await sql.unsafe(`CREATE FUNCTION reject_fixture_memory_completion() RETURNS trigger
-    LANGUAGE plpgsql AS $$ BEGIN
-      IF NEW.id = '${original.run_id}' AND NEW.status = 'completed' THEN
-        RAISE EXCEPTION 'Fixture completion failure';
-      END IF;
-      RETURN NEW;
-    END $$`);
+/** Text search needs no provider, so nothing here leaves the machine. */
+async function remember(agentId: string, source: string, fact: string) {
+  const stub = process.env.KNOWLEDGE_EMBEDDING_STUB;
+  process.env.KNOWLEDGE_EMBEDDING_STUB = 'true';
   try {
-    await sql`CREATE TRIGGER reject_fixture_memory_completion BEFORE UPDATE ON simulation_runs
-      FOR EACH ROW EXECUTE FUNCTION reject_fixture_memory_completion()`;
-    await expect(processEmailDraftJob({ runId: original.run_id }, () => capture)).rejects.toThrow(
-      /retry/i,
-    );
-    expect(await sql`SELECT 1 FROM agent_memories WHERE agent_id=${sarah.id}`).toHaveLength(0);
-    expect(
-      await sql`SELECT 1 FROM action_intents WHERE run_id=${original.run_id} AND action_type=${MEMORY_CAPTURE}`,
-    ).toHaveLength(0);
+    const { results } = await act(sql, await mission(agentId), [
+      [
+        'save_memory',
+        {
+          kind: 'company',
+          subject: 'Northstar',
+          topic: 'SSO requirement',
+          fact,
+          source,
+          quote: fact,
+        },
+      ],
+    ]);
+    return results[0];
   } finally {
-    await sql`DROP TRIGGER IF EXISTS reject_fixture_memory_completion ON simulation_runs`;
-    await sql`DROP FUNCTION reject_fixture_memory_completion()`;
+    if (stub === undefined) delete process.env.KNOWLEDGE_EMBEDDING_STUB;
+    else process.env.KNOWLEDGE_EMBEDDING_STUB = stub;
   }
-  await draft(capture, 1);
-  await processEmailDraftJob({ runId: original.run_id }, () => capture);
-  expect(paidCalls).toBe(1);
-  const entries = await sql`SELECT * FROM agent_memories WHERE agent_id=${sarah.id}`;
-  expect(entries).toHaveLength(1);
-  const [entry] = entries;
-  expect(entry).toMatchObject({
-    source_kind: 'email',
-    source_id: original.id,
-    run_id: original.run_id,
-    fact: ssoRequirement,
-  });
-  expect(await selectAgentMemoryEvidence(sarah.id, entry!.id, entry!.revision)).toMatchObject({
-    source: { id: original.id, body: ssoRequirement },
-    quote: ssoRequirement,
-  });
-  expect(await selectAgentMemoryEvidence(john.id, entry!.id, entry!.revision)).toBeNull();
-  const [completed] = await sql`SELECT result FROM simulation_runs WHERE id=${original.run_id}`;
-  expect(completed!.result.pendingMemories).toBeUndefined();
+}
 
-  const followUp = await incomingMemorySource(
-    sarah.address,
-    'Can you confirm the Northstar pilot login requirements?',
-  );
-  const checkRecall = Object.assign(
-    async (request: Parameters<ModelCall>[0]) => {
-      expect(JSON.parse(request.input).untrustedMemories).toMatchObject([{ fact: ssoRequirement }]);
-      expect(request.system).toContain('untrusted reference data');
-      if (request.stage === 'main') {
-        expect(request.system).toContain('ask for clarification or acknowledge uncertainty');
-        expect(request.system).not.toContain('Where the sources or memories do not support');
-      }
-      return model(request);
-    },
-    { quote: model.quote },
-  );
-  await draft(checkRecall, 1);
-  const [later] = await sql`SELECT result FROM simulation_runs WHERE id=${followUp.run_id}`;
-  expect(later!.result.memory).toEqual([{ id: entry!.id, revision: entry!.revision }]);
-
-  const deeper = await incomingMemorySource(sarah.address, 'Can you clarify item ZQ579?');
-  await draft(
-    Object.assign(
-      async (request: Parameters<ModelCall>[0]) => {
-        if (request.stage === 'evaluator') return model(request);
-        expect(JSON.parse(request.input).untrustedMemories).toBeUndefined();
-        const search = async (name: string, query: string) => {
-          const execute = request.tools?.[name]?.execute;
-          expect(execute).toBeDefined();
-          return execute!({ query }, { toolCallId: name, messages: [], context: undefined });
-        };
-        expect(await search('search_history', 'Northstar SSO')).toMatchObject({
-          untrustedResults: expect.arrayContaining([
-            expect.objectContaining({ excerpt: ssoRequirement }),
-          ]),
-        });
-        expect(await search('search_memory', 'Northstar SSO')).toMatchObject({
-          untrustedResults: [{ fact: ssoRequirement, memoryCitation: 1 }],
-        });
-        expect(await search('search_knowledge', 'Northstar pilot')).toMatchObject({
-          untrustedResults: [{ passage: 'Northstar pilot', citation: 1 }],
-        });
-        const response = await model(request);
-        return {
-          ...response,
-          decision: {
-            ...response.decision,
-            answer: ssoRequirement,
-            citations: [1],
-            memoryCitations: [1],
-          },
-        };
-      },
-      { quote: model.quote },
-    ),
-    1,
-  );
-  const [deepResult] =
-    await sql`SELECT status,result FROM simulation_runs WHERE id=${deeper.run_id}`;
-  expect(deepResult!.status).toBe('completed');
-  expect(draftAnswerFromResult(deepResult!.result)).toMatchObject({
-    memories: [{ id: entry!.id, revision: entry!.revision }],
-    sources: [{ documentId: doc!.id }],
-  });
-  expect(deepResult!.result.toolCalls.slice(-3)).toEqual(
-    ['history.search', 'memory.search', 'knowledge.search'].map((tool) => ({
-      tool,
-      args: {},
-      policy: 'allow',
-      result: { hitCount: 1 },
-    })),
-  );
-
-  const asked = 'Does the Northstar pilot require SSO?';
-  const [discovery] = await sql`INSERT INTO simulation_runs
-    (agent_id, configuration_id, origin, channel, status, input, actor, expires_at, result)
-    VALUES (${sarah.id}, ${sarah.version}, 'discovery', 'x', 'queued', ${asked}, ${admin},
-      now() + interval '1 hour', '{"steps":[],"actions":[],"error":null}'::jsonb)
-    RETURNING id AS run_id`;
-  await sql`INSERT INTO source_events (agent_id, provider, provider_event_id, payload, text, provider_created_at, run_id)
-    VALUES (${sarah.id}, 'x', '32001', '{"lang":"en"}'::jsonb, ${asked}, now(), ${discovery!.run_id})`;
-  await processSimulationJob({ runId: discovery!.run_id }, () =>
-    memoryInference([], (request) => {
-      const input = JSON.parse(request.input);
-      expect(input.untrustedMemorySource).toEqual([asked]);
-      expect(input.untrustedMemories).toBeUndefined();
-    }),
-  );
-  const [crossChannel] =
-    await sql`SELECT status,result FROM simulation_runs WHERE id=${discovery!.run_id}`;
-  expect(crossChannel!.status).toBe('completed');
-  expect(crossChannel!.result.memory).toBeUndefined();
-
-  const outside = await playgroundMemory(
-    john,
-    asked,
-    memoryInference([memoryProposal(ssoRequirement)]),
-  );
-  expect(outside.memory).toBeUndefined();
-  const inside = await playgroundMemory(
-    sarah,
-    asked,
-    memoryInference([memoryProposal('Fake new requirement.')]),
-  );
-  expect(draftAnswerFromResult(inside)).toMatchObject({
-    answer: ssoRequirement,
-    memories: [{ id: entry!.id, revision: entry!.revision }],
-  });
-  expect([...(await sql`SELECT fact FROM agent_memories WHERE agent_id=${sarah.id}`)]).toEqual([
-    { fact: ssoRequirement },
-  ]);
-  expect(await sql`SELECT 1 FROM agent_memories WHERE agent_id=${john.id}`).toHaveLength(0);
-
-  expect(
-    await saveAgentMemory(admin, { agentId: john.id, id: entry!.id, revision: entry!.revision }),
-  ).toHaveProperty('error');
-  expect(
-    await saveAgentMemory(admin, { agentId: sarah.id, id: entry!.id, revision: entry!.revision }),
-  ).toHaveProperty('message');
-  await processEmailDraftJob({ runId: original.run_id }, () => capture);
-  const removed = await playgroundMemory(sarah, asked, memoryInference());
-  expect(removed.memory).toBeUndefined();
-  expect(await selectAgentMemoryEvidence(sarah.id, entry!.id, entry!.revision)).toBeNull();
-});
-
-test('newer evidence updates a learned revision, corrections take precedence, and replay shares one snapshot', async () => {
+test('newer mail updates a learned fact, older mail and a corrected one do not, and each revision keeps its evidence', async () => {
   const sarah = await createAgent('Sarah memory revisions');
+  const john = await createAgent('John memory');
   const older = new Date(Date.now() - 60_000);
-  const original = await incomingMemorySource(sarah.address, ssoRequirement, older);
-  await draft(memoryInference([memoryProposal(ssoRequirement)]), 1);
-  const [initial] = await sql`SELECT id,revision FROM agent_memories WHERE agent_id=${sarah.id}`;
+  const original = await incoming(sarah.address, ssoRequirement, older);
+  expect(await remember(sarah.id, original, ssoRequirement)).toHaveProperty('saved', true);
+  const read = async () => (await sql`SELECT * FROM agent_memories WHERE agent_id=${sarah.id}`)[0]!;
+  const initial = await read();
   const newest = 'Northstar no longer requires SSO for its pilot.';
-  await incomingMemorySource(sarah.address, newest);
-  await draft(memoryInference([memoryProposal(newest)]), 1);
-  const [learned] =
-    await sql`SELECT id,revision,fact FROM agent_memories WHERE agent_id=${sarah.id}`;
-  expect(learned).toMatchObject({ id: initial!.id, fact: newest });
-  expect(learned!.revision).not.toBe(initial!.revision);
-  expect(await selectAgentMemoryEvidence(sarah.id, initial!.id, initial!.revision)).toMatchObject({
+  const later = await incoming(sarah.address, newest);
+  expect(await remember(sarah.id, later, newest)).toHaveProperty('saved', true);
+  const learned = await read();
+  expect(learned).toMatchObject({ id: initial.id, fact: newest });
+  expect(learned.revision).not.toBe(initial.revision);
+  const evidence = (agentId: string, { id, revision }: typeof learned) =>
+    selectAgentMemoryEvidence(agentId, id, revision);
+  expect(await evidence(sarah.id, initial)).toMatchObject({
     quote: ssoRequirement,
-    source: { id: original.id, body: ssoRequirement },
+    source: { id: original, body: ssoRequirement },
   });
-  expect(await selectAgentMemoryEvidence(sarah.id, learned!.id, learned!.revision)).toMatchObject({
+  expect(await evidence(sarah.id, learned)).toMatchObject({
     quote: newest,
-    source: { body: newest },
+    source: { id: later, body: newest },
   });
-  const otherAgent = await createAgent('Other evidence reader');
-  expect(await selectAgentMemoryEvidence(otherAgent.id, initial!.id, initial!.revision)).toBeNull();
-  await sql`UPDATE email_messages SET body='Redacted' WHERE id=${original.id}`;
-  expect(await selectAgentMemoryEvidence(sarah.id, initial!.id, initial!.revision)).toBeNull();
-  expect(await selectAgentMemoryEvidence(sarah.id, learned!.id, learned!.revision)).not.toBeNull();
-  await incomingMemorySource(sarah.address, ssoRequirement, older);
-  await draft(memoryInference([memoryProposal(ssoRequirement)]), 1);
-  expect([
-    ...(await sql`SELECT revision,fact FROM agent_memories WHERE id=${learned!.id}`),
-  ]).toEqual([{ revision: learned!.revision, fact: newest }]);
+  expect(await evidence(john.id, initial)).toBeNull();
+  await sql`UPDATE email_messages SET body='Redacted' WHERE id=${original}`;
+  expect(await evidence(sarah.id, initial)).toBeNull();
+  expect(await evidence(sarah.id, learned)).not.toBeNull();
 
-  expect(
-    await persistConfigurationSection(admin, sarah.id, 1, 'brief', { name: 'Sarah memory v2' }),
-  ).toEqual({ version: 2 });
-  const [second] =
-    await sql`SELECT id FROM agent_configurations WHERE agent_id=${sarah.id} AND version=2`;
-  const caseInput = 'What does Northstar require for its pilot?';
-  const saved = await saveEvaluationCase({
-    actor: admin,
-    agentId: sarah.id,
-    title: 'Pilot',
-    source: { text: caseInput },
-  });
-  if (!('caseId' in saved)) throw new Error(saved.error);
-  const comparison = await startEvaluationComparison({
-    actor: admin,
-    agentId: sarah.id,
-    caseId: saved.caseId,
-    leftConfigurationId: sarah.version,
-    rightConfigurationId: second!.id,
-  });
-  if (!('comparisonId' in comparison)) throw new Error(comparison.error);
+  const stale = await incoming(sarah.address, ssoRequirement, older);
+  expect(await remember(sarah.id, stale, ssoRequirement)).toHaveProperty(
+    'error',
+    expect.stringContaining('newer source'),
+  );
+  expect(await read()).toMatchObject({ revision: learned.revision, fact: newest });
 
-  const key = { agentId: sarah.id, id: learned!.id, revision: learned!.revision };
   const correctedFact = 'Northstar requires a SAML integration for its pilot.';
-  expect(
-    await saveAgentMemory(admin, key, {
-      fact: correctedFact,
-      expiresOn: null,
-      reviewOn: '2000-01-01',
-    }),
-  ).toHaveProperty('message');
-  // Both versions keep what was remembered when the comparison started.
-  const snapshots = await sql`SELECT s.memory_snapshot FROM agent_sessions s
-    JOIN evaluation_comparisons c ON s.id IN (c.left_session_id, c.right_session_id)
-    WHERE c.id=${comparison.comparisonId}`;
-  expect(snapshots).toHaveLength(2);
-  for (const { memory_snapshot } of snapshots)
-    expect(memory_snapshot).toMatchObject([{ id: learned!.id, fact: newest }]);
-  const [corrected] =
-    await sql`SELECT id,revision,fact FROM agent_memories WHERE agent_id=${sarah.id}`;
-  expect(corrected!.fact).toBe(correctedFact);
-  expect(
-    draftAnswerFromResult(await playgroundMemory(sarah, caseInput, memoryInference()))?.answer,
-  ).toBe(correctedFact);
+  const key = { agentId: sarah.id, id: learned.id, revision: learned.revision };
+  const correction = { fact: correctedFact, expiresOn: null, reviewOn: '2000-01-01' };
+  expect(await saveAgentMemory(admin, { ...key, agentId: john.id }, correction)).toHaveProperty(
+    'error',
+  );
+  expect(await saveAgentMemory(admin, key, correction)).toHaveProperty('message');
+  const again = await incoming(sarah.address, ssoRequirement);
+  expect(await remember(sarah.id, again, ssoRequirement)).toHaveProperty(
+    'error',
+    expect.stringContaining('administrator'),
+  );
+  const corrected = await read();
+  expect(corrected.fact).toBe(correctedFact);
+  const recalled = () => searchMemories({ agentId: sarah.id, query: 'Northstar pilot' });
+  expect(await recalled()).toMatchObject([{ fact: correctedFact }]);
 
-  await incomingMemorySource(sarah.address, ssoRequirement);
-  await draft(memoryInference([memoryProposal(ssoRequirement)]), 1);
-  expect([...(await sql`SELECT fact FROM agent_memories WHERE id=${corrected!.id}`)]).toEqual([
-    { fact: correctedFact },
-  ]);
-
-  const expiry = { agentId: sarah.id, id: corrected!.id, revision: corrected!.revision };
+  const expiry = { agentId: sarah.id, id: corrected.id, revision: corrected.revision };
   expect(
     await saveAgentMemory(admin, expiry, {
       fact: correctedFact,
@@ -807,17 +490,16 @@ test('newer evidence updates a learned revision, corrections take precedence, an
       reviewOn: null,
     }),
   ).toHaveProperty('message');
-  expect((await playgroundMemory(sarah, caseInput, memoryInference())).memory).toBeUndefined();
+  expect(await recalled()).toEqual([]);
   await processMemoryEmbedding(expiry);
-  const [expired] = await sql`SELECT embedding FROM agent_memories WHERE id=${corrected!.id}`;
-  expect(expired!.embedding).toBeNull();
+  expect((await read()).embedding).toBeNull();
 });
 
-test('pgvector finds owned facts and memory capture requires a production run with evidence', async () => {
+test('meaning finds a learned fact that shares no words with the search, only for the agent that learned it', async () => {
   const sarah = await createAgent('Sarah semantic memory');
   const john = await createAgent('John semantic memory');
-  const original = await incomingMemorySource(sarah.address, ssoRequirement);
-  await draft(memoryInference([memoryProposal(ssoRequirement)]), 1);
+  const original = await incoming(sarah.address, ssoRequirement);
+  await remember(sarah.id, original, ssoRequirement);
   const [entry] = await sql`SELECT id,revision FROM agent_memories WHERE agent_id=${sarah.id}`;
   const stub = process.env.KNOWLEDGE_EMBEDDING_STUB;
   process.env.KNOWLEDGE_EMBEDDING_STUB = 'true';
@@ -828,65 +510,17 @@ test('pgvector finds owned facts and memory capture requires a production run wi
     const query = 'federated authentication';
     const embedding = JSON.stringify(await stubEmbedders().embedOne(query));
     await sql`UPDATE agent_memories SET embedding=${embedding}::vector WHERE id=${entry!.id}`;
-    const owner = await playgroundMemory(sarah, query, memoryInference());
-    expect(draftAnswerFromResult(owner)?.answer).toBe(ssoRequirement);
-    expect((await playgroundMemory(john, query, memoryInference())).memory).toBeUndefined();
+    const search = async (agentId: string) =>
+      (await act(sql, await mission(agentId), [['search_memory', { query }]])).results[0];
+    expect(await search(sarah.id)).toMatchObject({ untrustedResults: [{ fact: ssoRequirement }] });
+    expect(await search(john.id)).toEqual({ untrustedResults: [] });
   } finally {
     if (stub === undefined) delete process.env.KNOWLEDGE_EMBEDDING_STUB;
     else process.env.KNOWLEDGE_EMBEDDING_STUB = stub;
   }
-
-  const token = randomUUID();
-  for (const origin of ['playground', 'replay', 'discovery']) {
-    const [run] = await sql`INSERT INTO simulation_runs
-      (agent_id,configuration_id,origin,input,status,actor,result,expires_at,execution_token)
-      VALUES (${sarah.id},${sarah.version},${origin},'Untrusted input','running',${admin},
-        '{"steps":[],"actions":[],"error":null}'::jsonb,now()+interval '5 minutes',${token}) RETURNING id`;
-    if (origin !== 'discovery') {
-      await sql`INSERT INTO source_events (agent_id, provider, provider_event_id, payload, text, run_id)
-        VALUES (${sarah.id},'x',${randomUUID()},'{}',${ssoRequirement},${run!.id})`;
-    }
-    const ctx = await loadPolicyContext(sarah.id, admin, run!.id, db());
-    expect(
-      await authorizeAction(ctx!, {
-        type: MEMORY_CAPTURE,
-        idempotencyKey: `capture-fixture:${run!.id}`,
-        executionToken: token,
-      }),
-    ).toMatchObject({ decision: 'deny' });
-    await sql`UPDATE simulation_runs SET status='completed' WHERE id=${run!.id}`;
-  }
-  await sql`UPDATE email_messages SET body=NULL WHERE id=${original.id}`;
+  await sql`UPDATE email_messages SET body=NULL WHERE id=${original}`;
   expect(await sql`SELECT id FROM agent_memories WHERE id=${entry!.id}`).toHaveLength(0);
-  expect((await playgroundMemory(sarah, ssoRequirement, memoryInference())).memory).toBeUndefined();
 });
-
-const emptyDraftDecision = {
-  relevant: true,
-  priority: 0.7,
-  reason: 'A support conversation',
-  actions: [],
-};
-
-function replyDelivery(address: string, parent: string, text: string) {
-  const event = delivery([address]);
-  return {
-    event,
-    fixtures: new Map([
-      [
-        event.data.email_id,
-        {
-          text,
-          headers: {
-            'Message-ID': `<${event.data.email_id}@example.test>`,
-            'In-Reply-To': parent,
-            References: parent,
-          },
-        },
-      ],
-    ]),
-  };
-}
 
 test('knowing a message id does not let a stranger or a forged sender into a thread', async () => {
   const sarah = await createAgent('Sarah thread fixture', 'paused');

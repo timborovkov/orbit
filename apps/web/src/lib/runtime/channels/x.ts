@@ -5,11 +5,7 @@ import {
   X_REPLY_ROUTINE,
 } from '@/lib/runtime/routines/settings';
 import { followingAction } from '@/lib/runtime/x/following/delivery';
-import {
-  parsePublication,
-  X_POST_ACTION,
-  X_PUBLICATION_MINIMUM_HOURS,
-} from '@/lib/runtime/x/publication-input';
+import { X_POST_ACTION } from '@/lib/runtime/x/publication-input';
 import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 import {
   X_FOLLOWING_JOB,
@@ -38,7 +34,6 @@ export const xChannel: ChannelAdapter = {
       label: 'X public replies and mentions',
       trigger: 'inbound',
       action: X_REPLY_ACTION,
-      eventKinds: ['mention', 'own-post-reply', 'own-post-quote'],
     },
   ],
   label: 'X',
@@ -47,21 +42,12 @@ export const xChannel: ChannelAdapter = {
     receivedLabel: 'X post',
     externalHref: (id) => (/^\d+$/.test(id) ? `https://x.com/i/web/status/${id}` : null),
   },
-  run: {
-    mode: 'evaluate',
-    stages: ['evaluator', 'main'],
-    modelLabel: 'Public X',
-    allowContentCapture: true,
-  },
   publication: {
     actionType: X_POST_ACTION,
-    minimumIntervalHours: X_PUBLICATION_MINIMUM_HOURS,
     async readMetrics(...args) {
       const { readXPublicationMetrics } = await import('@/lib/runtime/x/metrics');
       return readXPublicationMetrics(...args);
     },
-    validateDraft: (draft) => Boolean(parsePublication(draft, true)),
-    instruction: 'Write at most 280 characters. Use plain text without @mentions.',
   },
   actions: [
     followingAction('x.follow'),

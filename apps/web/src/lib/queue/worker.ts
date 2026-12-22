@@ -1,7 +1,6 @@
 import {
   claimJobs,
   completeJob,
-  deadLetterJob,
   failJob,
   heartbeatJob,
   recoverExpiredLeases,
@@ -13,10 +12,7 @@ import {
   DEFAULT_RECOVERY_MS,
   type JobRecord,
 } from '@/lib/queue/types';
-import {
-  isRetryableInfrastructureError,
-  isUnrecoverablePaidStepFinalizationError,
-} from '@/lib/runtime/errors';
+import { isRetryableInfrastructureError } from '@/lib/runtime/errors';
 
 export type JobHandler = (
   job: JobRecord,
@@ -42,7 +38,6 @@ export interface WorkerOptions {
   claimJobs?: typeof claimJobs;
   completeJob?: typeof completeJob;
   failJob?: typeof failJob;
-  deadLetterJob?: typeof deadLetterJob;
   releaseClaim?: typeof releaseClaim;
   recoverExpiredLeases?: typeof recoverExpiredLeases;
   /** Must return false only for confirmed lease loss; transport errors should throw. */
@@ -65,7 +60,6 @@ export function startJobWorker(options: WorkerOptions) {
   const claim = options.claimJobs ?? claimJobs;
   const complete = options.completeJob ?? completeJob;
   const fail = options.failJob ?? failJob;
-  const forceDead = options.deadLetterJob ?? deadLetterJob;
   const release = options.releaseClaim ?? releaseClaim;
   const recover = options.recoverExpiredLeases ?? recoverExpiredLeases;
   const beat = options.heartbeat ?? heartbeatJob;
@@ -144,7 +138,7 @@ export function startJobWorker(options: WorkerOptions) {
     const handler = options.handlers[job.type];
     // Confirmed lease loss cancels only this job; shutdown drains without abort.
     // Transient heartbeat transport errors are reported but do not abort — aborting would
-    // mark the simulation failed and complete the job, burning remaining retries.
+    // give up work that its lease still allows and burn a retry.
     const jobCancel = new AbortController();
     const heartbeat = setInterval(
       () => {
@@ -169,30 +163,6 @@ export function startJobWorker(options: WorkerOptions) {
       }
     };
 
-    /**
-     * Force-dead until durable while the lease heartbeat is still running.
-     * Ordinary failJob / lease recovery must not reclaim this job — that would redispatch
-     * a paid model step that never burned.
-     */
-    const forceDeadUntilDurable = async (errorMessage: string) => {
-      let delayMs = 250;
-      for (;;) {
-        try {
-          const failed = await forceDead(job.id, options.workerId, errorMessage, undefined, job);
-          if (failed?.status === 'dead') {
-            await notifyDeadLetter(job, errorMessage);
-            return;
-          }
-          // Claim is no longer ours (cancelled, reclaimed, or already finalized).
-          return;
-        } catch (failError: unknown) {
-          options.onError?.(failError);
-        }
-        await new Promise((resolve) => setTimeout(resolve, delayMs));
-        delayMs = Math.min(delayMs * 2, 10_000);
-      }
-    };
-
     try {
       const result = await handler(job, jobCancel.signal);
       try {
@@ -203,15 +173,10 @@ export function startJobWorker(options: WorkerOptions) {
         await deadLetter(result ? 'Failed to reschedule job' : 'Failed to mark job completed');
       }
     } catch (error: unknown) {
-      if (isUnrecoverablePaidStepFinalizationError(error)) {
-        await forceDeadUntilDurable(error.message);
-      } else {
-        const message = 'Worker could not process the job';
-        await deadLetter(
-          message,
-          isRetryableInfrastructureError(error) ? error.retryAt : undefined,
-        );
-      }
+      await deadLetter(
+        'Worker could not process the job',
+        isRetryableInfrastructureError(error) ? error.retryAt : undefined,
+      );
       options.onError?.(error);
     } finally {
       clearInterval(heartbeat);

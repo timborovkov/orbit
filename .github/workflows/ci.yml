@@ -161,7 +161,7 @@ jobs:
         run: |
           docker compose up -d --wait rustfs
           bun run storage:setup
-      - name: Test queue, simulations, worker and approvals
+      - name: Test queue, sessions, worker and approvals
         run: bun run test:integration
         env:
           DATABASE_URL: postgres://orbit:orbit_dev@localhost:5432/orbit_test

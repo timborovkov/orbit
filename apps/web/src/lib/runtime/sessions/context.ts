@@ -53,7 +53,7 @@ const endings: Record<Session['kind'], string> = {
   playground:
     'This is a test session. External writes are recorded, not sent. When there is nothing useful left to do, answer in plain text without a tool call; you then wait for the next event.',
   child:
-    'Another session of yours delegated one task to you. Work only on that task, then call finish with a complete report. Whoever reads the report sees nothing else from this session.',
+    'Another session of yours delegated one task to you. Work only on that task, then call finish with a complete report. You can look things up, but not send, change or remember anything: the session that asked decides what to do. Whoever reads the report sees nothing else from this session.',
 };
 
 /** Stable for the whole session, so providers can cache it. Anything that changes goes last. */

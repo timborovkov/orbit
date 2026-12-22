@@ -20,7 +20,7 @@ import {
 } from '@/lib/runtime/knowledge/process';
 import { resolveKnowledgeEmbedders } from '@/lib/runtime/knowledge/provider';
 import { searchKnowledge } from '@/lib/runtime/knowledge/search';
-import { groundedAnswerFromResult, type SimulationResult } from '@/lib/runtime/simulation';
+import { groundedAnswerFromResult, type RunResult } from '@/lib/runtime/run-history';
 import { deleteObject, putObject } from '@/lib/storage/objects';
 
 import './shim-server-only';
@@ -491,7 +491,7 @@ test('upgrading a private library preserves ready documents, queued jobs, and sa
       expect((await retrieve(owner.id, 'private queued')).hits[0]?.documentId).toBe(queuedId);
 
       const [run] = await upgrade<
-        { result: SimulationResult }[]
+        { result: RunResult }[]
       >`SELECT result FROM simulation_runs WHERE id=${saved.id}`;
       const citation = groundedAnswerFromResult(run.result)?.sources[0];
       expect(knowledgeSourceSchema.parse(citation)).toMatchObject({

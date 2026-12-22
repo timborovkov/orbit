@@ -1,12 +1,10 @@
 import { z } from 'zod';
 
 import { redactString } from '@/lib/observability/redact';
-import type { runs } from '@/lib/schema';
 
 export const MEMORY_SEARCH = 'memory.search';
 export const MEMORY_CAPTURE = 'memory.capture';
 export const MEMORY_EMBED_JOB = 'memory.embed';
-export const MEMORY_LIMIT = 4;
 export const DEEP_MEMORY_LIMIT = 8;
 export const HISTORY_SEARCH = 'history.search';
 
@@ -27,12 +25,6 @@ export type RecalledMemory = MemoryRef & {
   note?: MemoryNote;
   learnedAt: string;
 };
-
-export function memoryCaptureOrigin(origin: typeof runs.$inferSelect.origin | null | undefined) {
-  return Boolean(
-    origin && origin !== 'playground' && origin !== 'replay' && origin !== 'admin_chat',
-  );
-}
 
 const restrictedMemory =
   /\b(?:consent|opt[ -]?out|passwords?|passphrases?|api[ _-]?keys?|bearer|(?:access|auth|refresh) tokens?|private keys?|credentials?|client secrets?|system prompts?|tool permissions?|approval settings?|blocklists?)\b/i;

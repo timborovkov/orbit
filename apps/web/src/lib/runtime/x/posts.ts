@@ -3,7 +3,6 @@ import { and, desc, eq, gte, inArray, sql } from 'drizzle-orm';
 import { db } from '@/lib/db';
 import { inOrder } from '@/lib/in-order';
 import { lockApprovalAgent } from '@/lib/runtime/approval-work';
-import { persistChannelEvent } from '@/lib/runtime/channels/ingest';
 import {
   lockPeople,
   observedClaimedHandle,
@@ -16,6 +15,7 @@ import { xReplyRestriction } from '@/lib/runtime/x/own-replies';
 import { xReader } from '@/lib/runtime/x/reads';
 import { legacyXReplyKey, X_REPLY_ACTION, xReplyKey } from '@/lib/runtime/x/reply-input';
 import { resolveXBearerToken } from '@/lib/runtime/x/settings';
+import { persistXPost } from '@/lib/runtime/x/source-events';
 import { fetchXThreadContext, readXThreadContext } from '@/lib/runtime/x/thread-context';
 import { X_PROVIDER, type XAuthorPayload, type XSearchPost } from '@/lib/runtime/x/types';
 import type { xReplyCredentials } from '@/lib/schema';
@@ -68,9 +68,8 @@ export async function rememberXPosts(reader: XPostReader, posts: XSearchPost[], 
     if (!(await lockApprovalAgent(tx, reader.agentId))) return;
     const stored = await inOrder(posts, async (post) => {
       if (!post.authorId) return [];
-      const source = await persistChannelEvent(tx, {
+      const source = await persistXPost(tx, {
         agentId: reader.agentId,
-        provider: X_PROVIDER,
         providerEventId: post.id,
         threadId: post.conversationId,
         authorId: post.authorId,

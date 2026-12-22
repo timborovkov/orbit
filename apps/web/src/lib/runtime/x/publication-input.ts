@@ -2,7 +2,7 @@ import twitterText from 'twitter-text';
 import { z } from 'zod';
 
 export const X_POST_ACTION = 'x.post';
-export const X_PUBLICATION_MINIMUM_HOURS = 6;
+const X_PUBLICATION_MINIMUM_HOURS = 6;
 export const xPostLimit = 280;
 export function xPostWeight(text: string) {
   return twitterText.parseTweet(text.trim()).weightedLength;

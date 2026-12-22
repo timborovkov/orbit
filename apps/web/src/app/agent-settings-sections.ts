@@ -8,7 +8,6 @@ import {
   Plug,
   Power,
   Radar,
-  ShieldBan,
   ShieldQuestion,
   SlidersHorizontal,
 } from 'lucide-react';
@@ -44,8 +43,8 @@ export const templateSections = [
     id: 'models',
     title: 'Models',
     icon: Cpu,
-    summary: 'Screen and respond',
-    description: 'Set agent defaults and override them for individual channels.',
+    summary: 'Main and delegated reading',
+    description: 'Choose the model that does the work and the one that reads for it.',
     fields: [] as string[],
   },
 ];
@@ -68,7 +67,7 @@ export const settingsSections = [
     category: control,
     title: 'Ask me first',
     icon: ShieldQuestion,
-    terms: 'approval rules review threshold expiration permission reject',
+    terms: 'approval rules review threshold expiration permission',
   },
   {
     id: 'budgets',
@@ -117,14 +116,6 @@ export const settingsSections = [
     category: engine,
     title: 'AI model',
     icon: Cpu,
-    terms:
-      'OpenRouter provider API key credentials connection evaluator main reasoning temperature',
-  },
-  {
-    id: 'availability',
-    category: engine,
-    title: 'Blocked tools',
-    icon: ShieldBan,
-    terms: 'tool availability enabled exceptions',
+    terms: 'OpenRouter provider API key credentials connection reading main reasoning temperature',
   },
 ] as const;

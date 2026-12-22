@@ -2,8 +2,8 @@ import { and, asc, eq, gte, inArray, sql } from 'drizzle-orm';
 
 import type { Tx } from '@/lib/db';
 import { inOrder } from '@/lib/in-order';
-import { persistChannelEvent } from '@/lib/runtime/channels/ingest';
 import { postToMission } from '@/lib/runtime/sessions/store';
+import { persistXPost } from '@/lib/runtime/x/source-events';
 import { X_ARRIVAL_KINDS, X_PROVIDER } from '@/lib/runtime/x/types';
 import { sourceEvents } from '@/lib/schema';
 
@@ -58,9 +58,8 @@ export async function recordXArrival(
   event: Omit<typeof sourceEvents.$inferInsert, 'provider'> & {
     payload: { kind: ArrivalKind } & Record<string, unknown>;
   },
-  isReply: boolean,
 ) {
-  const source = await persistChannelEvent(tx, { ...event, provider: X_PROVIDER }, { isReply });
+  const source = await persistXPost(tx, event);
   if (source) await deliverXArrival(tx, source);
 }
 

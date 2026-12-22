@@ -13,7 +13,7 @@ import {
 import type { SeedModule } from '@/lib/seed/types';
 
 /** Matches `buildEmailDraftInput` so Sarah's knowledge.search replay path can JSON.parse. */
-export const DEMO_SARAH_EMAIL_CASE_INPUT = JSON.stringify({
+const DEMO_SARAH_EMAIL_CASE_INPUT = JSON.stringify({
   currentMessage: {
     subject: 'Invoice history',
     body: 'Where can I find my invoices?',

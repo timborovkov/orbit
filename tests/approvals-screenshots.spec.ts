@@ -7,13 +7,8 @@ import postgres from 'postgres';
 
 import { closeDb } from '@/lib/db';
 import { claimJobs, completeJob } from '@/lib/queue/jobs';
-import { startJobWorker } from '@/lib/queue/worker';
-import { processSimulationJob } from '@/lib/runtime/execute';
 import { processOutboundJob } from '@/lib/runtime/outbound/process';
 import { CHANNEL_OUTBOUND_JOB } from '@/lib/runtime/outbound/types';
-import { enqueueSimulation } from '@/lib/runtime/run-admission';
-import { SIMULATION_JOB_TYPE } from '@/lib/runtime/simulation';
-import type { ModelCall } from '@/lib/runtime/simulation';
 import { FIXTURE_X_REPLY_POST } from '@/lib/runtime/x/fixture';
 import { validateXPublication } from '@/lib/runtime/x/publication';
 import { X_POST_ACTION } from '@/lib/runtime/x/publication-input';
@@ -104,16 +99,15 @@ async function seedApprovals() {
   for (const name of ['Approval Screens', 'Second Agent']) {
     const [agent] = await sql`
       INSERT INTO agents(
-        name, mission, lifecycle, budgets, enabled_tools, approval_tools, approval_on_reject
+        name, mission, lifecycle, budgets, enabled_tools, approval_tools
       )
       VALUES (
         ${name},
         'Capture approval UI screenshots.',
         'shadow',
-        '{"dailySpendCents":null,"monthlySpendCents":null,"dailyRequests":1000,"monthlyRequests":10000,"dailyOutboundActions":100,"monthlyOutboundActions":1000,"maxConcurrentRuns":2,"maxToolStepsPerRun":8}'::jsonb,
+        '{"dailySpendCents":null,"monthlySpendCents":null,"dailyRequests":1000,"monthlyRequests":10000,"dailyOutboundActions":100,"monthlyOutboundActions":1000,"maxToolStepsPerRun":8}'::jsonb,
         '[]'::jsonb,
-        '["reply"]'::jsonb,
-        'continue'
+        '["reply"]'::jsonb
       )
       RETURNING id, name
     `;
@@ -405,108 +399,6 @@ test('Approvals page and agent approval settings screenshots', async ({ page }) 
   });
 });
 
-test('a suspended run goes to Approvals and resumes with no repeat inference', async ({ page }) => {
-  const agent = await seedApprovals();
-  await sql`DELETE FROM action_intents`;
-  await sql`UPDATE controls SET paused=false`;
-  const originalDatabaseUrl = process.env.DATABASE_URL;
-  const originalOpenRouterKey = process.env.OPENROUTER_API_KEY;
-  process.env.DATABASE_URL = databaseUrl;
-  process.env.OPENROUTER_API_KEY = 'playwright-approval-fixture';
-  let modelCalls = 0;
-  const workerId = 'playwright-approval-worker';
-  const startWorker = () =>
-    startJobWorker({
-      workerId,
-      pollMs: 40,
-      leaseMs: 5000,
-      handlers: {
-        [SIMULATION_JOB_TYPE]: async (job, signal) => {
-          await processSimulationJob(
-            job.payload,
-            () => async () => {
-              modelCalls++;
-              return {
-                decision: {
-                  relevant: true,
-                  priority: 0.6,
-                  reason: 'Playwright review fixture',
-                  actions: [
-                    { type: 'reply', reason: 'Review this reply', draft: 'Original draft' },
-                  ],
-                },
-                inputTokens: 3,
-                outputTokens: 2,
-              };
-            },
-            signal,
-            { jobId: job.id, workerId },
-          );
-        },
-      },
-    });
-
-  let worker = startWorker();
-
-  try {
-    const [configuration] = await sql`
-      SELECT id FROM agent_configurations WHERE agent_id=${agent.id} ORDER BY version DESC LIMIT 1`;
-    const admitted = await enqueueSimulation({
-      actor: 'admin@example.com',
-      agentId: agent.id,
-      configurationId: configuration.id,
-      input: 'Please review my reply',
-      recipients: ['browser-recipient'],
-    });
-    expect(admitted).toHaveProperty('runId');
-    await expect
-      .poll(
-        async () =>
-          (
-            await sql`SELECT status FROM simulation_runs WHERE agent_id=${agent.id} AND input='Please review my reply'`
-          )[0]?.status,
-      )
-      .toBe('awaiting_approval');
-    const [waiting] = await sql`
-      SELECT r.id, r.job_id, j.status AS job_status, j.claim_expires_at
-      FROM simulation_runs r JOIN jobs j ON j.id=r.job_id
-      WHERE r.agent_id=${agent.id} AND r.status='awaiting_approval'
-    `;
-    expect(waiting.job_status).toBe('completed');
-    expect(waiting.claim_expires_at).toBeNull();
-    expect(modelCalls).toBe(2);
-    await worker.stop();
-
-    await page.goto(`/approvals?agent=${agent.id}&run=${waiting.id}`);
-    const pending = page.getByRole('list', { name: 'Pending approvals' });
-    await expect(pending).toContainText('browser-recipient');
-    await pending.getByRole('button', { name: 'Edit', exact: true }).click();
-    await pending.getByRole('textbox', { name: 'Draft' }).fill('Approved in the browser');
-    await pending.getByRole('button', { name: 'Save & approve' }).click();
-
-    const history = page.getByRole('list', { name: 'Resolved approvals' });
-    await expect(history).toContainText('Approved in the browser');
-    const [queued] = await sql`SELECT status FROM simulation_runs WHERE id=${waiting.id}`;
-    expect(queued.status).toBe('queued');
-    worker = startWorker();
-    await history.getByRole('link', { name: 'See how it got here' }).click();
-    const run = page.locator(`#run-${waiting.id}`);
-    await expect(run.locator(':scope > summary').getByText('Done', { exact: true })).toBeVisible();
-    await expect(run).toContainText('Approved in the browser');
-    const [completed] =
-      await sql`SELECT job_id, result FROM simulation_runs WHERE id=${waiting.id}`;
-    expect(completed.job_id).not.toBe(waiting.job_id);
-    expect(completed.result.steps).toHaveLength(2);
-    expect(modelCalls).toBe(2);
-  } finally {
-    await worker.stop();
-    if (originalOpenRouterKey === undefined) delete process.env.OPENROUTER_API_KEY;
-    else process.env.OPENROUTER_API_KEY = originalOpenRouterKey;
-    if (originalDatabaseUrl === undefined) delete process.env.DATABASE_URL;
-    else process.env.DATABASE_URL = originalDatabaseUrl;
-  }
-});
-
 test('bulk limits and agent filters clear discarded edits without a hydration error', async ({
   page,
 }) => {
@@ -559,7 +451,6 @@ test('two X accounts expose isolated settings and a practice preview', async ({ 
   try {
     await runDemoSeed();
     await sql`UPDATE x_reply_credentials SET revoked_at=NULL WHERE agent_id IN (${DEMO_AGENTS.john},${DEMO_AGENTS.sarah})`;
-    await sql`UPDATE agents SET budgets = budgets || '{"maxConcurrentRuns": 8}'::jsonb WHERE id=${DEMO_AGENTS.john}`;
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(john);
     await preparePage(page, 'light');

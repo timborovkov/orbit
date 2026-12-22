@@ -285,8 +285,10 @@ test('an excluded action is not granted, or waits when only some work excluded i
   const row = await agent(ids.excluded);
   expect(row.enabled_tools.toSorted()).toEqual(['email.send', 'x.reply', 'x_dm.reply']);
   expect(row.approval_tools).toEqual(['email.send']);
-  // A lookup is not an action. Its exclusion stays as it was.
-  expect(row.tool_exceptions).toEqual([{ tool: 'web.read', flow: 'replies' }]);
+  // A lookup that was excluded from all of the agent's own work lost its permission as well.
+  const [note] = await sql`SELECT action FROM audit WHERE actor='system:cutover'
+    AND action LIKE ${`Removed blocked tools for agent ${ids.excluded}:%`}`;
+  expect(note.action).toEndWith('No longer granted: web.read');
 });
 
 test('answering email is an explicit permission, for whoever had it', async () => {

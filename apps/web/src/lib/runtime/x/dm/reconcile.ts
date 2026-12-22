@@ -51,7 +51,6 @@ export async function unconfirmedDmHoldsBudget(tx: Tx, ctx: PolicyContext, outbo
     held.month > 0 &&
     checkOutboundBudgets({
       budgets: ctx.budgets,
-      activeRuns: ctx.usage.activeRuns,
       day: { ...ctx.usage, outboundActions: ctx.usage.outboundActions + held.day },
       month: {
         ...ctx.usage.month,

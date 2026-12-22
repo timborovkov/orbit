@@ -14,7 +14,6 @@ import {
   startEvaluationComparison,
 } from '@/lib/runtime/evaluation';
 import { runSession } from '@/lib/runtime/sessions/engine';
-import { postEvent } from '@/lib/runtime/sessions/store';
 import { loadTools } from '@/lib/runtime/sessions/tools';
 import { evaluationTools } from '@/lib/runtime/sessions/tools/evaluation';
 import { type SessionTool, sessionTool } from '@/lib/runtime/sessions/types';

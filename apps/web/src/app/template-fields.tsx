@@ -6,8 +6,7 @@ import { templateSections as groups } from '@/app/agent-settings-sections';
 import { XSearchFields } from '@/app/discovery-fields';
 import { type ModelEditorOptions, ModelProfilesEditor } from '@/app/model-profiles-editor';
 import { WorkspaceField } from '@/app/workspace-field';
-import { configFields, type StoredAgentConfig } from '@/lib/runtime/config';
-import { modelProfiles } from '@/lib/runtime/model-profiles';
+import { type AgentConfig, configFields } from '@/lib/runtime/config';
 import { configuredXQueries } from '@/lib/runtime/x/search-query';
 
 const definitions = new Map<string, (typeof configFields)[number]>(
@@ -29,7 +28,7 @@ export function TemplateFields({
   prefix,
   modelOptions,
 }: {
-  config: StoredAgentConfig;
+  config: AgentConfig;
   modelOptions: ModelEditorOptions;
   prefix: string;
 }) {
@@ -115,7 +114,7 @@ export function TemplateFields({
                 initialPaused={config.xDiscoveryPaused ?? false}
               />
             ) : group.id === 'models' ? (
-              <ModelProfilesEditor initial={modelProfiles(config)} options={modelOptions} />
+              <ModelProfilesEditor initial={config.models} options={modelOptions} />
             ) : (
               <div className={`editor-fields editor-fields-${group.id}`}>
                 {group.fields.map((key) => {

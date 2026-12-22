@@ -4,7 +4,6 @@ import { and, asc, eq, gte, inArray, sql } from 'drizzle-orm';
 
 import { db, type Tx } from '@/lib/db';
 import { inOrder } from '@/lib/in-order';
-import { authorizeAction, type CandidateAction, type PolicyContext } from '@/lib/policy/gateway';
 import { enqueueJob } from '@/lib/queue/jobs';
 import type { JobRecord } from '@/lib/queue/types';
 import {
@@ -24,7 +23,7 @@ import {
   pageWithinScope,
   publicPageUrl,
 } from '@/lib/runtime/research/urls';
-import { reportToSession } from '@/lib/runtime/sessions/store';
+import { reportToOwner } from '@/lib/runtime/sessions/store';
 import { agents, jobs, webCitations, webCrawls } from '@/lib/schema';
 
 type Crawl = typeof webCrawls.$inferSelect;
@@ -53,48 +52,12 @@ export function crawlCleanupExpired(
   return Boolean(crawl.cancellationSentAt && now >= crawl.cancellationSentAt.getTime() + graceMs);
 }
 
-export async function enqueueWebCrawl(
-  policy: PolicyContext,
-  action: CandidateAction,
-  seed: URL,
-  pageLimit: number,
-  depthLimit: number,
-) {
-  return db().transaction(async (tx) => {
-    const decision = await authorizeAction(policy, action, tx);
-    if (decision.decision !== 'allow')
-      return {
-        error: decision.reasons.join(' '),
-        crawlId: undefined,
-        status: undefined,
-        policy: decision.decision,
-      };
-    if (!policy.runId)
-      return {
-        error: 'This crawl request was already processed.',
-        crawlId: undefined,
-        status: undefined,
-        policy: 'allow' as const,
-      };
-    const reserved = await reserveWebCrawl(tx, {
-      agentId: policy.agentId,
-      runId: policy.runId,
-      intentId: decision.intentId,
-      seed,
-      pageLimit,
-      depthLimit,
-    });
-    return { ...reserved, policy: 'allow' as const };
-  });
-}
-
 /** Queue an allowed crawl within the agent's limits. The caller holds the agent lock. */
 export async function reserveWebCrawl(
   tx: Tx,
   request: {
     agentId: string;
-    runId?: string;
-    sessionId?: string;
+    sessionId: string;
     intentId: string;
     seed: URL;
     pageLimit: number;
@@ -132,7 +95,6 @@ export async function reserveWebCrawl(
     .insert(webCrawls)
     .values({
       agentId,
-      runId: request.runId,
       sessionId: request.sessionId,
       intentId,
       seedUrl: seed.href,
@@ -152,9 +114,11 @@ export async function reserveWebCrawl(
   return { crawlId: crawl.id, status: 'queued' };
 }
 
-/** Tell the session that started a crawl how it ended, with what it may read now. */
-async function reportCrawl(tx: Tx, crawl: Pick<Crawl, 'id' | 'sessionId' | 'seedUrl'>) {
-  if (!crawl.sessionId) return;
+/** Tell the agent how a crawl ended, with what it may read now. */
+async function reportCrawl(
+  tx: Tx,
+  crawl: Pick<Crawl, 'id' | 'agentId' | 'sessionId' | 'runId' | 'seedUrl'>,
+) {
   const [[{ status, reason }], pages] = await Promise.all([
     tx
       .select({ status: webCrawls.status, reason: webCrawls.reason })
@@ -172,7 +136,7 @@ async function reportCrawl(tx: Tx, crawl: Pick<Crawl, 'id' | 'sessionId' | 'seed
       .orderBy(asc(webCitations.rank))
       .limit(crawlLimits.maxPages),
   ]);
-  await reportToSession(tx, crawl.sessionId, {
+  await reportToOwner(tx, crawl, {
     key: `web.crawl:${crawl.id}`,
     source: 'external',
     type: 'web.crawl',

@@ -33,7 +33,6 @@ export function ReviewSettings({
   configurationVersion,
   approvalTools,
   approvalExpiresAfterHours,
-  approvalOnReject,
   approvalSpendCents,
   channelActions,
   tregWrites = [],
@@ -42,7 +41,6 @@ export function ReviewSettings({
   configurationVersion: number;
   approvalTools: string[];
   approvalExpiresAfterHours: number | null;
-  approvalOnReject: 'continue' | 'end';
   approvalSpendCents: number | null;
   tregWrites?: { type: string; label: string }[];
   channelActions: {
@@ -65,7 +63,6 @@ export function ReviewSettings({
         configurationVersion={configurationVersion}
         approvalTools={approvalTools}
         approvalExpiresAfterHours={approvalExpiresAfterHours}
-        approvalOnReject={approvalOnReject}
         approvalSpendCents={approvalSpendCents}
         channelActions={[
           ...channelActions.filter((action) => !action.alwaysRequiresApproval),

@@ -5,7 +5,7 @@ import { z } from 'zod';
 
 import { AdminConversation } from '@/app/admin-conversation';
 import { Clock } from '@/app/moment';
-import { canEnqueueSimulation } from '@/lib/lifecycle';
+import { canStartSession } from '@/lib/lifecycle';
 import { getAdminChat } from '@/lib/server/admin-chat';
 
 export default async function AdminChatPage({
@@ -27,7 +27,7 @@ export default async function AdminChatPage({
   if (!chat) notFound();
   const base = `/agents/${id}`;
   const now = new Date().toISOString();
-  const enabled = canEnqueueSimulation(chat.lifecycle);
+  const enabled = canStartSession(chat.lifecycle);
   return (
     <main className="workspace-main admin-chat-main space-y-5" id="main" tabIndex={-1}>
       <nav className="agent-breadcrumb" aria-label="Breadcrumb">

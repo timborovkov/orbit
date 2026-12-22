@@ -36,7 +36,7 @@ async function followsIntroductionWork(tx: Tx, message: Message) {
 }
 
 /** The newest message from the same person in the thread, when the agent received one since. */
-export async function newerMessage(tx: Tx, message: Message) {
+async function newerMessage(tx: Tx, message: Message) {
   const [newer] = await tx
     .select({ id: emailMessages.id })
     .from(emailMessages)

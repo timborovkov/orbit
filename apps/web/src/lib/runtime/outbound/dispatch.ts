@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 
 import { db, type Tx } from '@/lib/db';
 import { inOrder } from '@/lib/in-order';
@@ -7,49 +7,33 @@ import { channelAction } from '@/lib/runtime/channels/registry';
 import type { ActionIntent } from '@/lib/runtime/channels/types';
 import { INTRODUCTION_REVIEW } from '@/lib/runtime/introductions/types';
 import { limitDelay } from '@/lib/runtime/outbound/limits';
-import { CHANNEL_OUTBOUND_JOB, type OutboundActionStatus } from '@/lib/runtime/outbound/types';
-import { inboundJobPriority, routineActionPolicy } from '@/lib/runtime/routines/responses';
+import {
+  CHANNEL_OUTBOUND_JOB,
+  inboundJobPriority,
+  type OutboundActionStatus,
+} from '@/lib/runtime/outbound/types';
 import { reportAction } from '@/lib/runtime/sessions/store';
 import { manualXReplyBlocksDelivery } from '@/lib/runtime/x/manual-reply-review';
 import { actionIntents, outboundActions } from '@/lib/schema';
-
-type DeliveryTiming = Awaited<ReturnType<typeof routineActionPolicy>> & {
-  eligibleAt?: Date;
-  /** What a delivery waits for, once it is due to go out. */
-  waitingFor?: string;
-};
 
 /** When an action may leave: after the response delay, and within the administrator's limits. */
 export async function deliveryTiming(
   tx: Tx,
   intent: ActionIntent,
   outbound?: Pick<typeof outboundActions.$inferSelect, 'id' | 'threadStartedAt'>,
-): Promise<DeliveryTiming> {
-  if (intent.sessionId) {
-    // A thread that has begun is finished.
-    if (outbound?.threadStartedAt) return {};
-    const now = new Date();
-    const due = intent.notBefore && intent.notBefore > now ? intent.notBefore : undefined;
-    const held = await limitDelay(
-      tx,
-      intent.agentId,
-      { type: intent.actionType, payload: intent.payload },
-      outbound?.id,
-      due,
-    );
-    return {
-      eligibleAt: held?.until ?? due,
-      waitingFor: held?.reason ?? 'Waiting for the response delay.',
-    };
-  }
-  const timing = await routineActionPolicy(tx, {
-    agentId: intent.agentId,
-    type: intent.actionType,
-    runId: intent.runId,
-    targetRunId: intent.toolTargetRunId,
-    payload: intent.payload,
-  });
-  return { ...timing, eligibleAt: timing.response?.eligibleAt };
+): Promise<{ eligibleAt?: Date; waitingFor?: string }> {
+  // A thread that has begun is finished.
+  if (outbound?.threadStartedAt) return {};
+  const now = new Date();
+  const due = intent.notBefore && intent.notBefore > now ? intent.notBefore : undefined;
+  const held = await limitDelay(
+    tx,
+    intent.agentId,
+    { type: intent.actionType, payload: intent.payload },
+    outbound?.id,
+    due,
+  );
+  return { eligibleAt: held?.until ?? due, waitingFor: held?.reason };
 }
 
 /** Queue a policy-approved intent while holding the agent lock. */
@@ -62,14 +46,8 @@ export async function enqueueOutbound(
   if (!adapter || intent.actionType === INTRODUCTION_REVIEW || intent.decision !== 'allow')
     return null;
   if (await manualXReplyBlocksDelivery(tx, intent)) return null;
+  if (adapter.alwaysRequiresApproval && intent.reviewStatus !== 'approved') return null;
   const timing = await deliveryTiming(tx, intent);
-  if (
-    timing.error ||
-    (intent.reviewStatus !== 'approved' &&
-      (timing.requiresApproval ||
-        (adapter.alwaysRequiresApproval && !timing.automatic && !intent.sessionId)))
-  )
-    return null;
   const body = typeof intent.payload.draft === 'string' ? intent.payload.draft.trim() : '';
 
   const existing = (
@@ -176,14 +154,14 @@ export async function markOutboundStatus(
     await reportOutcomes(store, [outboundId]);
 }
 
-/** Put finished deliveries in the inbox of the sessions that asked for them. */
+/** Tell the agent what became of its finished deliveries. */
 export async function reportOutcomes(store: Tx, outboundIds: string[]) {
   if (!outboundIds.length) return;
   const rows = await store
     .select({ intent: actionIntents, outbound: outboundActions })
     .from(outboundActions)
     .innerJoin(actionIntents, eq(actionIntents.id, outboundActions.intentId))
-    .where(and(inArray(outboundActions.id, outboundIds), isNotNull(actionIntents.sessionId)));
+    .where(inArray(outboundActions.id, outboundIds));
   await inOrder(rows, ({ intent, outbound }) =>
     reportAction(
       store,

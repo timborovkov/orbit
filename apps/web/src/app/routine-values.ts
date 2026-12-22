@@ -1,6 +1,6 @@
 import type { RoutineState } from '@/app/routine-summary';
 import type { channelRoutines } from '@/lib/runtime/channels/registry';
-import { defaultLimits, type StoredAgentConfig } from '@/lib/runtime/config';
+import { type AgentConfig, defaultLimits } from '@/lib/runtime/config';
 import { followingSettings } from '@/lib/runtime/x/following/settings';
 import { configuredXQueries } from '@/lib/runtime/x/search-query';
 
@@ -22,7 +22,7 @@ export function routineValues({
   version: number;
   routine: ReturnType<typeof channelRoutines>[number];
   state: RoutineState;
-  config: StoredAgentConfig;
+  config: AgentConfig;
   enabledTools: ReadonlySet<string>;
 }): FormValues {
   const { settings } = state;

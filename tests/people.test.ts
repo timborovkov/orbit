@@ -7,28 +7,17 @@ import { budgetDefaults } from '@/lib/budgets';
 import { db } from '@/lib/db';
 import { recipientConsentFailure } from '@/lib/policy/consent';
 import { claimJobs, completeJob } from '@/lib/queue/jobs';
-import { lockApprovalAgent } from '@/lib/runtime/approval-work';
-import { admitChannelEvent, ingestChannelEvent } from '@/lib/runtime/channels/ingest';
-import { registerChannel } from '@/lib/runtime/channels/registry';
 import { processEmailReceiveJob } from '@/lib/runtime/email/receive';
 import { EMAIL_RECEIVE_JOB } from '@/lib/runtime/email/settings';
-import { processEmailDraftJob, processSimulationJob } from '@/lib/runtime/execute';
-import {
-  getPersonContextForAgent,
-  listPersonInteractions,
-  loadRelationshipContext,
-  searchRunHistory,
-} from '@/lib/runtime/people/history';
-import type { ModelCall } from '@/lib/runtime/simulation';
+import { searchConversations } from '@/lib/runtime/people/conversations';
+import { getPersonContextForAgent, listPersonInteractions } from '@/lib/runtime/people/history';
 import { rememberXPosts } from '@/lib/runtime/x/posts';
-import { X_DISCOVERY_ACTOR } from '@/lib/runtime/x/types';
-import { sourceEvents } from '@/lib/schema';
 import { persistReceivedEmail } from '@/lib/server/email-mutations';
 import { saveAgentMemory } from '@/lib/server/memory-mutations';
 import { selectAgentMemoryEvidence, selectPersonMemories } from '@/lib/server/memory-queries';
 import { removePersonLink, savePersonLink } from '@/lib/server/people-mutations';
 
-import { admitEmailRun } from './email-run';
+import { act, type Call, mission } from './session-harness';
 
 const databaseUrl =
   process.env.TEST_DATABASE_URL ??
@@ -122,26 +111,27 @@ async function receive(agentId: string, resendId: string, body: string) {
     return Promise.resolve({ body, messageId: null, inReplyTo: [], referenceIds: [] });
   });
   await completeJob(job.id, worker);
-  await admitEmailRun(sql, resendId);
-  const [source] = await sql<
-    { id: string; run_id: string; thread_id: string; person_identity_id: string }[]
-  >`
-    select id, run_id, thread_id, person_identity_id from email_messages
+  const [source] = await sql<{ id: string; thread_id: string; person_identity_id: string }[]>`
+    select id, thread_id, person_identity_id from email_messages
     where agent_id = ${agentId} and resend_email_id = ${resendId}
   `;
   return source;
 }
 
+/** A post the agent read. Returns its record, and whether it was new. */
 async function observe(
   agentId: string,
   id: string,
   authorId: string,
   handle: string,
   text: string,
-  evaluate = false,
 ) {
-  const before = await sql`select id from source_events
-    where agent_id = ${agentId} and provider = 'x' and provider_event_id = ${id}`;
+  const find = async () =>
+    (
+      await sql<{ id: string }[]>`select id from source_events
+        where agent_id = ${agentId} and provider = 'x' and provider_event_id = ${id}`
+    ).at(0);
+  const before = await find();
   await rememberXPosts({ agentId, simulated: false, manualReview: false, signal }, [
     {
       id,
@@ -152,35 +142,16 @@ async function observe(
       createdAt: new Date().toISOString(),
     },
   ]);
-  const inserted = before.length ? 0 : 1;
-  if (!inserted || !evaluate) return { inserted, evaluated: 0 };
-  const evaluated = await db().transaction(async (tx) => {
-    const owner = await lockApprovalAgent(tx, agentId);
-    const source = (await tx.select().from(sourceEvents)).find(
-      (row) => row.agentId === agentId && row.providerEventId === id,
-    );
-    if (!owner || !source) throw new Error('The observed post is missing.');
-    const [version] = await sql<{ id: string }[]>`select id from agent_configurations
-      where agent_id = ${agentId} order by version desc limit 1`;
-    const admitted = await admitChannelEvent(tx, owner, source, {
-      actor: X_DISCOVERY_ACTOR,
-      configurationId: version.id,
-      input: text,
-    });
-    return 'runId' in admitted && admitted.runId ? 1 : 0;
-  });
-  return { inserted, evaluated };
+  return { id: (await find())!.id, inserted: !before };
 }
 
-function inference(summary: string, excerpt: string) {
-  return () => async (request: { summarizeRelationship?: boolean }) => ({
-    decision: { relevant: false, priority: 0, reason: 'No response needed', actions: [] },
-    relationshipNote: request.summarizeRelationship ? { summary, excerpt } : null,
-    inputTokens: 10,
-    outputTokens: 5,
-    costMicros: 0,
-  });
-}
+/** What the agent's mission gets back from these calls. */
+const use = async (agentId: string, ...calls: Call[]) =>
+  (await act(sql, await mission(agentId), calls)).results;
+const recall = async (agentId: string, person: string) => {
+  const [found] = await use(agentId, ['search_memory', { person }]);
+  return found.untrustedResults as Record<string, unknown>[];
+};
 
 async function identityFor(channel: string, key: string) {
   const [row] = await sql<
@@ -198,201 +169,105 @@ test('person facts follow current evidence identities and stay private to the le
   const author = `x-${randomUUID()}`;
   const sender = `riley-${randomUUID()}@example.test`;
   identityKeys.push(sender, author);
-  const libraryId = randomUUID();
-  await sql`INSERT INTO knowledge_libraries (id, name) VALUES (${libraryId}, 'Shared company resources')`;
-  try {
-    await sql`INSERT INTO knowledge_library_grants (library_id, agent_id)
-      VALUES (${libraryId}, ${sarah.id}), (${libraryId}, ${john.id})`;
-    const inbound = delivery(sarah.address, `Riley <${sender}>`, 'Nice to meet you');
-    await persistReceivedEmail(inbound);
-    const quote = 'I work at Acme as a Staff Engineer.';
-    const thirdParty = 'Jordan works at Other Co.';
-    const email = await receive(sarah.id, inbound.data.email_id, `${thirdParty} ${quote}`);
-    const model = async (request: Parameters<ModelCall>[0]) => {
-      expect(request.system).toContain('For the current author only');
-      return {
-        ...(await inference('', '')()(request)),
-        memoryCandidates: [
-          {
-            subjectKind: 'person',
-            personFact: { field: 'company', value: 'Other Co' },
-            quote: thirdParty,
-          },
-          { subjectKind: 'person', personFact: { field: 'company', value: 'Acme' }, quote },
-          {
-            subjectKind: 'person',
-            personFact: { field: 'job_title', value: 'Staff Engineer' },
-            quote,
-          },
-        ],
-      };
-    };
-    const draft = () => processEmailDraftJob({ runId: email.run_id }, () => model);
-    await draft();
-    await draft();
-    const memories = await sql<
-      { id: string; revision: string; person_field: string; person_value: string; fact: string }[]
-    >`
-      SELECT id, revision, person_field, person_value, fact FROM agent_memories
-      WHERE agent_id = ${sarah.id} ORDER BY person_field`;
-    expect(
-      memories.map(({ person_field, person_value, fact }) => [person_field, person_value, fact]),
-    ).toEqual([
-      ['company', 'Acme', 'Riley works at Acme.'],
-      ['job_title', 'Staff Engineer', 'Riley’s job title is Staff Engineer.'],
-    ]);
-    const [company] = memories;
-    expect(await selectAgentMemoryEvidence(sarah.id, company.id, company.revision)).toMatchObject({
-      quote,
-      source: { id: email.id, href: expect.stringContaining(`emailMessage=${email.id}`) },
-    });
-    expect(await selectAgentMemoryEvidence(john.id, company.id, company.revision)).toBeNull();
+  const inbound = delivery(sarah.address, `Riley <${sender}>`, 'Nice to meet you');
+  await persistReceivedEmail(inbound);
+  const quote = 'I work at Acme as a Staff Engineer.';
+  const thirdParty = 'Jordan works at Other Co.';
+  const email = await receive(sarah.id, inbound.data.email_id, `${thirdParty} ${quote}`);
+  const learn = (field: string, value: string, words: string): Call => [
+    'save_memory',
+    { kind: 'person', field, value, source: email.id, quote: words },
+  ];
+  // Saved twice, and what the author says of someone else is not a fact about the author.
+  const saved = [learn('company', 'Acme', quote), learn('job_title', 'Staff Engineer', quote)];
+  const [refused] = await use(sarah.id, learn('company', 'Other Co', thirdParty), ...saved);
+  expect(refused).toHaveProperty('error');
+  await use(sarah.id, ...saved);
+  const memories = await sql<
+    { id: string; revision: string; person_field: string; person_value: string; fact: string }[]
+  >`
+    SELECT id, revision, person_field, person_value, fact FROM agent_memories
+    WHERE agent_id = ${sarah.id} ORDER BY person_field`;
+  expect(
+    memories.map(({ person_field, person_value, fact }) => [person_field, person_value, fact]),
+  ).toEqual([
+    ['company', 'Acme', 'Riley works at Acme.'],
+    ['job_title', 'Staff Engineer', 'Riley’s job title is Staff Engineer.'],
+  ]);
+  const [company] = memories;
+  expect(await selectAgentMemoryEvidence(sarah.id, company.id, company.revision)).toMatchObject({
+    quote,
+    source: { id: email.id, href: expect.stringContaining(`emailMessage=${email.id}`) },
+  });
+  expect(await selectAgentMemoryEvidence(john.id, company.id, company.revision)).toBeNull();
 
-    const repeated = delivery(sarah.address, `Riley <${sender}>`, 'Another introduction');
-    await persistReceivedEmail(repeated);
-    const repeatedEmail = await receive(sarah.id, repeated.data.email_id, quote);
-    await processEmailDraftJob({ runId: repeatedEmail.run_id }, () => async (request) => ({
-      ...(await inference('', '')()(request)),
-      memoryCandidates: [
-        {
-          subjectKind: 'company',
-          subject: 'Acme',
-          topic: 'Staff',
-          fact: 'Riley works at Acme.',
-          quote,
-        },
-        {
-          subjectKind: 'note',
-          subject: 'Acme',
-          topic: 'Staff',
-          note: { kind: 'observation', text: 'Riley works at Acme.' },
-          quote,
-        },
-        {
-          subjectKind: 'note',
-          subject: 'Acme',
-          topic: 'Invalid shape',
-          note: { kind: 'observation', text: quote, permissions: 'owner' },
-          quote,
-        },
-      ],
-    }));
-    const aliases = await sql`SELECT subject_kind, note FROM agent_memories
-      WHERE agent_id = ${sarah.id} AND subject_kind <> 'person' ORDER BY subject_kind`;
-    expect([...aliases]).toEqual([
-      { subject_kind: 'company', note: null },
-      { subject_kind: 'note', note: { kind: 'observation', text: 'Riley works at Acme.' } },
-    ]);
+  const post = await observe(sarah.id, '201', author, 'riley', 'Riley works at Acme?');
+  expect(await recall(sarah.id, post.id)).toEqual([]);
+  // Without the person, the facts about them stay out of a search.
+  const [byWords] = await use(sarah.id, ['search_memory', { query: 'Riley Acme' }]);
+  expect(byWords.untrustedResults).toEqual([]);
+  const x = await identityFor('x', author);
+  const mail = await identityFor('email', sender);
+  const identity = { id: x.id, revision: x.revision, sourceId: post.id };
+  expect(
+    await savePersonLink(admin, {
+      identity,
+      target: { id: mail.id, revision: mail.revision, sourceId: email.id },
+      reason: 'Confirmed Riley owns this X account.',
+    }),
+  ).toEqual({ message: 'Identity linked.' });
+  expect(await recall(sarah.id, post.id)).toMatchObject([
+    { fact: 'Riley works at Acme.', personFact: { field: 'company', value: 'Acme' } },
+    { personFact: { field: 'job_title', value: 'Staff Engineer' } },
+  ]);
+  const johns = await observe(john.id, '202', author, 'riley', 'Riley works at Acme.');
+  expect(await recall(john.id, johns.id)).toEqual([]);
+  expect(await selectPersonMemories(sarah.id, mail.person_id)).toHaveLength(2);
+  expect(await selectPersonMemories(john.id, mail.person_id)).toHaveLength(0);
 
-    const runX = async (agentId: string, eventId: string, text: string) => {
-      expect((await observe(agentId, eventId, author, 'riley', text, true)).evaluated).toBe(1);
-      const [post] = await sql<{ id: string; run_id: string }[]>`
-        SELECT id, run_id FROM source_events WHERE agent_id = ${agentId} AND provider_event_id = ${eventId}`;
-      const inputs: { untrustedMemories?: unknown[] }[] = [];
-      await processSimulationJob({ runId: post.run_id }, () => async (request) => {
-        inputs.push(JSON.parse(request.input));
-        return inference('', '')()(request);
-      });
-      expect(inputs).toHaveLength(1);
-      return { id: post.id, memories: inputs[0]?.untrustedMemories };
-    };
-    const observed = await runX(sarah.id, '201', 'Riley works at Acme as a Staff Engineer?');
-    expect(observed.memories).toBeUndefined();
-    const x = await identityFor('x', author);
-    const mail = await identityFor('email', sender);
-    const identity = { id: x.id, revision: x.revision, sourceId: observed.id };
-    expect(
-      await savePersonLink(admin, {
-        identity,
-        target: { id: mail.id, revision: mail.revision, sourceId: email.id },
-        reason: 'Confirmed Riley owns this X account.',
-      }),
-    ).toEqual({ message: 'Identity linked.' });
+  const edit = { agentId: sarah.id, id: company.id, revision: company.revision };
+  const dates = { expiresOn: null, reviewOn: null };
+  expect(await saveAgentMemory(admin, edit, { fact: 'Free text', ...dates })).toHaveProperty(
+    'error',
+  );
+  expect(await saveAgentMemory(admin, edit, { personValue: 'Acme Labs', ...dates })).toHaveProperty(
+    'message',
+  );
+  expect(await recall(sarah.id, post.id)).toMatchObject([
+    { fact: 'Riley works at Acme Labs.', personFact: { value: 'Acme Labs' } },
+    { topic: 'Job title' },
+  ]);
 
-    expect((await runX(sarah.id, '202', 'Hello again.')).memories).toMatchObject([
-      {
-        subjectKind: 'person',
-        fact: 'Riley works at Acme.',
-        personFact: { field: 'company', value: 'Acme' },
-      },
-      { subjectKind: 'person', personFact: { field: 'job_title', value: 'Staff Engineer' } },
-    ]);
-    expect((await runX(sarah.id, '203', 'Riley works at Acme?')).memories).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ subjectKind: 'company', fact: 'Riley works at Acme.' }),
-        expect.objectContaining({
-          subjectKind: 'note',
-          note: { kind: 'observation', text: 'Riley works at Acme.' },
-        }),
-      ]),
-    );
-    expect((await runX(john.id, '202', 'Riley works at Acme.')).memories).toBeUndefined();
-    expect(await selectPersonMemories(sarah.id, mail.person_id)).toHaveLength(2);
-    expect(await selectPersonMemories(john.id, mail.person_id)).toHaveLength(0);
+  const linked = await identityFor('x', author);
+  expect(
+    await removePersonLink(admin, {
+      identity: { ...identity, revision: linked.revision },
+      reason: 'This is a different Riley.',
+    }),
+  ).toEqual({ message: 'Identity unlinked.' });
+  expect(await recall(sarah.id, post.id)).toEqual([]);
+  expect(await selectPersonMemories(sarah.id, x.person_id)).toHaveLength(0);
+  const own = await selectPersonMemories(sarah.id, mail.person_id);
+  const corrected = own.find(({ id }) => id === company.id)!;
+  expect(corrected.value).toBe('Acme Labs');
+  expect(await selectAgentMemoryEvidence(sarah.id, company.id, corrected.revision)).toMatchObject({
+    quote,
+    source: { id: email.id },
+  });
 
-    const edit = { agentId: sarah.id, id: company.id, revision: company.revision };
-    expect(
-      await saveAgentMemory(admin, edit, { fact: 'Free text', expiresOn: null, reviewOn: null }),
-    ).toHaveProperty('error');
-    expect(
-      await saveAgentMemory(admin, edit, {
-        personValue: 'Acme Labs',
-        expiresOn: null,
-        reviewOn: null,
-      }),
-    ).toHaveProperty('message');
-    expect((await runX(sarah.id, '204', 'A follow-up.')).memories).toMatchObject([
-      { fact: 'Riley works at Acme Labs.', personFact: { value: 'Acme Labs' } },
-      { topic: 'Job title' },
-    ]);
-
-    const linked = await identityFor('x', author);
-    expect(
-      await removePersonLink(admin, {
-        identity: { ...identity, revision: linked.revision },
-        reason: 'This is a different Riley.',
-      }),
-    ).toEqual({ message: 'Identity unlinked.' });
-    expect(
-      (await runX(sarah.id, '205', 'Riley works at Acme Labs as a Staff Engineer?')).memories,
-    ).toBeUndefined();
-    expect(await selectPersonMemories(sarah.id, x.person_id)).toHaveLength(0);
-    const own = await selectPersonMemories(sarah.id, mail.person_id);
-    const corrected = own.find(({ id }) => id === company.id)!;
-    expect(corrected.value).toBe('Acme Labs');
-    expect(await selectAgentMemoryEvidence(sarah.id, company.id, corrected.revision)).toMatchObject(
-      { quote, source: { id: email.id } },
-    );
-
-    expect(
-      await saveAgentMemory(
-        admin,
-        { ...edit, revision: corrected.revision },
-        {
-          personValue: 'Acme Labs',
-          expiresOn: '2000-01-01',
-          reviewOn: null,
-        },
-      ),
-    ).toHaveProperty('message');
-    expect(
-      (await selectPersonMemories(sarah.id, mail.person_id)).map(({ topic }) => topic),
-    ).toEqual(['Job title']);
-    const followUp = delivery(sarah.address, `Riley <${sender}>`, 'Follow-up');
-    await persistReceivedEmail(followUp);
-    const laterEmail = await receive(sarah.id, followUp.data.email_id, 'Checking in again.');
-    await processEmailDraftJob({ runId: laterEmail.run_id }, () => async (request) => {
-      expect(JSON.parse(request.input).untrustedMemories).toMatchObject([
-        { topic: 'Job title', personFact: { value: 'Staff Engineer' } },
-      ]);
-      expect(request.input).not.toContain('Acme Labs');
-      return inference('', '')()(request);
-    });
-    const [finished] = await sql`SELECT status FROM simulation_runs WHERE id=${laterEmail.run_id}`;
-    expect(finished?.status).toBe('completed');
-  } finally {
-    await sql`DELETE FROM knowledge_libraries WHERE id = ${libraryId}`;
-  }
+  expect(
+    await saveAgentMemory(
+      admin,
+      { ...edit, revision: corrected.revision },
+      { personValue: 'Acme Labs', expiresOn: '2000-01-01', reviewOn: null },
+    ),
+  ).toHaveProperty('message');
+  expect((await selectPersonMemories(sarah.id, mail.person_id)).map(({ topic }) => topic)).toEqual([
+    'Job title',
+  ]);
+  expect(await recall(sarah.id, email.id)).toMatchObject([
+    { topic: 'Job title', personFact: { value: 'Staff Engineer' } },
+  ]);
 });
 
 test('known identities deduplicate repeated activity and keep private context isolated through admin link and unlink', async () => {
@@ -418,34 +293,24 @@ test('known identities deduplicate repeated activity and keep private context is
   );
   expect(emailA.person_identity_id).toBe(emailB.person_identity_id);
   const email = await identityFor('email', sender);
-  await processEmailDraftJob(
-    { runId: emailA.run_id },
-    inference('Needs a paper invoice.', 'I need a paper invoice.'),
-  );
-  await processEmailDraftJob(
-    { runId: emailB.run_id },
-    inference('Prefers Fridays.', 'I prefer a Friday demonstration.'),
-  );
+  // Notes that runs wrote stay readable, for the agent that wrote them.
+  const note = (agentId: string, source: object, summary: string) =>
+    sql`insert into person_relationship_notes ${sql({ agent_id: agentId, summary, excerpt: summary, ...source })}`;
+  await note(first.id, { email_message_id: emailA.id }, 'Needs a paper invoice.');
+  await note(second.id, { email_message_id: emailB.id }, 'Prefers Fridays.');
 
   const [xA, xB] = await Promise.all([
-    observe(first.id, '100', author, 'riley_first', 'I prefer text updates.', true),
+    observe(first.id, '100', author, 'riley_first', 'I prefer text updates.'),
     observe(second.id, '100', author, 'riley_first', 'I prefer text updates.'),
   ]);
-  expect(xA.inserted + xB.inserted).toBe(2);
+  expect(xA.inserted && xB.inserted).toBe(true);
   const x = await identityFor('x', author);
-  const [post] = await sql<
-    { id: string; run_id: string }[]
-  >`select id, run_id from source_events where agent_id = ${first.id} and provider_event_id = '100'`;
-  await processSimulationJob(
-    { runId: post.run_id },
-    inference('Reject this unsupported note.', 'This phrase does not appear in the post.'),
-  );
   expect((await getPersonContextForAgent(first.id, x.person_id)).notes).toHaveLength(0);
 
   await sql`insert into recipient_consents (agent_id, recipient, scope, evidence, granted, actor)
     values (${first.id}, ${sender}, 'escalate', 'Recipient refusal fixture', false, ${admin})`;
   const linkInput = {
-    identity: { id: x.id, revision: x.revision, sourceId: post.id },
+    identity: { id: x.id, revision: x.revision, sourceId: xA.id },
     target: { id: email.id, revision: email.revision, sourceId: emailA.id },
     reason: 'The sources show the same contact.',
   };
@@ -454,56 +319,26 @@ test('known identities deduplicate repeated activity and keep private context is
   expect((await identityFor('x', author)).person_id).toBe(email.person_id);
   expect(
     (await observe(first.id, '100', author, 'riley_first', 'I prefer text updates.')).inserted,
-  ).toBe(0);
-  await observe(first.id, '101', author, 'riley_renamed', 'A new X interaction.', true);
-  const [laterPost] = await sql<{ run_id: string }[]>`
-    select run_id from source_events where agent_id = ${first.id} and provider_event_id = '101'
-  `;
-  const xRequests: Parameters<ModelCall>[0][] = [];
-  await processSimulationJob({ runId: laterPost.run_id }, () => async (request) => {
-    xRequests.push(request);
-    const result = await inference('A private X relationship note.', 'A new X interaction.')()(
-      request,
-    );
-    if (request.stage === 'main') return result;
-    return {
-      ...result,
-      decision: {
-        relevant: true,
-        priority: 1,
-        reason: 'Needs a paper invoice.',
-        actions: [{ type: 'x.reply', reason: 'Needs a paper invoice.', draft: 'Private draft' }],
-      },
-    };
-  });
-  expect(xRequests.map(({ stage }) => stage)).toEqual(['evaluator', 'main']);
-  const xContext = JSON.stringify(JSON.parse(xRequests[0].input).untrustedRelationshipContext);
-  expect(xContext).toContain('Support interaction');
-  expect(xContext).toContain('Needs a paper invoice.');
-  expect(xContext).not.toContain('A new X interaction.');
-  expect(xContext).not.toContain('Research conversation');
-  expect(xContext).not.toContain('Prefers Fridays.');
-  expect(xRequests[1].input).not.toContain('untrustedRelationshipContext');
-  expect(xRequests[1].system).not.toContain('Needs a paper invoice.');
-
+  ).toBe(false);
+  const later = await observe(first.id, '101', author, 'riley_renamed', 'A new X interaction.');
+  await note(first.id, { source_event_id: later.id }, 'A private X relationship note.');
   const laterDelivery = delivery(second.address, sender, 'Later email');
   await persistReceivedEmail(laterDelivery);
-  const laterEmail = await receive(second.id, laterDelivery.data.email_id, 'Checking in.');
-  const emailRequests: Parameters<ModelCall>[0][] = [];
-  await processEmailDraftJob({ runId: laterEmail.run_id }, () => async (request) => {
-    emailRequests.push(request);
-    return inference('Ignore this unsupported note.', 'Unsupported excerpt.')()(request);
-  });
-  expect(emailRequests).toHaveLength(1);
-  const emailContext = JSON.stringify(
-    JSON.parse(emailRequests[0].input).untrustedRelationshipContext,
-  );
-  expect(emailContext).toContain('I prefer text updates.');
-  expect(emailContext).toContain('Research conversation');
-  expect(emailContext).toContain('Prefers Fridays.');
-  expect(emailContext).not.toContain('A new X interaction.');
-  expect(emailContext).not.toContain('Support interaction');
-  expect(emailContext).not.toContain('Needs a paper invoice.');
+  await receive(second.id, laterDelivery.data.email_id, 'Checking in.');
+
+  // One person across channels, and each agent sees only its own conversations with them.
+  const seen = async (agentId: string, person: string) =>
+    JSON.stringify(await use(agentId, ['search_conversations', { person }]));
+  const firstSees = await seen(first.id, emailA.id);
+  for (const own of ['A new X interaction.', 'Support interaction', 'Needs a paper invoice.'])
+    expect(firstSees).toContain(own);
+  for (const foreign of ['Research conversation', 'Prefers Fridays.'])
+    expect(firstSees).not.toContain(foreign);
+  const secondSees = await seen(second.id, emailB.id);
+  for (const own of ['I prefer text updates.', 'Research conversation', 'Prefers Fridays.'])
+    expect(secondSees).toContain(own);
+  for (const foreign of ['A new X interaction.', 'Support interaction', 'Needs a paper invoice.'])
+    expect(secondSees).not.toContain(foreign);
 
   const workspace = await listPersonInteractions(email.person_id, 1);
   const sharedPost = workspace.interactions.filter(
@@ -524,11 +359,6 @@ test('known identities deduplicate repeated activity and keep private context is
   expect(other.notes.map(({ summary }) => summary)).toEqual(['Prefers Fridays.']);
   expect(own.interactions.map(({ title }) => title)).not.toContain('Research conversation');
   expect(other.interactions.map(({ title }) => title)).not.toContain('Support interaction');
-  const runs =
-    await sql`select result from simulation_runs where id in (${emailA.run_id}, ${laterPost.run_id})`;
-  expect(JSON.stringify(runs)).not.toContain('Needs a paper invoice.');
-  expect(JSON.stringify(runs)).not.toContain('Private draft');
-
   const linked = await identityFor('x', author);
   expect(
     await removePersonLink(admin, {
@@ -551,18 +381,10 @@ test('known identities deduplicate repeated activity and keep private context is
       ({ summary }) => summary,
     ),
   ).toEqual(['Prefers Fridays.']);
-  await observe(first.id, '102', author, 'riley_renamed', 'Post after unlink.', true);
-  const [postAfterUnlink] = await sql<{ run_id: string }[]>`
-    select run_id from source_events where agent_id = ${first.id} and provider_event_id = '102'
-  `;
-  const unlinkedRequests: Parameters<ModelCall>[0][] = [];
-  await processSimulationJob({ runId: postAfterUnlink.run_id }, () => async (request) => {
-    unlinkedRequests.push(request);
-    return inference('Ignore this unsupported note.', 'Unsupported excerpt.')()(request);
-  });
-  expect(unlinkedRequests).toHaveLength(1);
-  expect(unlinkedRequests[0].input).toContain('A private X relationship note.');
-  expect(unlinkedRequests[0].input).not.toContain('Needs a paper invoice.');
+  const unlinked = await observe(first.id, '102', author, 'riley_renamed', 'Post after unlink.');
+  const nowSees = await seen(first.id, unlinked.id);
+  expect(nowSees).toContain('A private X relationship note.');
+  expect(nowSees).not.toContain('Needs a paper invoice.');
   expect(
     await db().transaction((tx) =>
       recipientConsentFailure(tx, first.id, 'escalate', [sender], ['escalate']),
@@ -593,25 +415,10 @@ test('reciprocal claims reconcile automatically, roll back on conflict and respe
   expect(x.person_id).not.toBe(email.person_id);
 
   const chat = 'identity-test-chat';
-  const unregister = registerChannel({
-    id: chat,
-    label: 'Identity fixture',
-    run: { mode: 'draft', stages: ['evaluator', 'main'] },
-  });
-  try {
-    expect(
-      await ingestChannelEvent({
-        agentId: owner.id,
-        channel: chat,
-        externalId: 'message-1',
-        authorId: chatAuthor,
-        authorUsername: 'match_riley',
-        text: 'A chat author has the same username as the X account.',
-      }),
-    ).not.toBeNull();
-  } finally {
-    unregister();
-  }
+  await sql`insert into source_events
+    (agent_id, provider, provider_event_id, payload, text, author_id, author_username)
+    values (${owner.id}, ${chat}, 'message-1', '{}',
+      'A chat author has the same username as the X account.', ${chatAuthor}, 'match_riley')`;
   expect((await identityFor(chat, chatAuthor)).link_state).toBe('standalone');
 
   await observe(owner.id, '101', author, 'match_riley', `My email: ${sender}`);
@@ -674,75 +481,59 @@ test('reciprocal claims reconcile automatically, roll back on conflict and respe
   expect(changes.every(({ evidence }) => evidence.length > 0)).toBe(true);
 });
 
-test('history returns text around a late match and keeps normalized channel threads separate', async () => {
+test('a search returns the text around a late match', async () => {
   const owner = await agent('History excerpts');
   const author = randomUUID();
   identityKeys.push(author);
-  const previous = randomUUID();
-  const other = randomUUID();
-  const current = randomUUID();
-  const channel = 'fixture-chat';
-  const milestone = 'The Cobalt milestone is Friday.';
-  const body = `${'Unrelated background. '.repeat(48)}${milestone}`;
-  for (const id of [previous, other, current]) {
-    await sql`INSERT INTO simulation_runs (id, agent_id, configuration_id, input, origin, channel, actor, result, expires_at)
-      SELECT ${id}, agent_id, id, 'Synthetic test event', 'channel', ${channel}, ${admin}, '{}', now()
-      FROM agent_configurations WHERE agent_id=${owner.id}`;
-  }
-  await sql`INSERT INTO source_events (agent_id, provider, provider_event_id, account_id, thread_id, payload, text, author_id, run_id, ingested_at)
-    VALUES
-      (${owner.id}, ${channel}, 'before', 'account', 'pilot', '{}', ${body}, ${author}, ${previous}, now() - interval '2 hours'),
-      (${owner.id}, ${channel}, 'other', 'account', 'billing', '{}', 'Cobalt billing question', ${author}, ${other}, now() - interval '1 hour'),
-      (${owner.id}, ${channel}, 'current', 'account', 'pilot', '{}', 'When is the milestone?', ${author}, ${current}, now())`;
-
-  const matches = await searchRunHistory(owner.id, current, 'Cobalt', 4);
-  expect(matches).toHaveLength(1);
-  expect(matches[0]!.excerpt).toContain('The Cobalt milestone is Friday');
-  expect(matches[0]!.excerpt.length).toBeLessThanOrEqual(400);
-  expect(matches[0]!.excerpt).not.toMatch(/[\u0001\u0002]/u);
-  expect((await searchRunHistory(owner.id, current, '', 4))[0]!.excerpt).toBe(body.slice(0, 400));
+  const body = `${'Unrelated background. '.repeat(120)}The Cobalt milestone is Friday.`;
+  await observe(owner.id, '150', author, 'riley_late', body);
+  const [match, ...others] = await searchConversations(owner.id, { query: 'Cobalt' });
+  expect(others).toEqual([]);
+  expect(match.excerpt).toContain('The Cobalt milestone is Friday');
+  expect(match.excerpt.length).toBeLessThan(body.length / 2);
 });
 
-test('a delivered X reply appears in person history and the evaluator prior-reply context', async () => {
+test('a delivered X reply appears in the history of the person it answered', async () => {
   const author = `${Date.now()}${Math.floor(Math.random() * 1000)}`;
   identityKeys.push(author);
   const owner = await agent('X reply history');
-  await observe(owner.id, '200', author, 'riley_x', 'Can you help with onboarding?', true);
-  const [post] = await sql<{ run_id: string }[]>`
-    select run_id from source_events where agent_id = ${owner.id} and provider_event_id = '200'`;
-  await processSimulationJob(
-    { runId: post.run_id },
-    inference('Asked about onboarding.', 'onboarding'),
-  );
-  const [intent] = await sql<{ id: string }[]>`
-    insert into action_intents (agent_id, run_id, action_type, recipients, payload, idempotency_key, decision, reasons)
-    values (${owner.id}, ${post.run_id}, 'x.reply', ${sql.json([`x:${author}`])}, '{}', ${randomUUID()}, 'allow', '[]')
-    returning id`;
-  await sql`
-    insert into outbound_actions (agent_id, intent_id, action_type, status, idempotency_key, body, provider, provider_message_id, completed_at)
-    values (${owner.id}, ${intent.id}, 'x.reply', 'sent', ${randomUUID()}, 'Happy to help.', 'x', '90001', now())`;
-  await observe(owner.id, '201', author, 'riley_x', 'Following up on onboarding.', true);
-  const [later] = await sql<{ run_id: string }[]>`
-    select run_id from source_events where agent_id = ${owner.id} and provider_event_id = '201'`;
-  await processSimulationJob({ runId: later.run_id }, inference('Follow-up.', 'Following up'));
-
-  const context = await loadRelationshipContext(owner.id, later.run_id);
-  expect(context.filter(({ kind }) => kind === 'reply')).toEqual([
-    expect.objectContaining({ title: 'Can you help with onboarding?' }),
-  ]);
+  await observe(owner.id, '200', author, 'riley_x', 'Can you help with onboarding?');
+  const [run] = await sql<{ id: string }[]>`
+    insert into simulation_runs (agent_id, configuration_id, input, origin, channel, actor, result, status, expires_at)
+    select ${owner.id}, id, 'Fixture', 'channel', 'x', ${admin}, '{}', 'completed', now()
+    from agent_configurations where agent_id = ${owner.id} returning id`;
+  await sql`update source_events set run_id = ${run.id}
+    where agent_id = ${owner.id} and provider_event_id = '200'`;
+  const answered = async (body: string, by: { run_id: string } | { session_id: string }) => {
+    const [intent] = await sql<{ id: string }[]>`insert into action_intents ${sql({
+      agent_id: owner.id,
+      action_type: 'x.reply',
+      recipients: sql.json([`x:${author}`]) as never,
+      payload: sql.json({}) as never,
+      idempotency_key: randomUUID(),
+      decision: 'allow',
+      ...by,
+    })} returning id`;
+    await sql`
+      insert into outbound_actions (agent_id, intent_id, action_type, status, idempotency_key, body, provider, provider_message_id, completed_at)
+      values (${owner.id}, ${intent.id}, 'x.reply', 'sent', ${randomUUID()}, ${body}, 'x', '90001', now())`;
+    return intent.id;
+  };
+  const fromRun = await answered('Happy to help.', { run_id: run.id });
+  const fromSession = await answered('One more thing.', { session_id: await mission(owner.id) });
   const identity = await identityFor('x', author);
-  const history = await listPersonInteractions(identity.person_id, 1);
-  expect(history.interactions.filter(({ sent }) => sent)).toEqual([
-    expect.objectContaining({ kind: 'reply', channel: 'x' }),
+  const sent = async () =>
+    (await listPersonInteractions(identity.person_id, 1)).interactions.filter(({ sent }) => sent);
+  expect(
+    (await sent()).map(({ kind, channel, title }) => [kind, channel, title]).toSorted(),
+  ).toEqual([
+    ['reply', 'x', 'Happy to help.'],
+    ['reply', 'x', 'One more thing.'],
   ]);
   const scoped = await getPersonContextForAgent(owner.id, identity.person_id);
-  expect(scoped.interactions.filter(({ sent }) => sent)).toHaveLength(1);
+  expect(scoped.interactions.filter((entry) => entry.sent)).toHaveLength(2);
 
-  await sql`update action_intents set recipients = ${sql.json(['x:999999'])} where id = ${intent.id}`;
-  expect(
-    (await loadRelationshipContext(owner.id, later.run_id)).filter(({ kind }) => kind === 'reply'),
-  ).toHaveLength(0);
-  expect(
-    (await listPersonInteractions(identity.person_id, 1)).interactions.filter(({ sent }) => sent),
-  ).toHaveLength(0);
+  await sql`update action_intents set recipients = ${sql.json(['x:999999'])}
+    where id in ${sql([fromRun, fromSession])}`;
+  expect(await sent()).toHaveLength(0);
 });

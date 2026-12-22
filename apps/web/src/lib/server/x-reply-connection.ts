@@ -25,7 +25,7 @@ import {
 } from '@/lib/runtime/x/oauth';
 import { X_POST_ACTION } from '@/lib/runtime/x/publication-input';
 import { xReader } from '@/lib/runtime/x/reads';
-import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
+import { X_ENGAGE_GRANT, X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 import { identifyXReplyAccount } from '@/lib/runtime/x/reply-provider';
 import { cancelXWork } from '@/lib/runtime/x/work';
 import { agents, audit, configurations, xOAuthAttempts, xReplyCredentials } from '@/lib/schema';
@@ -146,7 +146,11 @@ export async function getXReplyConnection(
 
 /** Posting and answering were allowed for one account. Another one is allowed again on its own. */
 const revokeAccountGrants = (tx: Tx, actor: string, agentId: string) =>
-  applyToolGrants(tx, actor, agentId, { [X_POST_ACTION]: false, [X_REPLY_ACTION]: false });
+  applyToolGrants(tx, actor, agentId, {
+    [X_POST_ACTION]: false,
+    [X_REPLY_ACTION]: false,
+    [X_ENGAGE_GRANT]: false,
+  });
 
 async function saveConnection(
   tx: Tx,

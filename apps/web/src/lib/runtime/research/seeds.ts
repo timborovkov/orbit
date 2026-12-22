@@ -8,7 +8,7 @@ const webResearchSeedsSchema = z.object({
 
 export type WebResearchSeeds = z.infer<typeof webResearchSeedsSchema>;
 
-export const emptyWebResearchSeeds: WebResearchSeeds = { queries: [], sources: [] };
+const emptyWebResearchSeeds: WebResearchSeeds = { queries: [], sources: [] };
 
 export function parseWebResearchSeeds(value: unknown): WebResearchSeeds {
   const raw =

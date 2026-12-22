@@ -9,7 +9,6 @@ import type {
 import { xChannel } from '@/lib/runtime/channels/x';
 import { xDmChannel } from '@/lib/runtime/channels/x-dm';
 import type { AgentConfig } from '@/lib/runtime/config';
-import type { ModelChannel } from '@/lib/runtime/model-profiles';
 import { CHANNEL_OUTBOUND_JOB } from '@/lib/runtime/outbound/types';
 import { X_ENGAGE_GRANT } from '@/lib/runtime/x/reply-input';
 import { isCatalogCapability } from '@/lib/treg';
@@ -53,13 +52,6 @@ export function registerChannel(adapter: ChannelAdapter) {
     )
   )
     throw new Error('Channel routines need unique channel-qualified IDs and registered actions.');
-  if (
-    adapter.followUp &&
-    (adapter.run.mode !== 'draft' ||
-      !adapter.actions?.some((action) => action.type === adapter.followUp?.actionType))
-  ) {
-    throw new Error('Channel follow-ups require a draft profile and a registered action.');
-  }
   channels.set(adapter.id, adapter);
   return () => {
     channels.delete(adapter.id);
@@ -84,12 +76,6 @@ export function channelRoutines() {
           ? publication
           : undefined,
     })),
-  );
-}
-
-export function channelModelOptions(): ModelChannel[] {
-  return [...channels.values()].flatMap(({ id, label, run }) =>
-    run.stages.length ? [{ id, label: run.modelLabel ?? label, stages: run.stages }] : [],
   );
 }
 
@@ -153,13 +139,6 @@ export function channelGrantOptions() {
   return [...actions, { type: X_ENGAGE_GRANT, label: 'X · engage', alwaysRequiresApproval: false }];
 }
 
-export function channelRunJobTypes(defaultType: string) {
-  return [
-    defaultType,
-    ...new Set([...channels.values()].flatMap(({ run }) => (run.jobType ? [run.jobType] : []))),
-  ];
-}
-
 export function channelOutboundJobTypes() {
   return [
     CHANNEL_OUTBOUND_JOB,
@@ -189,19 +168,5 @@ export async function scheduleChannelWork(tx: Tx, agentId: string, config: Agent
     [...channels.values()].flatMap(({ schedule }) =>
       schedule ? [schedule(tx, agentId, config)] : [],
     ),
-  );
-}
-
-export function channelProposalTypes(
-  adapter: ChannelAdapter | undefined,
-  sourceKind: unknown,
-  enabledTools: readonly string[],
-) {
-  if (adapter?.run.mode !== 'evaluate') return undefined;
-  return (
-    adapter.run.selectProposalTypes?.(sourceKind, enabledTools) ??
-    adapter.run.proposalTypes ??
-    adapter.actions?.map(({ type }) => type) ??
-    []
   );
 }

@@ -47,10 +47,6 @@ export async function saveApprovalTools(form: FormData) {
   const spendValue = form.get('approvalSpendDollars') ?? form.get('approvalSpendCents');
   const expiresRaw = typeof expiresValue === 'string' ? expiresValue.trim() : '';
   const spendRaw = typeof spendValue === 'string' ? spendValue.trim() : '';
-  const onReject = z
-    .enum(['continue', 'end'])
-    .safeParse(form.get('approvalOnReject') ?? 'continue');
-  if (!onReject.success) return { error: 'Choose how rejected proposals should affect the run.' };
 
   let approvalExpiresAfterHours: number | null = null;
   if (expiresRaw) {
@@ -75,7 +71,6 @@ export async function saveApprovalTools(form: FormData) {
   const result = await persistApprovalTools(actor, agentId, configurationVersion, {
     approvalTools: [...new Set(tools.data)],
     approvalExpiresAfterHours,
-    approvalOnReject: onReject.data,
     approvalSpendCents,
   });
   revalidatePath(`/agents/${agentId}`);
