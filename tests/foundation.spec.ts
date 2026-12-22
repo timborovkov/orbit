@@ -462,6 +462,11 @@ test('agent pages state what is true and hold no field until something is edited
     await page.goto(`/agents/${id as string}${place}`, { waitUntil: 'networkidle' });
     await expect(fields, place).toHaveCount(0);
   }
+  // Arriving by the tabs keeps the step back inside the console, which can ask first.
+  const tabs = page.getByRole('navigation', { name: 'Agent', exact: true });
+  await tabs.getByRole('link', { name: 'Brief', exact: true }).click();
+  await expect(page).toHaveURL(/\/brief$/);
+  await tabs.getByRole('link', { name: 'Settings', exact: true }).click();
   await page.getByRole('button', { name: /^Spending limits/ }).click();
   await expect(page.getByRole('dialog').getByRole('spinbutton').first()).toBeVisible();
 

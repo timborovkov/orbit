@@ -50,6 +50,8 @@ test('template copies, independent versions, encrypted keys and durable manual r
   const staleTab = await page.context().newPage();
 
   await staleTab.goto(page.url());
+  // A page behind another tab draws about one frame a second, and every click waits for frames.
+  await page.bringToFront();
   // It is read first: nothing can be typed into until one text is opened.
   await expect(page.getByRole('textbox', { name: 'Mission', exact: true })).toHaveCount(0);
   const mission = await editText(page, 'Mission');
