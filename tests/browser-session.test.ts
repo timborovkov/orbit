@@ -32,7 +32,11 @@ import {
 } from '@/lib/runtime/browser/store';
 import { performBrowserWork } from '@/lib/runtime/browser/work';
 import { encryptSecret } from '@/lib/runtime/secrets';
-import { removeBrowserAccount, saveBrowserAccount } from '@/lib/server/browser-mutations';
+import {
+  removeBrowserAccount,
+  saveBrowserAccount,
+  saveBrowserSite,
+} from '@/lib/server/browser-mutations';
 
 // Real Chromium, the real session guards and real PostgreSQL. X and Reddit are local HTTPS
 // fixtures reached through a test egress proxy; `received` is what actually got to the "site".
@@ -1391,8 +1395,10 @@ test('a password that did not work is not tried again until an administrator act
   const key = process.env.OPENROUTER_API_KEY;
   process.env.OPENROUTER_API_KEY = 'test-key';
   let calls = 0;
-  const visit = (...turns: { name: string; input: Record<string, unknown> }[][]) => {
-    const model = scriptedModel(turns);
+  type Turn = { name: string; input: Record<string, unknown> }[] | 'cut off';
+  const visit = (...turns: Turn[]) => {
+    const cutOff = turns.indexOf('cut off');
+    const model = scriptedModel(turns.filter((turn) => turn !== 'cut off'));
     calls = 0;
     return performBrowserWork({
       agentId: id,
@@ -1407,7 +1413,7 @@ test('a password that did not work is not tried again until an administrator act
         (...args: Parameters<typeof fetch>) => {
           if (!String(args[0] instanceof Request ? args[0].url : args[0]).includes('/chat/'))
             return Promise.resolve(new Response(null, { status: 404 }));
-          calls++;
+          if (calls++ === cutOff) return Promise.resolve(new Response(null, { status: 500 }));
           return model(...args);
         },
         { preconnect: fetch.preconnect },
@@ -1445,12 +1451,47 @@ test('a password that did not work is not tried again until an administrator act
     await setBrowserAccountStatus(await saved(), 'rejected', 'Wrong code.');
     await saveBrowserAccount(actor, { ...login, totpSecret: 'JBSWY3DPEHPK3PXP' });
     expect((await saved()).status).toBe('unknown');
+
+    // A log-in cut off after the password went in gets one more try, then waits too.
+    await visit(typePassword, 'cut off').catch(() => undefined);
+    expect((await saved()).status).toBe('needs_login');
+    await visit(typePassword, 'cut off').catch(() => undefined);
+    expect((await saved()).status).toBe('rejected');
+
+    // A corrected page releases it, since a wrong one can be why the log-in failed.
+    const site = { agentId: id, domain: 'example.com', writeMode: 'read' as const };
+    await saveBrowserSite(actor, {
+      ...site,
+      homeUrl: 'https://example.com/rejects',
+      loginUrl: 'https://example.com/',
+      writesPerHour: 10,
+    });
+    expect((await saved()).status).toBe('unknown');
+
+    // A run that waited for the browser sees what happened to the account meanwhile.
+    const busy = await open(id, 'example.com', 'task');
+    const waited = visit(typePassword);
+    await Bun.sleep(1000);
+    await setBrowserAccountStatus(await saved(), 'rejected', 'Wrong password.');
+    await busy.close(false);
+    expect((await waited).summary).toContain('stopped logging in');
+    expect(calls).toBe(0);
+
+    // A takeover that ends by itself, without a sign-in, keeps the hold; handing back lifts it.
+    await setBrowserAccountStatus(await saved(), 'rejected', 'Wrong password.');
+    const takeover = { site: 'example.com', admin: actor };
+    expect((await live(id, 'POST', 'takeover', takeover)).status).toBe(200);
+    await stopAllTakeovers();
+    expect((await saved()).status).toBe('rejected');
+    expect((await live(id, 'POST', 'takeover', takeover)).status).toBe(200);
+    await live(id, 'DELETE', 'takeover');
+    expect((await saved()).status).toBe('unknown');
   } finally {
     if (key === undefined) delete process.env.OPENROUTER_API_KEY;
     else process.env.OPENROUTER_API_KEY = key;
     await sql`delete from agent_configurations where agent_id = ${id}`;
   }
-}, 40_000);
+}, 60_000);
 
 test('a read-only added site is browsed but never written to', async () => {
   const agentId = await agent();

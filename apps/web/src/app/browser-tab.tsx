@@ -78,8 +78,8 @@ export async function BrowserTab({ agentId }: { agentId: string }) {
       {signInPaused.length > 0 && (
         <p className="browser-notice" role="status">
           Signing in to {signInPaused.join(' and ')} did not work, so the agent has stopped trying.{' '}
-          <Link href={settingsHref}>Enter the password again</Link>, or take over in Live view and
-          sign in yourself.
+          <Link href={settingsHref}>Check the log-in and enter the password again</Link>, or take
+          over in Live view and sign in yourself.
         </p>
       )}
       {refusals.map((refusal) => (

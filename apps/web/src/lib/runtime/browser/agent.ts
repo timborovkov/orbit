@@ -34,8 +34,6 @@ export type BrowserAgentResult = {
   providerUrl?: string;
   /** In submit mode, the observed control Orbit clicks after its final policy check. */
   readyRef?: number;
-  /** The stored password was typed, so a log-in that still did not complete may have been refused. */
-  passwordFailed: boolean;
   posts: ObservedSitePost[];
   costMicros: number | undefined;
   providerCalls: number;
@@ -161,6 +159,11 @@ export async function runBrowserAgent(options: {
   signal: AbortSignal;
   account?: BrowserAccount;
   approvedText?: string;
+  /**
+   * Log-in: whether the stored password is in and the site may refuse it. Told as it happens, so
+   * the caller knows even when the log-in ends by an error.
+   */
+  onPassword?: (typed: boolean) => void;
   /** Runs before each model call; throwing (for example BudgetError) stops the work there. */
   beforeCall?: () => Promise<void>;
   /** Runs after each model call with its billed cost when the provider reported it. */
@@ -171,13 +174,9 @@ export async function runBrowserAgent(options: {
   const site = session.site;
   const posts = new Map<string, ObservedSitePost>();
   const loginStarted = new Date(Date.now() - 60_000);
-  let finished:
-    | Omit<BrowserAgentResult, 'passwordFailed' | 'posts' | 'costMicros' | 'providerCalls'>
-    | undefined;
+  let finished: Omit<BrowserAgentResult, 'posts' | 'costMicros' | 'providerCalls'> | undefined;
   let readyRef: number | undefined;
   let passwordEntries = 0;
-  let passwordTyped = false;
-  let codeMissing = false;
 
   // A model may call several tools in one turn and the SDK runs them together. Actions on one
   // page run in order, so a submit never races the typing and each change is logged with its step.
@@ -355,18 +354,25 @@ export async function runBrowserAgent(options: {
               if (!value) await new Promise((resolve) => setTimeout(resolve, 10_000));
               signal.throwIfAborted();
             }
-            codeMissing = !value;
-            if (!value) return { error: 'No emailed code arrived in two minutes.' };
+            if (!value) {
+              const page = await session.observe();
+              // A page that no longer asks for the password took it and waits for the code.
+              if (!page.elements.some(({ role }) => role === 'input:password'))
+                options.onPassword?.(false);
+              return {
+                error: 'No emailed code arrived in two minutes.',
+                page: describeObservation(page),
+              };
+            }
           }
-          const typed = await step('type secret', { ref, secret }, () =>
-            session.typeSecret(
+          return step('type secret', { ref, secret }, async () => {
+            await session.typeSecret(
               ref,
               value,
               secret === 'username' ? 'username' : secret === 'password' ? 'password' : 'code',
-            ),
-          );
-          if (secret === 'password' && 'page' in typed) passwordTyped = true;
-          return typed;
+            );
+            if (secret === 'password') options.onPassword?.(true);
+          });
         }),
     });
   }
@@ -444,8 +450,6 @@ export async function runBrowserAgent(options: {
             summary: 'The browser model ran out of steps before finishing.',
           })),
     ...(readyRef !== undefined && { readyRef }),
-    // A site that asked for an emailed code had taken the password.
-    passwordFailed: passwordTyped && !codeMissing,
     posts: [...posts.values()],
     costMicros: costMicrosFromSteps(response.steps),
     providerCalls: Math.max(1, response.steps.length),
