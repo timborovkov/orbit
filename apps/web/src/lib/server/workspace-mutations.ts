@@ -22,6 +22,7 @@ import { modelProfileIssueLabel, modelProfileIssues } from '@/lib/runtime/model-
 import { modelProfiles } from '@/lib/runtime/model-profiles';
 import { environmentOpenRouterKey } from '@/lib/runtime/openrouter-key';
 import { encryptCredential } from '@/lib/runtime/secrets';
+import { configurationActivated, activeConfig } from '@/lib/runtime/sessions/mission';
 import {
   agents,
   type ApprovalSettings,
@@ -112,6 +113,12 @@ export async function lockConfiguration(tx: Tx, agentId: string) {
       pinnedConfigurationId: agents.pinnedConfigurationId,
       draftHold: agents.draftHold,
       enabledTools: agents.enabledTools,
+      approvalSettings: {
+        approvalTools: agents.approvalTools,
+        approvalExpiresAfterHours: agents.approvalExpiresAfterHours,
+        approvalOnReject: agents.approvalOnReject,
+        approvalSpendCents: agents.approvalSpendCents,
+      },
     })
     .from(agents)
     .where(eq(agents.id, agentId))
@@ -136,15 +143,26 @@ export async function saveNextConfiguration(
   actor: string,
   current: NonNullable<Awaited<ReturnType<typeof lockConfiguration>>>,
   config: StoredAgentConfig,
-  options: { resetDiscovery?: boolean; keepDraftHold?: boolean } = {},
+  options: {
+    resetDiscovery?: boolean;
+    keepDraftHold?: boolean;
+    /** Which actions ask first from this version on. Unchanged when left out. */
+    approvalTools?: string[];
+  } = {},
 ) {
   const { version, agent } = current;
   const agentId = agent.id;
+  const approvalSettings = options.approvalTools
+    ? {
+        ...(current.approvalSettings ?? agent.approvalSettings),
+        approvalTools: options.approvalTools,
+      }
+    : current.approvalSettings;
   await tx.insert(configurations).values({
     agentId,
     version: version + 1,
     config,
-    approvalSettings: current.approvalSettings,
+    approvalSettings,
     actor,
   });
   await tx
@@ -153,10 +171,11 @@ export async function saveNextConfiguration(
   // An administrator's own save ends a pin that only held an API client's draft
   // back; the new version builds on that draft, so both take effect.
   if (agent.draftHold && !options.keepDraftHold) {
-    await releaseDraftHold(tx, actor, agent, version + 1, config, current.approvalSettings);
+    await releaseDraftHold(tx, actor, agent, version + 1, config, approvalSettings);
     return;
   }
   if (agent.pinnedConfigurationId) return;
+  await configurationActivated(tx, agentId, current.config, config, version + 1);
   // A new query can match posts above the old window's descending boundary.
   // Resume at the last completed cursor and let source-event deduplication
   // handle already-consumed matches from the interrupted window.
@@ -174,7 +193,11 @@ export async function saveNextConfiguration(
   }
   await tx
     .update(agents)
-    .set({ name: config.name, mission: config.mission })
+    .set({
+      name: config.name,
+      mission: config.mission,
+      ...(options.approvalTools && { approvalTools: options.approvalTools }),
+    })
     .where(eq(agents.id, agentId));
 
   if (canAcceptBackgroundWork(agent.lifecycle)) {
@@ -194,6 +217,7 @@ export async function releaseDraftHold(
   config: StoredAgentConfig,
   approvalSettings: ApprovalSettings | null,
 ) {
+  const previous = await activeConfig(tx, agent.id);
   await tx
     .update(agents)
     .set({
@@ -212,6 +236,7 @@ export async function releaseDraftHold(
     actor,
     action: `${agent.id}: Following latest at v${version} after an administrator save ended the draft hold`,
   });
+  if (previous) await configurationActivated(tx, agent.id, previous, config, version);
   if (canAcceptBackgroundWork(agent.lifecycle))
     await scheduleChannelWork(tx, agent.id, configSchema.parse(config));
 }

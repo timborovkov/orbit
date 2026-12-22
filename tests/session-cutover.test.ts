@@ -130,7 +130,12 @@ beforeAll(async () => {
           connection: { dm_reply_mode: mode ?? 'approval' },
         }),
       });
-  ids.bare = await seed({ versions: [{ config: {} }], connection: null });
+  ids.bare = await seed({ versions: [{ config: {} }], connection: null, tools: ['web.search'] });
+  ids.listed = await seed({
+    versions: [{ config: {} }],
+    connection: null,
+    tools: ['memory.search'],
+  });
   ids.pinned = await seed({
     pinned: 1,
     approvals: ['treg.write.demo'],
@@ -152,6 +157,8 @@ beforeAll(async () => {
     exceptions: [
       { tool: 'x.reply', flow: 'discovery' },
       { tool: 'x.post', flow: 'publication' },
+      { tool: 'email.send', flow: 'follow_up' },
+      { tool: 'web.read', flow: 'replies' },
       { tool: 'commitments.wait_for_reply', channel: 'x' },
     ],
   });
@@ -196,6 +203,8 @@ afterAll(async () => {
   await admin.end();
 });
 
+const everyGrant = ['email.send', 'x.engage', 'x.post', 'x.reply', 'x_dm.reply'];
+
 test('each mode becomes a grant and an approval, whatever the lifecycle', async () => {
   for (const { mode, lifecycle, id } of matrix) {
     const row = await agent(id);
@@ -207,32 +216,31 @@ test('each mode becomes a grant and an approval, whatever the lifecycle', async 
     expect(tools).not.toContain('x.follow');
     if (mode === 'automatic') {
       expect(waits).toEqual([]);
-      expect(tools.toSorted()).toEqual(['x.engage', 'x.post', 'x.reply', 'x_dm.reply']);
+      expect(tools.toSorted()).toEqual(everyGrant);
     }
     if (mode === 'approval') {
-      expect(waits.toSorted()).toEqual(['email.reply', 'x.engage', 'x.post', 'x.reply', 'x_dm.reply']);
-      expect(tools.toSorted()).toEqual(['x.engage', 'x.post', 'x.reply', 'x_dm.reply']);
+      expect(waits.toSorted()).toEqual(everyGrant);
+      expect(tools.toSorted()).toEqual(everyGrant);
     }
     // Without a mode only replies on X went out unreviewed.
-    if (!mode) expect(waits.toSorted()).toEqual(['email.reply', 'x.post', 'x_dm.reply']);
+    if (!mode) expect(waits.toSorted()).toEqual(['email.send', 'x.post', 'x_dm.reply']);
     if (mode === 'disabled') {
       expect(tools).toEqual([]);
-      expect(waits.toSorted()).toEqual(['email.reply', 'x.engage', 'x.post', 'x.reply', 'x_dm.reply']);
-      expect(row.tool_exceptions).toEqual([{ tool: 'email.reply', channel: 'email' }]);
+      expect(waits.toSorted()).toEqual(everyGrant);
     }
   }
 });
 
 test('an agent that never had routines asks before it writes to anyone', async () => {
   const row = await agent(ids.bare);
-  expect(row.approval_tools).toEqual(expect.arrayContaining(['email.reply', 'x.post', 'x_dm.reply']));
+  expect(row.approval_tools).toEqual(expect.arrayContaining(['email.send', 'x.post', 'x_dm.reply']));
   expect(row.enabled_tools).not.toContain('x_dm.reply');
 });
 
 test('every version keeps its own approvals, so switching cannot loosen them', async () => {
   const [first, second] = await versionsOf(ids.pinned);
   expect(first.approval_settings.approvalTools.toSorted()).toEqual([
-    'email.reply',
+    'email.send',
     'treg.write.demo',
     'x.engage',
     'x.post',
@@ -258,15 +266,18 @@ test('mentions that were not watched stay unanswered while searches go on', asyn
   expect(row.enabled_tools).toContain('x.engage');
 });
 
-test('exclusions that named a kind of work keep blocking it', async () => {
-  const { tool_exceptions: rules } = await agent(ids.excluded);
-  expect(rules).toHaveLength(2);
-  expect(rules).toEqual(
-    expect.arrayContaining([
-      { tool: 'x.engage', channel: 'x' },
-      { tool: 'x.post', channel: 'x' },
-    ]),
-  );
+test('an excluded action is not granted, or waits when only some work excluded it', async () => {
+  const row = await agent(ids.excluded);
+  expect(row.enabled_tools.toSorted()).toEqual(['email.send', 'x.reply', 'x_dm.reply']);
+  expect(row.approval_tools).toEqual(['email.send']);
+  // A lookup is not an action. Its exclusion stays as it was.
+  expect(row.tool_exceptions).toEqual([{ tool: 'web.read', flow: 'replies' }]);
+});
+
+test('answering email is an explicit permission, for whoever had it', async () => {
+  expect((await agent(ids.bare)).enabled_tools.toSorted()).toEqual(['email.send', 'web.search']);
+  // A list that names other tools of Orbit's own never included it.
+  expect((await agent(ids.listed)).enabled_tools).toEqual(['memory.search']);
 });
 
 test('publishing timers, limits and guidance survive, and nothing starts', async () => {
@@ -315,4 +326,6 @@ test('publishing timers, limits and guidance survive, and nothing starts', async
 test('starting tools offer the new permission and drop commitments', async () => {
   const [row] = await sql`SELECT tool_defaults FROM templates WHERE id='sales'`;
   expect(row.tool_defaults.grant).toEqual(['x.reply', 'x.engage']);
+  const [workspace] = await sql`SELECT tool_defaults FROM controls`;
+  expect(workspace.tool_defaults.grant).toContain('email.send');
 });

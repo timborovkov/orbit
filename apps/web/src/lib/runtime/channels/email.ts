@@ -95,7 +95,6 @@ export const emailChannel: ChannelAdapter = {
       provider: 'resend',
       alwaysRequiresApproval: false,
       reviewInShadow: true,
-      usesProviderGrant: true,
       legacyReferences({ payload }) {
         return {
           emailMessageId:

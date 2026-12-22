@@ -7,7 +7,7 @@ import { db, type Tx } from '@/lib/db';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
 import { activeConfiguration } from '@/lib/runtime/active-configuration';
 import { agentTimeZone } from '@/lib/runtime/agent-clock';
-import { configSchema, type StoredAgentConfig } from '@/lib/runtime/config';
+import { configSchema, defaultLimits, type StoredAgentConfig } from '@/lib/runtime/config';
 import { environmentOpenRouterKey } from '@/lib/runtime/openrouter-key';
 import { deliverSchedules, moveSchedules } from '@/lib/runtime/schedules/store';
 import {
@@ -88,10 +88,10 @@ export async function configurationActivated(
 ) {
   if (agentTimeZone(before) !== agentTimeZone(after))
     await moveSchedules(tx, agentId, agentTimeZone(after));
-  const [left, right] = [
-    configSchema.safeParse(before).data ?? before,
-    configSchema.safeParse(after).data ?? after,
-  ];
+  const [left, right] = [before, after].map((config) => {
+    const parsed = configSchema.safeParse(config).data ?? config;
+    return { ...parsed, limits: parsed.limits ?? defaultLimits };
+  });
   const changed = shown.flatMap(([key, label]) =>
     isDeepStrictEqual(left[key], right[key]) ? [] : [label],
   );

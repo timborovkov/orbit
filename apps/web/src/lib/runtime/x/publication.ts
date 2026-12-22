@@ -4,7 +4,6 @@ import type { Tx } from '@/lib/db';
 import { activeConfiguration } from '@/lib/runtime/active-configuration';
 import type { ActionIntent, ChannelAction, OutboundRow } from '@/lib/runtime/channels/types';
 import { configuredRoutine, X_PUBLISH_ROUTINE } from '@/lib/runtime/routines/settings';
-import { editorialRestriction } from '@/lib/runtime/x/editorial-policy';
 import { getXUserToken, markXTokenRevoked } from '@/lib/runtime/x/oauth';
 import { parsePublication, X_POST_ACTION } from '@/lib/runtime/x/publication-input';
 import { sendPublication } from '@/lib/runtime/x/rich-publication';
@@ -191,41 +190,6 @@ export const prepareXPublication: ChannelAction['prepareDelivery'] = async (
       (!settings.intervalHours && !settings.explicitlyEnabled))
   ) {
     return { error: 'Automatic X posting is disabled or this post requires review.' };
-  }
-  if (settings.editorialPolicy) {
-    const activityAt =
-      sql<Date>`coalesce(${outboundActions.threadStartedAt}, ${outboundActions.dispatchedAt})`.mapWith(
-        outboundActions.dispatchedAt,
-      );
-    const recent = await tx
-      .select({ at: activityAt })
-      .from(outboundActions)
-      .innerJoin(actionIntents, eq(actionIntents.id, outboundActions.intentId))
-      .where(
-        and(
-          eq(outboundActions.agentId, outbound.agentId),
-          eq(outboundActions.actionType, X_POST_ACTION),
-          ne(outboundActions.id, outbound.id),
-          sql`${actionIntents.payload}->>'accountId' = ${target.connection.userId}`,
-          sql`${activityAt} >= now() - interval '8 days'`,
-          or(
-            isNotNull(outboundActions.threadStartedAt),
-            eq(outboundActions.status, 'sent'),
-            eq(outboundActions.status, 'sending'),
-            and(
-              eq(outboundActions.status, 'failed'),
-              isNotNull(outboundActions.dispatchAttempt),
-              sql`${outboundActions.providerResult}->>'status' IS NULL`,
-            ),
-          ),
-        ),
-      );
-    const reason = editorialRestriction(
-      settings.editorialPolicy,
-      recent.flatMap(({ at }) => (at ? [at] : [])),
-      new Date(),
-    );
-    if (reason) return { error: reason, deferUntil: new Date(Date.now() + 15 * 60000) };
   }
   const draft = parsePublication(outbound.body, intent.payload.richDraft === true);
   if (!draft) return { error: 'The saved X post is invalid.' };

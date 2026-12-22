@@ -9,6 +9,9 @@ import { requirePrincipalScope } from '@/lib/principal';
 import { scheduleChannelWork } from '@/lib/runtime/channels/registry';
 import { configSchema } from '@/lib/runtime/config';
 import { EMAIL_SEND_ACTION } from '@/lib/runtime/outbound/types';
+import { DM_ACTION } from '@/lib/runtime/x/dm/input';
+import { X_POST_ACTION } from '@/lib/runtime/x/publication-input';
+import { startMission } from '@/lib/runtime/sessions/mission';
 import {
   agentMcpConnections,
   agents,
@@ -21,8 +24,8 @@ import {
 import { startingToolLibrary } from '@/lib/server/starting-tools';
 import { emptyToolDefaults, resolveStartingAccess } from '@/lib/tool-access';
 
-/** Email needs no grant of its own, so a new agent asks first until an administrator decides. */
-const reviewedAtFirst: string[] = [EMAIL_SEND_ACTION];
+/** What a new agent writes under its own name waits until an administrator decides otherwise. */
+const reviewedAtFirst: string[] = [EMAIL_SEND_ACTION, X_POST_ACTION, DM_ACTION];
 
 export async function createAgentFromTemplate(
   actor: string,
@@ -97,6 +100,7 @@ export async function createAgentFromTemplate(
     });
     if (canAcceptBackgroundWork(agent.lifecycle)) {
       await scheduleChannelWork(tx, agent.id, config);
+      await startMission(tx, agent.id);
     }
     return agent.id;
   });

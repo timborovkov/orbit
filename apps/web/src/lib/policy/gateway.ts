@@ -281,13 +281,12 @@ function isMeteredLookup(type: string) {
 export function nativeToolGranted(enabledTools: readonly string[], type: string) {
   // knowledge.search is opt-in and must not flip empty-list semantics for other native tools.
   const native = enabledTools.filter((tool) => {
-    const channelGrant = channelAction(tool)?.action;
     return (
       !isMeteredLookup(tool) &&
       tool !== KNOWLEDGE_SEARCH_TOOL &&
       !isCommitmentTool(tool) &&
       !peopleGrant.safeParse(tool).success &&
-      (!channelGrant || channelGrant.usesProviderGrant)
+      !channelAction(tool)
     );
   });
   return !native.length || native.includes(type);
@@ -518,14 +517,12 @@ export function evaluateCandidate(
   }
   if (
     registered &&
-    !registered.action.usesProviderGrant &&
     !ctx.enabledTools.includes(action.type)
   ) {
     return { decision: 'deny', reasons: [`Tool ${action.type} is not enabled for this agent.`] };
   }
   if (
     action.toolTargetRunId &&
-    !registered?.action.usesProviderGrant &&
     !ctx.enabledTools.includes(action.type)
   )
     return { decision: 'deny', reasons: ['The action is no longer granted to this agent.'] };
@@ -535,7 +532,7 @@ export function evaluateCandidate(
       ? false
       : meteredLookup || action.type === KNOWLEDGE_SEARCH_TOOL
         ? !ctx.enabledTools.includes(followingGrant ?? action.type)
-        : (!registered || registered.action.usesProviderGrant) &&
+        : !registered &&
           !nativeToolGranted(ctx.enabledTools, action.type);
   if (toolDenied) {
     reasons.push(`Tool ${action.type} is not enabled for this agent.`);

@@ -19,7 +19,6 @@ import {
   X_MENTIONS_JOB,
   X_OWN_REPLIES_JOB,
   X_PROVIDER,
-  X_PUBLICATION_JOB,
 } from '@/lib/runtime/x/types';
 
 export const xChannel: ChannelAdapter = {
@@ -37,10 +36,6 @@ export const xChannel: ChannelAdapter = {
       label: 'X publishing',
       trigger: 'schedule',
       action: X_POST_ACTION,
-      async scheduleOpportunity(...args) {
-        const { scheduleXPublicationOpportunity } = await import('@/lib/runtime/x/work');
-        return scheduleXPublicationOpportunity(...args);
-      },
     },
     {
       id: X_REPLY_ROUTINE,
@@ -151,10 +146,6 @@ export const xChannel: ChannelAdapter = {
       [X_MENTIONS_JOB]: async (job, signal) => {
         const { processXMentions } = await import('@/lib/runtime/x/work');
         return processXMentions(job, signal);
-      },
-      [X_PUBLICATION_JOB]: async (job) => {
-        const { processXPublication } = await import('@/lib/runtime/x/work');
-        return processXPublication(job);
       },
       [X_DISCOVERY_POLL_JOB]: async (job, signal) => {
         const [{ processDiscoveryPoll }, { createXSearchAdapter }, { resolveXBearerToken }] =

@@ -82,7 +82,7 @@ SELECT
   -- Whatever could not go out unapproved. A missing mode meant approval, except for replies on X.
   to_jsonb(array_remove(ARRAY[
     CASE WHEN email_disabled OR email->>'mode' IS DISTINCT FROM 'automatic'
-      THEN 'email.reply' END,
+      THEN 'email.send' END,
     CASE WHEN NOT connected OR post_disabled OR post_mode <> 'automatic'
       OR (post_hours IS NULL AND NOT post_explicit) THEN 'x.post' END,
     CASE WHEN dm_disabled OR dm_mode <> 'automatic'
@@ -134,63 +134,95 @@ UPDATE agent_configurations c SET
 FROM routine_conversion r JOIN agents a ON a.id = r.agent_id
 WHERE r.id = c.id;
 
--- A reply that joins a conversation uninvited has its own permission from here on. Exclusions
--- that named a kind of work no session has apply to the whole action.
-CREATE FUNCTION pg_temp.session_exceptions(rules jsonb) RETURNS jsonb LANGUAGE sql AS $$
-  SELECT coalesce(jsonb_agg(DISTINCT rule), '[]') FROM (
-    SELECT CASE
-      WHEN rule->>'tool' = 'x.post' AND rule->>'flow' = 'publication'
-        THEN '{"tool": "x.post", "channel": "x"}'::jsonb
-      WHEN rule->>'tool' = 'x.reply' AND rule->>'flow' = 'discovery'
-        THEN '{"tool": "x.engage", "channel": "x"}'::jsonb
-      ELSE rule END AS rule
-    FROM jsonb_array_elements(rules) AS rule
-    WHERE rule->>'tool' NOT LIKE 'commitments.%'
-    UNION ALL
-    SELECT rule || '{"tool": "x.engage"}' FROM jsonb_array_elements(rules) AS rule
-    WHERE rule->>'tool' = 'x.reply' AND coalesce(rule->>'flow', '') <> 'discovery'
-  ) converted
-$$;
+-- An exclusion could name the kind of work a run did. The mission does every kind, so an excluded
+-- action is not granted any more. One that was excluded only from some other work waits for
+-- approval instead, because nothing tells that work apart now.
+CREATE TEMPORARY TABLE exclusion_conversion ON COMMIT DROP AS
+WITH rules AS (
+  SELECT a.id AS agent_id, rule, rule->>'tool' AS tool, rule->>'flow' AS flow, (
+      (NOT rule ? 'channel' OR rule->>'channel' = split_part(rule->>'tool', '.', 1))
+      AND (NOT rule ? 'flow' OR (rule->>'tool', rule->>'flow') IN (
+        ('x.post', 'publication'), ('x.reply', 'replies'), ('x.reply', 'discovery'),
+        ('x_dm.reply', 'replies'), ('email.send', 'replies'), ('email.introduction', 'introductions')
+      ))
+    ) AS whole
+  FROM agents a CROSS JOIN LATERAL jsonb_array_elements(a.tool_exceptions) AS rule
+  WHERE rule->>'tool' ~ '^(x\.(post|reply|follow|unfollow)$|x_dm\.reply$|email\.|browser\.submit$|treg\.write\.)'
+    AND rule->>'stage' IS DISTINCT FROM 'evaluator'
+    AND coalesce(rule->>'flow', '') NOT IN ('admin_chat', 'playground', 'replay')
+    AND coalesce(rule->>'channel', '') NOT IN ('admin_chat', 'playground', 'replay')
+), permissions AS (
+  -- A reply that joins a conversation uninvited has its own permission from here on.
+  SELECT agent_id, rule, whole, tool FROM rules
+  WHERE tool <> 'x.reply' OR flow IS DISTINCT FROM 'discovery'
+  UNION ALL
+  SELECT agent_id, rule, whole, 'x.engage' FROM rules
+  WHERE tool = 'x.reply' AND flow IS DISTINCT FROM 'replies'
+)
+SELECT agent_id,
+  coalesce(array_agg(tool) FILTER (WHERE whole), '{}') AS revoked,
+  coalesce(jsonb_agg(DISTINCT tool) FILTER (WHERE NOT whole), '[]') AS approvals,
+  array_agg(rule) AS rules
+FROM permissions GROUP BY agent_id;
+
+UPDATE agent_configurations c SET approval_settings = c.approval_settings
+  || jsonb_build_object('approvalTools', (
+    SELECT coalesce(jsonb_agg(DISTINCT tool), '[]')
+    FROM jsonb_array_elements_text(c.approval_settings->'approvalTools' || e.approvals) AS tool))
+FROM exclusion_conversion e WHERE e.agent_id = c.agent_id AND e.approvals <> '[]';
 
 UPDATE agents a SET
   approval_tools = (
     SELECT coalesce(jsonb_agg(DISTINCT tool), '[]') FROM jsonb_array_elements_text(
-      a.approval_tools
-      || coalesce(r.approvals, '["email.reply", "x.post", "x_dm.reply", "x.reply", "x.engage"]')
+      a.approval_tools || coalesce(e.approvals, '[]')
+      || coalesce(r.approvals, '["email.send", "x.post", "x_dm.reply", "x.reply", "x.engage"]')
     ) AS tool
   ),
-  enabled_tools = a.enabled_tools
-    - 'commitments.schedule_follow_up' - 'commitments.wait_for_reply'
+  enabled_tools = (a.enabled_tools
+      - 'commitments.schedule_follow_up' - 'commitments.wait_for_reply' - 'email.send'
+      || CASE WHEN a.enabled_tools ? 'x.reply' AND NOT coalesce(r.discovery_disabled, false)
+          AND (coalesce(r.searching, false) OR a.enabled_tools ? 'social.feed')
+        THEN '["x.engage"]'::jsonb ELSE '[]' END
+      -- Answering email came with the mailbox, unless the agent's list named other tools of
+      -- Orbit's own and not this one.
+      || CASE WHEN NOT coalesce(r.email_disabled, false) AND (a.enabled_tools ? 'email.send'
+          OR NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(a.enabled_tools) AS tool WHERE tool
+            !~ '^(x|x_dm|browser|web|social|knowledge|people|commitments|treg)\.|^email\.introduction$'))
+        THEN '["email.send"]'::jsonb ELSE '[]' END)
     - CASE WHEN r.post_disabled THEN ARRAY['x.post'] ELSE '{}' END
     - CASE WHEN coalesce(r.dm_disabled, true) THEN ARRAY['x_dm.reply'] ELSE '{}' END
     - CASE WHEN coalesce(r.reply_disabled, true) THEN ARRAY['x.reply'] ELSE '{}' END
     -- Following did nothing while its routine was off.
     - CASE WHEN coalesce(r.config #>> '{routines,x.following,enabled}', 'false') <> 'true'
       THEN ARRAY['x.follow', 'x.unfollow'] ELSE '{}' END
-    || CASE WHEN a.enabled_tools ? 'x.reply' AND NOT coalesce(r.discovery_disabled, false)
-        AND (coalesce(r.searching, false) OR a.enabled_tools ? 'social.feed')
-      THEN '["x.engage"]'::jsonb ELSE '[]' END,
-  -- Email replies come with the mailbox instead of a grant, so an exclusion turns them off.
-  tool_exceptions = pg_temp.session_exceptions(a.tool_exceptions || CASE WHEN r.email_disabled
-    THEN '[{"tool": "email.reply", "channel": "email"}]'::jsonb ELSE '[]' END),
+    - coalesce(e.revoked, '{}'),
+  tool_exceptions = (
+    SELECT coalesce(jsonb_agg(rule), '[]') FROM jsonb_array_elements(a.tool_exceptions) AS rule
+    WHERE rule->>'tool' NOT LIKE 'commitments.%' AND rule <> ALL (coalesce(e.rules, '{}'))
+  ),
   tool_access_revision = a.tool_access_revision + 1
-FROM agents same LEFT JOIN routine_conversion r ON r.agent_id = same.id AND r.active
+FROM agents same
+LEFT JOIN routine_conversion r ON r.agent_id = same.id AND r.active
+LEFT JOIN exclusion_conversion e ON e.agent_id = same.id
 WHERE same.id = a.id;
 
 UPDATE controls SET approval_tools = approval_tools || '["x.engage"]'
   WHERE approval_tools ? 'x.reply' AND NOT approval_tools ? 'x.engage';
 
+-- New agents start with what the workspace and the template name, so replying by email joins it.
 CREATE FUNCTION pg_temp.session_defaults(defaults jsonb) RETURNS jsonb LANGUAGE sql AS $$
   SELECT defaults || jsonb_object_agg(key, CASE
-    WHEN key IN ('exceptions', 'removeExceptions') THEN pg_temp.session_exceptions(value)
+    WHEN key IN ('exceptions', 'removeExceptions') THEN (
+      SELECT coalesce(jsonb_agg(rule), '[]') FROM jsonb_array_elements(value) AS rule
+      WHERE rule->>'tool' NOT LIKE 'commitments.%')
     ELSE value - 'commitments.schedule_follow_up' - 'commitments.wait_for_reply'
       || CASE WHEN value ? 'x.reply' THEN '["x.engage"]'::jsonb ELSE '[]' END
   END) FROM jsonb_each(defaults)
 $$;
-UPDATE controls SET tool_defaults = pg_temp.session_defaults(tool_defaults)
-  WHERE tool_defaults::text ~ 'commitments\.|"x\.';
-UPDATE templates SET tool_defaults = pg_temp.session_defaults(tool_defaults)
-  WHERE tool_defaults::text ~ 'commitments\.|"x\.';
+UPDATE controls SET tool_defaults = pg_temp.session_defaults(tool_defaults);
+UPDATE controls SET tool_defaults = jsonb_set(tool_defaults, '{grant}',
+  (tool_defaults->'grant') - 'email.send' || '["email.send"]');
+UPDATE templates SET tool_defaults = pg_temp.session_defaults(tool_defaults);
 
 -- The publishing timer becomes a reminder that keeps its next due time.
 INSERT INTO agent_schedules (agent_id, owner, routine_id, text, cadence, next_at, created_by)

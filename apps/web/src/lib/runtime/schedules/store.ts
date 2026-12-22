@@ -5,7 +5,7 @@ import { canAcceptBackgroundWork } from '@/lib/lifecycle';
 import { lockApprovalAgent } from '@/lib/runtime/approval-work';
 import { type Cadence, nextOccurrence, type ScheduleOwner } from '@/lib/runtime/schedules/cadence';
 import { postToMission } from '@/lib/runtime/sessions/store';
-import { agents, agentSchedules } from '@/lib/schema';
+import { agents, agentSchedules, agentSessions } from '@/lib/schema';
 
 export const MAX_SCHEDULES = 20;
 const LATE_MS = 15 * 60_000;
@@ -85,8 +85,17 @@ export async function deleteSchedule(
   return deleted ?? { error: 'Schedule not found.' };
 }
 
+/** The agent's own tools hold its session before they change a schedule, so this does too. */
+const lockMission = (tx: Tx, agentId: string) =>
+  tx
+    .select({ id: agentSessions.id })
+    .from(agentSessions)
+    .where(and(eq(agentSessions.agentId, agentId), eq(agentSessions.kind, 'mission')))
+    .for('update');
+
 /** Times of day mean something else in another time zone. */
 export async function moveSchedules(tx: Tx, agentId: string, timeZone: string) {
+  await lockMission(tx, agentId);
   const rows = await tx
     .select()
     .from(agentSchedules)
@@ -128,6 +137,7 @@ export async function deliverSchedules(timeZoneOf: (tx: Tx, agentId: string) => 
     await db().transaction(async (tx) => {
       const agent = await lockApprovalAgent(tx, agentId);
       if (!agent || !canAcceptBackgroundWork(agent.lifecycle)) return;
+      await lockMission(tx, agentId);
       const now = new Date();
       const [schedule] = await tx
         .select()

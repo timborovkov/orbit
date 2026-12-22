@@ -1,11 +1,9 @@
-import { randomUUID } from 'node:crypto';
-
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { db, type Tx } from '@/lib/db';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
-import { activeJobClaim, enqueueJob, releaseClaim } from '@/lib/queue/jobs';
+import { activeJobClaim } from '@/lib/queue/jobs';
 import type { JobRecord } from '@/lib/queue/types';
 import { activeConfigurationId } from '@/lib/runtime/active-configuration';
 import { lockApprovalAgent, recordApprovalReviews } from '@/lib/runtime/approval-work';
@@ -14,12 +12,11 @@ import { configureRoutineJob } from '@/lib/runtime/routines/jobs';
 import { latestRoutineSetting } from '@/lib/runtime/routines/responses';
 import { X_PUBLISH_ROUTINE, X_REPLY_ROUTINE } from '@/lib/runtime/routines/settings';
 import { DM_ACTION, DM_EVALUATE, DM_POLL } from '@/lib/runtime/x/dm/input';
-import { nextEditorialOpportunity } from '@/lib/runtime/x/editorial-policy';
 import { compareSnowflake } from '@/lib/runtime/x/fixture';
 import { loadConfirmedXParents } from '@/lib/runtime/x/mention-context';
 import { getXUserToken } from '@/lib/runtime/x/oauth';
 import { postMedia } from '@/lib/runtime/x/post-media';
-import { X_POST_ACTION, xPublishingSettings } from '@/lib/runtime/x/publication-input';
+import { xPublishingSettings } from '@/lib/runtime/x/publication-input';
 import { X_REPLY_ACTION, xPostId } from '@/lib/runtime/x/reply-input';
 import { xRetryAt } from '@/lib/runtime/x/reply-provider';
 import { quotedOriginalContext, xThreadPost } from '@/lib/runtime/x/thread-context';
@@ -28,9 +25,8 @@ import {
   X_MENTIONS_JOB,
   X_OWN_REPLIES_JOB,
   X_PROVIDER,
-  X_PUBLICATION_JOB,
 } from '@/lib/runtime/x/types';
-import { actionIntents, agents, jobs, runs, xReplyCredentials } from '@/lib/schema';
+import { actionIntents, agents, jobs, xReplyCredentials } from '@/lib/schema';
 
 const mentionInterval = 15 * 60_000;
 type Connection = typeof xReplyCredentials.$inferSelect;
@@ -46,17 +42,13 @@ async function loadConnection(tx: Tx, agentId: string) {
 export async function scheduleXWork(tx: Tx, agentId: string, reset = false, only?: string) {
   const connection = await loadConnection(tx, agentId);
   if (!connection) return;
-  const [publishing, replies] = await Promise.all([
-    xPublicationSettings(tx, connection),
-    latestRoutineSetting(tx, agentId, X_REPLY_ROUTINE),
-  ]);
+  const replies = await latestRoutineSetting(tx, agentId, X_REPLY_ROUTINE);
   const checkReplies =
     (replies.enabled ?? connection.mentionsEnabled) && replies.mode !== 'disabled';
   const schedules = [
     [DM_POLL, connection.dmEnabledAt ? 0 : null],
     [X_MENTIONS_JOB, checkReplies ? 0 : null],
     [X_OWN_REPLIES_JOB, checkReplies ? 0 : null],
-    [X_PUBLICATION_JOB, publicationDelay(publishing)],
   ] as const;
   await Promise.all(
     schedules.map(async ([type, delay]) => {
@@ -92,65 +84,9 @@ export async function xPublicationSettings(tx: Tx, connection: Connection) {
   };
 }
 
-function publicationDelay(settings: Awaited<ReturnType<typeof xPublicationSettings>>) {
-  if (!settings.enabled) return null;
-  if (settings.intervalHours) return settings.intervalHours * 3600000;
-  if (!settings.explicitlyEnabled || !settings.editorialPolicy) return null;
-  const now = new Date();
-  return nextEditorialOpportunity(settings.editorialPolicy, now).getTime() - now.getTime();
-}
-
-async function enqueueXPublication(
-  tx: Tx,
-  connection: Connection,
-  configurationId: string,
-  opportunity: string,
-  preview: boolean,
-) {
-  return enqueueChannelEvent(
-    tx,
-    {
-      agentId: connection.agentId,
-      channel: X_PROVIDER,
-      accountId: connection.userId,
-      externalId: `publication:${opportunity}`,
-      text: 'Consider publishing one useful publication that advances your mission.',
-      payload: {
-        kind: 'publication',
-        connectionId: connection.connectionId,
-        requiresReview:
-          preview || (await xPublicationSettings(tx, connection)).mode !== 'automatic',
-        publicMaterial: connection.postPublicMaterial,
-      },
-    },
-    configurationId,
-  );
-}
-
-export async function previewXPublication(tx: Tx, agentId: string, connectionId: string) {
-  const agent = await lockApprovalAgent(tx, agentId);
-  if (
-    !agent ||
-    !canAcceptBackgroundWork(agent.lifecycle) ||
-    !agent.enabledTools.includes(X_POST_ACTION)
-  )
-    return { error: 'An active agent with the X post grant is required.' };
-  const [connection, config] = await Promise.all([
-    loadConnection(tx, agentId),
-    activeConfigurationId(tx, agentId),
-  ]);
-  if (!connection || connection.revokedAt || !config)
-    return { error: 'Connect an X account first.' };
-  if (connection.connectionId !== connectionId)
-    return { error: 'The X connection has changed. Reload these settings.' };
-  await enqueueXPublication(tx, connection, config, randomUUID(), true);
-  return { message: 'X post preview queued for the agent.' };
-}
-
 const workPayload = z.object({
   agentId: z.uuid(),
   connectionId: z.uuid(),
-  oneOff: z.boolean().optional(),
 });
 
 export async function lockXWork(tx: Tx, job: JobRecord) {
@@ -169,80 +105,6 @@ export async function lockXWork(tx: Tx, job: JobRecord) {
   ]);
   if (!connection || connection.connectionId !== connectionId || !configurationId) return;
   return { agent, connection, configurationId };
-}
-
-export async function scheduleXPublicationOpportunity(
-  tx: Tx,
-  agentId: string,
-  runId: string,
-  executionToken: string,
-  availableAt: Date,
-) {
-  const agent = await lockApprovalAgent(tx, agentId);
-  if (
-    !agent ||
-    !canAcceptBackgroundWork(agent.lifecycle) ||
-    !agent.enabledTools.includes(X_POST_ACTION)
-  )
-    return { error: 'The X publishing grant is unavailable.' };
-  const [[run], connection] = await Promise.all([
-    tx
-      .select({ id: runs.id })
-      .from(runs)
-      .where(
-        and(
-          eq(runs.id, runId),
-          eq(runs.agentId, agentId),
-          eq(runs.executionToken, executionToken),
-          eq(runs.status, 'running'),
-          sql`${runs.expiresAt} > now()`,
-        ),
-      ),
-    loadConnection(tx, agentId),
-  ]);
-  if (!run || !connection || connection.revokedAt)
-    return { error: 'The run or connected X account is unavailable.' };
-  const settings = await xPublicationSettings(tx, connection);
-  if (!settings.enabled || (!settings.explicitlyEnabled && !settings.intervalHours))
-    return { error: 'Enable the X publishing routine first.' };
-  if (availableAt.getTime() <= Date.now()) return { error: 'Choose a future time.' };
-  const job = await enqueueJob(tx, {
-    type: X_PUBLICATION_JOB,
-    idempotencyKey: `routine:once:${agentId}:${runId}:x.publication`,
-    availableAt,
-    payload: { agentId, connectionId: connection.connectionId, oneOff: true },
-  });
-  return { jobId: job.id, scheduledAt: job.availableAt.toISOString() };
-}
-
-export async function processXPublication(job: JobRecord) {
-  return db().transaction(async (tx) => {
-    const work = await lockXWork(tx, job);
-    if (!work) return;
-    const settings = await xPublicationSettings(tx, work.connection);
-    const delay = publicationDelay(settings);
-    const { oneOff } = workPayload.parse(job.payload);
-    if (!settings.enabled || (!oneOff && delay === null)) return;
-    if (!oneOff && delay !== null) {
-      // Advance the recurrence in the same transaction as the event.
-      const next = new Date(Date.now() + delay);
-      if (!(await releaseClaim(job.id, job.claimedBy ?? '', tx, next, job))) return;
-    }
-
-    if (
-      canAcceptBackgroundWork(work.agent.lifecycle) &&
-      work.agent.enabledTools.includes(X_POST_ACTION) &&
-      !work.connection.revokedAt
-    ) {
-      await enqueueXPublication(
-        tx,
-        work.connection,
-        work.configurationId,
-        oneOff ? job.id : `${job.id}:${job.availableAt.toISOString()}`,
-        false,
-      );
-    }
-  });
 }
 
 const mentionPage = z.object({
@@ -558,7 +420,6 @@ export async function cancelXWork(tx: Tx, agentId: string, agentName: string, ac
           X_ENGAGEMENT_JOB,
           X_MENTIONS_JOB,
           X_OWN_REPLIES_JOB,
-          X_PUBLICATION_JOB,
           DM_POLL,
           DM_EVALUATE,
         ]),
