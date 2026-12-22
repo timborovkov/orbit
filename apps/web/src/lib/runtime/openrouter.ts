@@ -143,8 +143,8 @@ export async function quoteOpenRouter(
   }
 }
 
-/** Statuses that refuse a request outright. A 5xx or timeout may still have been billed. */
-export const rejectedStatuses = new Set([400, 404, 422]);
+/** Statuses that refuse a request before any model runs. A 5xx or timeout may still have been billed. */
+export const rejectedStatuses = new Set([400, 401, 402, 403, 404, 422]);
 
 const stepCostSchema = z.object({
   usage: z.object({

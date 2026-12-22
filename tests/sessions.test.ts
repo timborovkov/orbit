@@ -15,19 +15,22 @@ import { registerChannel } from '@/lib/runtime/channels/registry';
 import { processOutboundJob } from '@/lib/runtime/outbound/process';
 import { CHANNEL_OUTBOUND_JOB } from '@/lib/runtime/outbound/types';
 import { encryptCredential } from '@/lib/runtime/secrets';
+import { summaryInstructions } from '@/lib/runtime/sessions/context';
 import { budgetRenewal, type EngineOptions, runSession } from '@/lib/runtime/sessions/engine';
 import {
   abandonSession,
   ensureMission,
+  postEvent,
   postToMission,
   reconcileSessions,
+  reportToSession,
   SessionLostError,
   withSession,
 } from '@/lib/runtime/sessions/store';
 import { loadTools } from '@/lib/runtime/sessions/tools';
 import { SESSION_JOB_TYPE, type SessionTool, sessionTool } from '@/lib/runtime/sessions/types';
 import { createAgentFromTemplate } from '@/lib/server/agents-mutations';
-import { persistLifecycle } from '@/lib/server/lifecycle-mutations';
+import { persistBudgets, persistLifecycle } from '@/lib/server/lifecycle-mutations';
 import { operations } from '@/lib/server/operations';
 import { runOperation } from '@/lib/server/operations/registry';
 import { reviewProposedAction } from '@/lib/server/policy-mutations';
@@ -787,7 +790,8 @@ test('a mission proposes an action, hears the decision and the delivery, and nev
     const options = { ...model, loadTools: only(send) };
     await turn(sessionId, options);
     expect(String(results[0])).toContain('waiting for approval');
-    // The same target finds the same action.
+    // The same target finds the same action, and the agent learns that its new text does not count.
+    expect(String(results[1])).toContain('waits unchanged');
     const intents = await sql`SELECT * FROM action_intents WHERE agent_id=${agent.id}`;
     expect(intents).toHaveLength(1);
     expect(intents[0].not_before.getTime()).toBeGreaterThan(Date.now() + 40_000);
@@ -825,4 +829,150 @@ test('a mission proposes an action, hears the decision and the delivery, and nev
   } finally {
     unregister();
   }
+});
+
+const missionOf = async (agentId: string) =>
+  (await db().transaction((tx) => ensureMission(tx, agentId)))!;
+const post = (sessionId: string, source: 'external' | 'administrator', key: string, body: string) =>
+  db().transaction((tx) => postEvent(tx, sessionId, { key, source, type: 'message', body }));
+
+test('a full inbox is read in parts that a model can take, the administrator first', async () => {
+  const agent = await seed();
+  const sessionId = await missionOf(agent.id);
+  for (let index = 0; index < 20; index++)
+    await post(sessionId, 'external', `mail:${index}`, `mail-${index}; ${'x'.repeat(8000)}`);
+  await post(sessionId, 'administrator', 'stop', 'Answer nobody today.');
+  const model = scripted(Array.from({ length: 4 }, () => ({ text: 'Read.' })));
+  await turn(sessionId, model);
+  const events = (await log(sessionId)).filter(({ kind }) => kind === 'events');
+  expect(events).toHaveLength(3);
+  for (const { message } of events) expect(message.content.length).toBeLessThan(70_000);
+  expect(events[0].message.content).toContain('Answer nobody today.');
+  const all = events.map(({ message }) => message.content as string).join();
+  for (let index = 0; index < 20; index++) expect(all.split(`mail-${index};`)).toHaveLength(2);
+});
+
+test('the results of one step stay within what a model can take', async () => {
+  const agent = await seed();
+  const sessionId = await start(agent);
+  const page = sessionTool({
+    name: 'page',
+    description: 'Page',
+    input: z.object({ page: z.number() }),
+    effect: 'internal',
+    execute: () => Promise.resolve({ result: 'x'.repeat(19_000) }),
+  });
+  const model = scripted([
+    { calls: Array.from({ length: 40 }, (_, index) => ['page', { page: index }]) },
+    { text: 'Done.' },
+  ]);
+  await turn(sessionId, { ...model, loadTools: only(page) });
+  expect(JSON.stringify(model.requests[1].messages).length).toBeLessThan(120_000);
+});
+
+test('a call that fails every time does not stop the mission for good', async () => {
+  const agent = await seed();
+  const sessionId = await missionOf(agent.id);
+  await post(sessionId, 'external', 'one', 'Hello');
+  const broken = sessionTool({
+    name: 'broken',
+    description: 'Broken',
+    input: z.object({}),
+    effect: 'internal',
+    execute: () => Promise.reject(new Error('Out of range')),
+  });
+  const model = scripted([{ calls: [['broken', {}]] }, { text: 'I leave that.' }]);
+  const options = { ...model, loadTools: only(broken) };
+  const job = (await claim(sessionId))!;
+  for (let attempt = 0; attempt < 5; attempt++)
+    expect(
+      await runSession(job, new AbortController().signal, options).then(
+        () => 'finished',
+        () => 'failed',
+      ),
+    ).toBe('failed');
+  await sql`UPDATE jobs SET status='dead' WHERE id=${job.id}`;
+  await reconcileSessions();
+  await makeDue(sessionId);
+  expect(await turn(sessionId, options)).toBe(true);
+  expect(JSON.stringify(model.requests[1].messages)).toContain('may or may not have taken effect');
+  expect((await read(sessionId)).last_error).toBeNull();
+});
+
+test('a mission stopped for repeating itself still reads what arrived meanwhile', async () => {
+  const agent = await seed();
+  const sessionId = await missionOf(agent.id);
+  await post(sessionId, 'external', 'one', 'Hello');
+  const same: Reply = { calls: [['update_plan', { plan: 'Same' }]] };
+  const model = scripted([
+    same,
+    same,
+    async () => {
+      await post(sessionId, 'external', 'two', 'Something new');
+      return same;
+    },
+    { text: 'Read it.' },
+  ]);
+  await turn(sessionId, model);
+  expect(model.requests).toHaveLength(4);
+  expect(JSON.stringify(model.requests[3].messages)).toContain('Something new');
+});
+
+test('two steps that alternate without any change stop the session', async () => {
+  const agent = await seed();
+  const sessionId = await start(agent);
+  const model = scripted(
+    Array.from({ length: 6 }, (_, index): Reply => ({
+      calls: [['update_plan', { plan: index % 2 ? 'One' : 'Two' }]],
+    })),
+  );
+  await turn(sessionId, model);
+  expect((await read(sessionId)).last_error).toContain('repeating the same step');
+});
+
+test('a new budget wakes the work that waited for the old one to renew', async () => {
+  const agent = await seed({ budgets: { monthlyRequests: 0 } });
+  const sessionId = await missionOf(agent.id);
+  await post(sessionId, 'external', 'one', 'Hello');
+  await turn(sessionId, scripted([]));
+  expect((await read(sessionId)).wake_at).toEqual(budgetRenewal('monthly-requests'));
+  await persistBudgets(actor, agent.id, (current) => ({ ...current, monthlyRequests: 100 }));
+  const model = scripted([{ text: 'Back at work.' }]);
+  expect(await turn(sessionId, model)).toBe(true);
+  expect(model.requests).toHaveLength(1);
+});
+
+test('a refusal for lack of credit or access keeps no reservation', async () => {
+  for (const status of [401, 402, 403]) {
+    const agent = await seed({ budgets: { dailySpendCents: 100 } });
+    const sessionId = await start(agent);
+    await turn(sessionId, scripted([{ status }, { status }]));
+    const [day] = await sql`SELECT requests, spend_micros FROM usage_counters
+      WHERE agent_id=${agent.id} AND period='day'`;
+    expect(day).toMatchObject({ requests: 0, spend_micros: '0' });
+  }
+});
+
+test('what arrives for a failed task goes to its parent instead of starting it again', async () => {
+  const agent = await seed();
+  const sessionId = await missionOf(agent.id);
+  const child = await openSession(
+    { id: agent.id, configurationId: agent.versionId },
+    { kind: 'child', simulated: false, parentId: sessionId },
+  );
+  const { job_id: jobId } = await read(child);
+  await abandonSession(child, jobId as string);
+  expect((await read(child)).status).toBe('failed');
+  await db().transaction((tx) =>
+    reportToSession(tx, child, { key: 'crawl', source: 'external', type: 'web.crawl', body: 'x' }),
+  );
+  expect((await read(child)).status).toBe('failed');
+  const heard = await sql`SELECT type FROM session_inbox WHERE session_id=${sessionId}
+    ORDER BY created_at`;
+  expect(heard.map(({ type }) => type as string)).toEqual(['delegate.failed', 'web.crawl']);
+});
+
+test('a summary is asked to keep the administrator’s instructions and open events', () => {
+  expect(summaryInstructions).toContain('instruction from the administrator that still holds');
+  expect(summaryInstructions).toContain('event that still needs an answer');
 });

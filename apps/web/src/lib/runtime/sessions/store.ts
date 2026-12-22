@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import type { ModelMessage } from 'ai';
-import { and, asc, eq, gte, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 
 import { db, type Tx } from '@/lib/db';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
@@ -26,6 +26,19 @@ import {
  */
 
 const MISSION_RETRY_MS = 60 * 60_000;
+export const BUDGET_WAIT = 'Waiting for the budget to renew.';
+/** What one step shows of a full inbox. The rest follows in the next ones. */
+const INBOX_EVENTS = 50;
+const INBOX_CHARS = 60_000;
+
+/** For a call that a worker never finished. */
+export const unknownOutcome = {
+  result: {
+    status: 'unknown',
+    message:
+      'This was interrupted and may or may not have taken effect. Check before you try it again.',
+  },
+};
 
 /** Another worker took the session, or it ended. Whoever sees this has nothing left to do. */
 export class SessionLostError extends Error {
@@ -137,7 +150,9 @@ export async function createSession(
  */
 export async function postEvent(tx: Tx, sessionId: string, event: SessionEvent) {
   const session = await lock(tx, sessionId);
-  if (!session || session.status === 'ended') return 'ended' as const;
+  // A failed task has already reported, so its parent hears of whatever comes later.
+  if (!session || session.status === 'ended' || (session.status === 'failed' && session.parentId))
+    return 'ended' as const;
   const [posted] = await tx
     .insert(sessionInbox)
     .values({ sessionId, ...event, body: storable(event.body) })
@@ -302,14 +317,27 @@ export async function appendEntry(
 const waiting = (sessionId: string) =>
   and(eq(sessionInbox.sessionId, sessionId), isNull(sessionInbox.deliveredSeq));
 
-/** Move waiting events into the log. `timer` notes a wake-up that nothing else explains. */
+/**
+ * Move waiting events into the log. `timer` notes a wake-up that nothing else explains. After a
+ * long pause there can be more than a model can read at once, so each step takes the oldest that
+ * fit, and the administrator's before all others.
+ */
 export async function readInbox(id: string, token: string, timer: boolean) {
   await withSession(id, token, async (tx, session) => {
-    const events = await tx
+    const oldest = await tx
       .select()
       .from(sessionInbox)
       .where(waiting(id))
-      .orderBy(asc(sessionInbox.createdAt), asc(sessionInbox.id));
+      .orderBy(
+        sql`${sessionInbox.source} <> 'administrator'`,
+        asc(sessionInbox.createdAt),
+        asc(sessionInbox.id),
+      )
+      .limit(INBOX_EVENTS);
+    let chars = 0;
+    const events = oldest
+      .filter(({ body }, index) => (chars += body.length) <= INBOX_CHARS || index === 0)
+      .toSorted((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
     if (!events.length && !timer) return;
     const text = events.length
       ? events.map(renderEvent).join('\n\n')
@@ -425,11 +453,17 @@ export async function markCall(
 export async function sleepSession(
   id: string,
   token: string,
-  options: { at?: Date; reason: string; error?: string; failures?: number },
+  options: {
+    at?: Date;
+    reason: string;
+    error?: string;
+    failures?: number;
+    /** Waiting events cannot help while the budget or the model is unavailable. */
+    unavailable?: boolean;
+  },
 ) {
   return await withSession(id, token, async (tx, session) => {
-    // Waiting events cannot help while the budget or the model is unavailable.
-    if (!options.error || !options.at) {
+    if (!options.unavailable) {
       const [unread] = await tx
         .select({ id: sessionInbox.id })
         .from(sessionInbox)
@@ -495,6 +529,12 @@ export async function closeSession(
       if (session?.executionToken !== holder) throw new SessionLostError();
     } else if (session?.jobId !== holder.jobId) return;
     if (!session || session.status === 'ended' || session.status === 'failed') return;
+    // The queue tried these again and again. Left open, they would stop the session for good.
+    if (typeof holder !== 'string')
+      await tx
+        .update(sessionToolCalls)
+        .set({ status: 'done', output: unknownOutcome })
+        .where(and(eq(sessionToolCalls.sessionId, id), ne(sessionToolCalls.status, 'done')));
     if (session.kind === 'mission') {
       // The mission goes on. Whatever is wrong needs time or an administrator.
       const at = new Date(Date.now() + MISSION_RETRY_MS);
@@ -569,6 +609,25 @@ export async function endSession(tx: Tx, id: string) {
 /** The queue gave up on the job that was running this session. */
 export async function abandonSession(id: string, jobId: string) {
   await closeSession(id, { error: 'The worker could not continue this session.' }, { jobId });
+}
+
+/** Called with the agent locked, once its budget has changed. */
+export async function wakeFromBudget(tx: Tx, agentId: string) {
+  const held = await tx
+    .select()
+    .from(agentSessions)
+    .where(
+      and(
+        eq(agentSessions.agentId, agentId),
+        eq(agentSessions.status, 'sleeping'),
+        eq(agentSessions.wakeReason, BUDGET_WAIT),
+        sql`${agentSessions.lastError} IS NOT NULL AND ${agentSessions.wakeAt} > now()`,
+      ),
+    )
+    // Parents first, the order in which a finishing child locks them.
+    .orderBy(asc(agentSessions.createdAt))
+    .for('update');
+  for (const session of held) await wake(tx, session);
 }
 
 /** Queue open sessions whose job is gone: after a resume, or after a worker let one go. */

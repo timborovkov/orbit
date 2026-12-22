@@ -77,9 +77,11 @@ export function windowEnd(at: Date, window: TimeWindow, timeZone: string) {
     ? now.time >= window.start || now.time < window.end
     : now.time >= window.start && now.time < window.end;
   if (!inside) return;
-  return fromLocal(
+  const end = fromLocal(
     overnight && now.time >= window.start ? addDays(now.day, 1) : now.day,
     window.end,
     timeZone,
   );
+  // An hour that clocks repeat shows times inside the window again after it has ended.
+  return end > at ? end : undefined;
 }

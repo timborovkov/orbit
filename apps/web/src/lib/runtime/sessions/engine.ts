@@ -22,6 +22,7 @@ import { routineGuidance } from '@/lib/runtime/sessions/guidance';
 import { callSessionModel } from '@/lib/runtime/sessions/model';
 import {
   appendEntry,
+  BUDGET_WAIT,
   callsOf,
   closeSession,
   loadSession,
@@ -36,6 +37,7 @@ import {
   storable,
   type StoredCall,
   takeSession,
+  unknownOutcome,
   withSession,
   yieldSession,
 } from '@/lib/runtime/sessions/store';
@@ -55,7 +57,9 @@ import { actionIntents, agents, configurations } from '@/lib/schema';
 const TURN_STEPS = 8;
 const TURN_MS = 120_000;
 const MAX_RESULT_CHARS = 20_000;
-/** Identical steps with identical results before the engine stops the loop itself. */
+/** Shared by the calls of one step, which cannot be summarised apart from each other. */
+const MAX_STEP_CHARS = 100_000;
+/** Rounds of one step, or of two in turn, with identical results before the engine stops them. */
 const MAX_REPEATS = 3;
 const MAX_FAILURES = 5;
 /** A mission never just stops: an agent that names no wake time looks at its work again by then. */
@@ -222,7 +226,8 @@ async function act(
   signal: AbortSignal,
 ) {
   const outcomes: ToolOutcome[] = [];
-  for (const call of calls) outcomes.push(await runCall(session, token, call, tools, signal));
+  const room = Math.min(MAX_RESULT_CHARS, Math.floor(MAX_STEP_CHARS / calls.length));
+  for (const call of calls) outcomes.push(await runCall(session, token, call, tools, signal, room));
   const message: ToolModelMessage = {
     role: 'tool',
     content: calls.map((call, index) => ({
@@ -261,20 +266,13 @@ async function runCall(
   call: StoredCall,
   tools: readonly SessionTool[],
   signal: AbortSignal,
+  room: number,
 ): Promise<ToolOutcome> {
   if (call.status === 'done') return call.output as ToolOutcome;
-  const outcome = limited(await perform(session, token, call, tools, signal));
+  const outcome = limited(await perform(session, token, call, tools, signal), room);
   await markCall(token, call, { status: 'done', output: outcome });
   return outcome;
 }
-
-const unknownOutcome = {
-  result: {
-    status: 'unknown',
-    message:
-      'This was interrupted and may or may not have taken effect. Check before you try it again.',
-  },
-};
 
 async function perform(
   session: Session,
@@ -393,6 +391,15 @@ async function deliver(
       tx,
     );
     await proposal.onRecorded?.(verdict.intentId);
+    if (verdict.decision === 'needs-approval' && !verdict.created)
+      return {
+        result: {
+          status: 'already waiting for approval',
+          actionId: verdict.intentId,
+          message:
+            'Your earlier proposal for this target waits unchanged. Withdraw it first if you want to replace it.',
+        },
+      };
     if (verdict.decision !== 'allow') return refusal(verdict);
     const [intent] = await tx
       .select()
@@ -408,26 +415,29 @@ async function deliver(
   });
 }
 
-function limited(outcome: ToolOutcome): ToolOutcome {
+function limited(outcome: ToolOutcome, room: number): ToolOutcome {
   const text = JSON.stringify(outcome.result ?? null);
   return {
     ...outcome,
     result:
-      text.length <= MAX_RESULT_CHARS
+      text.length <= room
         ? storable(outcome.result)
-        : storable({ truncated: true, text: text.slice(0, MAX_RESULT_CHARS) }),
+        : storable({ truncated: true, text: text.slice(0, room) }),
   };
 }
 
 async function isRepeating(sessionId: string, seq: number) {
-  const signatures = [];
-  // A step's calls and its results are consecutive entries.
-  for (let index = 0; index < MAX_REPEATS; index++) {
-    const calls = await callsOf(sessionId, seq - index * 2);
-    if (!calls.length) return false;
-    signatures.push(JSON.stringify(calls.map(({ tool, input, output }) => [tool, input, output])));
+  const steps: string[] = [];
+  for (const period of [1, 2]) {
+    // A step's calls and its results are consecutive entries.
+    while (steps.length < period * MAX_REPEATS) {
+      const calls = await callsOf(sessionId, seq - steps.length * 2);
+      if (!calls.length) return false;
+      steps.push(JSON.stringify(calls.map(({ tool, input, output }) => [tool, input, output])));
+    }
+    if (steps.every((step, index) => step === steps[index % period])) return true;
   }
-  return new Set(signatures).size === 1;
+  return false;
 }
 
 /** The first moment a used-up budget is available again. Budgets renew on UTC days and months. */
@@ -455,8 +465,9 @@ async function stopAfterError(id: string, token: string, error: unknown) {
     }
     await sleepSession(id, token, {
       at: budgetRenewal(error.kind),
-      reason: 'Waiting for the budget to renew.',
+      reason: BUDGET_WAIT,
       error: error.message,
+      unavailable: true,
     });
     return;
   }
@@ -479,5 +490,6 @@ async function stopAfterError(id: string, token: string, error: unknown) {
     reason: 'Trying the model again.',
     error: error.message,
     failures,
+    unavailable: true,
   });
 }
