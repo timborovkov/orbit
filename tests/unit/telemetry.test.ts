@@ -342,6 +342,24 @@ describe('session spans', () => {
     expect(JSON.stringify(root?.attributes)).toContain(configurationId);
   });
 
+  test('only tries and evaluations may record what was written, and only when asked', async () => {
+    installTestTelemetry();
+    process.env.LANGFUSE_PUBLIC_KEY = 'pk-lf-fixture';
+    process.env.LANGFUSE_SECRET_KEY = 'sk-lf-fixture';
+    const recorded = async (capture: string) => {
+      process.env.LANGFUSE_CAPTURE_CONTENT = capture;
+      const kinds: string[] = [];
+      for (const kind of ['mission', 'admin_chat', 'child', 'playground', 'evaluation'])
+        await traceModelCall({ ...session, kind }, 'test/model', async (telemetry) => {
+          if (telemetry.recordInputs || telemetry.recordOutputs) kinds.push(kind);
+          return {};
+        });
+      return kinds;
+    };
+    expect(await recorded('false')).toEqual([]);
+    expect(await recorded('true')).toEqual(['playground', 'evaluation']);
+  });
+
   test('a failed call is marked, without its error text, and is not made again', async () => {
     installTestTelemetry();
     let calls = 0;

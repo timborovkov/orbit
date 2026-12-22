@@ -174,8 +174,17 @@ export async function resetTestTelemetry() {
   }
 }
 
-async function aiSdkTelemetry(functionId: string): Promise<TelemetryOptions> {
-  const options = { isEnabled: true, recordInputs: false, recordOutputs: false, functionId };
+async function aiSdkTelemetry(kind: string): Promise<TelemetryOptions> {
+  // Real work, private chats and what they delegate hold private correspondence.
+  const content =
+    ['playground', 'evaluation'].includes(kind) &&
+    observability().langfuse?.captureContent === true;
+  const options = {
+    isEnabled: true,
+    recordInputs: content,
+    recordOutputs: content,
+    functionId: `orbit.${kind}`,
+  };
   try {
     const { LangfuseVercelAiSdkIntegration } = await import('@langfuse/vercel-ai-sdk');
     const tracer = await getTracer();
@@ -198,8 +207,8 @@ async function aiSdkTelemetry(functionId: string): Promise<TelemetryOptions> {
 }
 
 /**
- * Trace one model call of an agent's session. Langfuse groups the calls of a session. The prompt
- * holds private correspondence and memory, so it is never recorded. Tracing never affects the call.
+ * Trace one model call of an agent's session. Langfuse groups the calls of a session. Tracing never
+ * affects the call.
  */
 export async function traceModelCall<
   T extends { inputTokens?: number; outputTokens?: number; costMicros?: number },
@@ -237,7 +246,7 @@ export async function traceModelCall<
   );
   const start = performance.now();
   try {
-    const telemetry = await aiSdkTelemetry(`orbit.${session.kind}`);
+    const telemetry = await aiSdkTelemetry(session.kind);
     const result = await context.with(trace.setSpan(ROOT_CONTEXT, span), () => call(telemetry));
     const usage = {
       'orbit.duration_ms': Math.round(performance.now() - start),
