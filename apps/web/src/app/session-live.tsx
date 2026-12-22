@@ -111,7 +111,7 @@ export function SessionProgress({ session, lost }: { session: SessionView; lost:
       {working && !session.preview && (
         <div className="playground-status" role="status">
           <Loader />
-          <span>{session.status === 'awake' ? 'Working on it…' : 'Starting…'}</span>
+          <span>{session.waiting.length ? 'Starting…' : 'Working on it…'}</span>
         </div>
       )}
       {!working && session.wakeAt && (
