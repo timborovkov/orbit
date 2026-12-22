@@ -2,7 +2,7 @@ import 'server-only';
 
 import { isDeepStrictEqual } from 'node:util';
 
-import { and, desc, eq, isNotNull } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
 
 import { requireAdmin } from '@/lib/auth';
 import { configurationDiff } from '@/lib/configuration-diff';
@@ -28,7 +28,6 @@ import {
   audit,
   configurations,
   credentials,
-  discoveryCursors,
   templates,
 } from '@/lib/schema';
 import { loadModelCatalog } from '@/lib/server/model-catalog';
@@ -85,13 +84,10 @@ export async function persistConfigurationSection(
       )
     )
       return { changed: true as const };
-    await saveNextConfiguration(
-      tx,
-      actor,
-      current,
-      { ...configSchema.parse(current.config), ...values },
-      { resetDiscovery: section === 'discovery' },
-    );
+    await saveNextConfiguration(tx, actor, current, {
+      ...configSchema.parse(current.config),
+      ...values,
+    });
     return { version: current.version + 1 };
   });
 }
@@ -134,7 +130,6 @@ export async function saveNextConfiguration(
   current: NonNullable<Awaited<ReturnType<typeof lockConfiguration>>>,
   config: AgentConfig,
   options: {
-    resetDiscovery?: boolean;
     keepDraftHold?: boolean;
     /** Which actions ask first from this version on. Unchanged when left out. */
     approvalTools?: string[];
@@ -166,21 +161,6 @@ export async function saveNextConfiguration(
   }
   if (agent.pinnedConfigurationId) return;
   await configurationActivated(tx, agentId, current.config, config, version + 1);
-  // A new query can match posts above the old window's descending boundary.
-  // Resume at the last completed cursor and let source-event deduplication
-  // handle already-consumed matches from the interrupted window.
-  if (options.resetDiscovery !== false) {
-    await tx
-      .update(discoveryCursors)
-      .set({ untilId: null, highWaterId: null })
-      .where(
-        and(
-          eq(discoveryCursors.agentId, agentId),
-          eq(discoveryCursors.provider, 'x'),
-          isNotNull(discoveryCursors.untilId),
-        ),
-      );
-  }
   await tx
     .update(agents)
     .set({
@@ -218,10 +198,6 @@ export async function releaseDraftHold(
       ...approvalSettings,
     })
     .where(eq(agents.id, agent.id));
-  await tx
-    .update(discoveryCursors)
-    .set({ untilId: null, highWaterId: null })
-    .where(and(eq(discoveryCursors.agentId, agent.id), eq(discoveryCursors.provider, 'x')));
   await tx.insert(audit).values({
     actor,
     action: `${agent.id}: Following latest at v${version} after an administrator save ended the draft hold`,

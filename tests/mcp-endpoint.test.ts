@@ -159,7 +159,6 @@ afterAll(async () => {
   await sql`DELETE FROM simulation_runs WHERE agent_id = ${agentId}`;
   await sql`DELETE FROM jobs WHERE payload->>'agentId' = ${agentId}`;
   await sql`DELETE FROM agent_credentials WHERE agent_id = ${agentId}`;
-  await sql`DELETE FROM discovery_cursors WHERE agent_id = ${agentId}`;
   await sql`DELETE FROM agent_configurations WHERE agent_id = ${agentId}`;
   await sql`DELETE FROM agents WHERE id = ${agentId}`;
   await sql`DELETE FROM audit WHERE actor IN (${reader.actor}, ${operator.actor}, ${admin.actor}, ${tokenAdmin})`;

@@ -1,7 +1,7 @@
 import { FIXTURE_X_POSTS, FIXTURE_X_REPLY_POST } from '@/lib/runtime/x/fixture';
 import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 import { X_DISCOVERY_ACTOR, X_PROVIDER } from '@/lib/runtime/x/types';
-import { discoveryCursors, recipientConsents, runs, sourceEvents } from '@/lib/schema';
+import { recipientConsents, runs, sourceEvents } from '@/lib/schema';
 import {
   DEMO_ACTOR,
   DEMO_AGENTS,
@@ -20,19 +20,6 @@ export const discoveryModule: SeedModule = {
   async apply({ tx, now }) {
     const agentId = DEMO_AGENTS.john;
     const [found] = FIXTURE_X_POSTS.filter((post) => post.id === '1002');
-
-    await tx
-      .insert(discoveryCursors)
-      .values({
-        agentId,
-        provider: X_PROVIDER,
-        sinceId: '1002',
-        lastPolledAt: now,
-        lastStatus: 'ok',
-        lastError: null,
-        updatedAt: now,
-      })
-      .onConflictDoNothing();
 
     await tx
       .insert(runs)

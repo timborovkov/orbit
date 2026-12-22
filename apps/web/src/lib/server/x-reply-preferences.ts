@@ -165,13 +165,7 @@ export async function applyXReplyPreference(
     }
     const saved = await Promise.allSettled(
       updates.map(({ current, config }) =>
-        saveNextConfiguration(
-          tx,
-          actor,
-          current,
-          { ...current.config, [field]: config[field] },
-          { resetDiscovery: false },
-        ),
+        saveNextConfiguration(tx, actor, current, { ...current.config, [field]: config[field] }),
       ),
     );
     const failure = saved.find((result) => result.status === 'rejected');

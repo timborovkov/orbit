@@ -114,7 +114,6 @@ afterAll(async () => {
   await sql`DELETE FROM agent_mcp_connections WHERE agent_id IN ${sql(agentIds)}`;
   await sql`DELETE FROM simulation_runs WHERE agent_id IN ${sql(agentIds)}`;
   await sql`DELETE FROM jobs WHERE payload->>'agentId' IN ${sql(agentIds)}`;
-  await sql`DELETE FROM discovery_cursors WHERE agent_id IN ${sql(agentIds)}`;
   await sql`DELETE FROM agent_configurations WHERE agent_id IN ${sql(agentIds)}`;
   await sql`DELETE FROM agents WHERE id IN ${sql(agentIds)}`;
   await sql`DELETE FROM skills WHERE id IN ${sql([skillId, ...createdSkills])}`;

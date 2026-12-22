@@ -228,8 +228,6 @@ export const xReplyCredentials = pgTable('x_reply_credentials', {
   ownRepliesPolledAt: timestamp('own_replies_polled_at', { withTimezone: true }),
   mentionsPolledAt: timestamp('mentions_polled_at', { withTimezone: true }),
   mentionsPollResult: text('mentions_poll_result'),
-  postIntervalHours: integer('post_interval_hours'),
-  postAutomatic: boolean('post_automatic').default(false).notNull(),
   postPublicMaterial: text('post_public_material').default('').notNull(),
 });
 
@@ -1422,24 +1420,6 @@ export const personMemoryEvidence = pgView('person_memory_evidence', {
   agentId: uuid('agent_id').notNull(),
   personId: uuid('person_id').notNull(),
 }).existing();
-
-export const discoveryCursors = pgTable(
-  'discovery_cursors',
-  {
-    agentId: uuid('agent_id')
-      .notNull()
-      .references(() => agents.id, { onDelete: 'cascade' }),
-    provider: text('provider').$type<SourceEventProvider>().notNull(),
-    untilId: text('until_id'),
-    highWaterId: text('high_water_id'),
-    sinceId: text('since_id'),
-    lastPolledAt: timestamp('last_polled_at', { withTimezone: true }),
-    lastStatus: text('last_status').notNull().default('idle'),
-    lastError: text('last_error'),
-    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
-  },
-  (table) => [primaryKey({ columns: [table.agentId, table.provider] })],
-);
 
 /** What agents followed up on before they had schedules. Only the activity history reads it. */
 export const followUps = pgTable('follow_ups', {

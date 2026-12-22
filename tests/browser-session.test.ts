@@ -21,7 +21,7 @@ import {
 } from '@/lib/runtime/browser/session';
 import {
   loadBrowserAccount,
-  loadBrowserProfile,
+  openBrowserProfile,
   resolveBrowserSite,
   saveBrowserProfile,
 } from '@/lib/runtime/browser/store';
@@ -631,14 +631,13 @@ test('removing one site’s account signs the agent out of that site only', asyn
     .context()
     .addCookies([cookie('auth_token', '.x.com'), cookie('reddit_session', '.reddit.com')]);
   await session.close(true);
-  expect((await loadBrowserProfile(agentId))?.cookies?.map(({ name }) => name).sort()).toEqual([
-    'auth_token',
-    'reddit_session',
-  ]);
+  expect(
+    (await openBrowserProfile(agentId)).state?.cookies?.map(({ name }) => name).sort(),
+  ).toEqual(['auth_token', 'reddit_session']);
   expect(await removeBrowserAccount(actor, agentId, 'x')).toMatchObject({
     message: expect.any(String),
   });
-  expect((await loadBrowserProfile(agentId))?.cookies?.map(({ name }) => name)).toEqual([
+  expect((await openBrowserProfile(agentId)).state?.cookies?.map(({ name }) => name)).toEqual([
     'reddit_session',
   ]);
 }, 60_000);
@@ -655,7 +654,7 @@ test('removing an account while its session is open still signs the agent out', 
   await removeBrowserAccount(actor, agentId, 'x');
   // The task finishes after the removal and saves what its browser still holds.
   await session.close(true);
-  expect((await loadBrowserProfile(agentId))?.cookies?.map(({ name }) => name)).toEqual([
+  expect((await openBrowserProfile(agentId)).state?.cookies?.map(({ name }) => name)).toEqual([
     'reddit_session',
   ]);
 }, 60_000);
@@ -1344,7 +1343,9 @@ test('the open web is read-only, cannot open the agent’s sites and keeps no co
     await web.close();
   }
   expect(writes('/subscribe')).toEqual([]);
-  const domains = ((await loadBrowserProfile(agentId))?.cookies ?? []).map(({ domain }) => domain);
+  const domains = ((await openBrowserProfile(agentId)).state?.cookies ?? []).map(
+    ({ domain }) => domain,
+  );
   expect(domains).toContain('example.com');
   expect(domains.some((domain) => domain.includes('example.net'))).toBe(false);
 });
@@ -1409,7 +1410,7 @@ test('a subdomain site keeps the sign-in its parent domain sets, and nothing els
     ],
     origins: [],
   });
-  const names = ((await loadBrowserProfile(agentId))?.cookies ?? []).map(({ name }) => name);
+  const names = ((await openBrowserProfile(agentId)).state?.cookies ?? []).map(({ name }) => name);
   expect(names.sort()).toEqual(['forum', 'session']);
 });
 
@@ -1730,7 +1731,7 @@ test('removing a subdomain site’s account keeps the parent domain’s cookies'
     origins: [],
   });
   await removeBrowserAccount(actor, agentId, 'forum.example.com');
-  const names = ((await loadBrowserProfile(agentId))?.cookies ?? []).map(({ name }) => name);
+  const names = ((await openBrowserProfile(agentId)).state?.cookies ?? []).map(({ name }) => name);
   expect(names).toEqual(['session']);
 });
 

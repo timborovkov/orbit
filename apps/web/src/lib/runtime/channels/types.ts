@@ -35,7 +35,7 @@ export interface ChannelAction {
   /** Retry only while a provider can still deduplicate an earlier attempt. */
   idempotencyWindowMs?: number;
   consentScope?: ConsentScope;
-  /** Compatibility for already-queued jobs and their workers. */
+  /** A job type of its own. Other actions share one. */
   jobType?: string;
   legacyReferences?: (
     intent: ActionIntent,

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import postgres from 'postgres';
 
-import { chooseMode, chooseOption, openRoutine } from './workspace-nav';
+import { chooseMode, openRoutine } from './workspace-nav';
 
 const sql = postgres(
   process.env.TEST_DATABASE_URL ?? 'postgres://orbit:orbit_dev@localhost:5432/orbit_test',

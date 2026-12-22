@@ -9,7 +9,6 @@ import {
   audit,
   configurations,
   credentials,
-  discoveryCursors,
   doNotContact,
   emailMailboxes,
   emailMessages,
@@ -58,31 +57,6 @@ const demoAuditIds = Object.values(DEMO_AUDIT);
 const demoAgentIds = [...DEMO_AGENT_IDS];
 const demoKnowledgeDocIds = [...DEMO_KNOWLEDGE_DOC_IDS];
 
-/**
- * Whether a job row belongs to the demo seed: `orbit-demo:` keys, and runtime jobs whose payload
- * references a demo agent, session, run or knowledge document.
- */
-export function isDemoOwnedJob(job: {
-  idempotencyKey: string | null;
-  payload: Record<string, unknown>;
-}): boolean {
-  if (job.idempotencyKey?.startsWith('orbit-demo:')) return true;
-  const runId = typeof job.payload.runId === 'string' ? job.payload.runId : null;
-  const agentId = typeof job.payload.agentId === 'string' ? job.payload.agentId : null;
-  const sessionId = typeof job.payload.sessionId === 'string' ? job.payload.sessionId : null;
-  const documentId = typeof job.payload.documentId === 'string' ? job.payload.documentId : null;
-  if (runId && (demoRunIds as readonly string[]).includes(runId)) return true;
-  if (agentId && (demoAgentIds as readonly string[]).includes(agentId)) return true;
-  if (documentId && (demoKnowledgeDocIds as readonly string[]).includes(documentId)) return true;
-  if (sessionId && (demoMissionIds as readonly string[]).includes(sessionId)) return true;
-  const comparisonId =
-    typeof job.payload.comparisonId === 'string' ? job.payload.comparisonId : null;
-  if (comparisonId && (DEMO_EVAL_COMPARISON_IDS as readonly string[]).includes(comparisonId)) {
-    return true;
-  }
-  return false;
-}
-
 function sqlTextInList(column: ReturnType<typeof sql>, values: readonly string[]) {
   return sql`${column} IN (${sql.join(
     values.map((value) => sql`${value}`),
@@ -120,7 +94,6 @@ export async function resetDemoData(ctx: SeedContext): Promise<void> {
 
   await tx.delete(sourceEvents).where(inArray(sourceEvents.id, [...DEMO_SOURCE_EVENT_IDS]));
   await tx.delete(sourceEvents).where(inArray(sourceEvents.agentId, demoAgentIds));
-  await tx.delete(discoveryCursors).where(inArray(discoveryCursors.agentId, demoAgentIds));
 
   await tx.delete(emailMessages).where(inArray(emailMessages.agentId, demoAgentIds));
   await tx.delete(emailThreads).where(inArray(emailThreads.agentId, demoAgentIds));

@@ -113,17 +113,6 @@ export async function enqueueJob(store: Store, input: EnqueueInput): Promise<Job
   return mapJob(inserted);
 }
 
-export async function enqueueJobInTransaction(
-  input: EnqueueInput,
-  work: (tx: Tx, job: JobRecord) => Promise<void>,
-): Promise<JobRecord> {
-  return await db().transaction(async (tx) => {
-    const job = await enqueueJob(tx, input);
-    await work(tx, job);
-    return job;
-  });
-}
-
 /**
  * Claim pending (or expired-lease) jobs with FOR UPDATE SKIP LOCKED.
  * Contending workers never block each other on the same rows.

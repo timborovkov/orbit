@@ -63,10 +63,6 @@ export async function openBrowserProfile(agentId: string) {
   };
 }
 
-export async function loadBrowserProfile(agentId: string) {
-  return (await openBrowserProfile(agentId)).state;
-}
-
 /** The agent's sites: the built-in ones, the domains an administrator added, and open web. */
 export async function loadAgentBrowserSites(
   agentId: string,

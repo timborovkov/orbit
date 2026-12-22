@@ -6,7 +6,6 @@ import { redirect } from 'next/navigation';
 import { z } from 'zod';
 
 import { checkOrigin, requireAdmin } from '@/lib/auth';
-import { xPublishingSettings } from '@/lib/runtime/x/publication-input';
 import { xUserAccessToken } from '@/lib/runtime/x/reply-input';
 import {
   connectXReplyAccount,
@@ -72,7 +71,7 @@ export async function updateXPublicMaterial(form: FormData) {
     .object({
       agentId: z.uuid(),
       connectionId: z.uuid(),
-      postPublicMaterial: xPublishingSettings.shape.postPublicMaterial,
+      postPublicMaterial: z.string().trim().max(4000),
     })
     .safeParse(Object.fromEntries(form));
   if (!input.success) return { error: 'Keep the public facts under 4,000 characters.' };

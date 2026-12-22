@@ -7,7 +7,6 @@ import {
   claimJobs,
   completeJob,
   enqueueJob,
-  enqueueJobInTransaction,
   failJob,
   heartbeatJob,
   recoverExpiredLeases,
@@ -135,14 +134,11 @@ test('retries with backoff and dead-letter after max attempts', async () => {
 });
 
 test('idempotency keys reuse the same job row', async () => {
-  const first = await enqueueJobInTransaction(
-    {
-      type: `${prefix}.idem`,
-      payload: { a: 1 },
-      idempotencyKey: `${prefix}:idem`,
-    },
-    async () => {},
-  );
+  const first = await enqueueJob(db(), {
+    type: `${prefix}.idem`,
+    payload: { a: 1 },
+    idempotencyKey: `${prefix}:idem`,
+  });
   const second = await enqueueJob(db(), {
     type: `${prefix}.idem`,
     payload: { a: 2 },

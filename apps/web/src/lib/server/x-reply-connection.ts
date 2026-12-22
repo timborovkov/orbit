@@ -197,8 +197,6 @@ async function saveConnection(
           ownRepliesHighWaterId: null,
           ownRepliesPollResult: null,
           ownRepliesPolledAt: null,
-          postIntervalHours: null,
-          postAutomatic: false,
           postPublicMaterial: '',
         }),
     subscriptionType: account.subscription_type ?? null,

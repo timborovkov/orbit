@@ -118,7 +118,6 @@ export async function persistRoutineSetting(
         },
       },
       {
-        resetDiscovery: false,
         ...(allowed && {
           approvalTools:
             choice === 'ask'

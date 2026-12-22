@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { randomUUID } from 'node:crypto';
 
 import {
   assertSafeToSeed,
@@ -18,8 +17,7 @@ import {
   demoKnowledgeDocuments,
   demoRuns,
 } from '@/lib/seed/catalog';
-import { DEMO_CONFIGS, DEMO_RUNS } from '@/lib/seed/ids';
-import { isDemoOwnedJob } from '@/lib/seed/reset';
+import { DEMO_CONFIGS } from '@/lib/seed/ids';
 
 describe('demo seed guards', () => {
   test('accepts loopback development databases', () => {
@@ -162,23 +160,6 @@ describe('demo seed idempotency and markers', () => {
     expect(names).toContain('credentials');
     expect(names).toContain('controls');
     expect(names).toContain('discovery');
-  });
-});
-
-describe('demo seed reset job ownership', () => {
-  const owned = (payload: Record<string, unknown>, idempotencyKey: string | null = null) =>
-    isDemoOwnedJob({ idempotencyKey, payload });
-
-  test('includes whatever the runtime queued for a demo agent, session or run', () => {
-    expect(owned({ agentId: DEMO_AGENTS.sarah, sessionId: randomUUID() })).toBe(true);
-    expect(owned({ runId: DEMO_RUNS.sarahSucceeded })).toBe(true);
-    expect(owned({}, 'orbit-demo:anything')).toBe(true);
-  });
-
-  test('excludes unrelated agents, sessions and runs', () => {
-    expect(
-      owned({ agentId: randomUUID(), sessionId: randomUUID(), runId: randomUUID() }, 'other'),
-    ).toBe(false);
   });
 });
 

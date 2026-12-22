@@ -107,7 +107,7 @@ export async function prepareEmailDelivery(
   };
 }
 
-/** Compatibility entry point for integrations injecting a Resend transport. */
+/** Deliver one email through the given transport. The worker sends through Resend's own. */
 export function processEmailSendJob(
   job: JobRecord,
   signal: AbortSignal,
