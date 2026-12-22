@@ -854,21 +854,25 @@ questions in order: what an agent can do, where you run agents, what goes into o
 how much freedom it gets. Lead with worked examples such as John, Nora, Sarah and Maya rather
 than feature lists.
 
-One scene stays behind the page: the planet is the business, satellites are agents and
-peach figures are people. Scrolling moves the camera, and each section borrows an agent to
-show its point. Keep lilac, orchid, cyan and blue for agents and peach for people only, so the two
-never blur together. Motion must explain something: a step in a story, a part joining an
-agent, or a message being stopped, held or sent.
+The page should read as a calm product page. It scrolls normally: nothing is pinned, animated
+by scrolling or played automatically. The planet with its orbiting agents is the one
+decorative moment and stays in the opening. It has a pause button, stops when it leaves the
+screen, and holds still under reduced motion. Everything below it is flat, left-aligned and
+static, with one surface colour, hairline borders and 8 to 12px corners.
 
-Mona Sans is the only typeface apart from the clone command, chosen to match the wide
-wordmark. Headlines use its expanded width with only slight negative tracking; body text
-uses the normal width. Sentence case throughout, and no text smaller than 15px.
+Lilac, orchid, cyan and blue identify agents, and peach identifies people. Use them for
+avatars and small markers, not large fills. Mona Sans is the only typeface apart from the
+clone command. Headlines are slightly expanded to match the wordmark. Use sentence case
+throughout, and no page text smaller than 16px apart from avatar initials and the names on
+the planet.
+
+Design for phones first. Copy comes before the planet, examples are chosen from a two-by-two
+grid, and the console shows real phone screenshots instead of shrunken desktop ones.
 
 Claims must match what Orbit does today, and the console images are real screens of the demo
-seed. Replace them when the console changes. The page links to GitHub and never offers a
-sign-up. Pause agents stops the motion, and reduced motion shows still frames. Keep text off
-the lit planet. Chrome checks covered 360, 390, 1180 and 1440px, every story, the console
-and freedom switches, approve, reject, pause, keyboard use and reduced motion.
+seed. Replace both sizes when the console changes. The page links to GitHub and never offers
+a sign-up. Chrome checks covered 320, 390, 768, 1024 and 1440px, every example and console
+screen, pause, keyboard use, reduced motion and the page without scripts.
 
 ## Design review and verification
 

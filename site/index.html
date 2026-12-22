@@ -28,451 +28,446 @@
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
-    <canvas id="planet" aria-hidden="true"></canvas>
-    <canvas id="scene" aria-hidden="true"></canvas>
-
     <header>
-      <a class="brand" href="#main"
-        ><img src="assets/logo.svg" alt="Orbit" width="118" height="34"
-      /></a>
-      <nav aria-label="Page">
-        <a class="section-link" href="#work">What agents do</a>
-        <a class="section-link" href="#console">The console</a>
-        <a class="section-link" href="#agent">Inside an agent</a>
-        <a class="section-link" href="#control">Control</a>
-        <button class="quiet" id="pause" type="button" aria-pressed="false" hidden>
-          Pause agents
-        </button>
-        <a class="quiet github" href="https://github.com/timborovkov/orbit">GitHub</a>
-      </nav>
+      <div class="wrap">
+        <a class="brand" href="#main"
+          ><img src="assets/logo.svg" alt="Orbit" width="111" height="32"
+        /></a>
+        <nav aria-label="Page">
+          <a class="section-link" href="#work">What agents do</a
+          ><a class="section-link" href="#console">The console</a
+          ><a class="section-link" href="#agent">Inside an agent</a
+          ><a class="section-link" href="#control">Control</a
+          ><a class="button second" href="https://github.com/timborovkov/orbit">GitHub</a>
+        </nav>
+      </div>
     </header>
-
     <main id="main" tabindex="-1">
       <section class="hero">
-        <div class="pin">
+        <canvas id="planet" aria-hidden="true"></canvas
+        ><canvas id="scene" aria-hidden="true"></canvas>
+        <div class="wrap">
           <div class="copy">
-            <h1>
-              <span class="line">AI agents that</span> <span class="line">work for your</span>
-              <span class="line">business</span>
-            </h1>
+            <h1>AI agents that work for your business</h1>
             <p class="lead">
-              Orbit is an open-source control centre for AI agents. Give one a name, an inbox and a
-              mission. It finds customers, talks to people on X, answers email and makes
-              introductions, day and night.
+              They find customers, talk to people on X, answer email and make introductions. Orbit
+              is the open-source control centre you run them from.
             </p>
             <div class="actions">
-              <a class="button" href="https://github.com/timborovkov/orbit">
-                <svg viewBox="0 0 16 16" width="20" height="20" aria-hidden="true">
+              <a class="button" href="https://github.com/timborovkov/orbit"
+                ><svg viewBox="0 0 16 16" width="20" height="20" aria-hidden="true">
                   <path
                     fill="currentColor"
                     d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.95-2.7-.95-.36-.92-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.81.06 1.23.83 1.23.83.72 1.23 1.88.87 2.34.67.07-.52.28-.88.51-1.08-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.22 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.66 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 0Z"
                   />
                 </svg>
-                View on GitHub
-              </a>
-              <a class="text-link" href="#work">See what they do</a>
+                View on GitHub</a
+              ><a class="text-link" href="#work">See what they do</a>
+            </div>
+          </div>
+          <div class="planet-slot"></div>
+        </div>
+        <button
+          class="pause"
+          id="pause"
+          type="button"
+          aria-pressed="false"
+          aria-label="Pause animation"
+          hidden
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path class="bars" d="M4 3h3v10H4zM9 3h3v10H9z" />
+            <path class="play" d="M5 3l8 5-8 5z" />
+          </svg>
+        </button>
+      </section>
+      <section id="work">
+        <div class="wrap">
+          <h2>What an agent can do</h2>
+          <p class="lead">
+            Each agent has a name, a job and accounts of its own. Here are four at work.
+          </p>
+          <div class="work">
+            <div class="jobs" id="jobs" role="group" aria-label="Choose an example" hidden>
+              <button type="button" data-view="win" aria-pressed="false" data-tint="cyan">
+                <b>Win customers</b
+                ><span
+                  >John finds people who need your product and starts the conversation.</span
+                ></button
+              ><button type="button" data-view="social" aria-pressed="false" data-tint="orchid">
+                <b>Talk on social</b
+                ><span
+                  >Nora posts on X, answers questions and chats in direct messages.</span
+                ></button
+              ><button type="button" data-view="email" aria-pressed="false" data-tint="blue">
+                <b>Answer email</b
+                ><span
+                  >Sarah answers customers from your documents and remembers them.</span
+                ></button
+              ><button type="button" data-view="connect" aria-pressed="false" data-tint="lilac">
+                <b>Connect people</b
+                ><span
+                  >Maya learns what people need and introduces those who can help each other.</span
+                >
+              </button>
+            </div>
+            <div class="stories" id="stories">
+              <article data-view="win" data-tint="cyan">
+                <h3>Win customers</h3>
+                <ol>
+                  <li class="person">
+                    <span class="face" aria-hidden="true">PN</span>
+                    <div>
+                      <p class="from"><b>Priya Nair</b> on X</p>
+                      <p>
+                        Our booking tool double-booked two clients today. What is everyone else
+                        using?
+                      </p>
+                    </div>
+                  </li>
+                  <li class="did">
+                    <span class="face" aria-hidden="true"></span>
+                    <p>John found this post, then checked page 4 of your product guide.</p>
+                  </li>
+                  <li class="agent">
+                    <span class="face" aria-hidden="true">J</span>
+                    <div>
+                      <p class="from"><b>John</b> replying to Priya</p>
+                      <p>
+                        That’s a rough day. Our shared calendars prevent exactly this: one booking
+                        blocks the slot for everyone. Want a quick demo?
+                      </p>
+                      <p class="status">Approved by you, then sent</p>
+                    </div>
+                  </li>
+                  <li class="agent">
+                    <span class="face" aria-hidden="true">J</span>
+                    <div>
+                      <p class="from"><b>John</b> three days later</p>
+                      <p>
+                        Hi Priya, still fighting your calendar? Happy to show you how ours works.
+                      </p>
+                      <p class="status">Waiting for your approval</p>
+                    </div>
+                  </li>
+                </ol>
+              </article>
+              <article data-view="social" data-tint="orchid">
+                <h3>Talk on social</h3>
+                <ol>
+                  <li class="agent">
+                    <span class="face" aria-hidden="true">N</span>
+                    <div>
+                      <p class="from"><b>Nora</b> posting on X</p>
+                      <p>
+                        New today: shared calendars sync with your phone. One booking, and the whole
+                        team’s week is up to date.
+                      </p>
+                    </div>
+                  </li>
+                  <li class="person">
+                    <span class="face" aria-hidden="true">SO</span>
+                    <div>
+                      <p class="from"><b>Sam Okafor</b> replying on X</p>
+                      <p>Nice! Does it work if we have two locations?</p>
+                    </div>
+                  </li>
+                  <li class="agent">
+                    <span class="face" aria-hidden="true">N</span>
+                    <div>
+                      <p class="from"><b>Nora</b> replying to Sam</p>
+                      <p>
+                        It does. Each location gets its own calendar, and you can see both side by
+                        side. How big is your team?
+                      </p>
+                    </div>
+                  </li>
+                  <li class="person">
+                    <span class="face" aria-hidden="true">SO</span>
+                    <div>
+                      <p class="from"><b>Sam Okafor</b> in a direct message</p>
+                      <p>Six of us. Can we bring our old bookings?</p>
+                    </div>
+                  </li>
+                  <li class="agent">
+                    <span class="face" aria-hidden="true">N</span>
+                    <div>
+                      <p class="from"><b>Nora</b> in a direct message</p>
+                      <p>You can, from a spreadsheet. Want the guide?</p>
+                    </div>
+                  </li>
+                </ol>
+              </article>
+              <article data-view="email" data-tint="blue">
+                <h3>Answer email</h3>
+                <ol>
+                  <li class="person">
+                    <span class="face" aria-hidden="true">LM</span>
+                    <div>
+                      <p class="from"><b>Leo Martins</b> by email</p>
+                      <p>Hi, I see two charges for December. Can you help?</p>
+                    </div>
+                  </li>
+                  <li class="did">
+                    <span class="face" aria-hidden="true"></span>
+                    <p>Sarah found the answer in section 3 of your billing FAQ.</p>
+                  </li>
+                  <li class="agent">
+                    <span class="face" aria-hidden="true">S</span>
+                    <div>
+                      <p class="from"><b>Sarah</b> replying to Leo</p>
+                      <p>
+                        Hi Leo, the second charge is a hold from your bank. It disappears within
+                        five days. If it doesn’t, tell me and I’ll bring in a colleague.
+                      </p>
+                      <p class="status">Approved by you, then sent</p>
+                    </div>
+                  </li>
+                  <li class="did">
+                    <span class="face" aria-hidden="true"></span>
+                    <p>Sarah will remember Leo and this question next time.</p>
+                  </li>
+                </ol>
+              </article>
+              <article data-view="connect" data-tint="lilac">
+                <h3>Connect people</h3>
+                <ol>
+                  <li class="person">
+                    <span class="face" aria-hidden="true">AC</span>
+                    <div>
+                      <p class="from"><b>Ana Costa</b> on X</p>
+                      <p>
+                        Looking for a designer who knows healthcare. We’re building an app for
+                        clinics.
+                      </p>
+                    </div>
+                  </li>
+                  <li class="did">
+                    <span class="face" aria-hidden="true"></span>
+                    <p>
+                      Maya matched Ana with Tom Reyes, who designs apps for hospitals. Both said yes
+                      to an introduction.
+                    </p>
+                  </li>
+                  <li class="agent">
+                    <span class="face" aria-hidden="true">M</span>
+                    <div>
+                      <p class="from"><b>Maya</b> emailing Ana and Tom</p>
+                      <p>
+                        Ana, meet Tom. Tom designs apps for hospitals, and Ana is building one for
+                        clinics. You two should talk.
+                      </p>
+                      <p class="status">Approved by you, then sent</p>
+                    </div>
+                  </li>
+                </ol>
+              </article>
             </div>
           </div>
         </div>
       </section>
-
-      <section class="work" id="work">
-        <div class="pin">
-          <h2><span class="line">What an agent can do</span></h2>
-          <div class="tabs" id="jobs" role="group" aria-label="Choose a job" hidden></div>
-          <div class="arc" id="arc" hidden></div>
-          <div class="stories" id="stories">
-            <article data-agent="1" data-job="Win customers">
-              <h3>John wins customers</h3>
-              <ol>
-                <li data-step="Spots a post">
-                  <div class="sheet person">
-                    <p class="from">Priya Nair, on X</p>
-                    <p>
-                      Our booking tool double-booked two clients today. What is everyone else using?
-                    </p>
-                  </div>
-                  <p class="caption">John searches X for people your product can help.</p>
-                </li>
-                <li data-step="Checks the facts">
-                  <div class="sheet note">
-                    <p class="from">Product guide, page 4</p>
-                    <p>
-                      <mark>Shared calendars block double bookings</mark> across your whole team.
-                    </p>
-                  </div>
-                  <p class="caption">John reads your documents before saying a word.</p>
-                </li>
-                <li data-step="Drafts a reply">
-                  <div class="sheet agent">
-                    <p class="from">John, replying to Priya</p>
-                    <p data-words>
-                      That’s a rough day. Our shared calendars prevent exactly this: one booking
-                      blocks the slot for everyone. Want a quick demo?
-                    </p>
-                  </div>
-                  <p class="caption">The reply uses your facts and the voice you gave John.</p>
-                </li>
-                <li data-step="Waits for you">
-                  <div class="sheet agent stamped">
-                    <p class="from">John, replying to Priya</p>
-                    <p>
-                      That’s a rough day. Our shared calendars prevent exactly this: one booking
-                      blocks the slot for everyone. Want a quick demo?
-                    </p>
-                    <span class="stamp">Approved</span>
-                  </div>
-                  <p class="caption">You approve, edit or reject it.</p>
-                </li>
-                <li data-step="Follows up">
-                  <div class="sheet agent">
-                    <p class="from">John, three days later</p>
-                    <p data-words>
-                      Hi Priya, still fighting your calendar? Happy to show you how ours works.
-                    </p>
-                  </div>
-                  <p class="caption">No answer? John remembers, and drafts the next message.</p>
-                </li>
-              </ol>
-            </article>
-
-            <article data-agent="3" data-job="Talk on social">
-              <h3>Nora runs your X account</h3>
-              <ol>
-                <li data-step="Posts an update">
-                  <div class="sheet agent">
-                    <p class="from">Nora, posting on X</p>
-                    <p data-words>
-                      New today: shared calendars sync with your phone. One booking, and the whole
-                      team’s week is up to date.
-                    </p>
-                  </div>
-                  <p class="caption">
-                    Nora writes on your schedule. Approve each post, or let Nora get on with it.
-                  </p>
-                </li>
-                <li data-step="Gets a question">
-                  <div class="sheet person">
-                    <p class="from">Sam Okafor, replying on X</p>
-                    <p>Nice! Does it work if we have two locations?</p>
-                  </div>
-                  <p class="caption">Nora picks up replies and mentions, and joins in.</p>
-                </li>
-                <li data-step="Answers in public">
-                  <div class="sheet agent">
-                    <p class="from">Nora, replying to Sam</p>
-                    <p data-words>
-                      It does. Each location gets its own calendar, and you can see both side by
-                      side. How big is your team?
-                    </p>
-                  </div>
-                  <p class="caption">
-                    Answers come from your documents, and Nora keeps the conversation going.
-                  </p>
-                </li>
-                <li data-step="Chats in DMs">
-                  <div class="sheet chat">
-                    <p class="person">Six of us. Can we bring our old bookings?</p>
-                    <p class="agent">You can, from a spreadsheet. Want the guide?</p>
-                  </div>
-                  <p class="caption">Nora answers private messages too.</p>
-                </li>
-                <li data-step="Learns what works">
-                  <div class="sheet note">
-                    <p class="from">Nora’s posts this month</p>
-                    <p>
-                      <mark>The calendar post got the most replies.</mark> Several people asked
-                      about more than one location.
-                    </p>
-                  </div>
-                  <p class="caption">
-                    Nora sees what gets people talking and plans the next post around it.
-                  </p>
-                </li>
-              </ol>
-            </article>
-
-            <article data-agent="2" data-job="Answer email">
-              <h3>Sarah answers email</h3>
-              <ol>
-                <li data-step="Gets an email">
-                  <div class="sheet person">
-                    <p class="from">Leo Martins, by email</p>
-                    <p>Hi, I see two charges for December. Can you help?</p>
-                  </div>
-                  <p class="caption">Sarah has an inbox of her own and reads what comes in.</p>
-                </li>
-                <li data-step="Finds the answer">
-                  <div class="sheet note">
-                    <p class="from">Billing FAQ, section 3</p>
-                    <p>
-                      A second charge is a card hold. <mark>It disappears within five days.</mark>
-                    </p>
-                  </div>
-                  <p class="caption">
-                    Sarah searches the documents you uploaded and keeps the source.
-                  </p>
-                </li>
-                <li data-step="Writes back">
-                  <div class="sheet agent">
-                    <p class="from">Sarah, replying to Leo</p>
-                    <p data-words>
-                      Hi Leo, the second charge is a hold from your bank. It disappears within five
-                      days. If it doesn’t, tell me and I’ll bring in a colleague.
-                    </p>
-                  </div>
-                  <p class="caption">When a question needs a person, Sarah hands it over.</p>
-                </li>
-                <li data-step="Waits for you">
-                  <div class="sheet agent stamped">
-                    <p class="from">Sarah, replying to Leo</p>
-                    <p>
-                      Hi Leo, the second charge is a hold from your bank. It disappears within five
-                      days. If it doesn’t, tell me and I’ll bring in a colleague.
-                    </p>
-                    <span class="stamp">Approved</span>
-                  </div>
-                  <p class="caption">Keep approvals on until you trust the answers.</p>
-                </li>
-                <li data-step="Remembers">
-                  <div class="sheet note">
-                    <p class="from">Sarah’s memory of Leo</p>
-                    <p>Works at Northlight Studio.<br />Asked about a double charge in December.</p>
-                  </div>
-                  <p class="caption">Next time Leo writes, Sarah knows the history.</p>
-                </li>
-              </ol>
-            </article>
-
-            <article data-agent="0" data-job="Connect people">
-              <h3>Maya connects people</h3>
-              <ol>
-                <li data-step="Meets someone">
-                  <div class="sheet person">
-                    <p class="from">Ana Costa, on X</p>
-                    <p>
-                      Looking for a designer who knows healthcare. We’re building an app for
-                      clinics.
-                    </p>
-                  </div>
-                  <p class="caption">Maya learns what people need, and what they can offer.</p>
-                </li>
-                <li data-step="Spots a match">
-                  <div class="sheet pair">
-                    <p><b>Ana Costa</b>needs a healthcare designer</p>
-                    <p><b>Tom Reyes</b>designs apps for hospitals</p>
-                  </div>
-                  <p class="caption">Maya compares everyone it has met and proposes a match.</p>
-                </li>
-                <li data-step="Asks both">
-                  <div class="sheet pair agreed">
-                    <p><b>Ana Costa</b>said yes</p>
-                    <p><b>Tom Reyes</b>said yes</p>
-                  </div>
-                  <p class="caption">Nobody is introduced until both agree.</p>
-                </li>
-                <li data-step="Waits for you">
-                  <div class="sheet agent stamped">
-                    <p class="from">Maya, to Ana and Tom</p>
-                    <p>
-                      Ana, meet Tom. Tom designs apps for hospitals, and Ana is building one for
-                      clinics. You two should talk.
-                    </p>
-                    <span class="stamp">Approved</span>
-                  </div>
-                  <p class="caption">You see the exact email before it leaves.</p>
-                </li>
-                <li data-step="Introduces them">
-                  <div class="sheet pair joined">
-                    <p><b>Ana Costa</b>is building for clinics</p>
-                    <p><b>Tom Reyes</b>is designing it</p>
-                  </div>
-                  <p class="caption">One email, and two people who needed each other have met.</p>
-                </li>
-              </ol>
-            </article>
+      <section id="console">
+        <div class="wrap">
+          <h2>Run them all from one place</h2>
+          <p class="lead">
+            See what every agent is doing, approve what they write and look up everyone they have
+            met.
+          </p>
+          <div class="views" id="views" role="group" aria-label="Choose a screen" hidden>
+            <button type="button" data-view="overview" aria-pressed="false">Overview</button
+            ><button type="button" data-view="approvals" aria-pressed="false">Approvals</button
+            ><button type="button" data-view="people" aria-pressed="false">People</button>
           </div>
-        </div>
-      </section>
-
-      <section class="console" id="console">
-        <div class="pin">
-          <h2><span class="line">Run them all</span> <span class="line">from one place</span></h2>
-          <div class="screen-tabs" id="views" role="group" aria-label="Choose a screen" hidden>
-            <button type="button" data-view="overview" aria-pressed="true">See every agent</button>
-            <button type="button" data-view="approvals" aria-pressed="false">
-              Approve messages
-            </button>
-            <button type="button" data-view="people" aria-pressed="false">
-              Know who they’ve met
-            </button>
-          </div>
-          <div class="screen" id="screen">
-            <img
-              data-view="overview"
-              class="on"
-              src="assets/console-overview.webp"
-              width="1920"
-              height="1200"
-              alt="The Orbit overview: a fleet of four agents, each with its mission and status, five messages waiting for approval, and a button that pauses all outbound actions."
-            />
-            <img
-              data-view="approvals"
-              src="assets/console-approvals.webp"
-              width="1920"
-              height="1200"
-              loading="lazy"
-              alt="The approvals inbox: an email reply from Sarah and an X reply from John, each with Approve, Reject and Edit."
-            />
-            <img
-              data-view="people"
-              src="assets/console-people.webp"
-              width="1920"
-              height="1200"
-              loading="lazy"
-              alt="The people directory: everyone the agents have met, with the channel, the agent that met them and when."
-            />
+          <div class="screens" id="screens">
+            <picture data-view="overview" class="on"
+              ><source
+                media="(max-width: 700px)"
+                srcset="assets/console-overview-phone.webp"
+                width="780"
+                height="1440" /><img
+                src="assets/console-overview.webp"
+                width="1920"
+                height="1200"
+                alt="The Orbit overview: the agents, each with its mission and status, and how many are live." /></picture
+            ><picture data-view="approvals"
+              ><source
+                media="(max-width: 700px)"
+                srcset="assets/console-approvals-phone.webp"
+                width="780"
+                height="1440" /><img
+                src="assets/console-approvals.webp"
+                width="1920"
+                height="1200"
+                loading="lazy"
+                alt="The approvals inbox: messages written by agents, each with Approve, Reject and Edit." /></picture
+            ><picture data-view="people"
+              ><source
+                media="(max-width: 700px)"
+                srcset="assets/console-people-phone.webp"
+                width="780"
+                height="1440" /><img
+                src="assets/console-people.webp"
+                width="1920"
+                height="1200"
+                loading="lazy"
+                alt="The people directory: everyone the agents have met, with the channel and the agent that met them."
+            /></picture>
           </div>
           <p class="fine">The real Orbit console, with demo data.</p>
         </div>
       </section>
-
-      <section class="inside" id="agent">
-        <div class="pin">
-          <h2><span class="line">What goes into an agent</span></h2>
-          <div class="parts">
-            <div class="core" data-anchor="core"></div>
-            <ul id="parts">
-              <li>
-                <svg viewBox="0 0 48 48" class="g-mission">
-                  <circle cx="24" cy="24" r="17" />
-                  <circle cx="24" cy="24" r="9" />
-                  <circle class="dot" cx="24" cy="24" r="3" />
-                </svg>
+      <section id="agent">
+        <div class="wrap">
+          <h2>What goes into an agent</h2>
+          <p class="lead">You set all of this up in the console, and can change it at any time.</p>
+          <ul class="parts">
+            <li>
+              <svg viewBox="0 0 48 48" aria-hidden="true">
+                <circle cx="24" cy="24" r="17" />
+                <circle cx="24" cy="24" r="9" />
+                <circle cx="24" cy="24" r="1.5" />
+              </svg>
+              <div>
                 <h3>Mission</h3>
                 <p>What to achieve and how to sound, in plain words.</p>
-              </li>
-              <li>
-                <svg viewBox="0 0 48 48" class="g-knowledge">
-                  <path d="M12 9h17l7 7v23H12z" />
-                  <path class="scan" d="M18 20h12M18 26h12M18 32h7" />
-                </svg>
+              </div>
+            </li>
+            <li>
+              <svg viewBox="0 0 48 48" aria-hidden="true">
+                <path d="M12 9h17l7 7v23H12z" />
+                <path d="M18 20h12M18 26h12M18 32h7" />
+              </svg>
+              <div>
                 <h3>Knowledge</h3>
                 <p>Your PDFs, guides and FAQs, with sources kept.</p>
-              </li>
-              <li>
-                <svg viewBox="0 0 48 48" class="g-memory">
-                  <path d="M12 34 22 14l14 10-9 13z" />
-                  <circle cx="12" cy="34" r="4" />
-                  <circle cx="22" cy="14" r="4" />
-                  <circle cx="36" cy="24" r="4" />
-                  <circle cx="27" cy="37" r="4" />
-                </svg>
+              </div>
+            </li>
+            <li>
+              <svg viewBox="0 0 48 48" aria-hidden="true">
+                <path d="M12 34 22 14l14 10-9 13z" />
+                <circle cx="12" cy="34" r="4" />
+                <circle cx="22" cy="14" r="4" />
+                <circle cx="36" cy="24" r="4" />
+                <circle cx="27" cy="37" r="4" />
+              </svg>
+              <div>
                 <h3>Memory</h3>
                 <p>Who it has met and what they talked about.</p>
-              </li>
-              <li>
-                <svg viewBox="0 0 48 48" class="g-channels">
-                  <path d="M8 13h32v23H8z" />
-                  <path class="flap" d="m8 13 16 13 16-13" />
-                </svg>
+              </div>
+            </li>
+            <li>
+              <svg viewBox="0 0 48 48" aria-hidden="true">
+                <path d="M8 13h32v23H8z" />
+                <path d="m8 13 16 13 16-13" />
+              </svg>
+              <div>
                 <h3>Channels</h3>
                 <p>Its own email inbox, X account and web browser.</p>
-              </li>
-              <li>
-                <svg viewBox="0 0 48 48" class="g-tools">
-                  <path d="M18 8v10M30 8v10M13 18h22v6a11 11 0 0 1-22 0z" />
-                  <path class="wire" d="M24 35v8" />
-                </svg>
+              </div>
+            </li>
+            <li>
+              <svg viewBox="0 0 48 48" aria-hidden="true">
+                <path d="M18 8v10M30 8v10M13 18h22v6a11 11 0 0 1-22 0z" />
+                <path d="M24 35v8" />
+              </svg>
+              <div>
                 <h3>Tools</h3>
                 <p>Web research, reusable skills and anything with MCP.</p>
-              </li>
-              <li>
-                <svg viewBox="0 0 48 48" class="g-routines">
-                  <circle cx="24" cy="24" r="17" />
-                  <path class="hand" d="M24 24V12" />
-                  <path class="hand slow" d="M24 24h8" />
-                </svg>
+              </div>
+            </li>
+            <li>
+              <svg viewBox="0 0 48 48" aria-hidden="true">
+                <circle cx="24" cy="24" r="17" />
+                <path d="M24 24V12" />
+                <path d="M24 24h8" />
+              </svg>
+              <div>
                 <h3>Routines</h3>
                 <p>When to search, post, reply and follow up.</p>
-              </li>
-              <li>
-                <svg viewBox="0 0 48 48" class="g-model">
-                  <path
-                    d="M24 6c2 11 7 16 18 18-11 2-16 7-18 18-2-11-7-16-18-18 11-2 16-7 18-18z"
-                  />
-                </svg>
+              </div>
+            </li>
+            <li>
+              <svg viewBox="0 0 48 48" aria-hidden="true">
+                <path d="M24 6c2 11 7 16 18 18-11 2-16 7-18 18-2-11-7-16-18-18 11-2 16-7 18-18z" />
+              </svg>
+              <div>
                 <h3>Model</h3>
                 <p>The AI model you choose, through OpenRouter.</p>
-              </li>
-              <li>
-                <svg viewBox="0 0 48 48" class="g-budget">
-                  <path d="M7 33a17 17 0 1 1 34 0" />
-                  <path class="needle" d="M24 33V20" />
-                </svg>
+              </div>
+            </li>
+            <li>
+              <svg viewBox="0 0 48 48" aria-hidden="true">
+                <path d="M7 33a17 17 0 1 1 34 0" />
+                <path d="M24 33V20" />
+              </svg>
+              <div>
                 <h3>Budget</h3>
                 <p>Limits on what it can spend and how often it acts.</p>
-              </li>
-            </ul>
-          </div>
+              </div>
+            </li>
+          </ul>
         </div>
       </section>
-
-      <section class="control" id="control">
-        <div class="pin">
-          <h2>
-            <span class="line">You decide how much</span> <span class="line">freedom they get</span>
-          </h2>
-          <div class="flight">
-            <div class="anchor" data-anchor="sender"></div>
-            <div class="anchor" data-anchor="receiver"></div>
-          </div>
-          <div class="modes" id="modes" role="group" aria-label="Freedom" hidden>
-            <button type="button" data-mode="shadow" aria-pressed="false">Shadow</button>
-            <button type="button" data-mode="ask" aria-pressed="true">Ask first</button>
-            <button type="button" data-mode="free" aria-pressed="false">On its own</button>
-          </div>
-          <div class="mode-copy" id="mode-copy">
-            <p data-mode="shadow">
-              <b>Shadow.</b> The agent does the work, but nothing is sent. Every new agent starts
-              here.
-            </p>
-            <p data-mode="ask"><b>Ask first.</b> Each message waits until you say yes.</p>
-            <p data-mode="free">
-              <b>On its own.</b> Messages go out within the rules, limits and opt-outs you set.
-            </p>
-          </div>
-          <div class="decide" id="decide" hidden>
-            <button class="button" id="approve" type="button">Approve</button>
-            <button class="quiet" id="reject" type="button">Reject</button>
-          </div>
-          <p class="tally" id="tally" role="status" hidden></p>
+      <section id="control">
+        <div class="wrap">
+          <h2>You decide how much freedom they get</h2>
+          <p class="lead">
+            Choose for each agent, and change your mind whenever you like. One switch stops
+            everything from going out.
+          </p>
+          <ul class="modes">
+            <li>
+              <h3>Shadow</h3>
+              <p>The agent does the work, but nothing is sent. Every new agent starts here.</p>
+              <p class="outcome held">Logged, not sent</p>
+            </li>
+            <li>
+              <h3>Ask first</h3>
+              <p>Each message waits until you approve, edit or reject it.</p>
+              <p class="outcome wait">Waiting for you</p>
+            </li>
+            <li>
+              <h3>On its own</h3>
+              <p>Messages go out within the rules, limits and opt-outs you set.</p>
+              <p class="outcome sent">Sent</p>
+            </li>
+          </ul>
         </div>
       </section>
-
-      <section class="finale">
-        <div class="pin">
-          <div class="copy">
-            <h2><span class="line">Run your own Orbit</span></h2>
-            <p class="lead">
-              Orbit is open source under the MIT licence, and there is no hosted version. Put it on
-              your own server, add an OpenRouter key and create your first agent.
-            </p>
-            <div class="clone">
-              <code id="clone">git clone https://github.com/timborovkov/orbit</code>
-              <button class="quiet" id="copy" type="button" hidden>Copy</button>
-            </div>
-            <div class="actions">
-              <a class="button" href="https://github.com/timborovkov/orbit">View on GitHub</a>
-              <a
-                class="text-link"
-                href="https://github.com/timborovkov/orbit/blob/main/docs/deployment.md"
-                >Read the deployment guide</a
-              >
-            </div>
+      <section class="finale" id="start">
+        <div class="wrap">
+          <h2>Run your own Orbit</h2>
+          <p class="lead">
+            Orbit is free, open source and runs on your own server. There is no hosted version. Add
+            an OpenRouter key and create your first agent.
+          </p>
+          <div class="clone">
+            <code id="clone">git clone https://github.com/timborovkov/orbit</code
+            ><button class="button second" id="copy" type="button" hidden>Copy</button>
+          </div>
+          <div class="actions">
+            <a class="button" href="https://github.com/timborovkov/orbit"
+              ><svg viewBox="0 0 16 16" width="20" height="20" aria-hidden="true">
+                <path
+                  fill="currentColor"
+                  d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.95-2.7-.95-.36-.92-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.81.06 1.23.83 1.23.83.72 1.23 1.88.87 2.34.67.07-.52.28-.88.51-1.08-1.78-.2-3.65-.89-3.65-3.95 0-.88.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.22 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.66 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 0Z"
+                />
+              </svg>
+              View on GitHub</a
+            ><a
+              class="text-link"
+              href="https://github.com/timborovkov/orbit/blob/main/docs/deployment.md"
+              >Read the deployment guide</a
+            >
           </div>
         </div>
       </section>
     </main>
+    <footer>
+      <div class="wrap">
+        <p>Orbit is open source under the MIT licence.</p>
+        <a href="https://github.com/timborovkov/orbit">GitHub</a>
+      </div>
+    </footer>
   </body>
 </html>
