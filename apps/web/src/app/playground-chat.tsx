@@ -261,10 +261,10 @@ function EarlierTries({ tries, onOpen }: { tries: TrySummary[]; onOpen: (id: str
             <Button
               type="button"
               variant="ghost"
-              className="h-auto min-h-11 w-full justify-between gap-3 text-left whitespace-normal"
+              className="h-auto min-h-11 w-full gap-3 text-left whitespace-normal"
               onClick={() => onOpen(item.id)}
             >
-              <span className="line-clamp-2 min-w-0 wrap-anywhere">{item.opening}</span>
+              <span className="line-clamp-2 min-w-0 flex-1 wrap-anywhere">{item.opening}</span>
               <span className="muted shrink-0 text-xs">
                 v{item.version} · {sessionStatusLabel(item.status)} · <Moment at={item.createdAt} />
               </span>
