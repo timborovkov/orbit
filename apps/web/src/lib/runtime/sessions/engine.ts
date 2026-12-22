@@ -458,7 +458,9 @@ async function stopAfterError(id: string, token: string, error: unknown) {
     return;
   }
   if (error instanceof MissingOpenRouterCredentialError) {
-    await closeSession(id, { error: error.message }, token);
+    const missing =
+      'No OpenRouter credential available. Save a key for this agent under Settings, or set OPENROUTER_API_KEY on the server.';
+    await closeSession(id, { error: missing }, token);
     return;
   }
   // Anything else is ours or the database's: the queue retries the job with its own backoff.
