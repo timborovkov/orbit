@@ -1,5 +1,13 @@
 import { and, eq, gt, inArray, ne, sql } from 'drizzle-orm';
-import type { Browser, BrowserContext, Page, Request, Response, Route } from 'playwright-core';
+import type {
+  Browser,
+  BrowserContext,
+  CDPSession,
+  Page,
+  Request,
+  Response,
+  Route,
+} from 'playwright-core';
 
 import {
   type BrowserSiteId,
@@ -19,6 +27,7 @@ import type { BrowserSubmitPlan } from '@/lib/browser/submit';
 import { browserViewport, type TakeoverInput } from '@/lib/browser/takeover';
 import { parseBudgets } from '@/lib/budgets';
 import { db } from '@/lib/db';
+import { browserDisplay, closeBrowserDisplay } from '@/lib/runtime/browser/display';
 import { egressProxy } from '@/lib/runtime/browser/egress';
 import { pageLoadFailure } from '@/lib/runtime/browser/page-error';
 import {
@@ -104,23 +113,27 @@ export async function useTestBrowserNetwork(network: { proxy: string } | undefin
 }
 
 async function browser() {
-  shared ??= Promise.all([import('playwright-core'), testNetwork?.proxy ?? egressProxy()]).then(
-    ([{ chromium }, proxy]) =>
-      chromium.launch({
-        headless: true,
-        executablePath: process.env.BROWSER_EXECUTABLE_PATH || undefined,
-        // Every connection, WebSockets included, leaves through Orbit's egress proxy, which
-        // resolves the host itself and connects only to public addresses.
-        proxy: { server: proxy, bypass: '<-loopback>' },
-        args: [
-          '--disable-dev-shm-usage',
-          '--no-first-run',
-          '--disable-background-networking',
-          '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
-          '--webrtc-ip-handling-policy=disable_non_proxied_udp',
-          ...(testNetwork ? ['--ignore-certificate-errors'] : []),
-        ],
-      }),
+  shared ??= Promise.all([
+    import('playwright-core'),
+    testNetwork?.proxy ?? egressProxy(),
+    browserDisplay(),
+  ]).then(([{ chromium }, proxy, display]) =>
+    chromium.launch({
+      headless: false,
+      env: { ...process.env, ...(display && { DISPLAY: display }) },
+      executablePath: process.env.BROWSER_EXECUTABLE_PATH || undefined,
+      // Every connection, WebSockets included, leaves through Orbit's egress proxy, which
+      // resolves the host itself and connects only to public addresses.
+      proxy: { server: proxy, bypass: '<-loopback>' },
+      args: [
+        '--disable-dev-shm-usage',
+        '--no-first-run',
+        '--disable-background-networking',
+        '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
+        '--webrtc-ip-handling-policy=disable_non_proxied_udp',
+        ...(testNetwork ? ['--ignore-certificate-errors'] : []),
+      ],
+    }),
   );
   const instance = await shared.catch((error: unknown) => {
     shared = undefined;
@@ -158,6 +171,7 @@ export async function closeBrowser() {
   const current = shared;
   shared = undefined;
   await (await current?.catch(() => undefined))?.close().catch(() => undefined);
+  closeBrowserDisplay();
 }
 
 function releaseSlot() {
@@ -165,15 +179,25 @@ function releaseSlot() {
   waiting.shift()?.();
 }
 
-/** Latest frame per agent, read by the worker's private live-view endpoint. */
-const frames = new Map<
-  string,
-  { jpeg: Uint8Array; at: number; sessionId: string; purpose: BrowserPurpose }
->();
 const open = new Map<string, BrowserSession>();
+/** Live views per agent, told when its session opens, paints or closes. */
+const watchers = new Map<string, Set<() => void>>();
 
-export function latestFrame(agentId: string) {
-  return frames.get(agentId);
+function notifyWatchers(agentId: string) {
+  for (const watcher of watchers.get(agentId) ?? []) watcher();
+}
+
+/** Follow an agent's browser across sessions. Chromium sends frames only while someone watches. */
+export function watchBrowser(agentId: string, onChange: () => void) {
+  const current = watchers.get(agentId) ?? new Set();
+  watchers.set(agentId, current.add(onChange));
+  void open.get(agentId)?.syncScreencast();
+  return () => {
+    current.delete(onChange);
+    if (current.size || watchers.get(agentId) !== current) return;
+    watchers.delete(agentId);
+    void open.get(agentId)?.syncScreencast();
+  };
 }
 
 export function openSession(agentId: string) {
@@ -528,6 +552,12 @@ export class BrowserSession {
   private closed = false;
   /** The session was closed by a pause or stop. */
   private stopped = false;
+  /** An administrator took the browser over from this session. */
+  private interrupted = false;
+  private screencast?: CDPSession;
+  private screencastQueue: Promise<void> = Promise.resolve();
+  /** The latest live-view frame, as base64 JPEG. */
+  frame?: string;
   observed?: PageObservation;
 
   private constructor(
@@ -634,6 +664,8 @@ export class BrowserSession {
       context.on('response', (response) => void opened.noteRecipient(response.url(), response));
       page.on('download', (download) => void download.cancel());
       open.set(agentId, opened);
+      notifyWatchers(agentId);
+      void opened.syncScreencast();
       // An administrator drives a takeover, so only the agent's own sessions stop with it.
       if (purpose !== 'takeover') {
         const before = await stopSignals(agentId);
@@ -1277,19 +1309,50 @@ export class BrowserSession {
     await this.page.waitForTimeout(800);
   }
 
-  /** Refresh the live view without saving a step. */
-  async refreshFrame() {
-    if (this.closed) return;
-    const jpeg = await this.page
-      .screenshot({ type: 'jpeg', quality: 60, timeout: 10_000 })
-      .catch(() => undefined);
-    if (jpeg)
-      frames.set(this.agentId, {
-        jpeg,
-        at: Date.now(),
-        sessionId: this.sessionId,
-        purpose: this.purpose,
+  /** Start or stop Chromium's frames to match whether anyone is watching. */
+  syncScreencast() {
+    this.screencastQueue = this.screencastQueue
+      .then(async () => {
+        const wanted = !this.closed && watchers.has(this.agentId);
+        if (!wanted) {
+          const current = this.screencast;
+          this.screencast = undefined;
+          this.frame = undefined;
+          await current?.detach();
+          return;
+        }
+        if (this.screencast) return;
+        const cdp = await this.context.newCDPSession(this.page);
+        this.screencast = cdp;
+        cdp.on('Page.screencastFrame', ({ data, sessionId }) => {
+          // Chromium sends the next frame only after this one is acknowledged.
+          void cdp.send('Page.screencastFrameAck', { sessionId }).catch(() => undefined);
+          if (this.closed || this.screencast !== cdp) return;
+          this.frame = data;
+          notifyWatchers(this.agentId);
+        });
+        await cdp.send('Page.startScreencast', {
+          format: 'jpeg',
+          quality: 60,
+          maxWidth: viewport.width,
+          maxHeight: viewport.height,
+        });
+      })
+      // A closing page takes its frames with it; the browser work must not fail over them.
+      .catch(() => {
+        this.screencast = undefined;
       });
+    return this.screencastQueue;
+  }
+
+  /** Close the agent's session so an administrator can take over, keeping its log-ins. */
+  async interrupt() {
+    if (this.purpose === 'submit')
+      throw new BrowserSessionError(
+        'The agent is carrying out an approved action. Take over when it finishes.',
+      );
+    this.interrupted = true;
+    await this.close(true);
   }
 
   /** An administrator's input during takeover, in page coordinates. */
@@ -1304,11 +1367,10 @@ export class BrowserSession {
     else if (input.type === 'key') await this.page.keyboard.press(input.key);
     else if (input.type === 'scroll') await this.page.mouse.wheel(0, input.dy);
     else await this.goto(input.url);
-    await this.page.waitForTimeout(300);
-    await this.refreshFrame();
   }
 
   get closedReason() {
+    if (this.interrupted) return 'An administrator took over the browser. Try again later.';
     return this.stopped
       ? 'Outbound actions or the agent were paused or stopped, so Orbit closed the browser.'
       : 'The browser session ended.';
@@ -1318,26 +1380,18 @@ export class BrowserSession {
     return this.closed;
   }
 
-  /** Save a step and its screenshot for replay, and refresh the live view. */
+  /** Save a step and its screenshot for replay. */
   async record(action: string, detail: Record<string, unknown> = {}) {
     const step = ++this.step;
     const jpeg = await this.page
       .screenshot({ type: 'jpeg', quality: 60, timeout: 10_000 })
       .catch(() => undefined);
     let screenshotKey: string | null = null;
-    if (jpeg) {
-      frames.set(this.agentId, {
-        jpeg,
-        at: Date.now(),
-        sessionId: this.sessionId,
-        purpose: this.purpose,
+    if (jpeg && storageConfigured()) {
+      screenshotKey = `agents/${this.agentId}/browser/${this.sessionId}/${step}.jpg`;
+      await putObject(screenshotKey, jpeg, 'image/jpeg').catch(() => {
+        screenshotKey = null;
       });
-      if (storageConfigured()) {
-        screenshotKey = `agents/${this.agentId}/browser/${this.sessionId}/${step}.jpg`;
-        await putObject(screenshotKey, jpeg, 'image/jpeg').catch(() => {
-          screenshotKey = null;
-        });
-      }
     }
     const writes = typeof detail.writes === 'number' ? detail.writes : 0;
     await db().transaction(async (tx) => {
@@ -1390,7 +1444,8 @@ export class BrowserSession {
       await this.context.close().catch(() => undefined);
       releaseSlot();
       if (open.get(this.agentId) === this) open.delete(this.agentId);
-      frames.delete(this.agentId);
+      this.frame = undefined;
+      notifyWatchers(this.agentId);
       await releaseBrowserLease(this.agentId, this.sessionId);
     }
   }

@@ -639,12 +639,18 @@ has one footer: Remove on the left as a danger outline, Save on the right.
 Passwords and authenticator keys are write-only: the form shows whether one is
 stored, never its value.
 
-Live view shows the latest frame while a session runs. Take over opens an
-administrator session on that site; the frame becomes a click target and
+Live view streams the browser while a session runs. While the agent works, the
+one action is Take over now, which ends the agent's session and opens the page
+it was on; it is unavailable during an approved action. Otherwise Take over
+opens an administrator session on the chosen site. The frame becomes a click
+target and
 typing, keys, scroll and Hand back sit below it. Hand back resets the account
 status so the next run re-checks the login. Recent steps shows one row per step: the time in mono, the
 action with its site and purpose, then links to the page, the screenshot while
 it is retained, and the run.
+
+A production build verified watching, Take over now, typing into the page and Hand
+back at 1440px, and the takeover layout at 390px without overflow.
 
 ## People
 

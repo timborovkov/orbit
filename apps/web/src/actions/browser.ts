@@ -12,7 +12,6 @@ import {
   normalizeHandle,
 } from '@/lib/browser/sites';
 import { parseTotpSecret } from '@/lib/browser/totp';
-import { workerBrowserLive } from '@/lib/server/browser-live';
 import {
   removeBrowserAccount,
   removeBrowserSite,
@@ -154,25 +153,4 @@ export async function setBrowserOpenWebAction(form: FormData) {
   );
   if (!('error' in result)) revalidatePath(`/agents/${parsed.data.agentId}`);
   return result;
-}
-
-export type BrowserLiveStatus = {
-  session: { purpose: string; site: string } | null;
-  frameAt: number | null;
-};
-
-/** Live view polling. Undefined when the worker could not answer, so the last status stays. */
-export async function fetchBrowserLiveStatus(
-  agentId: string,
-): Promise<BrowserLiveStatus | null | undefined> {
-  await checkOrigin();
-  await requireAdmin();
-  if (!z.uuid().safeParse(agentId).success) return null;
-  try {
-    const response = await workerBrowserLive(agentId, 'status');
-    if (!response?.ok) return null;
-    return (await response.json()) as BrowserLiveStatus;
-  } catch {
-    return undefined;
-  }
 }

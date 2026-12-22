@@ -276,7 +276,10 @@ export async function performBrowserWork(options: {
       return {
         ...empty,
         status: 'failed',
-        summary: `${site.label} did not respond in time or the page closed. Try again later.`,
+        // Orbit closing the browser, for a takeover or a pause, also surfaces as a page error.
+        summary: session?.isClosed
+          ? session.closedReason
+          : `${site.label} did not respond in time or the page closed. Try again later.`,
       };
     throw error;
   } finally {

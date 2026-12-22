@@ -12,6 +12,8 @@ import { reserveRequestQuota } from '@/lib/policy/gateway';
 import { runBrowserAgent } from '@/lib/runtime/browser/agent';
 import { browserBudget } from '@/lib/runtime/browser/budget';
 import { startEgressProxy } from '@/lib/runtime/browser/egress';
+import { handleBrowserLiveRequest, stopAllTakeovers } from '@/lib/runtime/browser/live';
+import { browserLiveToken } from '@/lib/runtime/browser/live-token';
 import {
   BrowserBusyError,
   BrowserPageError,
@@ -452,6 +454,152 @@ test('browsing X sends only requests known to load content', async () => {
     await session.close();
   }
 });
+
+function live(agentId: string, method: string, path: string, body?: unknown, signal?: AbortSignal) {
+  return handleBrowserLiveRequest(
+    new Request(`http://worker/agents/${agentId}/${path}`, {
+      method,
+      headers: { 'x-orbit-live-token': browserLiveToken({ agentId, method, path }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal,
+    }),
+  );
+}
+
+/** Read an agent's live view and wait for events on it. */
+async function watch(agentId: string) {
+  const stop = new AbortController();
+  const response = await live(agentId, 'GET', 'stream', undefined, stop.signal);
+  const events: { event: string; data: string }[] = [];
+  const reading = (async () => {
+    let text = '';
+    const decoder = new TextDecoder();
+    for await (const chunk of response.body!) {
+      text += decoder.decode(chunk, { stream: true });
+      const parts = text.split('\n\n');
+      text = parts.pop()!;
+      for (const part of parts) {
+        const match = /^event: (\w+)\ndata: (.*)$/.exec(part);
+        if (match) events.push({ event: match[1], data: match[2] });
+      }
+    }
+  })();
+  return {
+    events,
+    frames: () => events.filter(({ event }) => event === 'frame'),
+    async until(ready: () => boolean) {
+      const deadline = Date.now() + 10_000;
+      while (!ready()) {
+        if (Date.now() > deadline) throw new Error('The live view did not get there in time.');
+        await Bun.sleep(50);
+      }
+    },
+    async close() {
+      stop.abort();
+      await reading;
+    },
+  };
+}
+
+const jpegSize = (data: string) => {
+  const bytes = Buffer.from(data, 'base64');
+  for (let at = 2; at < bytes.length; at += 2 + bytes.readUInt16BE(at + 2))
+    if (bytes[at + 1] >= 0xc0 && bytes[at + 1] <= 0xc2)
+      return { width: bytes.readUInt16BE(at + 7), height: bytes.readUInt16BE(at + 5) };
+};
+
+test('the browser runs with a window and streams what it shows across sessions', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'read');
+  const view = await watch(agentId);
+  try {
+    await view.until(() => view.events.length > 0);
+    expect(view.events).toEqual([{ event: 'status', data: '{"session":null}' }]);
+    // Two sessions in turn: the stream outlives each, and a page change paints a new frame.
+    for (let round = 0; round < 2; round++) {
+      view.events.length = 0;
+      const session = await open(agentId, 'example.com', 'task');
+      try {
+        await session.goto('https://example.com/');
+        expect(await session.page.evaluate(() => navigator.userAgent)).not.toContain('Headless');
+        await view.until(() => view.frames().length > 0);
+        expect(view.events[0]).toEqual({
+          event: 'status',
+          data: '{"session":{"purpose":"task","site":"example.com"}}',
+        });
+        await Bun.sleep(500);
+        const before = view.frames().length;
+        await session.page.evaluate(() => (document.body.style.background = 'red'));
+        await view.until(() => view.frames().length > before);
+        expect(jpegSize(view.frames().at(-1)!.data)).toEqual({ width: 1280, height: 900 });
+      } finally {
+        await session.close(false);
+      }
+      await view.until(() => view.events.at(-1)?.data === '{"session":null}');
+    }
+  } finally {
+    await view.close();
+  }
+}, 60_000);
+
+test('two agents’ windows stream at once, though one covers the other', async () => {
+  const agentIds = [await agent(), await agent()];
+  const views = await Promise.all(agentIds.map(watch));
+  const sessions: BrowserSession[] = [];
+  try {
+    for (const agentId of agentIds) {
+      await addedSite(agentId, 'example.com', 'read');
+      sessions.push(await open(agentId, 'example.com', 'task'));
+      await sessions.at(-1)!.goto('https://example.com/');
+    }
+    for (const [index, session] of sessions.entries()) {
+      await views[index].until(() => views[index].frames().length > 0);
+      await Bun.sleep(500);
+      const before = views[index].frames().length;
+      await session.page.evaluate(() => (document.body.style.background = 'red'));
+      await views[index].until(() => views[index].frames().length > before);
+    }
+  } finally {
+    await Promise.all(sessions.map((session) => session.close(false)));
+    await Promise.all(views.map((view) => view.close()));
+  }
+}, 60_000);
+
+test('an administrator takes over the page the agent is on, but not an approved action', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'full');
+  const takeover = { site: 'example.com', admin: actor };
+  const session = await open(agentId, 'example.com', 'task');
+  const view = await watch(agentId);
+  try {
+    await session.goto('https://example.com/thread/2');
+    expect((await live(agentId, 'POST', 'takeover', takeover)).status).toBe(200);
+    expect(session.isClosed).toBe(true);
+    expect(session.closedReason).toContain('administrator took over');
+    const steps = await sql`select url from browser_steps
+      where agent_id = ${agentId} and action = 'takeover started'`;
+    expect(steps.map(({ url }) => url as string)).toEqual(['https://example.com/thread/2']);
+    await view.until(() => view.events.some(({ data }) => data.includes('"takeover"')));
+    await view.until(() => view.events.at(-1)?.event === 'frame');
+    const input = await live(agentId, 'POST', 'takeover/input', { type: 'click', x: 100, y: 100 });
+    expect(input.status).toBe(204);
+    expect((await live(agentId, 'DELETE', 'takeover')).status).toBe(204);
+    await view.until(() => view.events.at(-1)?.data === '{"session":null}');
+
+    const submit = await open(agentId, 'example.com', 'submit');
+    try {
+      const refused = await live(agentId, 'POST', 'takeover', takeover);
+      expect(refused.status).toBe(409);
+      expect(submit.isClosed).toBe(false);
+    } finally {
+      await submit.close(false);
+    }
+  } finally {
+    await view.close();
+    await stopAllTakeovers();
+    await session.close(false);
+  }
+}, 60_000);
 
 test('a paused agent’s open session closes, and an administrator’s takeover does not', async () => {
   const agentId = await agent();
