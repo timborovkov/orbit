@@ -58,9 +58,9 @@ test('template copies, independent versions, encrypted keys and durable manual r
   await openAgentPlace(page, 'browser');
   await expect(page).toHaveURL(/\/abilities#browser$/);
   await page.getByRole('link', { name: 'Watch it work in Activity' }).click();
-  await expect(page.getByRole('heading', { name: 'Live view' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'What it did there' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Sites', exact: true })).toBeHidden();
-  await page.getByRole('link', { name: 'Turn it on in Channels' }).click();
+  await page.getByRole('link', { name: 'Turn it on in Abilities' }).click();
   const browsing = page.getByRole('switch', { name: 'Use a browser' });
   await browsing.click();
   await expect(browsing).toBeChecked();

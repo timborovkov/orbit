@@ -48,9 +48,10 @@ test('Access tab shows environment default and agent override without revealing 
   await expect(following.getByText('Follow authors of primary research.')).toBeVisible();
   await capturePage(page, 'test-results/x-following-routine.png');
   await openAgentPlace(page, 'following');
-  await expect(page.getByRole('link', { name: 'Following settings' })).toBeVisible();
+  const change = page.getByRole('main').getByRole('link', { name: 'Change this', exact: true });
+  await expect(change).toBeVisible();
   await capturePage(page, 'test-results/x-following-list.png');
-  await page.getByRole('link', { name: 'Following settings' }).click();
+  await change.click();
   await expect(following.getByText('Follow authors of primary research.')).toBeVisible();
   await following.getByRole('link', { name: 'Fix it' }).click();
   await expect(page.getByRole('heading', { name: 'Connect an X account' })).toBeVisible();

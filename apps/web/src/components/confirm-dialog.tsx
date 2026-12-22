@@ -1,6 +1,6 @@
 'use client';
 
-import { useTransition } from 'react';
+import { useRef, useTransition } from 'react';
 
 import {
   AlertDialog,
@@ -32,6 +32,7 @@ export function ConfirmDialog({
   onClose: () => void;
 }) {
   const [pending, startTransition] = useTransition();
+  const opener = useRef<Element>(null);
   return (
     <AlertDialog
       open={open}
@@ -40,7 +41,17 @@ export function ConfirmDialog({
         if (!next) onClose();
       }}
     >
-      <AlertDialogContent className="library-alert-dialog">
+      <AlertDialogContent
+        className="library-alert-dialog"
+        // It is opened without a trigger of its own, so it returns the focus itself.
+        onOpenAutoFocus={() => {
+          opener.current = document.activeElement;
+        }}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          if (opener.current instanceof HTMLElement) opener.current.focus();
+        }}
+      >
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>{description}</AlertDialogDescription>
