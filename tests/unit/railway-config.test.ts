@@ -42,6 +42,7 @@ describe('Railway deploy migration config', () => {
     expect([...resources.keys()].sort()).toEqual([
       'service.Postgres',
       'service.RustFS',
+      'service.site',
       'service.web',
       'service.worker',
       'volume.postgres-volume',

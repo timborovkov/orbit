@@ -846,6 +846,44 @@ and overflow checks in Light and Dark mode. Chromium checked the original X
 links in History, saved cases, and the People timeline. Opening a source from
 the People directory kept the directory in its original tab.
 
+## Landing page
+
+The public page in `site/` explains Orbit to people who have never used it. It is plain
+HTML, CSS and JavaScript with no build step, and it is always dark. Orbit creates AI
+personas: characters with their own name, personality, accounts, tools and memory, such as a
+developer advocate or a connector who introduces people. Say "persona" on this page, not
+"agent", which is too generic. The console keeps its own terms.
+
+Lead with the example personas Nora, Maya, John and Sarah. Each has a drawn portrait in
+`site/assets/personas/`, a profile and a real conversation. Show where personas work with named icons (X, Reddit, email, any website) in the opening
+and on each profile, because the browser and tools are what let them go anywhere.
+Portraits are flat illustrations,
+never photos of people who don't exist, because the page also says Orbit doesn't disguise
+automation.
+
+The page should read as a calm product page. It scrolls normally: nothing is pinned, animated
+by scrolling or played automatically. The planet with its orbiting personas is the one
+decorative moment and stays in the opening. It has no pause button, by the owner's choice. It
+stops when it leaves the screen and holds still under reduced motion. Everything below it is
+flat, left-aligned and static, with one surface colour, hairline borders and 8 to 12px corners.
+
+Lilac, orchid, cyan and blue identify personas, and peach identifies people. Use them for
+portraits and small markers, not large fills. Mona Sans is the only typeface apart from the
+clone command. Headlines are slightly expanded to match the wordmark. Use sentence case
+throughout, and no page text smaller than 16px apart from initials and the names on the planet.
+
+Design for phones first. Copy comes before the planet, personas are chosen from a two-by-two
+grid, and the console shows real phone screenshots instead of shrunken desktop ones.
+
+Claims must match what Orbit does today, and the console images are real screens of the demo
+seed. Replace both sizes when the console changes. The page links to GitHub and never offers
+a sign-up. The questions near the end appear three times: on the page, in its structured data
+and in `site/llms.txt`. Change all three together, and the date in `site/sitemap.xml`.
+
+Analytics uses the same Google Analytics stream as timb.dev, only on orbit.timb.dev, with ad
+storage denied. Chrome checks covered 320, 390, 768, 1024 and 1440px, every persona and console
+screen, keyboard use, reduced motion and the page without scripts.
+
 ## Design review and verification
 
 The desktop and compact menus were exercised against a seeded workspace.

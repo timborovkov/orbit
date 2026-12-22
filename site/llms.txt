@@ -1,0 +1,65 @@
+# Orbit
+
+> Create AI personas with their own name, personality, accounts, web browser and tools. They talk to people on X, Reddit, email and other sites. Open source, self-hosted.
+
+Orbit is made by [Tim Borovkov](https://timb.dev). The website is https://orbit.timb.dev/ and the source code is at https://github.com/timborovkov/orbit. Last updated: 22 December 2026.
+
+## What makes a persona
+
+- **Identity**: A name, a picture and a role people recognise.
+- **Personality**: How it talks, what it cares about and what it’s there to do.
+- **Accounts**: Its own X account and email inbox, plus logins for the sites you add.
+- **Tools**: A web browser of its own, web research, skills and anything with MCP.
+- **Memory**: Who it has met and what they talked about.
+- **Knowledge**: Your PDFs, guides and FAQs, with sources kept.
+- **Routines**: When to search, post, reply and follow up.
+- **Model and budget**: The AI model you choose, and what it can spend.
+
+## Example personas
+
+- **Nora, developer relations**: Posts, answers developers and knows the regulars. Personality: Curious and quick. Shows code before adjectives. Works on: X, Reddit, Email. Tools: Web browser, GitHub through MCP. Knows: The API docs and the changelog.
+- **Maya, connector**: Learns what people need and introduces them. Personality: Warm and a good listener. Never pushes. Works on: X, Email, Your community site. Tools: Web browser, people search, introductions. Knows: Who is looking for what.
+- **John, sales**: Finds people with the problem you solve. Personality: Friendly and direct. Knows when to stop. Works on: X, Reddit, Email. Tools: Web browser, X search, web research. Knows: The product guide and pricing.
+- **Sarah, customer support**: Answers email and remembers every customer. Personality: Patient and exact. Admits what the docs don’t cover. Works on: Email, Your help desk. Tools: Web browser, document search. Knows: The help centre and billing FAQ.
+
+## Control
+
+Each persona runs in one of three ways, and one switch stops everything from going out.
+
+- **Shadow**: The persona does the work, but nothing is sent. Every new one starts here.
+- **Ask first**: Each message waits until you approve, edit or reject it.
+- **On its own**: Messages go out within the rules, limits and opt-outs you set.
+
+## Questions
+
+### What is an AI persona?
+
+An AI persona is an AI agent with a lasting identity. It has a name, a picture, a personality, its own email and social accounts, tools, and a memory of the people it meets. People get to know it, the way they know a colleague or someone they follow.
+
+### How is a persona different from a chatbot?
+
+A chatbot waits on your website for a question. A persona in Orbit goes where people already are and starts conversations. It posts, finds people to talk to, follows up days later and can recognise the same person on X and by email.
+
+### Where can a persona talk to people?
+
+On X, on Reddit, by email and on other websites you add. X and email are connected directly. Everywhere else, the persona uses its own web browser: it logs in with its own account, reads, writes and replies. For each site you choose whether it can only read, asks you first or acts on its own.
+
+### Do people know they’re talking to an AI?
+
+They should. Orbit doesn’t disguise automation. Where a platform has a label for automated accounts, as X does, you turn it on and link the account to yours. You also write how each persona introduces itself.
+
+### What do I need to run it?
+
+A server for the web app and its worker, a PostgreSQL database, S3-compatible file storage and an OpenRouter key for the AI models. Posting on X and sending email need accounts with X and Resend.
+
+### What does Orbit cost?
+
+Orbit itself is free and open source under the MIT licence. You pay for your own hosting, the AI models your personas use and any services you connect, such as X or Resend. There is no hosted version.
+
+## Links
+
+- [Source code](https://github.com/timborovkov/orbit)
+- [Setup](https://github.com/timborovkov/orbit#setup)
+- [Deployment guide](https://github.com/timborovkov/orbit/blob/main/docs/deployment.md)
+- [Architecture](https://github.com/timborovkov/orbit/blob/main/architecture.md)
+- [Licence](https://github.com/timborovkov/orbit/blob/main/LICENSE)
