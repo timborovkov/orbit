@@ -1,4 +1,4 @@
-import { and, desc, eq, isNotNull, ne, sql } from 'drizzle-orm';
+import { and, desc, eq, isNotNull, ne, or, sql } from 'drizzle-orm';
 
 import type { Tx } from '@/lib/db';
 import { extractEmailAddress } from '@/lib/runtime/email/headers';
@@ -44,7 +44,7 @@ async function newerMessage(tx: Tx, message: Message) {
         eq(emailMessages.agentId, message.agentId),
         eq(emailMessages.threadId, message.threadId),
         ne(emailMessages.id, message.id),
-        isNotNull(emailMessages.sessionId),
+        or(isNotNull(emailMessages.sessionId), isNotNull(emailMessages.runId)),
         sql`person_email_key(${emailMessages.sender}) = person_email_key(${message.sender})`,
         sql`(${emailMessages.receivedAt}, ${emailMessages.id}) > (
           select received_at, id from email_messages where id = ${message.id})`,

@@ -212,6 +212,8 @@ export async function proposeXReply(
     .where(eq(agents.id, agentId));
   if (reviewed?.status === 'posted')
     return { error: 'An administrator already posted your reply to this post.' };
+  // Also after manual review was switched off: the administrator may still post that draft.
+  if (reviewed) return { error: 'Your earlier draft for this post still waits for review.' };
   if (await browserReplyExists(tx, agentId, postId))
     return { error: 'You already replied to this post from your browser.' };
   const key = await resolveXReplyKey(tx, agentId, target.userId, postId);
@@ -230,7 +232,6 @@ export async function proposeXReply(
     if (target.restriction) return { error: target.restriction };
     return { candidate: { ...candidate, idempotencyKey: key }, respondsTo: target.arrivedAt };
   }
-  if (reviewed) return { error: 'Your earlier draft for this post still waits for review.' };
   const [sent] = await tx
     .select({ id: actionIntents.id })
     .from(actionIntents)

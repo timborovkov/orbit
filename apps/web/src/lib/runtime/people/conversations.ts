@@ -1,8 +1,11 @@
 import { type SQL, sql } from 'drizzle-orm';
 
 import { db } from '@/lib/db';
+import { loginMail } from '@/lib/runtime/browser/codes';
 
 const RESULTS = 8;
+/** More than are returned, to make up for log-in mail that is left out. */
+const CANDIDATES = 32;
 
 export interface ConversationHit {
   id: string;
@@ -46,7 +49,9 @@ export async function searchConversations(
     SELECT unnest(ARRAY[identity_key, channel || ':' || identity_key])
     FROM person_identities WHERE person_id = ${personId ?? null}))`;
 
-  const rows = await db().execute<Omit<ConversationHit, 'at'> & { at: Date | string }>(sql`
+  const rows = await db().execute<
+    Omit<ConversationHit, 'at'> & { at: Date | string; mail: string | null }
+  >(sql`
     WITH found AS (
       ${branch({
         columns: sql`post.id, post.provider AS channel, 'received' AS kind,
@@ -120,10 +125,11 @@ export async function searchConversations(
     ), best AS (
       SELECT * FROM found
       ORDER BY ${query ? sql`ts_rank_cd(to_tsvector('english', words), ${terms}) DESC,` : sql``} at DESC, id
-      LIMIT ${RESULTS}
+      LIMIT ${CANDIDATES}
     )
     SELECT best.id, best.channel, best.kind, best.author, best.title, best.at,
       identity.person_id AS "personId",
+      CASE WHEN best.channel = 'email' AND best.kind = 'received' THEN best.words END AS mail,
       ${
         query
           ? sql`ts_headline('english', best.words, ${terms},
@@ -132,7 +138,13 @@ export async function searchConversations(
       } AS excerpt
     FROM best LEFT JOIN person_identities identity ON identity.id = best.identity_id
   `);
-  return rows.map((row) => ({
+  // The browser uses log-in codes by itself. They stay out of the agent's context.
+  const isLoginMail = await loginMail(db(), agentId);
+  const shown = rows.filter(
+    ({ mail, author, title }) =>
+      mail === null || !isLoginMail({ sender: author ?? '', subject: title ?? '', body: mail }),
+  );
+  return shown.slice(0, RESULTS).map(({ mail: _, ...row }) => ({
     ...row,
     excerpt: row.excerpt.slice(0, 1200),
     at: new Date(row.at).toISOString(),

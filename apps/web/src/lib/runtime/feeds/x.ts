@@ -4,6 +4,7 @@ import { db } from '@/lib/db';
 import type { FeedProvider } from '@/lib/runtime/feeds/types';
 import { mapXPage, setXPostFields } from '@/lib/runtime/x/live';
 import { getXUserToken } from '@/lib/runtime/x/oauth';
+import { XReadError } from '@/lib/runtime/x/posts';
 import { xReader } from '@/lib/runtime/x/reads';
 
 const pageSchema = z.object({
@@ -53,7 +54,7 @@ const pageSchema = z.object({
 
 export const readXFeed: FeedProvider = async (agentId, cursor, signal) => {
   const credential = await db().transaction((tx) => getXUserToken(tx, agentId));
-  if (!credential.token) throw new Error('Connect or reconnect the agent’s X account.');
+  if (!credential.token) throw new XReadError('An administrator must connect or reconnect X.');
   return {
     ...(await fetchXFeedPage(
       credential.connection.userId,
@@ -88,7 +89,12 @@ export async function fetchXFeedPage(
     redirect: 'error',
     signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
   });
-  if (!response.ok) throw new Error('X home timeline unavailable.');
+  if (!response.ok)
+    throw new XReadError(
+      response.status === 429
+        ? 'X allows no more requests right now. Try again later.'
+        : `X home timeline unavailable (HTTP ${response.status}).`,
+    );
   const page = pageSchema.parse(await response.json());
   if ((page.data?.length ?? 0) !== page.meta.result_count)
     throw new Error('Incomplete timeline response.');
