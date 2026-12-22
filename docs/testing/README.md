@@ -51,8 +51,8 @@ workflow_dispatch E2E: Playwright E2E (any branch)
 - `production` is the protected release branch. Release through a PR from `main` to
   `production`, where the heavy CI runs. Those PRs require `Static checks`,
   `Full validation` (Docker image builds and container smoke tests),
-  `PostgreSQL integration` (migrated `orbit_test`: queue, simulation persistence and
-  worker/web integration), and `Playwright E2E`, with an up-to-date branch and
+  `PostgreSQL integration` (migrated `orbit_test`: the integration, browser session and
+  knowledge suites), and `Playwright E2E`, with an up-to-date branch and
   resolved review threads.
 - Heavy CI jobs also run on production pushes and on manual `CI` workflow
   dispatch. Superseded PR runs are cancelled.
@@ -103,12 +103,12 @@ docker compose exec postgres createdb -U orbit orbit_test
 DATABASE_URL=postgres://orbit:orbit_dev@localhost:5432/orbit_test bun run db:migrate
 docker compose up -d --wait rustfs
 S3_BUCKET=orbit-test bun run storage:setup
-bun run test:queue
-bun run test:simulation
 bun run test:integration
+bunx playwright install chromium
+bun run test:browser
+bun run test:knowledge
 
 # Playwright E2E (see docs/development.md for RustFS and disposable DB setup)
-bunx playwright install chromium
 bun run test:e2e
 ```
 
@@ -117,26 +117,28 @@ workflow** and **Actions → E2E → Run workflow** on the target branch.
 
 Use Bun only. Do not use `pnpm`, `npm`, or `yarn`.
 
+Database suites need a disposable database and an environment without real provider keys.
+See [development](../development.md#checks).
+
 ## Change-specific verification
 
 These checks apply when the named behavior changes, not to unrelated docs or CI
 routing edits.
 
-- Run `bun run test:unit` when auth/env parsing, simulation runtime logic without
-  persistence, picture helpers, budgets, lifecycle, policy gateway, in-memory
+- Run `bun run test:unit` when auth/env parsing, picture helpers, budgets, lifecycle, policy gateway, in-memory
   queue logic, knowledge chunking/ranking, redaction, observability env validation
   or tracing spans change.
-- Run `bun run test:queue` / `bun run test:integration` when the durable job queue,
-  worker claim/lease path or web→worker enqueue path changes. Both need a migrated
-  `orbit_test` database. The integration suite also needs RustFS.
-- Run `bun run test:follow-ups` for reminder and reply-aware commitment
-  changes. It checks Sarah’s email intake, shared channel matching, draft
-  approval, restart recovery and cancellation against a migrated `orbit_test`
-  database. The same suites run in `test:integration`. See [follow-ups](../follow-ups.md).
-- Run `bun test tests/x-discovery.test.ts` against migrated `orbit_test` when X
-  discovery proposals or delivery change. The approvals browser suite checks
-  John’s seeded reply, and the provider unit suite checks the X request format.
-  Record hosted delivery separately. See [X replies](../x-discovery-replies.md).
+- Run `bun run test:queue` when the durable job queue changes, and
+  `bun test tests/sessions.test.ts` when the session engine changes. The other session
+  suites are named `tests/session-*.test.ts` after what they cover. All need a migrated
+  `orbit_test` database.
+- Run `bun run test:integration` when a change crosses those boundaries. It also needs
+  RustFS.
+- Run `bun test tests/session-x.test.ts tests/x-delivery.test.ts tests/x-reply-review.test.ts`
+  for X reads, replies and posts, and `tests/x-dms.test.ts` for direct messages.
+  They use fixture answers, so record hosted delivery separately. See
+  [X accounts](../x-agent-accounts.md).
+- Run `bun run test:evaluation` when saved cases, recorded results or comparisons change.
 - Run the [introduction checks](../introductions.md#verify-the-workflow)
   for changes to proposal consent, disclosure, or approval and dispatch
   checks. The PostgreSQL scenarios also run in `test:integration`.
@@ -144,8 +146,6 @@ routing edits.
   guards, profiles or the egress proxy change. It drives real Chromium against
   local fixture sites. It needs the Chromium build that matches `playwright-core`
   (`bunx playwright install chromium`), or set `BROWSER_EXECUTABLE_PATH` to another build.
-- Run `bun run test:simulation` when simulation persistence, isolation, or shared
-  runtime execution changes (requires migrated `orbit_test`).
 - Run `bun run test:knowledge` when knowledge upload/processing, embeddings,
   hybrid search or `knowledge.search` policy wiring changes (requires migrated
   `orbit_test` with pgvector and RustFS; embeddings may be stubbed).
@@ -154,7 +154,7 @@ routing edits.
   `bun test tests/firecrawl-integration.test.ts` against migrated `orbit_test`.
   After a production build, run
   `bunx playwright test --config playwright.openrouter-env.config.ts tests/web-research.spec.ts`
-  for Access, Activity and shared Knowledge import.
+  for Settings, Activity and shared Knowledge import.
 - Run `bun run test:e2e` after a production build when UI flows, auth sessions,
   accessibility, or profile-picture storage change (requires `orbit_test` and
   RustFS for picture tests).

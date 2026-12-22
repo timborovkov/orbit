@@ -8,31 +8,27 @@ web
 
 ## Users and purpose
 
-A private administrator creates independent AI agents, configures their behaviour,
-and compares their responses to pasted posts or questions. The authoritative product
+A private administrator creates independent AI agents, gives each a mission, decides
+what it may do and follows its work. The authoritative product
 and infrastructure specification is [architecture.md](architecture.md).
 
 ## Capabilities and constraints
 
 Administrators manage versioned agent configurations, reusable templates, Skills,
-MCP connections, shared Knowledge, People and agent-private Memory. They can run
-Playground simulations and compare saved evaluations. Background work, read-only
-tools, outbound approvals and lifecycle controls use the shared policy and queue.
+MCP connections, shared Knowledge, People and agent-private Memory. They can try an
+agent out without sending anything and compare saved evaluations.
 
-Orbit supports X discovery and administrator-approved email replies. With an
-eligible X connection and an administrator’s channel grant, Live agents can reply
-to eligible discovered posts. Administrators can require a review for each reply.
-Shadow agents keep editable proposals. The console shows recorded provider
-outcomes. See [replies to discovered X posts](docs/x-discovery-replies.md).
+Each agent pursues its mission in one ongoing session: it reads what arrives, plans,
+acts through its tools and decides when to continue. It works through email, X and a
+browser of its own. The administrator decides per kind of work whether it is off, asks
+first or goes out by itself, and in Practice nothing is sent. Reminders are
+optional. The console shows recorded provider outcomes. X limits what an account may
+reply to; see [X accounts](docs/x-agent-accounts.md#public-replies).
+
 Firecrawl provides independently granted web search, page reads and bounded crawls.
 Operators inspect progress and citations in Activity and can explicitly import
 saved pages into a shared Knowledge library. Provider activity, availability and
 successful actions displayed in the console come from recorded results.
-
-Administrators can grant an agent permission to schedule a follow-up or wait for
-a reply in a saved conversation. Activity records the deadline, outcome and
-evidence. A deadline can produce a draft for administrator review. See
-[durable follow-ups](docs/follow-ups.md).
 
 Agents with a People introduction grant can propose matches from their own
 observed profiles. Administrators record each participant’s decision on the

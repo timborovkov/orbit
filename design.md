@@ -165,14 +165,15 @@ When Orbit shows an external item, link directly to the original post, reply,
 or page when a provider permalink is available. Use the shared external link
 component for these links and announce that they open in a new tab. Link
 citations and crawl targets to their original pages. Keep links to related
-Orbit records available for reviewing runs, messages, and evidence. Use the
+Orbit records available for reviewing work, messages, and evidence. Use the
 channel's permalink builder for X and future channels such as Reddit.
 
 ### Home
 
 Home answers one question: does anything need me? Lead with **Needs you**, one
 plain sentence per thing that waits, each with the link that resolves it, then
-**Coming up** with the next posts and follow-ups of every working agent, then the agents with what each is for and when it last worked. When sending is off
+**Coming up** with the reminders and written, waiting sends of every working agent, then
+the agents with what each is for and when it last worked. When sending is off
 for every agent, say so in a banner above both, with **Resume sending** in it;
 while sending is on, pausing everything stays available but quiet. Recent
 changes to the workspace sit in a closed disclosure at the end.
@@ -195,9 +196,9 @@ agent names and missions. Combine search with a lifecycle filter and retain
 both in the URL. Show the result count, provide a clear-filters action for
 any active filter and return focus to search after clearing it. Keep agent creation available when the workspace is empty.
 
-Each row says what the agent is waiting on: pending approvals and runs that
-failed in the last 24 hours link to where they are handled, followed by the
-time of the last run. A postponed run is not a failure. **Needs you** narrows
+Each row says what the agent is waiting on: pending approvals and work that
+failed in the last 24 hours link to where they are handled, followed by when
+it last worked. **Needs you** narrows
 the list to agents with either signal, shows how many there are and is kept
 in the URL with the other filters.
 
@@ -284,7 +285,7 @@ carries the setup checklist until the agent has been tried.
 The person using this console runs an agent; they did not build Orbit. Arrange
 every screen by what they want the agent to do. Write labels as they would say
 them (“Ask me before sending each reply”, “Spending limits”), and keep runtime
-terms such as grant, evaluator, polling and shadow out of the copy.
+terms such as grant, session, polling and shadow out of the copy.
 Internal IDs, URLs and stored values keep their names. Call the shadow
 lifecycle **Practice**.
 
@@ -293,7 +294,7 @@ workspace navigation, with **Chat with {name}** and **Try it out** beside them. 
 in Needs you and in the setup checklist.
 
 An agent opens on **Overview**, which answers what the agent is doing and what
-it needs before any settings appear. Until the agent has completed a run or gone live, the
+it needs before any settings appear. Until the agent has been tried or gone live, the
 Overview leads with **Get {name} working**: connect a model, write the brief,
 choose where it works, try it out, go live. Read each step from saved state,
 expand only the next one and put its action or form inside it. Other views show
@@ -301,26 +302,31 @@ the progress and next step as one line. The checklist never blocks other work.
 
 Then lead with the lifecycle in a sentence and
 the one-step moves out of it, with the full set of modes in Settings. Needs you lists pending approvals, a missing model key, an X account
-that must be reconnected, recent failed runs and failed knowledge documents,
+that must be reconnected, recent failures and failed knowledge documents,
 each with a link to where it is resolved. Say so plainly when nothing is
-waiting. **Up next** lists the coming posts, delayed replies and follow-ups with
-their times. **Routines** lists what the agent does on its own and when each runs
-next. Recent runs, spending against limits and the mission sit
-beside it, and each panel links to the place that edits it.
-Count attention items and runs in progress over all runs, not the History
-preview. When the agent runs an older version than the one being edited, say
+waiting.
+
+**Plan** shows what the agent itself intends, in its own words: whether it is
+working or when it looks again and why, then its plan, with its notes in a
+disclosure. The administrator cannot edit either. **Tell {name} something** sits
+below, because a message is how they change the agent’s mind. **See what it did**
+opens the log. **Up next** holds only what has a set time: reminders, and
+answers and posts that are written and wait to go out. **Routines** lists the
+kinds of work and what each may do. Spending against limits and the mission sit
+beside it, and each panel links to the place that edits it. When the agent runs an older version than the one being edited, say
 that the routine states describe the saved version.
 
 Navigate in two levels. The first row holds eight areas: Overview,
 Routines, Inbox, Activity, Brief, Channels, Knowledge and Settings. An area with
 several views shows them in a second row. Inbox holds what waits for the
-administrator: Approvals, X Reply Review, Email and X DMs. Leave an inbox view out of the navigation while
+administrator: Approvals, X Reply Review, Email and X DMs. Routines holds
+Routines and Schedules. Leave an inbox view out of the navigation while
 its channel is off and holds nothing to review; links still open it, and it
-shows in the row while open. Activity holds History, Follow-ups, Following and Browser.
+shows in the row while open. Activity holds What it did, History, Following and Browser.
 Channels holds the setup of Email, X and Browser. Knowledge holds Knowledge and
 Memory. Badge an area only with counts that wait on the administrator. Returning
-to an area reopens the view last used there. Save evaluation cases from History
-or Email and open comparisons from global Evaluations.
+to an area reopens the view last used there. Save evaluation cases from a try,
+an email or History and open comparisons from global Evaluations.
 
 Both rows are tab lists with Left, Right, Home and End support above 600px.
 Smaller screens use one labelled Select that lists every view under its area
@@ -343,60 +349,72 @@ sentence on what it lets the agent do. Values that belong together share a form
 with one save action. What few administrators change sits in a closed disclosure
 named after its contents.
 
-- **On, off and practice** shows the current mode and a button for each alternative. Explain that the choice applies immediately. Going live is refused with a reason until the version in use has a completed run and its newest evaluation has not failed.
-- **Ask me first** lists what must wait in Approvals whatever a routine chose, split into what happens on its channels and everything else. The spend threshold, expiry and rejection behavior sit in a disclosure. Whether an agent may do something at all belongs to the channel that does it.
+- **On, off and practice** shows the current mode and a button for each alternative. Explain that the choice applies immediately. Going live is refused with a reason until the version in use has been tried to the end and its newest evaluation has not failed.
+- **Ask me first** lists what must wait in Approvals whatever a routine chose. Answering someone on X and joining a conversation there are separate entries. Split the list into what happens on its channels and everything else. The spend threshold, expiry and rejection behavior sit in a disclosure. Whether an agent may do something at all belongs to the channel that does it.
 - **Spending limits** leads with money per day and per month, each with a No limit switch and what was spent so far beside it. Counts of calls, messages and searches sit in a disclosure. Spend totals include reservations and use UTC accounting periods.
-- **AI model** holds the key and the models together. Identify the active key as the agent’s own, the server’s or missing; clear the password input after submission and display only the source. Lead with the Main and Screening rows. Channel overrides show only the channel-stage pairs the operator adds; choose the channel before the stage. In each expanded row, show the effective settings and where they come from. Keep Inherit and Provider default distinct so operators can omit a parameter explicitly. Put row-specific validation beside the affected summary, and stack fields when space is tight.
-- **Follow-ups** shows the two independent permissions as switches.
+- **AI model** holds the key and the models together. Identify the active key as the agent’s own, the server’s or missing; clear the password input after submission and display only the source. Keep Inherit and Provider default distinct so operators can omit a parameter explicitly. Put validation beside the affected row, and stack fields when space is tight.
 - **People and introductions** shows the person the agent introduces others to and their confirmed email, with
   a People link, controls to change or remove them, and a blocker when the
-  confirmation changes. Keep People search and suggesting introductions as
+  confirmation changes. Keep looking people up and suggesting introductions as
   separate switches. Consent settings and evidence records follow. People proposals
   collect both participants’ decisions on the introduction detail page.
 - **Skills and Connected tools** use checkboxes to assign library entries. Attached connections show a nested checklist of administrator-classified read-only tools. New attachments start with an empty checklist.
 - **Web research** reveals the list of sites the agent may read in full only while that is on. The Firecrawl key uses the shared credential form with its source next to the heading.
 - **Company and people data** leads with the suggested lookups. Searching the Treg catalog for more, limits and the account key follow. Show an operation’s provider, method, price and effect alongside its control. Try it out and History show citations with the operation name and an expandable source excerpt.
-- **Blocked tools** starts with access everywhere. Admins pick a tool and where to block it, preview the effective access and can remove the block. Templates use the same vocabulary for workspace and template starting access.
 
 ### Routines
 
-A routine is one thing the agent does without being asked, named as a task
-(“Publish posts”, “Find conversations to join”). An administrator comes here to
-see when it runs, what it will send and why, and to change that on the spot. The
-page is a view of the work with settings in it, not a form.
+A routine is a kind of work the agent may do, named as a task (“Publish posts”,
+“Find conversations to join”). It is not a timed job: the agent decides when the
+work is worth doing. An administrator comes here to decide how much it may do, to
+see what it did and why, and to guide it. The page is a view of the work with
+settings in it, not a form. Never word a routine as if it ran on a clock.
 
 List the routines on the left under their channel. Each entry carries one line
-that answers “what happens next?”: the next post or check, Off, or the one thing
-it still needs. A dot repeats on, off or problem, never color alone. The open
+that answers “what happens next?”: Off, the one thing it still needs, the next
+reminder, or that the agent does it when something arrives or when it sees a good
+moment. A dot repeats on, off or problem, never color alone. The open
 routine fills the rest. At 900px and below, show the list or one routine with
 **All routines** to go back. Keep the routine in the URL.
 
 Every routine reads top to bottom in the same order:
 
 1. **How much it may do**, one segmented control: Off, Only read where that makes
-   sense, Ask me first, By itself. Choosing saves at once and grants the
-   permission it needs, and Off takes it back once no other routine uses it.
-   Changing any other setting never grants one. Working by itself asks for
+   sense, Ask me first, By itself. Leave out a choice that is never true, such as
+   By itself for following. Choosing saves at once and sets both the permission
+   and whether it needs approval; no other setting changes either. Working by itself asks for
    confirmation. Below it, name what is still missing with the action that fixes
    it, or the rule in Settings that holds it back.
-2. **Next**: the coming time with the actions on it. A post can be drafted now,
-   moved or skipped; a check can run now. Publishing adds a week with what was
-   posted, what is planned, and dashed times that only follow from the rhythm.
+2. **Next**: the next reminder with **Change time**, or that the agent acts when it
+   sees a good moment. **Ask for a post now** and **Ask it to look now** send the
+   agent a message, and it may still decide against it. Publishing adds a
+   week with what was posted, what is planned, and dashed times that are only
+   likely.
    Drafts that wait for a decision show in full here with the post they answer.
 3. **How it works**: each setting is a row with its current value in words and
    **Change**. The row opens a dialog with only its own controls, and saving one
    leaves the others as they were. Writing gets a tall field in a wide dialog.
-   Offer usual answers in a list before asking for a number.
+   Offer usual answers in a list before asking for a number. Say when a value is
+   a limit for the whole agent, as quiet hours, the response delay and posts per
+   day are. Searches are suggestions: say that the agent may write its own, and
+   show **Its own choice** when none are set.
 4. **The last 7 days**: from what came in to what went out, in counts, including
-   what the filters skipped.
+   what the agent left alone.
 5. **What it decided**: each item with its outcome, the text, the draft and the
-   agent’s own reason. Publishing shows its posts with their numbers instead,
-   and the times it chose not to post.
+   agent’s own reason. Publishing shows its posts with their numbers, and
+   **Posts it did not publish** below them.
 
-Reading the home timeline and introducing people have no schedule and stay in
-the list with a switch. A save conflicts only when the same routine changed in
+Reading the home timeline and introducing people stay in the list with a switch. A save conflicts only when the same routine changed in
 another tab. Keep what was written when a save fails, and do not close a dialog
 with edits on a click outside it. Show times in the viewer’s timezone.
+
+### Schedules
+
+A reminder wakes the agent at a set time and does nothing else. Say so in the first
+line, because an agent works without any. **Yours** can be added, changed and
+removed here. The agent’s own are listed below and are read only; tell it in a
+message to change them. Times are set in the agent’s time zone and shown in the
+reader’s.
 
 ### Channels
 
@@ -425,25 +443,20 @@ with an in-flow footer on short viewports, and name the agent and next version
 in it. Discarding a draft requires confirmation and restores the loaded values.
 Cancelling returns focus to Discard changes. Keep unsaved values on conflicts.
 After saving, Try it out defaults to the newest version. A deliberately selected
-historical version can be reused for replay.
+historical version can be tried again.
 
 Templates edit the same fields in one form with Identity, Behaviour, Discovery
 and Models sections, and their save bar explains that the scope is future agents.
 
-Searches live in **Find conversations to join** on the X page and save with it.
-Each search is one line with **Try it** beside it; the kind of post and its age
-are under **Narrow it down**, whose summary states what is set. Show
-sample results inside the tried search, with the decision, reason and an
-**Open on X** link for each post. Trying uses unsaved settings.
+Searches live in **Find conversations to join** under Routines and save with it.
+Each search is one line; the kind of post and its age are in a disclosure whose
+summary states what is set.
 
 Place one **Search tips** disclosure below the
 searches. Use copyable examples for combining terms and filtering geotagged posts.
 Distinguish post geotags, place names in post text, the author’s self-entered
 Profile location text rule and X’s inferred “Account based in” label. Explain
-that the last signal is unavailable through Orbit’s X API search.
-Keep shared filters and reading limits in disclosures beneath the queries.
-Show the current settings in their summaries. A blank query age inherits the
-agent default. In Approvals, label the matched reply and group its saved
+that the last signal is unavailable through Orbit’s X API search. In Approvals, label the matched reply and group its saved
 ancestors and conversation under **Reply context**. Mark partial threads in
 the summary and show the missing evidence beside the available posts.
 
@@ -460,9 +473,12 @@ Serve private pictures from authenticated Orbit routes.
 
 Open **Chat with {name}** from the agent heading, or **Ask about this run** from an
 expanded History entry. Keep the selected run visible beside the composer so
-the administrator can rewrite the question or remove the reference. Label
-each reply with the agent name and configuration version. For proposed edits,
-show each field’s full saved and proposed values below the reply. Place them
+the administrator can rewrite the question or remove the reference. The chat is
+apart from the agent’s work: it can look things up and pass a message on, but
+sends nothing to anyone. Show what it looked up in the same form as What it did.
+
+The agent cannot change its own settings, so an edit is a proposal card in the
+conversation. Show each field’s full saved and proposed values. Place them
 side by side on desktop and stack them on phones. Name the version on the
 approval button and keep the saved version or dismissal visible after review.
 If the base version has changed, show the active version and invite a fresh
@@ -476,53 +492,53 @@ field at one line and let it grow with the draft. Keep Send at the trailing edge
 on desktop and phones.
 
 Use the AI Elements prompt input with Enter to send and Shift+Enter for a new
-line. Show the outgoing message immediately, then the queued state and the
-worker’s answer as it arrives. Show the configuration review only after the
-worker saves the complete decision. Reloading restores the saved conversation
-and follows any turn still in progress. A browser check paused a fixture model
-mid-answer and verified that the new proposal appeared only after completion.
+line. Show the outgoing message immediately, then the answer as it is written.
+The page polls for new text, more slowly while the agent waits for a time, and
+stops when nothing can change. Show a proposal only once it is saved. Reloading restores the conversation and follows
+an answer still in progress.
 
-Seeded Chromium checks covered opening a run, editing and sending the question,
-and reloading both the queued turn and its fixture-model reply. The conversation
-filled the available height at 320px, 390px and 1440px wide, including after
-a viewport resize or a multiline edit. At 320px the keyboard reached Send from the
-message field and the dark conversation passed its automated accessibility scan.
-Chromium checked the proposal at 1440px and 390px, approved it by keyboard,
-and verified the saved version after reload. The phone review passed the
-accessibility and overflow checks. At 320px a stale proposal could be dismissed
-and the dismissal survived reload.
+### Try it out
 
-### Try it out and history
-
-Call the playground **Try it out**. It opens from the page header rather than the
+It opens from the page header rather than the
 navigation, because it is something to do, not a place to look. Say in one line
 that nothing is sent, and offer example messages while the conversation is
-empty. Keep the version to try and the people it is talking to under
-**Options**. Use the same recipient IDs as the consent records. The conversation
+empty. A try is a separate session with its own plan, so it never touches the
+agent’s real work. The administrator writes either as someone outside or as
+themselves; keep that choice, the version to try and whom it is talking to under
+**Options**. Show what the agent did in the same form as What it did, with its
+plan and notes in a disclosure, because an agent may rightly answer by waiting.
+
+**Start over** stops an unfinished try and keeps it under **Earlier tries**.
+Offer **Save as evaluation case** on the try itself. The conversation
 uses the space left beneath, including on portrait monitors, and on phones it is
 tall enough to show the examples in full. Let multiline drafts grow with
 viewport height while leaving room to read the conversation. Explain that each
 try uses a little of the AI budget.
 
-The History tab is a compact, scannable run list: one line per run with source,
+### What it did and History
+
+**What it did** is the log of the agent’s one ongoing session, oldest first, opening at
+the newest page. Separate three voices: what arrived from outside, labelled **From
+outside**; what Orbit reported, muted; and what the agent said and did. A step is a
+disclosure with **Asked for** and **Result**. A proposed action stays open, with
+the exact text and its state, because it is what an administrator checks. Render
+everything as plain text. Use this same form in the chat, tries and evaluations.
+
+**History** keeps the runs from before the agent had one session, with sent actions,
+publishing and web research. The run list is compact and scannable: one line per run with source,
 author/handle when known, a short plain-text title (HTML entities decoded and
 tags stripped), status badge, relative time and configuration version. Expand a
 row for full details. Filters stay client-side; paginate when the filtered set
 is long. Search by title, author or run ID alongside status, source and version. Keep the result count and reset action beside the filters.
+Expanded runs show exact configuration snapshots, linked job status and the provider's recorded cost. Label missing cost explicitly. Preserve source citations with saved runs.
 
-Read states from persisted records and word them the same everywhere: Waiting to
-start, Working on it, Waiting for you, Done, Postponed, Failed and Stopped early. Stop watching explains that inference can
-continue and links to the matching History entry. An awaiting-approval run
-links to its review. Refresh while runs, knowledge jobs or scheduled
-follow-ups are in flight so saved results appear without a manual reload.
+Read states from persisted records and word them the same everywhere. A session is
+Working on it, Waiting, Ended or Failed. An action that waits for a decision links to
+its review. Refresh while work is in flight so saved results appear without a manual
+reload.
 
-Lead History with the run list. Link to configuration versions and the follow-up activity timeline from the run heading. Place outbound and publishing activity below the runs. Expanded runs show exact configuration snapshots, linked job status and the provider's recorded cost. Label missing cost explicitly. Preserve source citations with saved runs.
-Record model settings for each dispatched call, including tool rounds.
-Show X DM calls in the same list with a link to the private thread.
-
-Show web citations inside the originating run in Activity. Crawl results show
-the target, status, pages read, page limit and depth limit. Keep an active crawl
-run in Activity when newer runs fill History. Keep the most recently finished
+Show web citations beside the answer that used them. Crawl results show
+the target, status, pages read, page limit and depth limit. Keep the most recently finished
 crawl visible for ten minutes. Keep cancellation available while the crawl is pending. Show a final cancellation or failure reason
 in the same row. Source excerpts render as plain text. An import disclosure
 lets the administrator pick a shared library and then confirm the import.
@@ -531,23 +547,6 @@ Chromium verified grant and credential controls at desktop width and the
 390px layout for cancellation, citation inspection, and explicit import.
 It checked that the crawl target and saved citation link to their original
 pages in new tabs.
-
-### Follow-ups
-
-Lead the Follow-ups tab with the queue. Put the reminder form beside it on wide screens and link directly to its subject field on phones. Agent-created
-commitments appear in the same list with the reply deadline or due time.
-Use the History disclosure pattern for notes, source and attempts. Keep
-cancellation available while the timer or draft is pending. Use “Waiting
-for reply” and “Preparing draft” for those states.
-
-Activity shows the deadline and channel, then the outcome. Show a saved reply
-excerpt as plain text with links to the message and continuation when available.
-A ready draft links to Approvals filtered to the corresponding run. See
-[durable follow-ups](docs/follow-ups.md).
-
-Chromium verified reminder scheduling and cancellation at 1440px and 390px,
-and Sarah’s commitment permissions and reply evidence links. The 390px Dark
-view wrapped a long evidence string within the viewport.
 
 ### Knowledge
 
@@ -579,7 +578,7 @@ channels and let admins correct the fact and UTC dates or confirm removal. A cor
 entry labels the original quote as the evidence for what was first learned.
 Use a single date column on phones and keep source text readable as plain text.
 Show memory evidence links alongside the corresponding answer in Try it out,
-History and replay comparisons. Keep Knowledge citations alongside their
+What it did, History and comparisons. Keep Knowledge citations alongside their
 quoted passages.
 
 For person facts, label the controlled field (Company or Job title), use a
@@ -600,12 +599,11 @@ maintenance schedule.
 
 Channels → Email shows the assigned address and turns it on or off. Inbox →
 Email holds the conversations and links back to that page. The thread list
-highlights the selected conversation. Messages show the processing state beside the
-subject and sender. Pending reply drafts use an editable textarea with Approve &
+highlights the selected conversation. Pending reply drafts use an editable textarea with Approve &
 queue and Reject. Knowledge citations stay beneath the draft. After review, the
 thread shows the send outcome (queued, sending, sent, failed, blocked) and reason.
 Message content and replies render as plain text. A message whose sending domain failed its checks says “Unverified sender” with the reason under the sender. Destination and threading headers
-are never editable. Email work participates in the workspace’s pending-state refresh.
+are never editable.
 
 Playwright verified admin mailbox controls, thread navigation, draft review,
 send-outcome rendering, and the mobile layout in both themes at 1440px and 390px.
@@ -639,9 +637,9 @@ stored, never its value.
 Live view shows the latest frame while a session runs. Take over opens an
 administrator session on that site; the frame becomes a click target and
 typing, keys, scroll and Hand back sit below it. Hand back resets the account
-status so the next run re-checks the login. Recent steps shows one row per step: the time in mono, the
-action with its site and purpose, then links to the page, the screenshot while
-it is retained, and the run.
+status so the next visit re-checks the login. Recent steps shows one row per step: the time in mono, the
+action with its site and purpose, then links to the page and the screenshot while
+it is retained.
 
 ## People
 
@@ -673,7 +671,7 @@ Memory to the agent’s People view, and the fact’s placement after unlinking.
 ### Introductions
 
 Open Introductions from People. Use the same list and detail layout. Each
-proposal shows its originating agent and run, the reason for the match, and
+proposal shows its originating agent, the reason for the match, and
 two independently labelled consent cards. Stack the cards on narrow screens.
 Show each person’s display name and blurb beside the name of the person who
 would receive them. Record an explicit decision and evidence reference for
@@ -706,10 +704,6 @@ Playwright recorded the first agreement at 1440px, then exercised drafting,
 approval, and revocation at 390px. It checked for horizontal overflow and ran
 automated accessibility checks on the draft view at 390px. It verified the
 original X permalink in both approval views for an introduction from discovery.
-A live-mode run used OpenRouter to generate Maya’s proposal for synthetic
-participants. The browser recorded both decisions, approval, and revocation.
-Both saved-case replays completed with live inference and left the proposal
-and delivery records untouched.
 
 Chromium verified that both visible addresses, the subject and the full body
 match the consent preview and the read-only email approval at 390px. It also
@@ -762,12 +756,12 @@ An approval is a request from a colleague. Its heading is a sentence, “Sarah
 wants to send an email to ada@example.com”, followed by why, what it answers and
 the exact text that would go out, with Approve and Reject. Do not print internal
 action names, identifiers or empty drafts. **See how it got here** opens the
-originating run.
+work it came from.
 
 The inbox lists waiting requests newest first and **Earlier decisions** below,
 with their own search and outcome filter. Use one initial timestamp for relative
 ages on the server and browser and show the full UTC timestamp on demand.
-Support filtering by agent or run, and cap bulk selection at 50. Approve and
+Support filtering by agent, and cap bulk selection at 50. Approve and
 Reject always show pending state plus toast and inline feedback. When sending is
 off for every agent, say it once above the list with the way to turn it back on;
 a reason that concerns one request, such as a paused agent, stays on that request.
@@ -777,13 +771,13 @@ cards.
 In both approval views, show the saved original post above the
 draft, with the author when known and a link to the post on X. Open the link in
 a new tab so any draft edits stay in place. Render the original text as plain
-text and apply the same treatment to older Reply proposals from X discovery.
+text and apply the same treatment to older Reply proposals.
 Keep the author and source post fixed. Shadow proposals stay
 pending and Live agents can either send automatically or require individual
 approval. Show the connected account by handle and accept replacement tokens
 in a password field. Link the scope instructions to the token field and give
 the required X approval checkbox its own labeled row. Activity shows the reply
-outcome and provider reply ID when available, and links to the originating run.
+outcome and provider reply ID when available.
 Label fixture delivery explicitly.
 
 The Chromium approval flow verifies the saved post, author and URL in the
@@ -800,8 +794,8 @@ when configured and keep the user token entry masked. After X returns to Orbit,
 the callback page automatically returns the administrator to the agent's
 settings and provides a **Return to Orbit** link. Require explicit
 confirmation of written X approval on the connected account. Facts the agent may
-publish are a setting of **Publish posts**. **Draft one now** makes a reviewable
-draft on the same execution path as scheduled opportunities. Activity links the original
+publish are a setting of **Publish posts**. Connecting a different account turns off
+posting, answering and direct messages until they are allowed again. Activity links the original
 post to X once the provider confirms delivery.
 
 ### Manual X reply review
@@ -811,8 +805,7 @@ myself** in the account panel on the X page. It works without a connected accoun
 post. At desktop widths, put the source in a quiet left column beside the
 reply editor; stack source above drafts on smaller screens. Expand the first
 draft and show compact previews of alternatives. Keep unsaved wording when a
-reviewer collapses and reopens a draft. Put the original text and originating
-run in a disclosure, and label the engagement rationale **Why engage**.
+reviewer collapses and reopens a draft. Put the original text in a disclosure, and label the engagement rationale **Why engage**.
 
 Lead the editor with **Open in X**, followed by Save edit and Copy reply.
 Show saved or unsaved state and a character count below the writing area.
@@ -848,23 +841,26 @@ Approval links open the page containing the selected private reply and anchor to
 
 ### Evaluations
 
-Evaluations lists saved cases and comparisons. A case title opens the comparison form with that case and its agent selected. Keep lengthy inputs inside a disclosure. Cases come
-from completed History runs or inbound email via an inline “Save as case” form.
-Use the source channel label in the case list and comparison heading. Starting a
-comparison requires one case and two distinct configuration versions for the same
-agent. The comparison detail page shows
-the shared input once, then a two-column side-by-side of drafts, citations,
-policy decisions and run status. Stack the columns below 900px. Pending
-comparisons soft-refresh like other in-flight workspace work. Replay runs use
-origin `replay`; the policy gateway and outbound dispatch gate always suppress
-external writes for that execution context.
+Evaluations lists saved cases and comparisons. A case is one or more things the agent
+is told, in order, with the results its tools got at the time. A case title opens the
+comparison form with that case and its agent selected. Keep lengthy inputs inside a
+disclosure. Cases come from a try, an inbound email or a History run via an inline
+“Save as case” form. Use the source channel label in the case list and comparison
+heading. Starting a comparison requires one case and two distinct configuration
+versions for the same agent.
+
+A comparison reaches no service: both versions get the recorded results and the same
+memory. The comparison page shows the
+shared input once, then both versions side by side: what each did, its plan and notes,
+and what it cost. Stack the columns below 900px. Comparisons made before sessions keep
+showing their drafts, citations and policy decisions.
 
 ### Sources and channel names
 
-Use the registered channel name in History, Evaluations and People. Show a
-direct link beside the external item in run details, evaluation cases, People,
+Use the registered channel name in Activity, Evaluations and People. Show a
+direct link beside the external item in the log, run details, evaluation cases, People,
 and memory evidence. In People, show whether an interaction was received or
-sent and link each agent’s observation to its originating run or email thread.
+sent and link each agent’s observation to where it came from.
 Actions that always require review use the same Approvals inbox as other proposals.
 
 Chromium verified saving an X run as an evaluation case, tracing email and X
@@ -922,18 +918,11 @@ text size, right-to-left layout, agent creation, validation and global pause.
 The seeded flow also checked menu focus return, directory searches after
 reload, direct agent task links and Back and Forward with an unsaved edit.
 
-The AI model browser regression opens the editor with the keyboard, adds an
-Email Main override at phone width, checks that its cap survives a section
-switch and reload, and verifies that removing the override restores the
-two-row view. It checks accessibility and overflow with the row open.
-The X DM browser regression checks the saved Main call settings in History
-and follows the link back to the private thread.
-
-Seeded Chromium verified the settings finder and Back, jumping from email to its reply routine, focusing the reminder subject, opening template tool defaults, and choosing a saved case for comparison. The follow-up, email, template and evaluation views fit at 390px and 1440px.
+Seeded Chromium verified the settings finder and Back, jumping from email to its reply routine, opening template tool defaults, and choosing a saved case for comparison. The email, template and evaluation views fit at 390px and 1440px.
 
 Chromium checked library filtering, reload, edit focus return, deletion cancellation and agent access links at 390px and 1440px. People profile links reach contact methods directly, and an empty directory page retains the search when paging back. The directory also fit at 320px.
 
-Chromium checked run search, clearing combined filters and decision history at 390px and 1440px. The agent queue opened an expanded originating run, and an awaiting-approval run linked back to its filtered queue.
+Chromium checked run search, clearing combined filters and decision history at 390px and 1440px.
 
 Review the console as an operational tool. Use the task-appropriate
 Impeccable, Emil Design Engineering, Better Interface or focused design
@@ -952,7 +941,7 @@ where the change could affect them.
 Check contrast, accessible names and horizontal overflow with browser
 automation. Exercise relevant empty, loading, pending, error and success
 states. Validate saved behavior for agent creation, configuration versions,
-libraries, run recovery and outbound controls when those flows change.
+libraries, interrupted work and outbound controls when those flows change.
 Use [the testing policy](docs/testing/README.md) for suite selection.
 Record revision-specific results in the change review. Automated scans
 complement rendered and keyboard review. Physical-device behavior,
@@ -964,8 +953,8 @@ Browser verification covered creating and removing a tag at 390px, then comparin
 
 The Following view in Activity shows the connected X account, list limits and relationship history. Following settings opens the **Follow the right people** routine.
 
-With that routine on, a daily paginated scan tracks the connected account’s followers. The first complete scan establishes a baseline. Later scans surface up to 12 newly observed followers at a time for the agent to evaluate against its strategy. Follow-back proposals verify the incoming relationship by X account ID and use the usual approval and capacity checks.
+Orbit keeps a copy of whom the account follows, which the limits rely on. The agent decides when to review it, and an administrator always approves an unfollow.
 
-Posting hours belong to the timezone in **Time of day**. Daily limits, minimum spacing and quiet hours apply at dispatch, and a post cannot be moved into quiet hours. The formats offered depend on the connected account. Published posts link each confirmed segment of a partial thread.
+Posting hours belong to the agent’s time zone. Daily limits, minimum spacing and quiet hours are limits that hold whatever the agent decides, so a post that is ready may still wait. Say what it waits for. The formats offered depend on the connected account. Published posts link each confirmed segment of a partial thread.
 
 The manual editor displays the raw character count. X’s composer handles account-specific posting limits. Open in X keeps the review queue in place and loads the saved draft in a separate tab. When the browser blocks the popup, the queue offers a link to the saved reply.
