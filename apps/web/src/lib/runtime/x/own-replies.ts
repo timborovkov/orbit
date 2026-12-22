@@ -67,14 +67,14 @@ async function availableWork(
     : undefined;
 }
 
-/** X only accepts an API reply to a post that mentions the account or quotes it. */
+/** X only accepts an API reply to a post that mentions the account or quotes one of its posts. */
 export function xReplyRestriction(
   post: { raw: Record<string, unknown> },
   accountId: string | undefined,
 ) {
   const mentions = entities.safeParse(post.raw.entities).data?.mentions ?? [];
-  return mentions.some(({ id }) => id === accountId) ||
-    references(post).some(({ type }) => type === 'quoted')
+  return accountId &&
+    (mentions.some(({ id }) => id === accountId) || post.raw.quotedAuthorId === accountId)
     ? null
     : 'X requires the original author to mention this account or quote one of its posts.';
 }
@@ -295,7 +295,8 @@ async function checkOwnPosts(check: OwnPostCheck, job: JobRecord, signal: AbortS
         payload: {
           ...relation,
           connectionId: current.connectionId,
-          replyRestriction: xReplyRestriction(post, current.userId),
+          replyRestriction:
+            relation.kind === 'own-post-quote' ? null : xReplyRestriction(post, current.userId),
         },
       });
     });

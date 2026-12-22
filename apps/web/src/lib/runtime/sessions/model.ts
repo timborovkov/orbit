@@ -60,6 +60,7 @@ const PRIVATE_READS = [
   'search_people',
   'check_introductions',
   'browser_task',
+  'list_schedules',
 ];
 
 /** Whether an evaluation replays a message that somebody sent the agent in private. */

@@ -147,6 +147,35 @@ test('a search returns new posts once, remembers them and counts what X billed',
   expect(await inbox(agent)).toHaveLength(0);
 });
 
+test('only a post that quotes the agent’s own account can be answered, in a search or its feed', async () => {
+  const agent = await seed({ tools: ['x.reply', 'x.engage', 'social.feed'] });
+  const [own, other, quotesOwn, quotesOther] = [newId(), newId(), newId(), newId()];
+  const quoting = (id: string) => ({ referenced_tweets: [{ type: 'quoted', id }] });
+  xApi.answer = () => ({
+    data: [
+      xPost(quotesOther, '512', 'Look at this', quoting(other)),
+      xPost(quotesOwn, '512', 'Look at that', quoting(own)),
+    ],
+    includes: {
+      users: [user('512', 'ada')],
+      tweets: [xPost(own, agent.account, 'My post'), xPost(other, '513', 'Their post')],
+    },
+    meta: { result_count: 2 },
+  });
+  for (const [tool, input] of [
+    ['x_search_posts', { query: 'look' }],
+    ['x_home_feed', {}],
+  ] as const) {
+    const posts = (await call(agent, tool, input)).result!.untrustedPosts as object[];
+    expect(posts[0]).toMatchObject({
+      postId: quotesOther,
+      cannotReply: expect.stringContaining('X requires'),
+    });
+    expect(posts[1]).toMatchObject({ postId: quotesOwn });
+    expect(posts[1]).not.toHaveProperty('cannotReply');
+  }
+});
+
 test('the home feed is a separate permission and is read as the agent’s own account', async () => {
   const without = await call(await seed({ tools: ['x.reply'] }), 'x_home_feed', {});
   expect(without.offered.has('x_home_feed')).toBe(false);

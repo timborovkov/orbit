@@ -526,6 +526,11 @@ test('publishing refuses duplicates, uncertain repeats and proposals whose basis
     INSERT INTO agent_configurations(agent_id,version,config,actor,approval_settings)
     SELECT agent_id,version+1,config || '{"instructions":"Apply the revised guidance."}'::jsonb,${admin},approval_settings
     FROM agent_configurations WHERE agent_id=${agent.id} ORDER BY version DESC LIMIT 1 RETURNING id`;
+  // The change wakes the mission, which then works from the new version.
+  await call(agent, 'x_my_posts', {});
+  const [mission] =
+    await sql`SELECT configuration_id FROM agent_sessions WHERE agent_id=${agent.id}`;
+  expect(mission.configuration_id).toBe(guidance.id);
   expect(await reviewProposedAction(admin, agent.id, proposal.id, 'approved')).toHaveProperty(
     'error',
     expect.stringContaining('publishing instructions changed'),

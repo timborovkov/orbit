@@ -99,7 +99,10 @@ async function guidanceChanged(
     .where(
       and(
         eq(configurations.agentId, intent.agentId),
+        // A mission moves on to the newest version, so its log says which one wrote the draft.
         sql`${configurations.id} = coalesce(
+          (select configuration_id from session_entries where session_id = ${intent.sessionId}
+            and seq::text = split_part(${intent.callKey}, ':', 3)),
           (select configuration_id from agent_sessions where id = ${intent.sessionId}),
           (select configuration_id from simulation_runs where id = ${intent.runId}))`,
       ),

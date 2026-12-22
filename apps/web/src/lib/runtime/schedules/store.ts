@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNotNull, lte, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, lte, type SQL, sql } from 'drizzle-orm';
 
 import { db, type Tx } from '@/lib/db';
 import { inOrder } from '@/lib/in-order';
@@ -25,11 +25,21 @@ export interface ScheduleInput {
 const owned = (agentId: string, owner: ScheduleOwner) =>
   and(eq(agentSchedules.agentId, agentId), eq(agentSchedules.owner, owner));
 
-export async function listSchedules(store: Pick<Tx, 'select'>, agentId: string) {
+export async function listSchedules(
+  store: Pick<Tx, 'select'>,
+  agentId: string,
+  /** Only reminders that stood at this moment and have not changed since. */
+  asOf?: Date | SQL,
+) {
   return await store
     .select()
     .from(agentSchedules)
-    .where(eq(agentSchedules.agentId, agentId))
+    .where(
+      and(
+        eq(agentSchedules.agentId, agentId),
+        asOf ? lte(agentSchedules.updatedAt, asOf) : undefined,
+      ),
+    )
     .orderBy(asc(agentSchedules.nextAt), asc(agentSchedules.id));
 }
 

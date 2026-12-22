@@ -65,7 +65,11 @@ type UserPayload = XAuthorPayload;
 
 interface SearchResponse {
   data?: TweetPayload[];
-  includes?: { users?: UserPayload[]; media?: unknown[]; tweets?: unknown[] };
+  includes?: {
+    users?: UserPayload[];
+    media?: unknown[];
+    tweets?: { id?: string; author_id?: string }[];
+  };
   meta?: { next_token?: string };
   title?: string;
   detail?: string;
@@ -93,6 +97,8 @@ export function mapXPage(body: SearchResponse): XSearchPost[] {
       const author = tweet.author_id ? users.get(tweet.author_id) : undefined;
       const metrics = tweet.public_metrics;
       const quote = quotedOriginalContext(tweet.referenced_tweets, body.includes?.tweets);
+      const quotedId = tweet.referenced_tweets?.find(({ type }) => type === 'quoted')?.id;
+      const quoted = body.includes?.tweets?.find(({ id }) => id && id === quotedId);
       return {
         id: tweet.id,
         text: tweet.text,
@@ -128,6 +134,7 @@ export function mapXPage(body: SearchResponse): XSearchPost[] {
           ...tweet,
           mediaContext: postMedia(tweet, body.includes?.media),
           ...(quote ? { discoveryThread: quote } : {}),
+          quotedAuthorId: quoted?.author_id,
           ...(author ? { __author: author } : {}),
         },
       };

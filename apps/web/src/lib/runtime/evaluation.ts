@@ -460,6 +460,15 @@ export async function evaluationResults(session: Session) {
   return found && (found.recorded ?? []);
 }
 
+/** When the case of an evaluation happened. Undefined for any other session. */
+export async function evaluationMoment(session: Session) {
+  const found = await evaluatedCase(session);
+  if (!found) return;
+  return found.emailMessageId
+    ? sql`(select coalesce(ingested_at, received_at) from email_messages where id = ${found.emailMessageId})`
+    : (found.createdAt ?? session.createdAt);
+}
+
 /**
  * The part of the mailbox an evaluation may see: what was there when the case happened. Later
  * messages, and the answer the agent really gave, would tell a version what to write.

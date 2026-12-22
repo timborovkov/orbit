@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { db } from '@/lib/db';
 import { agentTimeZone } from '@/lib/runtime/agent-clock';
+import { evaluationMoment } from '@/lib/runtime/evaluation';
 import { cadenceSchema, cadenceText, scheduleText } from '@/lib/runtime/schedules/cadence';
 import {
   deleteSchedule,
@@ -41,7 +42,11 @@ export const schedulesTools: ToolSource = ({ config, session }) => {
     effect: 'internal',
     input: z.object({}),
     execute: async (_input, { session }) => ({
-      result: { schedules: (await listSchedules(db(), session.agentId)).map(view) },
+      result: {
+        schedules: (
+          await listSchedules(db(), session.agentId, await evaluationMoment(session))
+        ).map(view),
+      },
     }),
   });
   if (session.kind === 'child') return [list];

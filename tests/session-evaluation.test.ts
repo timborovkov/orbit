@@ -254,6 +254,38 @@ test('both versions read one snapshot of what the agent remembers, without facts
   expect(recalled.join()).not.toContain('Kari');
 });
 
+test('an evaluation sees only the reminders that stood when its case happened', async () => {
+  const agent = await seed();
+  const [thread] =
+    await sql`INSERT INTO email_threads(agent_id, provisional) VALUES (${agent.id}, false) RETURNING id`;
+  const [message] =
+    await sql`INSERT INTO email_messages(agent_id, resend_email_id, event, sender, subject, received_at, ingested_at, thread_id, body)
+    VALUES (${agent.id}, ${randomUUID()}, '{}', 'ada@example.test', 'Export', now() - interval '1 hour', now() - interval '1 hour', ${thread.id}, 'The export fails') RETURNING id`;
+  const remind = (text: string, created: number, updated: number) =>
+    sql`INSERT INTO agent_schedules(agent_id, owner, text, next_at, created_by, created_at, updated_at)
+      VALUES (${agent.id}, 'agent', ${text}, now() + interval '1 day', 'agent',
+        now() - ${created} * interval '1 hour', now() - ${updated} * interval '1 hour')`;
+  await remind('Stood before', 3, 3);
+  await remind('Set after', 0, 0);
+  await remind('Rewritten after', 3, 0);
+  const listed = async (source: Parameters<typeof compare>[1]) => {
+    await compare(agent, source);
+    const requests = await work(agent.id, (request) =>
+      said(request).includes('list_schedules')
+        ? { text: 'Done.' }
+        : { calls: [['list_schedules', {}]] },
+    );
+    const seen = requests.map(said).filter((text) => text.includes('Stood before'));
+    expect(seen).toHaveLength(2);
+    return seen.join();
+  };
+  const old = await listed({ emailMessageId: message.id });
+  expect(old).not.toContain('Set after');
+  expect(old).not.toContain('Rewritten after');
+  // A case written now may use everything that stands now.
+  expect(await listed({ text: 'What comes up?' })).toContain('Set after');
+});
+
 test('a read without a recorded result says so, and names the inputs that have one', async () => {
   const recorded: RecordedResult[] = [
     { tool: 'web_read', inputHash: hashContract({ url: 'a' }), input: { url: 'a' }, output: 'A' },
@@ -383,7 +415,7 @@ test('traces leave out what somebody wrote in private, also when a version is tr
     return JSON.stringify(getTestSpans().map(({ attributes }) => attributes));
   };
   /** A try that looks something up itself, or lets a delegated task do it. */
-  const tried = async (delegates: boolean) => {
+  const tried = async (delegates: boolean, look: readonly [string, object]) => {
     await resetTestTelemetry();
     installTestTelemetry();
     for (const name of variables) process.env[name] = 'true';
@@ -397,7 +429,7 @@ test('traces leave out what somebody wrote in private, also when a version is tr
       if (text.includes('My private question')) return { text: 'It says: My private question' };
       const child = text.includes('Look in the mailbox');
       if (delegates && !child) return { calls: [['delegate', { task: 'Look in the mailbox' }]] };
-      return { calls: [['read_email_thread', { threadId: thread.id }]] };
+      return { calls: [[...look]] };
     });
     expect(requests.some((request) => said(request).includes('My private question'))).toBe(true);
     return JSON.stringify(getTestSpans().map(({ attributes }) => attributes));
@@ -407,8 +439,15 @@ test('traces leave out what somebody wrote in private, also when a version is tr
     expect(await traced({ text: 'A made-up question' })).toContain('A made-up question');
     await sql`INSERT INTO email_mailboxes(agent_id, address, enabled)
       VALUES (${agent.id}, ${`${agent.id}@example.test`}, true)`;
-    for (const delegates of [false, true]) {
-      const spans = await tried(delegates);
+    await sql`INSERT INTO agent_schedules(agent_id, owner, text, next_at, created_by)
+      VALUES (${agent.id}, 'agent', 'Answer: My private question', now() + interval '1 day', 'agent')`;
+    const mail = ['read_email_thread', { threadId: thread.id }] as const;
+    for (const [delegates, look] of [
+      [false, mail],
+      [true, mail],
+      [false, ['list_schedules', {}]],
+    ] as const) {
+      const spans = await tried(delegates, look);
       expect(spans).toContain('Is there any mail?');
       expect(spans).not.toContain('My private question');
     }
