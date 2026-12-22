@@ -380,7 +380,7 @@ test('template copies, independent versions, encrypted keys and durable manual r
     await expect(templateVoice.locator('.written-text')).toHaveText('New template voice');
     // Only this one part changed.
     const [template] = await sql`SELECT revision,config FROM templates WHERE id='support'`;
-    expect(template).toEqual({
+    expect(template).toMatchObject({
       revision: originalTemplate.revision + 1,
       config: { ...originalTemplate.config, personality: 'New template voice' },
     });

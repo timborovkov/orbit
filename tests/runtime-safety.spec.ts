@@ -4,7 +4,7 @@ import postgres from 'postgres';
 import { completeTry } from './completed-try';
 import { truncateWorkspaceFixtures } from './fixture-cleanup';
 import { capturePage } from './screenshot';
-import { openAgentPlace, openNewAgent } from './workspace-nav';
+import { openAgentPlace, openNewAgent, openSetting, saveSetting } from './workspace-nav';
 
 const sql = postgres('postgres://orbit:orbit_dev@localhost:5432/orbit_test');
 const email = 'admin@example.com';
@@ -76,11 +76,10 @@ test('lifecycle controls, budgets and run states on desktop and mobile', async (
   await sql`DELETE FROM agent_sessions WHERE id=${checked}`;
 
   await openAgentPlace(page, 'spending');
-  await expect(page.getByRole('heading', { name: 'Spending limits', exact: true })).toBeVisible();
-  await page.getByText('More limits', { exact: false }).click();
-  await page.getByLabel('Sent per day', { exact: true }).fill('8');
-  await page.getByRole('button', { name: 'Save limits', exact: true }).click();
-  await expect(page.getByText('Limits saved.', { exact: false })).toBeVisible();
+  const limits = await openSetting(page.getByRole('main'), 'Spending limits');
+  await limits.locator('summary', { hasText: 'More options' }).click();
+  await limits.getByLabel('Sent or published a day', { exact: true }).fill('8');
+  await saveSetting(limits);
 
   await openAgentPlace(page, 'try it out');
   await expect(page.getByLabel(/^Message or post/)).toBeVisible();
@@ -108,15 +107,17 @@ test('administrators control independent spend caps, consent and proposal review
   await createAgent(page, 'Review Agent');
   await page.getByRole('link', { name: 'Review Agent', exact: true }).click();
   await openAgentPlace(page, 'spending');
+  const spending = page.getByRole('main');
+  const limits = await openSetting(spending, 'Spending limits');
   const dailyCap = page.getByRole('switch', { name: /No limit for daily/ });
   await dailyCap.click();
   await expect(dailyCap).toHaveAttribute('aria-checked', 'true');
-  await page.getByLabel('Per month', { exact: true }).fill('4.50');
-  await page.getByRole('button', { name: 'Save limits', exact: true }).click();
-  await expect(page.getByText('Limits saved.')).toBeVisible();
+  await limits.getByLabel('A month, in dollars', { exact: true }).fill('4.50');
+  await saveSetting(limits);
+  await openSetting(spending, 'Spending limits');
   await expect(dailyCap).toBeChecked();
-  await expect(page.getByLabel('Per day', { exact: true })).toBeDisabled();
-  await expect(page.locator('#budgets').getByText('All changes saved')).toBeVisible();
+  await expect(limits.getByLabel('A day, in dollars', { exact: true })).toBeDisabled();
+  await limits.getByRole('button', { name: 'Cancel', exact: true }).click();
   const [agent] = await sql`SELECT id, budgets FROM agents WHERE name='Review Agent'`;
   expect(agent.budgets).toMatchObject({ dailySpendCents: null, monthlySpendCents: 450 });
 
