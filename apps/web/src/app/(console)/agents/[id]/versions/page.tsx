@@ -3,26 +3,36 @@ import { notFound } from 'next/navigation';
 
 import { z } from 'zod';
 
-import { updateVersionRef } from '@/actions/version-refs';
+import { Clock, Moment } from '@/app/moment';
+import { CompareWith, VersionActions } from '@/app/version-actions';
+import { Group } from '@/components/group';
 import { PageHeading } from '@/components/page-heading';
+import { SettingRow } from '@/components/setting-row';
 import { Button } from '@/components/ui/button';
-import { ChoiceSelect } from '@/components/ui/choice-select';
-import { Input } from '@/components/ui/input';
 import { agentLinks } from '@/lib/agent-links';
-import { configurationDiff } from '@/lib/configuration-diff';
+import { configurationChanges } from '@/lib/configuration-changes';
 import { refChoices, type VersionSummary } from '@/lib/configuration-ref';
-import { configSchema } from '@/lib/runtime/config';
-import { configuredXQueries } from '@/lib/runtime/x/search-query';
-import { getVersionAgent, versionSnapshots, versionSummaries } from '@/lib/server/version-refs';
+import {
+  getVersionAgent,
+  versionHistory,
+  versionSnapshots,
+  versionSummaries,
+} from '@/lib/server/version-refs';
 
-type Search = {
-  all?: string;
-  page?: string;
-  number?: string;
-  left?: string;
-  right?: string;
-  error?: string;
-};
+type Search = { page?: string; left?: string; right?: string };
+type VersionAgent = NonNullable<Awaited<ReturnType<typeof getVersionAgent>>>;
+
+/** "mission.mainModel" as "main model": the part above it already names the rest. */
+const fieldName = (field: string) =>
+  field
+    .split('.')
+    .slice(-2)
+    .join(', ')
+    .replaceAll(/([a-z])([A-Z])/g, '$1 $2')
+    .replaceAll('_', ' ')
+    .toLowerCase();
+
+/** Who changed what and when, and the way back to how it was. */
 export default async function VersionsPage({
   params,
   searchParams,
@@ -32,265 +42,201 @@ export default async function VersionsPage({
 }) {
   const { id } = await params;
   if (!z.uuid().safeParse(id).success) notFound();
-  const [agent, versions, q] = await Promise.all([
+  const [agent, versions, search] = await Promise.all([
     getVersionAgent(id),
     versionSummaries(id),
     searchParams,
   ]);
-  const latest = versions[0];
-  if (!agent || !latest) notFound();
-  const active = versions.find((v) => v.id === agent.pin) ?? latest;
-  const path = agentLinks.versions(id);
-
-  const find = (ref?: string) =>
-    versions.find((v) => v.id === (typeof ref === 'string' ? ref.split(':')[0] : undefined));
-  const right = find(q.right) ?? latest;
-  const left =
-    find(q.left) ??
-    (right.id === active.id ? versions.find((v) => v.version < right.version) : active) ??
-    active;
-  const leftRef = find(q.left) ? q.left! : left.id;
-  const rightRef = find(q.right) ? q.right! : right.id;
-  const sections = await compareSnapshots(id, left.id, right.id);
-  const options = refChoices(versions, false, [leftRef, rightRef]);
-
+  if (!agent || !versions.length) notFound();
+  const opened = findVersion(versions, search.right);
   return (
-    <main className="workspace-main version-workspace" id="main" tabIndex={-1}>
-      <PageHeading
-        title="Versions"
-        description={
-          agent.pin
-            ? `Pinned to v${active.version} · Editing v${latest.version}`
-            : `Following latest · v${latest.version}`
-        }
-        trail={[
-          { href: agentLinks.today(id), label: agent.name },
-          { href: agentLinks.settings(id), label: 'Settings' },
-        ]}
-      />
-      {q.error && <p role="alert">{q.error}</p>}
-      <VersionHistory versions={versions} active={active} latest={latest} path={path} q={q} />
-      <section id="compare">
-        <h2>Compare versions</h2>
-        <form>
-          <label>
-            From{' '}
-            <ChoiceSelect aria-label="From" name="left" defaultValue={leftRef} options={options} />
-          </label>
-          <label>
-            To{' '}
-            <ChoiceSelect aria-label="To" name="right" defaultValue={rightRef} options={options} />
-          </label>
-          <Button variant="outline">Compare</Button>
-        </form>
-        <p>
-          v{left.version} → v{right.version}
-        </p>
-        {left.id === right.id ? (
-          <p>Choose two different versions to see changes.</p>
-        ) : (
-          <>
-            {sections.length ? (
-              sections.map(({ section, changes }) => (
-                <section key={section}>
-                  <h3>{section}</h3>
-                  <dl>
-                    {changes.map((change) => (
-                      <div key={change.field}>
-                        <dt>{change.field}</dt>
-                        <dd className="version-change">
-                          <div>
-                            <span>From v{left.version}</span>
-                            <pre>{change.before || 'Empty'}</pre>
-                          </div>
-                          <div>
-                            <span>To v{right.version}</span>
-                            <pre>{change.after || 'Empty'}</pre>
-                          </div>
-                        </dd>
-                      </div>
-                    ))}
-                  </dl>
-                </section>
-              ))
-            ) : (
-              <p>These versions have identical effective settings.</p>
-            )}
-            <Link
-              href={
-                '/evaluations?' +
-                new URLSearchParams({ agent: id, left: leftRef, right: rightRef }).toString()
-              }
-            >
-              Compare these versions on your cases
-            </Link>
-          </>
-        )}
-      </section>
-      <VersionControls id={id} versions={versions} right={right} latest={latest} pin={agent.pin} />
+    <main className="workspace-main" id="main" tabIndex={-1}>
+      <div className="reading-column">
+        <Clock now={new Date().toISOString()}>
+          {opened ? (
+            <OneVersion
+              agentId={id}
+              agent={agent}
+              versions={versions}
+              opened={opened}
+              search={search}
+            />
+          ) : (
+            <History agentId={id} agent={agent} versions={versions} search={search} />
+          )}
+        </Clock>
+      </div>
     </main>
   );
 }
 
-function VersionHistory({
+const findVersion = (versions: VersionSummary[], ref?: string) =>
+  versions.find(({ id }) => typeof ref === 'string' && id === ref.split(':')[0]);
+
+function badges(version: { id: string }, versions: VersionSummary[], pin: string | null) {
+  const latest = versions[0].id;
+  return [
+    version.id === (pin ?? latest) && 'in use',
+    pin && version.id === latest && 'newest, not in use',
+    ...(versions.find(({ id }) => id === version.id)?.tags ?? []),
+  ].filter((badge) => typeof badge === 'string');
+}
+
+async function History({
+  agentId,
+  agent,
   versions,
-  active,
-  latest,
-  path,
-  q,
+  search,
 }: {
+  agentId: string;
+  agent: VersionAgent;
   versions: VersionSummary[];
-  active: VersionSummary;
-  latest: VersionSummary;
-  path: string;
-  q: Search;
+  search: Search;
 }) {
-  const all = q.all === '1';
-  const rows = q.number
-    ? versions.filter((v) => v.version === Number(q.number))
-    : all
-      ? versions
-      : versions.filter((v) => v.tags.length || v.id === active.id || v.id === latest.id);
-  const pages = Math.max(1, Math.ceil(rows.length / 20));
-  const page = Math.min(pages, Math.max(1, Math.floor(Number(q.page)) || 1));
+  const page = z.coerce.number().int().min(1).max(100_000).safeParse(search.page).data ?? 1;
+  const { items, hasMore } = await versionHistory(agentId, page);
   return (
-    <section>
-      <h2>Version history</h2>
-      <nav className="version-history-filters" aria-label="Version history filter">
-        <Link aria-current={!all && !q.number ? 'page' : undefined} href={path}>
-          Active and tagged
-        </Link>
-        <Link aria-current={all && !q.number ? 'page' : undefined} href={path + '?all=1'}>
-          All versions
-        </Link>
-      </nav>
-      <form>
-        <label>
-          Find version{' '}
-          <Input type="number" min="1" name="number" className="w-28" defaultValue={q.number} />
-        </label>
-        <Button variant="outline">Find</Button>
-      </form>
-      {rows.slice((page - 1) * 20, page * 20).map((v) => (
-        <div className="version-history-row" key={v.id}>
-          <strong>v{v.version}</strong>{' '}
-          {[v.id === active.id && 'Active', v.id === latest.id && 'Latest', ...v.tags]
-            .filter(Boolean)
-            .join(' · ')}{' '}
-          <Link href={path + '?right=' + v.id + '#compare'}>Compare</Link>
-        </div>
-      ))}
-      {!rows.length && <p>No matching version.</p>}
-      {pages > 1 && (
-        <nav aria-label="Version history pages">
-          {page > 1 && <Link href={path + `?all=${Number(all)}&page=${page - 1}`}>Previous</Link>}{' '}
-          Page {page} of {pages}{' '}
-          {page < pages && <Link href={path + `?all=${Number(all)}&page=${page + 1}`}>Next</Link>}
+    <>
+      <PageHeading
+        title="Versions"
+        description={
+          agent.pin && agent.pin !== versions[0].id
+            ? `${agent.name} works with an earlier version. Newer changes wait.`
+            : `Every change you save to ${agent.name} is kept, so you can always go back.`
+        }
+        trail={[
+          { href: agentLinks.today(agentId), label: agent.name },
+          { href: agentLinks.settings(agentId), label: 'Settings' },
+        ]}
+      />
+      <div className="group-surface">
+        {items.map((item) => (
+          <SettingRow
+            key={item.id}
+            href={agentLinks.versions(agentId, { right: item.id })}
+            label={<Moment at={item.createdAt.toISOString()} />}
+            value={
+              <>
+                <span className="version-changed">
+                  {item.changed
+                    ? item.changed.length
+                      ? `Changed ${item.changed.map((part) => part.toLowerCase().replace('ai ', 'AI ').replace(' x', ' X')).join(', ')}`
+                      : 'Saved without a change'
+                    : 'The first version'}
+                </span>
+                <small className="version-by">
+                  {[
+                    `Version ${item.version} by ${item.actor}`,
+                    ...badges(item, versions, agent.pin),
+                  ].join(' · ')}
+                </small>
+              </>
+            }
+          />
+        ))}
+      </div>
+      {(page > 1 || hasMore) && (
+        <nav className="page-steps" aria-label="Version pages">
+          {page > 1 && (
+            <Button asChild variant="outline">
+              <Link href={agentLinks.versions(agentId, { page: page - 1 })}>Newer</Link>
+            </Button>
+          )}
+          {hasMore && (
+            <Button asChild variant="outline">
+              <Link href={agentLinks.versions(agentId, { page: page + 1 })}>Older</Link>
+            </Button>
+          )}
         </nav>
       )}
-    </section>
-  );
-}
-
-async function compareSnapshots(id: string, leftId: string, rightId: string) {
-  const snapshots = await versionSnapshots(id, [leftId, rightId]);
-  const effective = (key: string) => {
-    const snap = snapshots.find((s) => s.id === key)!;
-    const config = configSchema.parse(snap.config);
-    return {
-      Identity: { Name: config.name, Role: config.role, Personality: config.personality },
-      Mission: {
-        Mission: config.mission,
-        Instructions: config.instructions,
-        'Who to respond to': config.engagementCriteria,
-      },
-      Models: config.models,
-      Routines: config.routines ?? {},
-      'Suggested X searches': {
-        Searches: configuredXQueries(config),
-        Paused: config.xDiscoveryPaused,
-      },
-      Approvals: snap.approvalSettings,
-    };
-  };
-  const before = effective(leftId),
-    after = effective(rightId);
-  return (Object.keys(before) as (keyof typeof before)[])
-    .map((section) => ({ section, changes: configurationDiff(before[section], after[section]) }))
-    .filter((group) => group.changes.length);
-}
-
-function VersionControls({
-  id,
-  versions,
-  right,
-  latest,
-  pin,
-}: {
-  id: string;
-  versions: VersionSummary[];
-  right: VersionSummary;
-  latest: VersionSummary;
-  pin: string | null;
-}) {
-  const hidden = (op: string, target: string, expected?: string | null, name?: string) => (
-    <>
-      <input type="hidden" name="agentId" value={id} />
-      <input type="hidden" name="op" value={op} />
-      <input type="hidden" name="target" value={target} />
-      <input type="hidden" name="expected" value={expected ?? ''} />
-      {name && <input type="hidden" name="name" value={name} />}
     </>
   );
-  const tags = versions.flatMap((v) => v.tags.map((name) => ({ name, version: v })));
+}
+
+async function OneVersion({
+  agentId,
+  agent,
+  versions,
+  opened,
+  search,
+}: {
+  agentId: string;
+  agent: VersionAgent;
+  versions: VersionSummary[];
+  opened: VersionSummary;
+  search: Search;
+}) {
+  const other =
+    findVersion(versions, search.left) ??
+    versions.find(({ version }) => version < opened.version) ??
+    versions.find(({ id }) => id !== opened.id);
+  const leftRef = findVersion(versions, search.left) ? search.left! : other?.id;
+  const snapshots = await versionSnapshots(agentId, [opened.id, ...(other ? [other.id] : [])]);
+  const after = snapshots.find(({ id }) => id === opened.id)!;
+  const before = snapshots.find(({ id }) => id === other?.id);
+  const changes = before && before.id !== after.id ? configurationChanges(before, after) : [];
   return (
-    <section>
-      <h2>Manage v{right.version}</h2>
-      <form action={updateVersionRef}>
-        {hidden('create', right.id)}
-        <label>
-          New tag{' '}
-          <input
-            name="name"
-            required
-            maxLength={64}
-            pattern={String.raw`[a-zA-Z0-9][a-zA-Z0-9._\/\-]{0,63}`}
+    <>
+      <PageHeading
+        title={`Version ${opened.version}`}
+        description={
+          <>
+            Saved <Moment at={after.createdAt.toISOString()} as="sentence" /> by {after.actor}
+            {badges(opened, versions, agent.pin).map((badge) => ` · ${badge}`)}
+          </>
+        }
+        trail={[
+          { href: agentLinks.today(agentId), label: agent.name },
+          { href: agentLinks.settings(agentId), label: 'Settings' },
+          { href: agentLinks.versions(agentId), label: 'Versions' },
+        ]}
+        action={
+          <VersionActions
+            agentId={agentId}
+            name={agent.name}
+            version={opened}
+            latest={versions[0]}
+            pin={agent.pin}
+            named={Object.fromEntries(
+              versions.flatMap(({ id, tags }) => tags.map((tag) => [tag, id])),
+            )}
+            compare={
+              leftRef &&
+              `/evaluations?${new URLSearchParams({ agent: agentId, left: leftRef, right: search.right ?? opened.id }).toString()}`
+            }
           />
-        </label>
-        <Button variant="outline">Create tag</Button>
-      </form>
-      {tags.map(({ name, version }) =>
-        version.id === right.id ? (
-          <form key={name} action={updateVersionRef}>
-            {hidden('remove', right.id, right.id, name)}
-            <Button variant="outline">
-              Remove {name} from v{right.version}
-            </Button>
-          </form>
-        ) : (
-          <details key={name}>
-            <summary>Move {name}</summary>
-            <form action={updateVersionRef}>
-              {hidden('move', right.id, version.id, name)}
-              <Button variant="outline">
-                Move {name} from v{version.version} to v{right.version}
-              </Button>
-            </form>
-          </details>
-        ),
+        }
+      />
+      {other && leftRef && (
+        <section id="compare" className="version-compare">
+          <CompareWith
+            agentId={agentId}
+            right={opened.id}
+            left={leftRef}
+            options={refChoices(versions, false, [leftRef]).filter(
+              ({ value }) => value.split(':')[0] !== opened.id,
+            )}
+          />
+          {!changes.length && <p className="muted">Both say the same.</p>}
+          {changes.map(({ part, changes: fields }) => (
+            <Group key={part} title={part}>
+              {fields.map((change) => (
+                <div key={change.field} className="version-change">
+                  {change.field && <h3>{fieldName(change.field)}</h3>}
+                  <div>
+                    <span>Before</span>
+                    <p className="preserve-text">{change.before || 'Nothing'}</p>
+                  </div>
+                  <div>
+                    <span>After</span>
+                    <p className="preserve-text">{change.after || 'Nothing'}</p>
+                  </div>
+                </div>
+              ))}
+            </Group>
+          ))}
+        </section>
       )}
-      {pin !== right.id && (
-        <form action={updateVersionRef}>
-          {hidden('pin', right.id, pin)}
-          <Button>Pin running agent to v{right.version}</Button>
-        </form>
-      )}
-      {pin && (
-        <form action={updateVersionRef}>
-          {hidden('follow', latest.id, pin)}
-          <Button variant="outline">Follow latest (v{latest.version})</Button>
-        </form>
-      )}
-    </section>
+    </>
   );
 }

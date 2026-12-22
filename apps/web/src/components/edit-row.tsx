@@ -8,6 +8,7 @@ import { SettingRow } from '@/components/setting-row';
 
 /** A setting as a row of plain words that opens a panel with only its own controls. */
 export function EditRow({
+  id,
   label,
   value,
   unset,
@@ -16,6 +17,8 @@ export function EditRow({
   title = label,
   ...panel
 }: Omit<EditPanelProps, 'title' | 'trigger' | 'open' | 'onOpenChange'> & {
+  /** The anchor other pages link to. */
+  id?: string;
   label: string;
   /** What is true now, in words. */
   value: ReactNode;
@@ -30,7 +33,7 @@ export function EditRow({
     <EditPanel
       {...panel}
       title={title}
-      trigger={<SettingRow {...{ label, value, unset, problem, icon }} disabled={!hydrated} />}
+      trigger={<SettingRow {...{ id, label, value, unset, problem, icon }} disabled={!hydrated} />}
     />
   );
 }

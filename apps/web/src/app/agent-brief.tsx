@@ -1,15 +1,19 @@
 import { saveConfiguration } from '@/actions/workspace';
 import { ProfilePictureEditor } from '@/app/profile-picture-editor';
-import { WorkspaceField } from '@/app/workspace-field';
-import { WorkspaceForm } from '@/app/workspace-form';
+import { WrittenSections } from '@/app/written-sections';
+import { EditRow } from '@/components/edit-row';
+import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
+import { Input } from '@/components/ui/input';
+import { agentLinks } from '@/lib/agent-links';
+import { briefValues } from '@/lib/brief-texts';
+import type { FormValues } from '@/lib/form-values';
 import type { AgentConfig } from '@/lib/runtime/config';
 
-/** Who the agent is and how it should work, written the way you would brief a new colleague. */
+/** Who the agent is and how it should work, set like a text to read. */
 export function AgentBrief({
   id,
   name,
   pictureKey,
-  configurationId,
   version,
   config,
   storageReady,
@@ -17,108 +21,85 @@ export function AgentBrief({
   id: string;
   name: string;
   pictureKey: string | null;
-  configurationId: string;
   version: number;
   config: AgentConfig;
   storageReady: boolean;
 }) {
+  const values: FormValues = [
+    ['agentId', id],
+    ['version', String(version)],
+    ['section', 'brief'],
+    ...briefValues(config),
+  ];
+  const zone = config.timeZone ?? 'UTC';
   return (
-    <section className="agent-brief" aria-labelledby="agent-brief-title">
-      <header className="editor-section-heading">
-        <h2 id="agent-brief-title">Brief</h2>
-        <p className="muted">
-          This is all {name} knows about its job. Write it as you would for a new colleague.
-        </p>
-      </header>
-      <div className="brief-picture">
-        <ProfilePictureEditor
-          id={id}
-          name={name}
-          pictureKey={pictureKey}
-          configured={storageReady}
-        />
+    <>
+      <div className="group-surface brief-identity">
+        <EditRow
+          label="Who it is"
+          title="Name, picture and time zone"
+          value={[config.name, config.role, `on ${zone.replaceAll('_', ' ')} time`]
+            .filter(Boolean)
+            .join(' · ')}
+          action={saveConfiguration}
+          values={values}
+          owns={['name', 'role', 'timeZone']}
+        >
+          <ProfilePictureEditor
+            id={id}
+            name={name}
+            pictureKey={pictureKey}
+            configured={storageReady}
+          />
+          <Field>
+            <FieldLabel htmlFor="agent-name">Name</FieldLabel>
+            <Input id="agent-name" name="name" required maxLength={80} defaultValue={config.name} />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="agent-role">Role</FieldLabel>
+            <Input
+              id="agent-role"
+              name="role"
+              maxLength={12_000}
+              placeholder="Customer support specialist"
+              defaultValue={config.role}
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="agent-time-zone">Time zone</FieldLabel>
+            <Input
+              id="agent-time-zone"
+              name="timeZone"
+              list="agent-time-zones"
+              placeholder="UTC"
+              defaultValue={config.timeZone}
+              aria-describedby="agent-time-zone-hint"
+            />
+            <FieldDescription id="agent-time-zone-hint">
+              Everything it does at a time of day follows it.
+            </FieldDescription>
+            <datalist id="agent-time-zones">
+              {Intl.supportedValuesOf('timeZone').map((value) => (
+                <option key={value} value={value} />
+              ))}
+            </datalist>
+          </Field>
+        </EditRow>
       </div>
-      <WorkspaceForm
-        revision={configurationId}
+      <WrittenSections
+        texts={config}
+        values={values}
         action={saveConfiguration}
-        label="Save brief"
-        configurationDraft
-        saveHint={`${name} follows the new brief from now on. You can always go back to an earlier brief.`}
-        saveState
-      >
-        <input type="hidden" name="agentId" value={id} />
-        <input type="hidden" name="version" value={version} />
-        <input type="hidden" name="section" value="brief" />
-        <div className="brief-pair">
-          <WorkspaceField
-            className="brief-field"
-            id="agent-name"
-            name="name"
-            label="Name"
-            initialValue={config.name}
-            required
-            maxLength={80}
-          />
-          <WorkspaceField
-            className="brief-field"
-            id="agent-role"
-            name="role"
-            label="Role"
-            initialValue={config.role}
-            placeholder="Customer support specialist"
-          />
-        </div>
-        <WorkspaceField
-          className="brief-field"
-          id="agent-mission"
-          name="mission"
-          label="Mission"
-          initialValue={config.mission}
-          markdown
-          compactMarkdown
-          maxLength={2000}
-          description="The result you want, in a few sentences."
-          placeholder="Help customers resolve billing questions, so they rarely need to write twice."
-        />
-        <WorkspaceField
-          className="brief-field"
-          id="agent-instructions"
-          name="instructions"
-          label="Instructions"
-          initialValue={config.instructions}
-          markdown
-          description="How to do the job: the steps, what it must never do, and when to bring in a person."
-          placeholder={
-            'Check the help centre before you answer.\nNever promise a refund. Hand those to a person.\nIf you are not sure, say so and ask.'
-          }
-        />
-        <div className="brief-pair">
-          <WorkspaceField
-            className="brief-field"
-            id="agent-personality"
-            name="personality"
-            label="Personality"
-            initialValue={config.personality}
-            markdown
-            compactMarkdown
-            description="How it sounds. An example sentence helps most."
-            placeholder="Warm, direct and brief. Uses first names and skips the small talk."
-          />
-          <WorkspaceField
-            className="brief-field"
-            id="agent-engagementCriteria"
-            name="engagementCriteria"
-            label="Who to respond to"
-            initialValue={config.engagementCriteria}
-            markdown
-            compactMarkdown
-            description="What deserves an answer, and what to leave alone."
-            placeholder={
-              'Answer: people asking how something works, or stuck on a problem we solve.\nSkip: jokes, arguments, recruiters.'
-            }
-          />
-        </div>
-      </WorkspaceForm>
-    </section>
+        rewrite={{
+          label: `Ask ${name} to rewrite this`,
+          href: {
+            mission: agentLinks.chat(id, { rewrite: 'mission' }),
+            instructions: agentLinks.chat(id, { rewrite: 'instructions' }),
+            personality: agentLinks.chat(id, { rewrite: 'personality' }),
+            engagementCriteria: agentLinks.chat(id, { rewrite: 'engagementCriteria' }),
+          },
+        }}
+      />
+    </>
   );
 }

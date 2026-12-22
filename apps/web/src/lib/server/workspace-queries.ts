@@ -132,7 +132,7 @@ async function loadOverviewData() {
 }
 
 export async function getTemplates() {
-  const email = await requireAdmin();
+  await requireAdmin();
   const [items, [workspace], library] = await Promise.all([
     db().select().from(templates).orderBy(asc(templates.title)),
     db()
@@ -141,7 +141,7 @@ export async function getTemplates() {
       .where(eq(controls.id, 1)),
     startingToolLibrary(db()),
   ]);
-  return { email, items, workspace, options: library.options };
+  return { items, workspace, options: library.options };
 }
 export async function getAgentPictureKey(id: string) {
   await requireAdmin();

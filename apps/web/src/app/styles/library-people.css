@@ -11,31 +11,6 @@
   color: var(--muted);
 }
 
-.knowledge-workspace-sections {
-  display: grid;
-  gap: 32px;
-  min-width: 0;
-}
-.knowledge-workspace-sections strong {
-  overflow-wrap: anywhere;
-}
-.knowledge-grant-actions {
-  display: flex;
-  flex: none;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-}
-@media (max-width: 600px) {
-  .knowledge-grant-actions {
-    flex: initial;
-  }
-  .knowledge-grant-actions .button {
-    min-height: 44px;
-  }
-}
-
 /* Workspace libraries */
 .library-table-wrap {
   border: 1px solid var(--border);
@@ -643,13 +618,6 @@
   border-radius: 10px;
 }
 
-.knowledge-workspace-sections > .access-workbench {
-  max-width: 52rem;
-  padding: clamp(16px, 2vw, 28px);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface);
-}
 .evaluation-input summary {
   width: fit-content;
   color: var(--workspace-accent);

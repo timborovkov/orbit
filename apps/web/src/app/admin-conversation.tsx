@@ -28,6 +28,7 @@ export function AdminConversation({
   agentId,
   name,
   runId,
+  firstDraft = '',
   currentVersion,
   past,
   open,
@@ -37,6 +38,8 @@ export function AdminConversation({
   agentId: string;
   name: string;
   runId?: string;
+  /** What the page that led here suggests writing. Nothing is sent until the reader sends it. */
+  firstDraft?: string;
   currentVersion: number;
   past: SessionView[];
   open: SessionView | null;
@@ -44,7 +47,7 @@ export function AdminConversation({
   enabled: boolean;
 }) {
   const live = useLiveSession(agentId, open, enabled);
-  const [draft, setDraft] = useState(runId ? 'Why did you make this decision?' : '');
+  const [draft, setDraft] = useState(runId ? 'Why did you make this decision?' : firstDraft);
   const [messageId, setMessageId] = useState(() => crypto.randomUUID());
   const [notice, setNotice] = useState('');
   const [sending, setSending] = useState(false);

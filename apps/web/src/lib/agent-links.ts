@@ -1,3 +1,5 @@
+import type { BriefText } from '@/lib/brief-texts';
+
 /**
  * Where everything about an agent lives. Every link to an agent goes through here, from pages,
  * actions and the worker alike, so a page can move without a search for the text of its address.
@@ -87,6 +89,9 @@ export const agentLinks = {
     link(page(id, 'memory'), { page: later(memoryPage) }),
   memoryEvidence: (id: string, memory: { id: string; revision: string }) =>
     link(page(id, `memory/${memory.id}/evidence`), { revision: memory.revision }),
+  /** What the agent read from one of its own documents. */
+  documentPage: (id: string, documentId: string) => page(id, `brief/documents/${documentId}`),
+  /** The file itself, as a download. */
   document: (id: string, documentId: string) => page(id, `knowledge/sources/${documentId}`),
 
   abilities: (id: string, group?: AbilityGroup) => link(page(id, 'abilities'), {}, group),
@@ -95,10 +100,18 @@ export const agentLinks = {
   xConnection: (id: string, xConnection: 'connected' | 'cancelled' | 'failed') =>
     link(page(id, 'abilities'), { xConnection }, 'x'),
 
-  settings: (id: string, section?: 'spending' | 'model') => link(page(id, 'settings'), {}, section),
-  versions: (id: string) => page(id, 'versions'),
+  settings: (id: string, section?: 'spending' | 'model' | 'memory') =>
+    link(page(id, 'settings'), {}, section),
+  versions: (id: string, at: { left?: string; right?: string; page?: number } = {}) =>
+    link(
+      page(id, 'versions'),
+      { left: at.left, right: at.right, page: later(at.page) },
+      at.right ? 'compare' : undefined,
+    ),
 
-  chat: (id: string, query?: { run?: string; session?: string; before?: number }) =>
-    link(page(id, 'chat'), query),
+  chat: (
+    id: string,
+    query?: { run?: string; session?: string; before?: number; rewrite?: BriefText },
+  ) => link(page(id, 'chat'), query),
   tryOut: (id: string) => page(id, 'try'),
 };

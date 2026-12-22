@@ -3,11 +3,11 @@ import { notFound } from 'next/navigation';
 
 import { z } from 'zod';
 
+import { Clock, Moment } from '@/app/moment';
 import { ExternalLink } from '@/components/external-link';
 import { PageHeading } from '@/components/page-heading';
 import { agentLinks } from '@/lib/agent-links';
 import { requireAdmin } from '@/lib/auth';
-import { formatUtcTimestamp } from '@/lib/format';
 import { getAgentMemoryEvidence } from '@/lib/server/memory-queries';
 
 export default async function MemoryEvidence({
@@ -30,10 +30,14 @@ export default async function MemoryEvidence({
     <main id="main" tabIndex={-1} className="workspace-main">
       <PageHeading
         title={`${evidence.subject} · ${evidence.topic}`}
-        description={formatUtcTimestamp(evidence.sourceAt)}
-        trail={[{ href: agentLinks.memory(id), label: 'Memory' }]}
+        description={
+          <Clock now={new Date().toISOString()}>
+            <Moment at={evidence.sourceAt.toISOString()} />
+          </Clock>
+        }
+        trail={[{ href: agentLinks.memory(id), label: 'What it has learned' }]}
       />
-      <article className="memory-evidence">
+      <article className="reading-column memory-evidence">
         <section aria-labelledby="memory-quote-heading">
           <h2 id="memory-quote-heading">
             {evidence.correctedBy ? 'Originally learned from' : 'Supporting quote'}
@@ -45,12 +49,12 @@ export default async function MemoryEvidence({
           {attribution && <p className="preserve-text">{attribution}</p>}
           <p className="preserve-text">{source.body}</p>
         </section>
-        <div className="flex flex-wrap gap-x-4 gap-y-1">
-          <Link className="memory-link" href={source.href}>
+        <div className="memory-links">
+          <Link className="text-action" href={source.href}>
             {source.linkLabel}
           </Link>
           {evidence.externalSourceHref && (
-            <ExternalLink className="memory-link" href={evidence.externalSourceHref}>
+            <ExternalLink className="text-action" href={evidence.externalSourceHref}>
               View original on {evidence.channelLabel}
             </ExternalLink>
           )}

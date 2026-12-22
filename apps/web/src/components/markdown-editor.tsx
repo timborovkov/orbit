@@ -3,8 +3,8 @@
 import { type ComponentProps, useDeferredValue, useRef, useState } from 'react';
 
 import { Bold, Code, Heading2, Italic, Link2, List, ListOrdered, Quote } from 'lucide-react';
-import { Streamdown } from 'streamdown';
 
+import { MarkdownText } from '@/components/markdown-text';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
@@ -149,15 +149,7 @@ export function MarkdownEditor({
       {mode !== 'write' && (
         <div className="markdown-preview">
           {preview.trim() ? (
-            <Streamdown
-              mode="static"
-              controls={false}
-              skipHtml
-              rehypePlugins={[]}
-              disallowedElements={['img']}
-            >
-              {preview}
-            </Streamdown>
+            <MarkdownText>{preview}</MarkdownText>
           ) : (
             <p className="muted">Nothing to preview yet.</p>
           )}

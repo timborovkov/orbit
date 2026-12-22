@@ -1,18 +1,16 @@
 'use client';
 
-import { type ReactNode, useId, useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { ChoiceSelect } from '@/components/ui/choice-select';
 import { Input } from '@/components/ui/input';
 import { type ModelCapability, modelProfileIssues } from '@/lib/runtime/model-capabilities';
 import {
-  describeReasoning,
   minimumReasoningTokens,
   type ModelProfile,
   type ModelProfiles,
   type ModelStage,
-  modelStageLabels,
   type ResolvedModelProfile,
   resolveModelProfile,
   type SamplingField,
@@ -175,49 +173,46 @@ function ProfileFields({
   effective,
   model,
   listId,
+  part = 'all',
   onChange,
 }: {
   draft: ModelProfile;
   effective: ResolvedModelProfile;
   model: ModelCapability | undefined;
   listId: string;
+  /** The model on its own, how it is used, or both. */
+  part?: 'model' | 'details' | 'all';
   onChange: (draft: ModelProfile) => void;
 }) {
   const supported = new Set(model?.sampling);
   const visibleSampling = samplingKeys.filter(
     (key) => supported.has(key) || draft[key] !== undefined,
   );
-  const advanced = visibleSampling.filter((key) => key !== 'temperature');
-  const renderSetting = (key: SamplingField) => (
-    <NumberSetting
-      key={key}
-      field={key}
-      value={draft[key]}
-      onChange={(next) => onChange({ ...draft, [key]: next })}
-    />
+  const modelField = (
+    <label>
+      <span>Model</span>
+      <Input
+        className="model-input"
+        type="text"
+        list={listId}
+        autoComplete="off"
+        value={draft.modelId}
+        placeholder="provider/model"
+        required
+        maxLength={160}
+        pattern={String.raw`\s*[\w.\/:@+~\-]+\s*`}
+        onChange={(event) =>
+          onChange({ modelId: event.target.value, maxOutputTokens: draft.maxOutputTokens })
+        }
+      />
+    </label>
   );
+  if (part === 'model') return <div className="model-profile-fields">{modelField}</div>;
   return (
     <div className="model-profile-fields">
+      {part === 'all' && modelField}
       <label>
-        <span>Model ID</span>
-        <Input
-          className="model-input"
-          aria-label="Model ID"
-          type="text"
-          list={listId}
-          autoComplete="off"
-          value={draft.modelId}
-          placeholder="provider/model"
-          required
-          maxLength={160}
-          pattern={String.raw`\s*[\w.\/:@+~\-]+\s*`}
-          onChange={(event) =>
-            onChange({ modelId: event.target.value, maxOutputTokens: draft.maxOutputTokens })
-          }
-        />
-      </label>
-      <label>
-        <span>Total output cap (tokens)</span>
+        <span>Longest answer, in tokens</span>
         <Input
           className="model-input"
           type="number"
@@ -231,10 +226,6 @@ function ProfileFields({
             });
           }}
         />
-        <small className="muted">
-          {effective.maxOutputTokens.toLocaleString()} tokens
-          {draft.maxOutputTokens === undefined ? ' · Orbit default' : ''}
-        </small>
       </label>
       <ReasoningSetting
         value={draft.reasoning}
@@ -242,39 +233,29 @@ function ProfileFields({
         capability={model?.reasoning}
         onChange={(reasoning) => onChange({ ...draft, reasoning })}
       />
-      {visibleSampling.includes('temperature') && renderSetting('temperature')}
-      {advanced.length > 0 && (
-        <details className="model-sampling">
-          <summary>Advanced sampling</summary>
-          {advanced.map(renderSetting)}
-        </details>
-      )}
+      {visibleSampling.map((key) => (
+        <NumberSetting
+          key={key}
+          field={key}
+          value={draft[key]}
+          onChange={(next) => onChange({ ...draft, [key]: next })}
+        />
+      ))}
     </div>
   );
 }
 
-function profileSummary(profile: ResolvedModelProfile) {
-  return [
-    profile.modelId,
-    `${profile.maxOutputTokens.toLocaleString()} tokens`,
-    ...(profile.reasoning ? [`Reasoning ${describeReasoning(profile.reasoning)}`] : []),
-    ...samplingKeys.flatMap((key) =>
-      profile[key] === undefined ? [] : [`${samplingFields[key].label} ${profile[key]}`],
-    ),
-  ].join(' · ');
-}
-
 const rows: { stage: Stage; title: string; hint: string }[] = [
-  { stage: 'main', title: modelStageLabels.main, hint: 'Does the agent’s own work.' },
+  { stage: 'main', title: 'Its own work', hint: 'How the model above is used.' },
   {
     stage: 'reading',
-    title: modelStageLabels.reading,
-    hint: 'Reads and researches when the agent delegates a task. It reports back and cannot act. A cheaper model fits here.',
+    title: 'Reading and research',
+    hint: 'Reads long material for it and reports back. A cheaper model fits here.',
   },
   {
     stage: 'browser',
     title: 'Browser',
-    hint: 'Drives the agent’s own browser. Pick a model that supports tool calling.',
+    hint: 'Works in its own browser. Needs a model that can use tools.',
   },
 ];
 
@@ -296,21 +277,30 @@ export function ModelProfilesEditor({
     serialized.current?.dispatchEvent(new Event('input', { bubbles: true }));
   }
 
-  function browserChoice(browser: ModelProfile | undefined): ReactNode {
-    const { browser: _removed, ...defaults } = profiles.defaults;
+  const fields = (stage: Stage, part: 'model' | 'details' | 'all') => {
+    const draft = profiles.defaults[stage];
+    if (!draft) return null;
+    const effective = resolveModelProfile(profiles, stage);
     return (
-      <Button
-        type="button"
-        size="sm"
-        variant="outline"
-        onClick={() =>
-          commit(browser ? defaults : { ...defaults, browser: { ...profiles.defaults.main } })
-        }
-      >
-        {browser ? 'Use the Main model' : 'Choose a browser model'}
-      </Button>
+      <ProfileFields
+        part={part}
+        draft={draft}
+        effective={effective}
+        model={catalog.find(({ id }) => id === effective.modelId.trim())}
+        listId={listId}
+        onChange={(value) => commit({ ...profiles.defaults, [stage]: value })}
+      />
     );
-  }
+  };
+  const problems = (stage: Stage) =>
+    issues
+      .filter((issue) => issue.stage === stage)
+      .map(({ message }) => (
+        <p key={message} className="model-profile-error" role="status">
+          {message}
+        </p>
+      ));
+  const { browser, ...withoutBrowser } = profiles.defaults;
 
   return (
     <div className="model-editor">
@@ -320,49 +310,42 @@ export function ModelProfilesEditor({
           <option key={id} value={id} label={name} />
         ))}
       </datalist>
+      {fields('main', 'model')}
+      {problems('main')}
       {!options.available && (
         <p className="field-hint">
-          The OpenRouter catalog is temporarily unavailable. Saved settings are still available.
+          The list of models could not be loaded. What was saved still works.
         </p>
       )}
-      {rows.map(({ stage, title, hint }) => {
-        const draft = profiles.defaults[stage];
-        const effective = resolveModelProfile(profiles, stage);
-        const [first, ...others] = issues.filter((issue) => issue.stage === stage);
-        return (
-          <details key={stage} className="model-profile-row" data-model-row={`default-${stage}`}>
-            <summary>
-              <strong>{title}</strong>
-              <span className="muted">
-                {draft ? profileSummary(effective) : 'Uses the Main model'}
-              </span>
-              {first && (
-                <span className="model-profile-error" role="status">
-                  {first.message}
-                </span>
+      <details className="form-disclosure">
+        <summary>More options</summary>
+        <div className="form-disclosure-body">
+          {rows.map(({ stage, title, hint }) => (
+            <section key={stage} className="model-use" data-model-row={stage}>
+              <h3>{title}</h3>
+              <p className="field-hint">{hint}</p>
+              {fields(stage, stage === 'main' ? 'details' : 'all')}
+              {stage !== 'main' && problems(stage)}
+              {stage === 'browser' && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    commit(
+                      browser
+                        ? withoutBrowser
+                        : { ...withoutBrowser, browser: { ...withoutBrowser.main } },
+                    );
+                  }}
+                >
+                  {browser ? 'Use the same model as its own work' : 'Choose another model'}
+                </Button>
               )}
-            </summary>
-            <p className="field-hint">{hint}</p>
-            {draft && (
-              <ProfileFields
-                draft={draft}
-                effective={effective}
-                model={catalog.find(({ id }) => id === effective.modelId.trim())}
-                listId={listId}
-                onChange={(value) => commit({ ...profiles.defaults, [stage]: value })}
-              />
-            )}
-            {others.length > 0 && (
-              <ul className="model-profile-error">
-                {others.map(({ message }) => (
-                  <li key={message}>{message}</li>
-                ))}
-              </ul>
-            )}
-            {stage === 'browser' && browserChoice(draft)}
-          </details>
-        );
-      })}
+            </section>
+          ))}
+        </div>
+      </details>
     </div>
   );
 }
