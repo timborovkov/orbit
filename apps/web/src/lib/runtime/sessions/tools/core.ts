@@ -3,7 +3,7 @@ import { z } from 'zod';
 
 import { db } from '@/lib/db';
 import { createSession } from '@/lib/runtime/sessions/store';
-import { sessionTool, type ToolSource } from '@/lib/runtime/sessions/types';
+import { inEvaluation, sessionTool, type ToolSource } from '@/lib/runtime/sessions/types';
 import { agentSessions, sessionEntries } from '@/lib/schema';
 
 const MAX_OPEN_CHILDREN = 3;
@@ -133,6 +133,7 @@ const delegate = sessionTool({
         actor: session.actor,
         parentId: session.id,
         parentCall: key,
+        memorySnapshot: inEvaluation(session) ? (session.memorySnapshot ?? []) : null,
       });
       return { result: { started: true, taskId } };
     }),

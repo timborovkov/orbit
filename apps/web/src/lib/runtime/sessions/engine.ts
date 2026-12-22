@@ -289,6 +289,7 @@ async function perform(
     signal,
     update: (change) => withSession(session.id, token, change),
   };
+  let intentId = '';
   if (tool.effect !== 'internal') {
     const context = await loadPolicyContext(session.agentId, session.actor, null, db(), {
       sessionId: session.id,
@@ -305,11 +306,12 @@ async function perform(
       executionToken: token,
     });
     if (verdict.decision !== 'allow') return refusal(verdict);
+    ({ intentId } = verdict);
   }
 
   await markCall(token, call, { status: 'started' });
   try {
-    return await tool.execute(parsed.data, run);
+    return await tool.execute(parsed.data, { ...run, intentId });
   } catch (error) {
     if (
       error instanceof SessionLostError ||

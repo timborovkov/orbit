@@ -133,6 +133,16 @@ export async function listPersonInteractions(personId: string, page: number, age
       join outbound_actions reply on reply.intent_id = intent.id and reply.agent_id = post.agent_id
       where reply.status = 'sent' and reply.email_message_id is null
         and intent.recipients ?| array[post.author_id, 'x:' || post.author_id] ${eventScope}
+      union all
+      select 'reply', sent.id::text, coalesce(sent.completed_at, sent.dispatched_at, sent.created_at),
+        coalesce(nullif(left(sent.body, 280), ''), sent.action_type), sent.agent_id, null::uuid, null::uuid,
+        case when sent.provider <> 'x-fixture' then sent.provider_message_id end, sent.id, identity.channel, true
+      from person_identities identity
+      join action_intents intent on intent.session_id is not null
+        and intent.recipients ?| array[identity.identity_key, identity.channel || ':' || identity.identity_key]
+      join outbound_actions sent on sent.intent_id = intent.id and sent.agent_id = intent.agent_id
+      where identity.person_id = ${personId} and sent.status = 'sent' and sent.email_message_id is null
+        ${agentId ? sql`and sent.agent_id = ${agentId}` : sql``}
     ), events as (
       select kind, channel, sent, event_key, max(occurred_at) as occurred_at, min(title) as title
       from activity group by kind, channel, sent, event_key

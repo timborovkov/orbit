@@ -315,7 +315,8 @@ export function MemoryWorkbench({
                   <div>
                     <dt>Corrected</dt>
                     <dd>
-                      {item.correctedBy} · {formatUtcTimestamp(item.correctedAt)}
+                      {item.correctedBy === 'agent' ? 'The agent' : item.correctedBy} ·{' '}
+                      {formatUtcTimestamp(item.correctedAt)}
                     </dd>
                   </div>
                 )}

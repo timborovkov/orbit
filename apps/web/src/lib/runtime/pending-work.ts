@@ -1,6 +1,3 @@
-import { sql } from 'drizzle-orm';
-
-import { db } from '@/lib/db';
 import type { Tx } from '@/lib/db';
 import type { JobRecord } from '@/lib/queue/types';
 import type { JobHandler } from '@/lib/queue/worker';
@@ -24,7 +21,12 @@ import {
   reconcileSessions,
 } from '@/lib/runtime/sessions/store';
 import { SESSION_JOB_TYPE } from '@/lib/runtime/sessions/types';
-import { processTregResult, TREG_RESULT_JOB } from '@/lib/runtime/treg/results';
+import {
+  abandonTregResults,
+  processTregResult,
+  reconcileTregResults,
+  TREG_RESULT_JOB,
+} from '@/lib/runtime/treg/results';
 
 export interface PendingWorkDefinition {
   type: string;
@@ -61,21 +63,10 @@ export const pendingWork: readonly PendingWorkDefinition[] = [
     type: TREG_RESULT_JOB,
     handle: processTregResult,
     async onDeadLetter(job) {
-      if (typeof job.payload.intentId !== 'string') return;
-      await db().execute(
-        sql`update treg_usage set result_status='unconfirmed' where intent_id=${job.payload.intentId} and result_status='pending'`,
-      );
+      if (typeof job.payload.agentId === 'string') await reconcileTregResults(job.payload.agentId);
     },
-    async reconcile() {
-      await db().execute(
-        sql`update treg_usage u set result_status='unconfirmed' from jobs j where u.result_status='pending' and j.type=${TREG_RESULT_JOB} and j.payload->>'intentId'=u.intent_id::text and j.status in ('dead','cancelled')`,
-      );
-    },
-    async finalizeLifecycle(tx, { agentId }) {
-      await tx.execute(
-        sql`update treg_usage set result_status='unconfirmed' where agent_id=${agentId} and result_status='pending'`,
-      );
-    },
+    reconcile: () => reconcileTregResults(),
+    finalizeLifecycle: (tx, { agentId }) => abandonTregResults(tx, agentId),
   },
   {
     type: FOLLOW_UP_JOB_TYPE,
