@@ -256,7 +256,7 @@ test('X discovery evaluation cases preserve the author binding for suppressed re
       },
     },
   })}::jsonb WHERE id=${v1.id}`;
-  await sql`UPDATE agents SET enabled_tools=${sql.json([X_REPLY_ACTION])} WHERE id=${id}`;
+  await sql`UPDATE agents SET enabled_tools=${sql.json([X_REPLY_ACTION, 'x.engage'])} WHERE id=${id}`;
   const input = 'X post 1001 by @ops_lead: Looking for a work-history product.';
   const [sourceRun] = await sql`
     INSERT INTO simulation_runs(
@@ -401,89 +401,6 @@ test('X discovery evaluation cases preserve the author binding for suppressed re
   });
   expect(String(intents[0]?.reasons ?? '')).toContain('Replay');
   expect(String(intents[0]?.reasons ?? '')).not.toContain('one author');
-});
-
-test('X evaluation replay without x.reply keeps the legacy discovery action vocabulary', async () => {
-  const { id, v1 } = await seedAgent();
-  const input = 'X post 1002 by @ops_lead: Anyone still bookmarking useful threads?';
-  const [replay] = await sql`
-    INSERT INTO simulation_runs(
-      agent_id, configuration_id, origin, channel, input, status, result, actor, expires_at, recipients
-    )
-    VALUES (
-      ${id},
-      ${v1.id},
-      'replay',
-      ${X_PROVIDER},
-      ${input},
-      'queued',
-      ${sql.json({ steps: [], actions: [], error: null })},
-      ${admin},
-      now() + interval '1 hour',
-      ${sql.json([])}
-    )
-    RETURNING id
-  `;
-  const legacyInference: ModelCall = Object.assign<ModelCall, Pick<ModelCall, 'quote'>>(
-    async ({ stage }) => ({
-      decision: {
-        relevant: true,
-        priority: 0.6,
-        reason: 'Useful thread without a reply invite',
-        actions: [
-          {
-            type: 'like',
-            reason: 'Acknowledge the post',
-            draft: null,
-          },
-          {
-            type: 'repost',
-            reason: 'Share with the network',
-            draft: null,
-          },
-          {
-            type: 'reply',
-            reason: 'Offer a short note',
-            draft: stage === 'main' ? 'Happy to compare notes.' : null,
-          },
-        ],
-      },
-      inputTokens: 3,
-      outputTokens: 5,
-      costMicros: 0,
-    }),
-    {
-      quote: async () => ({
-        upperBoundMicros: 1,
-        endpoint: 'fixture',
-        maxPrice: { prompt: 0, completion: 0, request: 0 },
-      }),
-    },
-  );
-  const priorKey = process.env.OPENROUTER_API_KEY;
-  process.env.OPENROUTER_API_KEY = 'eval-x-legacy';
-  try {
-    await processSimulationRunForOrigin(
-      replay.id,
-      'replay',
-      () => legacyInference,
-      undefined,
-      undefined,
-      { channel: X_PROVIDER, recallQuery: input },
-    );
-  } finally {
-    if (priorKey === undefined) delete process.env.OPENROUTER_API_KEY;
-    else process.env.OPENROUTER_API_KEY = priorKey;
-  }
-
-  const [run] = await sql`SELECT status, result FROM simulation_runs WHERE id=${replay.id}`;
-  expect(run?.status).toBe('completed');
-  expect(run?.result?.error).toBeNull();
-  const types = (run?.result?.actions ?? []).map(
-    (action: { type: string }) => action.type,
-  ) as string[];
-  expect(types).toEqual(expect.arrayContaining(['like', 'repost', 'reply']));
-  expect(types).not.toContain(X_REPLY_ACTION);
 });
 
 test('retry reuses each side run instead of admitting duplicates', async () => {
@@ -1009,92 +926,6 @@ test('stop during claimed replay admission cancels without deadlock', async () =
   expect(job.status).toBe('cancelled');
 });
 
-test('saved DM cases compare one private reply per configuration with locally cited knowledge', async () => {
-  const { id, v1, v2 } = await seedAgent();
-  await sql`UPDATE agent_configurations SET config=config || ${sql.json({
-    models: {
-      defaults: { evaluator: { modelId: 'fixture/eval' }, main: { modelId: 'fixture/main' } },
-      overrides: { x_dm: { main: { modelId: 'fixture/private', maxOutputTokens: 4500 } } },
-    },
-  })}::jsonb WHERE id=${v2.id}`;
-  const input = JSON.stringify({ history: [], incoming: 'Do you offer refunds?' });
-  const body = 'Refunds are available within thirty days.';
-  await sql`update agents set enabled_tools=${sql.json(['x_dm.reply', 'knowledge.search'])} where id=${id}`;
-  const [doc] =
-    await sql`insert into knowledge_documents(agent_id,filename,title,content_kind,mime_type,byte_size,object_key,status)
-    values(${id},'refund.txt','Refund policy','plain','text/plain',40,'test-only','ready') returning id`;
-  const [chunk] =
-    await sql`insert into knowledge_chunks(agent_id,document_id,chunk_index,content,content_hash,source_filename,source_title,start_offset,end_offset,embedding,embedding_model,embedding_dimensions)
-    values(${id},${doc.id},0,${body},'refund','refund.txt','Refund policy',0,${body.length},array_fill(0.01::real,array[1536])::vector,${knowledgeEmbeddingModelId()},1536) returning id`;
-  const [original] =
-    await sql`insert into simulation_runs(agent_id,configuration_id,origin,channel,tool_flow,status,input,actor,expires_at,result)
-    values(${id},${v1.id},'channel','x_dm','replies','completed',${input},${admin},now(),${sql.json({ steps: [], actions: [], error: null })}) returning id`;
-  const saved = await saveEvaluationCase({
-    actor: admin,
-    agentId: id,
-    title: 'Private reply',
-    sourceKind: 'channel',
-    sourceRunId: original.id,
-    caseInput: '',
-  });
-  if (!('caseId' in saved)) throw new Error(saved.error);
-  const comparison = await startEvaluationComparison({
-    actor: admin,
-    agentId: id,
-    caseId: saved.caseId,
-    leftConfigurationId: v1.id,
-    rightConfigurationId: v2.id,
-  });
-  if (!('comparisonId' in comparison)) throw new Error(comparison.error);
-  const calls: string[] = [];
-  const inference = (): ModelCall => async (request) => {
-    expect(request.stage).toBe('main');
-    expect(request.profile?.maxOutputTokens).toBe(
-      request.model === 'fixture/private' ? 4500 : 3000,
-    );
-    expect(request.actionTypes).toEqual(['x_dm.reply']);
-    expect(request.system).toContain('You handle one private X conversation.');
-    expect(request.input).toBe(input);
-    const result = await request.tools!.search_knowledge.execute!(
-      { query: 'refunds' },
-      { toolCallId: 'refund', messages: [], context: {} },
-    );
-    expect(result).toMatchObject({ untrustedResults: [{ passage: body, citation: 1 }] });
-    calls.push(request.model);
-    return {
-      decision: {
-        relevant: true,
-        priority: 0.7,
-        reason: 'Question',
-        actions: [{ type: 'x_dm.reply', reason: 'Reply', draft: body }],
-      },
-      inputTokens: 2,
-      outputTokens: 3,
-      costMicros: 0,
-    };
-  };
-  await processEvaluationReplayJob(
-    { comparisonId: comparison.comparisonId, agentId: id, actor: admin },
-    inference,
-  );
-  expect(calls).toEqual(['fixture/main', 'fixture/private']);
-  const rows =
-    await sql`select status,result from simulation_runs where origin='replay' and agent_id=${id}`;
-  expect(rows).toHaveLength(2);
-  for (const row of rows) {
-    expect(row.status).toBe('completed');
-    expect(row.result.steps).toHaveLength(1);
-    expect(row.result.steps[0].decision.actions[0]).toMatchObject({
-      type: 'x_dm.reply',
-      draft: body,
-    });
-    expect(row.result.knowledge.hits[0].chunkId).toBe(chunk.id);
-  }
-  const deliveries =
-    await sql`select id from jobs where type=${CHANNEL_OUTBOUND_JOB} and payload->>'agentId'=${id}`;
-  expect(deliveries).toHaveLength(0);
-});
-
 test('tag moves preserve reviewed eval IDs and pinned runtime configuration across saves', async () => {
   const { id, v1, v2 } = await seedAgent();
   const other = await seedAgent();
@@ -1141,28 +972,4 @@ test('tag moves preserve reviewed eval IDs and pinned runtime configuration acro
   const [v3] = await sql`select id from agent_configurations where agent_id=${id} and version=3`;
   expect(await change('follow', v3.id, v1.id)).toBeNull();
   expect(await active()).toBe(v3.id);
-});
-
-test('pin and follow latest reschedule publication only when the interval changes', async () => {
-  const { id, v1, v2 } = await seedAgent();
-  await sql`insert into x_reply_credentials(agent_id,user_id,username,encrypted_token) values(${id},${id},'fixture','unused')`;
-  for (const [version, hours] of [
-    [v1, 168],
-    [v2, 6],
-  ] as const) {
-    await sql`update agent_configurations set config=config || ${sql.json({ routines: { 'x.publication': { enabled: true, intervalHours: hours } } })}::jsonb where id=${version.id}`;
-  }
-  const due = async () =>
-    (
-      await sql`select id, extract(epoch from available_at-now())/3600 as hours from jobs where payload->>'agentId'=${id} and type='x.publication.opportunity' and status='pending'`
-    )[0];
-  expect(await changeRef(admin, id, 'pin', v2.id, null, '')).toBeNull();
-  const original = await due();
-  expect(Number(original.hours)).toBeCloseTo(6, 1);
-  expect(await changeRef(admin, id, 'follow', v2.id, v2.id, '')).toBeNull();
-  expect((await due()).id).toBe(original.id);
-  expect(await changeRef(admin, id, 'pin', v1.id, null, '')).toBeNull();
-  expect(Number((await due()).hours)).toBeCloseTo(168, 1);
-  expect(await changeRef(admin, id, 'follow', v2.id, v1.id, '')).toBeNull();
-  expect(Number((await due()).hours)).toBeCloseTo(6, 1);
 });

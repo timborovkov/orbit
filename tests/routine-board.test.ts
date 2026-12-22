@@ -189,23 +189,24 @@ test('a planned post can be moved and skipped, but not into the past or quiet ho
 
 test('checking now brings only the asked routine forward, and not while paused', async () => {
   const later = new Date(Date.now() + hour);
-  const search = await addJob('x.discovery.poll', later);
   const mentions = await addJob('x.mentions.poll', later);
-  expect(await checkRoutineNow(actor, agentId, 'x.discovery')).toEqual({
+  const messages = await addJob('x_dm.poll', later);
+  expect(await checkRoutineNow(actor, agentId, 'x.public-replies')).toEqual({
     message: 'Checking now.',
   });
-  expect((await jobTime(search)).at).toBeLessThanOrEqual(Date.now());
-  expect((await jobTime(mentions)).at).toBe(later.getTime());
+  expect((await jobTime(mentions)).at).toBeLessThanOrEqual(Date.now());
+  expect((await jobTime(messages)).at).toBe(later.getTime());
+  // The agent searches by itself, so there is no check to bring forward.
+  expect(await checkRoutineNow(actor, agentId, 'x.discovery')).toHaveProperty('error');
+  await sql`DELETE FROM jobs WHERE id IN ${sql([mentions, messages])}`;
   expect(await checkRoutineNow(actor, agentId, 'x_dm.inbox')).toHaveProperty('error');
 
-  // The day in this key is booked again when the check ends, so the running job must let go of it.
-  const following = await addJob('x.following.review', later);
-  await sql`UPDATE jobs SET idempotency_key=${'following:' + agentId} WHERE id=${following}`;
+  const following = await addJob('x.following.sync', later);
   await checkRoutineNow(actor, agentId, 'x.following');
-  const [job] = await sql`SELECT idempotency_key FROM jobs WHERE id=${following}`;
-  expect(job!.idempotency_key).toBeNull();
+  expect((await jobTime(following)).at).toBeLessThanOrEqual(Date.now());
 
+  const waiting = await addJob('x.mentions.poll', later);
   await sql`UPDATE agents SET lifecycle='paused' WHERE id=${agentId}`;
   expect(await checkRoutineNow(actor, agentId, 'x.public-replies')).toHaveProperty('error');
-  expect((await jobTime(mentions)).at).toBe(later.getTime());
+  expect((await jobTime(waiting)).at).toBe(later.getTime());
 });

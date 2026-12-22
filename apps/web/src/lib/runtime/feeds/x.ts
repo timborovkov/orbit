@@ -19,7 +19,12 @@ const pageSchema = z.object({
         in_reply_to_user_id: z.string().optional(),
         referenced_tweets: z.array(z.object({ type: z.string(), id: z.string() })).optional(),
         public_metrics: z.record(z.string(), z.number()).optional(),
-        entities: z.object({ urls: z.array(z.unknown()).optional() }).optional(),
+        entities: z
+          .object({
+            urls: z.array(z.unknown()).optional(),
+            mentions: z.array(z.object({ id: z.string().optional() })).optional(),
+          })
+          .optional(),
         attachments: z.object({ media_keys: z.array(z.string()).optional() }).optional(),
       }),
     )

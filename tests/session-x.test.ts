@@ -90,6 +90,73 @@ test('a search returns new posts once, remembers them and counts what X billed',
   expect(await inbox(agent)).toHaveLength(0);
 });
 
+test('the home feed is a separate permission and is read as the agent’s own account', async () => {
+  const without = await call(await seed({ tools: ['x.reply'] }), 'x_home_feed', {});
+  expect(without.offered.has('x_home_feed')).toBe(false);
+  expect(xApi.requests).toHaveLength(0);
+
+  const agent = await seed({ tools: ['x.reply', 'social.feed'] });
+  const [addressed, other] = [newId(), newId()];
+  xApi.answer = () => ({
+    data: [
+      xPost(addressed, '511', '@orbit_fixture hello', mentions(agent)),
+      xPost(other, '511', 'Good morning'),
+    ],
+    includes: { users: [user('511', 'ada')] },
+    meta: { result_count: 2, next_token: 'older' },
+  });
+  const { result } = await call(agent, 'x_home_feed', {});
+  expect(result).toMatchObject({
+    untrustedPosts: [
+      { postId: addressed, author: { username: 'ada' } },
+      { postId: other, cannotReply: expect.stringContaining('X requires') },
+    ],
+    nextCursor: 'older',
+  });
+  expect((result!.untrustedPosts as object[])[0]).not.toHaveProperty('cannotReply');
+  expect(xApi.requests).toHaveLength(1);
+  expect(xApi.requests[0]).toMatchObject({ token: 'fixture-user-token' });
+  expect(xApi.requests[0].url.pathname).toBe(
+    `/2/users/${agent.account}/timelines/reverse_chronological`,
+  );
+  expect(await readsToday(agent)).toBeGreaterThan(0);
+});
+
+test('a post is read with its thread, a profile with its posts, and trends with a clear refusal', async () => {
+  const agent = await seed({ tools: ['x.reply', 'x.post'] });
+  const [root, answer] = [newId(), newId()];
+  const reply = xPost(answer, '521', 'I disagree', {
+    conversation_id: root,
+    referenced_tweets: [{ type: 'replied_to', id: root }],
+  });
+  xApi.answer = (url) => {
+    if (url.pathname.endsWith('/search/recent')) return { data: [], meta: {} };
+    if (url.pathname.includes('/by/username/')) return { data: user('521', 'ada') };
+    if (url.pathname.endsWith('/tweets') && url.pathname.includes('/users/521/'))
+      return { data: [xPost(answer, '521', 'I disagree')], meta: {} };
+    if (url.pathname === '/2/tweets')
+      return url.searchParams.get('ids') === answer
+        ? { data: [reply], includes: { users: [user('521', 'ada')] } }
+        : { data: [xPost(root, '522', 'Work logs are useless', { created_at: minutesAgo(20) })] };
+    return new Response('{}', { status: 403 });
+  };
+  expect((await call(agent, 'x_read_post', { postId: answer })).result).toMatchObject({
+    untrustedPost: { postId: answer, author: { username: 'ada' }, text: 'I disagree' },
+    untrustedThread: { posts: [{ id: root, role: 'Root and parent' }] },
+  });
+  expect((await call(agent, 'x_read_profile', { username: 'ada' })).result).toMatchObject({
+    untrustedProfile: { username: 'ada' },
+    untrustedPosts: [{ postId: answer, author: { username: 'ada' } }],
+  });
+  expect((await call(agent, 'x_trends', {})).result).toEqual({
+    untrustedTrends: { error: 'This X account has no access to trends.' },
+  });
+  // A name that would change the address of the request never reaches X.
+  const before = xApi.requests.length;
+  await call(agent, 'x_read_profile', { username: '../me' });
+  expect(xApi.requests).toHaveLength(before);
+});
+
 test('suggested searches that are switched off are not suggested', async () => {
   const agent = await seed({
     tools: ['x.engage'],

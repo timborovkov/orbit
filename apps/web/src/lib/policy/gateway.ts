@@ -351,20 +351,7 @@ export function evaluateCandidate(
       reasons: [allowed ? 'Read saved Treg result.' : 'This Treg grant is unavailable.'],
     };
   }
-  let followingGrant: string | undefined;
   let readGranted = false;
-  if (['x.following.inspect', 'x.following.review', 'x.following.search'].includes(action.type)) {
-    const grant = action.type === 'x.following.review' ? 'x.unfollow' : 'x.follow';
-    const allowed =
-      (ctx.session || (ctx.runChannel === 'x' && ctx.runId)) &&
-      action.readOnly &&
-      action.executionToken &&
-      ctx.executionContext !== 'replay' &&
-      ctx.enabledTools.includes(grant) &&
-      !matchingException(ctx.toolExceptions ?? [], grant, toolContext);
-    if (!allowed) return { decision: 'deny', reasons: ['Following lookup unavailable.'] };
-    followingGrant = grant;
-  }
   if (action.type === X_READ) {
     const use = X_READ_USES.find(
       (type) =>
@@ -538,7 +525,7 @@ export function evaluateCandidate(
     : action.type === 'load_skill'
       ? false
       : meteredLookup || action.type === KNOWLEDGE_SEARCH_TOOL
-        ? !readGranted && !ctx.enabledTools.includes(followingGrant ?? action.type)
+        ? !readGranted && !ctx.enabledTools.includes(action.type)
         : (!registered || registered.action.usesProviderGrant) &&
           nativeEnablementTools.length > 0 &&
           !nativeEnablementTools.includes(action.type);
