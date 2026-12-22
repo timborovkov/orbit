@@ -6,7 +6,6 @@ import {
   cancelPendingJobsForAgent,
   claimJobs,
   completeJob,
-  deadLetterJob,
   enqueueJob,
   enqueueJobInTransaction,
   failJob,
@@ -80,7 +79,6 @@ test('expired and replaced leases cannot acknowledge, renew, or reschedule work'
   await completeJob(first.id, workerId, undefined, first);
   expect(await heartbeatJob(first.id, workerId, 30_000, undefined, first)).toBe(false);
   expect(await failJob(first.id, workerId, 'late error', undefined, first)).toBeNull();
-  expect(await deadLetterJob(first.id, workerId, 'late error', undefined, first)).toBeNull();
   expect(await releaseClaim(first.id, workerId, undefined, new Date(), first)).toBeNull();
   const [second] = await claimJobs({ workerId, types: [type] });
   expect(second.attempts).toBe(first.attempts + 1);
@@ -174,26 +172,6 @@ test('releaseClaim returns unexecuted work to pending without burning attempts',
   expect(row.status).toBe('pending');
   expect(row.attempts).toBe(0);
   expect(row.claimed_by).toBeNull();
-});
-
-test('deadLetterJob force-deads a claimed job before max attempts', async () => {
-  const job = await enqueueJob(db(), {
-    type: `${prefix}.force-dead`,
-    payload: {},
-    idempotencyKey: `${prefix}:force-dead`,
-    maxAttempts: 5,
-  });
-  const [claimed] = await claimJobs({
-    workerId: `${prefix}-force-dead`,
-    types: [`${prefix}.force-dead`],
-  });
-  expect(claimed.attempts).toBe(1);
-  const dead = await deadLetterJob(claimed.id, `${prefix}-force-dead`, 'paid step burn');
-  expect(dead?.status).toBe('dead');
-  expect(dead?.lastError).toContain('paid step burn');
-  const [row] = await sqlClient()`SELECT status, attempts FROM jobs WHERE id = ${job.id}`;
-  expect(row.status).toBe('dead');
-  expect(row.attempts).toBe(1);
 });
 
 test('failJob does not overwrite a cancelled or reclaimed claim', async () => {

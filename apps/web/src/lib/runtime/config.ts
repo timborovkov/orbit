@@ -76,22 +76,7 @@ export const configValues = z.object({
   limits: agentLimits.optional(),
   models: modelProfilesSchema,
 });
-export const configSchema = z.preprocess((raw) => {
-  const normalized = normalizeDiscoveryConfig(raw);
-  if (!normalized || typeof normalized !== 'object' || Array.isArray(normalized)) {
-    return normalized;
-  }
-  const next = normalized as Record<string, unknown>;
-  if (next.models === undefined) {
-    next.models = {
-      defaults: {
-        evaluator: { modelId: next.evaluatorModel },
-        main: { modelId: next.mainModel },
-      },
-    };
-  }
-  return next;
-}, configValues);
+export const configSchema = z.preprocess(normalizeDiscoveryConfig, configValues);
 /** The settings an administrator edits and saves together. Each saves without touching the others. */
 export const configSections = {
   brief: ['name', 'role', 'personality', 'mission', 'instructions', 'engagementCriteria'],
@@ -121,8 +106,6 @@ export const configSectionSchemas = {
   models: configValues.pick({ models: true }),
 };
 export type AgentConfig = z.infer<typeof configSchema>;
-export type StoredAgentConfig = Omit<AgentConfig, 'models'> &
-  (Pick<AgentConfig, 'models'> | { mainModel: string; evaluatorModel: string });
 
 export const configFields = [
   ['name', 'Name'],

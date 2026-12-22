@@ -10,21 +10,14 @@ export const xDmChannel: ChannelAdapter = {
       label: 'X DMs',
       trigger: 'inbound',
       action: DM_ACTION,
-      sourceField: 'messageId',
     },
   ],
   label: 'X DMs',
-  run: {
-    mode: 'evaluate',
-    stages: ['main'],
-    selectProposalTypes: (_, grants) => grants.filter((id) => id === DM_ACTION),
-  },
   actions: [
     {
       type: DM_ACTION,
       label: 'X DM reply',
       provider: 'x-api',
-      standalone: true,
       reviewInShadow: true,
       alwaysRequiresApproval: false,
       requiresDispatchMarker: true,

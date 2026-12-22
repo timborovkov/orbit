@@ -8,9 +8,6 @@ export const budgetDefaults = {
   monthlyRequests: 30000,
   dailyOutboundActions: 50,
   monthlyOutboundActions: 1000,
-  maxConcurrentRuns: 1,
-  maxToolStepsPerRun: 10,
-  runDeadlineSeconds: 300,
   /** About $5–10 a day at X's per-post and per-profile prices. */
   dailyXReads: 1000,
 } as const;
@@ -22,9 +19,6 @@ export const budgetsSchema = z.object({
   monthlyRequests: z.number().int().min(0).max(10_000_000),
   dailyOutboundActions: z.number().int().min(0).max(1_000_000),
   monthlyOutboundActions: z.number().int().min(0).max(10_000_000),
-  maxConcurrentRuns: z.number().int().min(1).max(50),
-  maxToolStepsPerRun: z.number().int().min(1).max(100),
-  runDeadlineSeconds: z.number().int().min(30).max(3600),
   dailyXReads: z.number().int().min(0).max(1_000_000),
 });
 
@@ -49,12 +43,12 @@ export const budgetFields = [
   {
     key: 'dailyRequests',
     label: 'Daily request quota',
-    hint: 'Maximum evaluator and main-model calls per UTC day.',
+    hint: 'Maximum model and lookup calls per UTC day.',
   },
   {
     key: 'monthlyRequests',
     label: 'Monthly request quota',
-    hint: 'Maximum evaluator and main-model calls per UTC month.',
+    hint: 'Maximum model and lookup calls per UTC month.',
   },
   {
     key: 'dailyOutboundActions',
@@ -65,21 +59,6 @@ export const budgetFields = [
     key: 'monthlyOutboundActions',
     label: 'Monthly outbound-action cap',
     hint: 'Maximum policy-allowed external writes per UTC month.',
-  },
-  {
-    key: 'maxConcurrentRuns',
-    label: 'Concurrency limit',
-    hint: 'Queued, running and awaiting-approval runs for this agent.',
-  },
-  {
-    key: 'maxToolStepsPerRun',
-    label: 'Max tool steps per run',
-    hint: 'Hard stop after this many tool invocations in one run.',
-  },
-  {
-    key: 'runDeadlineSeconds',
-    label: 'Run deadline (seconds)',
-    hint: 'Abort a run that exceeds this wall-clock deadline.',
   },
   {
     key: 'dailyXReads',
@@ -104,7 +83,6 @@ export interface BudgetSnapshot {
   budgets: AgentBudgets;
   day: { spendMicros: bigint; requests: number; outboundActions: number };
   month: { spendMicros: bigint; requests: number; outboundActions: number };
-  activeRuns: number;
 }
 
 export type BudgetViolation =
@@ -116,10 +94,7 @@ export type BudgetViolation =
   | 'daily-requests'
   | 'monthly-requests'
   | 'daily-outbound'
-  | 'monthly-outbound'
-  | 'concurrency'
-  | 'tool-steps'
-  | 'run-deadline';
+  | 'monthly-outbound';
 
 export function checkRequestBudgets(
   snapshot: BudgetSnapshot,
@@ -127,15 +102,14 @@ export function checkRequestBudgets(
   reserveRequests = 1,
   options?: {
     /**
-     * When false, skip spend checks. Used for in-run tools (`load_skill`, MCP) that
-     * add no inference spend — the stage reservation may already fill the cap and is
+     * When false, skip spend checks. Used for tools (`load_skill`, MCP) that add no
+     * inference spend — the reservation for the model call may already fill the cap and is
      * still counted in spendMicros until settlement.
      */
     checkSpend?: boolean;
   },
 ): BudgetViolation | null {
-  const { budgets, day, month, activeRuns } = snapshot;
-  if (activeRuns >= budgets.maxConcurrentRuns) return 'concurrency';
+  const { budgets, day, month } = snapshot;
   if (day.requests + reserveRequests > budgets.dailyRequests) return 'daily-requests';
   if (month.requests + reserveRequests > budgets.monthlyRequests) return 'monthly-requests';
   if (options?.checkSpend === false) return null;
@@ -158,20 +132,6 @@ export function checkOutboundBudgets(snapshot: BudgetSnapshot): BudgetViolation 
   return null;
 }
 
-/** True when completed steps have exceeded the allowed count (exactly max is still permitted). */
-export function checkToolStepLimit(steps: number, budgets: AgentBudgets): BudgetViolation | null {
-  return steps > budgets.maxToolStepsPerRun ? 'tool-steps' : null;
-}
-
-export function checkRunDeadline(
-  startedAt: Date,
-  now: Date,
-  budgets: AgentBudgets,
-): BudgetViolation | null {
-  const elapsed = (now.getTime() - startedAt.getTime()) / 1000;
-  return elapsed >= budgets.runDeadlineSeconds ? 'run-deadline' : null;
-}
-
 export function budgetViolationMessage(violation: BudgetViolation): string {
   switch (violation) {
     case 'unknown-price':
@@ -192,12 +152,6 @@ export function budgetViolationMessage(violation: BudgetViolation): string {
       return 'Daily outbound-action cap reached. Action denied.';
     case 'monthly-outbound':
       return 'Monthly outbound-action cap reached. Action denied.';
-    case 'concurrency':
-      return 'Agent concurrency limit reached. Work was deferred.';
-    case 'tool-steps':
-      return 'Maximum tool steps for this run reached.';
-    case 'run-deadline':
-      return 'Run deadline exceeded.';
   }
 }
 
@@ -208,7 +162,7 @@ export class BudgetError extends Error {
   constructor(kind: BudgetViolation | 'cancelled') {
     super(
       kind === 'cancelled'
-        ? 'Run deadline reached or the worker cancelled this simulation.'
+        ? 'This work was stopped before it finished.'
         : budgetViolationMessage(kind),
     );
     this.name = 'BudgetError';
@@ -218,29 +172,4 @@ export class BudgetError extends Error {
 
 export function isBudgetError(error: unknown): error is BudgetError {
   return error instanceof BudgetError;
-}
-
-const trustedBudgetMessages = new Set<string>([
-  ...(
-    [
-      'unknown-price',
-      'daily-spend',
-      'monthly-spend',
-      'daily-spend-reservation',
-      'monthly-spend-reservation',
-      'daily-requests',
-      'monthly-requests',
-      'daily-outbound',
-      'monthly-outbound',
-      'concurrency',
-      'tool-steps',
-      'run-deadline',
-    ] as const satisfies readonly BudgetViolation[]
-  ).map((kind) => budgetViolationMessage(kind)),
-  new BudgetError('cancelled').message,
-]);
-
-/** Exact allowlist of messages we may surface from internal budget/cancel paths. */
-export function isTrustedBudgetMessage(message: string): boolean {
-  return trustedBudgetMessages.has(message);
 }

@@ -6,7 +6,7 @@ const number = new Intl.NumberFormat('en');
 const percent = new Intl.NumberFormat('en', { style: 'percent', maximumFractionDigits: 1 });
 
 export async function PublicationActivity({ agentId }: { agentId: string }) {
-  const { actions } = await getPublishingActivity(agentId);
+  const actions = await getPublishingActivity(agentId);
   if (!actions.length) return null;
   return (
     <section className="access-workbench" aria-label="Publishing activity">

@@ -3,7 +3,7 @@ import { and, desc, eq, isNotNull, ne, or, sql } from 'drizzle-orm';
 import type { Tx } from '@/lib/db';
 import { activeConfiguration } from '@/lib/runtime/active-configuration';
 import type { ActionIntent, ChannelAction, OutboundRow } from '@/lib/runtime/channels/types';
-import type { StoredAgentConfig } from '@/lib/runtime/config';
+import type { AgentConfig } from '@/lib/runtime/config';
 import { configuredRoutine, X_PUBLISH_ROUTINE } from '@/lib/runtime/routines/settings';
 import type { OutboundProposal } from '@/lib/runtime/sessions/types';
 import type { EditorialPolicy } from '@/lib/runtime/x/editorial-policy';
@@ -87,7 +87,7 @@ async function guidanceChanged(
   tx: Tx,
   intent: ActionIntent,
   connection: Connection,
-  current: StoredAgentConfig | undefined,
+  current: AgentConfig | undefined,
 ) {
   const { publicMaterial } = intent.payload;
   if (publicMaterial !== undefined && publicMaterial !== connection.postPublicMaterial)
@@ -103,7 +103,7 @@ async function guidanceChanged(
           (select configuration_id from simulation_runs where id = ${intent.runId}))`,
       ),
     );
-  const effective = (config: StoredAgentConfig) =>
+  const effective = (config: AgentConfig) =>
     configuredRoutine(config, X_PUBLISH_ROUTINE).publishingInstructions ||
     config.instructions ||
     '';

@@ -1,3 +1,5 @@
+import { z } from 'zod';
+
 import { tregOperations } from '@/lib/treg';
 
 export const startingTools: Record<string, string> = {
@@ -20,3 +22,7 @@ export const startingTools: Record<string, string> = {
   'x.engage': 'Reply on X to people who did not address it',
   'x_dm.reply': 'Reply in a private X DM',
 };
+
+const toolIds = z.array(z.string().min(1).max(300)).max(250);
+export const toolDefaultsSchema = z.object({ grant: toolIds, remove: toolIds });
+export type ToolDefaults = z.infer<typeof toolDefaultsSchema>;

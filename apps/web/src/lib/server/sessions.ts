@@ -6,7 +6,7 @@ import { and, asc, desc, eq, gt, or } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 
 import { db } from '@/lib/db';
-import { canEnqueueSimulation, lifecycleLabels, type LifecycleState } from '@/lib/lifecycle';
+import { canStartSession, lifecycleLabels, type LifecycleState } from '@/lib/lifecycle';
 import { requirePrincipalScope } from '@/lib/principal';
 import { createSession, endSession, postEvent } from '@/lib/runtime/sessions/store';
 import {
@@ -49,7 +49,7 @@ export async function startTestSession(
   return await db().transaction(async (tx) => {
     const [agent] = await tx.select().from(agents).where(eq(agents.id, agentId)).for('update');
     if (!agent) return { error: 'Agent not found.' };
-    if (!canEnqueueSimulation(agent.lifecycle)) return inactive(agent.lifecycle);
+    if (!canStartSession(agent.lifecycle)) return inactive(agent.lifecycle);
     const [configuration] = await tx
       .select({ id: configurations.id })
       .from(configurations)
@@ -88,7 +88,7 @@ export async function messageTestSession(
         ),
       );
     if (!agent || !session) return { error: 'Session not found.' };
-    if (!canEnqueueSimulation(agent.lifecycle)) return inactive(agent.lifecycle);
+    if (!canStartSession(agent.lifecycle)) return inactive(agent.lifecycle);
     return (await postEvent(tx, sessionId, toEvent(input))) === 'ended'
       ? { error: 'This session has ended. Start a new one.' }
       : { message: 'Delivered to the session.' };

@@ -15,7 +15,7 @@ import { TregCitations } from '@/app/treg-citations';
 import { WebCitations } from '@/app/web-citations';
 import { formatUtcTimestamp } from '@/lib/format';
 import { emailMessageText } from '@/lib/runtime/email/input';
-import { draftAnswerFromResult, groundedAnswerFromResult } from '@/lib/runtime/simulation';
+import { draftAnswerFromResult, groundedAnswerFromResult } from '@/lib/runtime/run-history';
 import { xReplyReviewUrl } from '@/lib/runtime/x/manual-reply-input';
 import type { runs } from '@/lib/schema';
 

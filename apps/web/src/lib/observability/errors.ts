@@ -9,8 +9,6 @@ import {
 const failureOperations = {
   'web.request': 'Orbit web request failed',
   'worker.queue': 'Orbit worker queue operation failed',
-  'worker.inference': 'Orbit model inference failed',
-  'worker.settlement': 'Orbit inference cost settlement failed',
   'worker.dead_letter': 'Orbit job was dead-lettered',
   'worker.runtime': 'Orbit runtime fault',
 } as const;
@@ -19,11 +17,9 @@ type FailureOperation = keyof typeof failureOperations;
 
 export interface FailureCorrelation {
   agentId?: string;
-  runId?: string;
+  sessionId?: string;
   jobId?: string;
   lifecycle?: string;
-  stage?: 'evaluator' | 'main';
-  traceId?: string;
 }
 
 type Capture = (event: {
@@ -52,11 +48,9 @@ export function reportFailure(
       tags: safeOrbitTags({
         operation,
         agent_id: correlation.agentId,
-        run_id: correlation.runId,
+        session_id: correlation.sessionId,
         job_id: correlation.jobId,
         lifecycle: correlation.lifecycle,
-        stage: correlation.stage,
-        langfuse_trace_id: correlation.traceId,
       }),
     });
   } catch {

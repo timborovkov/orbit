@@ -16,7 +16,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { rhythmText, waitText } from '@/lib/routine-plan';
 import type { channelRoutines } from '@/lib/runtime/channels/registry';
-import { defaultLimits, type StoredAgentConfig } from '@/lib/runtime/config';
+import { type AgentConfig, defaultLimits } from '@/lib/runtime/config';
 import {
   X_DISCOVERY_ROUTINE,
   X_PUBLISH_ROUTINE,
@@ -34,7 +34,7 @@ export interface RoutineSettingsInput {
   agentId: string;
   routine: ReturnType<typeof channelRoutines>[number];
   state: RoutineState;
-  config: StoredAgentConfig;
+  config: AgentConfig;
   connection: XConnection;
   values: FormValues;
 }

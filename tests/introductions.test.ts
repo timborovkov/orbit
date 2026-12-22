@@ -46,7 +46,7 @@ import {
   reviewProposedAction,
 } from '@/lib/server/policy-mutations';
 
-import { act, inbox, mission } from './session-harness';
+import { act, heldMission, inbox, mission } from './session-harness';
 
 const databaseUrl =
   process.env.TEST_DATABASE_URL ??
@@ -387,46 +387,26 @@ test('linked identities preserve agent-owned observations and private history bo
   await propose(sarah, sarahAlex, sarahPartner);
   await propose(observer, sarahAlex, sarahPartner, false, false);
 
-  const ungrantedRun = randomUUID();
-  const token = randomUUID();
-  await sql`insert into simulation_runs (id, agent_id, configuration_id, origin, input, status, actor, result, expires_at, execution_token)
-    values (${ungrantedRun}, ${observer.id}, ${observer.configurationId}, 'playground', 'Fixture', 'running',
-      ${actor}, '{"steps":[],"actions":[],"error":null}', now() + interval '1 minute', ${token})`;
-  const policy = await loadPolicyContext(observer.id, actor, ungrantedRun);
-  if (!policy) throw new Error('Missing policy context');
-  expect(
-    await authorizeAction(policy, {
-      type: PEOPLE_INTRODUCE,
-      executionToken: token,
-      idempotencyKey: ungrantedRun,
-    }),
-  ).toHaveProperty('decision', 'deny');
-
+  const held = await heldMission(sql, observer.id);
+  const attempt = async (type: string, readOnly = false) =>
+    await authorizeAction((await loadPolicyContext(observer.id, actor, held))!, {
+      type,
+      readOnly,
+      executionToken: held.executionToken,
+      idempotencyKey: randomUUID(),
+    });
+  expect(await attempt(PEOPLE_INTRODUCE)).toHaveProperty('decision', 'deny');
   expect(await persistPeopleGrant(actor, observer.id, PEOPLE_INTRODUCE, true)).toHaveProperty(
     'message',
   );
-  await sql`update simulation_runs set origin = 'replay' where id = ${ungrantedRun}`;
-  const replay = await loadPolicyContext(observer.id, actor, ungrantedRun);
-  if (!replay) throw new Error('Missing replay context');
-  expect(
-    await authorizeAction(replay, {
-      type: PEOPLE_INTRODUCE,
-      executionToken: token,
-      idempotencyKey: `${ungrantedRun}:replay`,
-    }),
-  ).toHaveProperty('decision', 'deny');
-
+  expect(await attempt(PEOPLE_INTRODUCE)).toHaveProperty('decision', 'allow');
+  await sql`update agent_sessions set kind = 'evaluation' where id = ${held.sessionId}`;
+  expect(await attempt(PEOPLE_INTRODUCE)).toHaveProperty('decision', 'deny');
   expect(await persistPeopleGrant(actor, observer.id, PEOPLE_SEARCH, true)).toHaveProperty(
     'message',
   );
-  expect(
-    await authorizeAction(replay, {
-      type: PEOPLE_SEARCH,
-      readOnly: true,
-      executionToken: token,
-      idempotencyKey: `${ungrantedRun}:replay-search`,
-    }),
-  ).toHaveProperty('decision', 'deny');
+  expect(await attempt(PEOPLE_SEARCH, true)).toHaveProperty('decision', 'deny');
+  await sql`update agent_sessions set kind = 'mission' where id = ${held.sessionId}`;
 
   if (!proposal.introductionId) throw new Error('Missing Maya proposal');
   expect(await consent(proposal.introductionId, linkedAlex.personId, 'agreed')).toHaveProperty(

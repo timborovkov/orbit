@@ -44,7 +44,7 @@ test.afterAll(async () => {
   await sql.end();
 });
 
-test('saved Skills and authenticated MCP grants reach the worker and run history', async ({
+test('saved Skills and authenticated MCP grants reach the agent and show in its try', async ({
   page,
 }) => {
   test.setTimeout(60_000);
@@ -123,14 +123,19 @@ test('saved Skills and authenticated MCP grants reach the worker and run history
 
     const [agent] = await sql`SELECT id FROM agents WHERE name='Resource fixture agent'`;
     await sql`UPDATE agents SET budgets=budgets || '{"dailySpendCents":null,"monthlySpendCents":null}'::jsonb WHERE id=${agent.id}`;
-    // Give the real worker runtime a dedicated fixture run so the default worker cannot claim it.
-    const [run] =
-      await sql`INSERT INTO simulation_runs(agent_id,configuration_id,input,status,result,actor,expires_at)
-      SELECT ${agent.id}, id, 'Check fixture resources', 'queued', '{"steps":[],"actions":[],"error":null}'::jsonb,
-        ${email}, now() + interval '5 minutes' FROM agent_configurations WHERE agent_id=${agent.id} RETURNING id`;
+    const [version] =
+      await sql`SELECT id FROM agent_configurations WHERE agent_id=${agent.id} ORDER BY version DESC LIMIT 1`;
+    const asked = 'Check the fixture resources.';
     await promisify(execFile)(
       'bun',
-      ['--no-env-file', require.resolve('./fixtures/run-resource-simulation.ts'), run.id],
+      [
+        '--no-env-file',
+        require.resolve('./fixtures/session-resources.ts'),
+        agent.id,
+        version.id,
+        'release-check',
+        asked,
+      ],
       {
         env: {
           ...process.env,
@@ -141,23 +146,16 @@ test('saved Skills and authenticated MCP grants reach the worker and run history
         },
       },
     );
-    const [completed] = await sql`SELECT status,result FROM simulation_runs WHERE id=${run.id}`;
-    expect(completed.status, completed.result.error).toBe('completed');
-    expect(completed.result.providerDispatches).toEqual({ evaluator: 2, main: 2 });
-    expect(fixture.calls.toSorted()).toEqual([
-      'http_lookup',
-      'http_lookup',
-      'sse_lookup',
-      'sse_lookup',
-    ]);
+    expect(fixture.calls.toSorted()).toEqual(['http_lookup', 'sse_lookup']);
 
     await page.reload();
-    await openWorkspaceTab(page, /^History/);
-    await page.locator('#history .run-detail > summary').click();
-    const history = page.getByRole('region', { name: 'Skills and tools' });
-    await expect(history).toContainText('release-check · v1 · loaded');
-    await expect(history).toContainText('mcp:http-fixture:http_lookup · allow');
-    await expect(history).toContainText('mcp:sse-fixture:sse_lookup · allow');
+    await openWorkspaceTab(page, 'Try it out');
+    await page.getByText('Earlier tries', { exact: true }).click();
+    await page.getByRole('button', { name: new RegExp(asked) }).click();
+    const did = page.getByRole('log').getByRole('list', { name: 'What it did' });
+    await expect(did).toContainText('Load skill');
+    await expect(did).toContainText('http lookup');
+    await expect(did).toContainText('sse lookup');
 
     await page.goto('/mcp');
     await page.getByRole('button', { name: /Edit http-fixture/ }).click();

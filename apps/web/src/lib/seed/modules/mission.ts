@@ -1,7 +1,12 @@
-import { inArray } from 'drizzle-orm';
+import type { JSONValue, ModelMessage } from 'ai';
+import { and, eq, inArray } from 'drizzle-orm';
 
+import { EMAIL_SEND_ACTION } from '@/lib/runtime/outbound/types';
 import { type Cadence, nextOccurrence } from '@/lib/runtime/schedules/cadence';
+import { FIXTURE_X_REPLY_POST } from '@/lib/runtime/x/fixture';
+import { legacyXReplyKey, X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 import {
+  actionIntents,
   agentSchedules,
   agentSessions,
   sessionEntries,
@@ -13,13 +18,74 @@ import {
   DEMO_ACTOR,
   DEMO_AGENTS,
   DEMO_CONFIGS,
+  DEMO_EMAIL,
+  DEMO_INTENTS,
   DEMO_MISSIONS,
   DEMO_SCHEDULES,
 } from '@/lib/seed/ids';
-import type { SeedModule } from '@/lib/seed/types';
+import type { SeedContext, SeedModule } from '@/lib/seed/types';
 
 const HOUR = 60 * 60 * 1000;
 const weekly: Cadence = { every: 'week', days: [1], time: '09:00' };
+
+const post = FIXTURE_X_REPLY_POST;
+const xDraft =
+  'Acme Worklog shows what changed and why across delivery work. I can walk you through an example.';
+const xReason = 'Explain how Acme Worklog records delivery changes.';
+const emailDraft = 'You can find your invoices under Billing in your workspace settings.';
+
+type LogStep = { at: Date } & (
+  | { event: Pick<typeof sessionInbox.$inferInsert, 'key' | 'source' | 'type' | 'body'> }
+  | { text: string; call?: { tool: string; input: unknown; result: unknown } }
+);
+
+async function log(tx: SeedContext['tx'], sessionId: string, steps: LogStep[]) {
+  let seq = 0;
+  const entry = (kind: 'events' | 'assistant' | 'tools', message: ModelMessage, createdAt: Date) =>
+    tx.insert(sessionEntries).values({ sessionId, seq: ++seq, kind, message, createdAt });
+  for (const step of steps) {
+    if ('event' in step) {
+      await entry('events', { role: 'user', content: step.event.body }, step.at);
+      await tx
+        .insert(sessionInbox)
+        .values({ ...step.event, sessionId, createdAt: step.at, deliveredSeq: seq });
+      continue;
+    }
+    if (!step.call) {
+      await entry('assistant', { role: 'assistant', content: step.text }, step.at);
+      continue;
+    }
+    const { tool, input, result } = step.call;
+    const toolCallId = `demo-${seq + 1}`;
+    await entry(
+      'assistant',
+      {
+        role: 'assistant',
+        content: [
+          { type: 'text', text: step.text },
+          { type: 'tool-call', toolCallId, toolName: tool, input },
+        ],
+      },
+      step.at,
+    );
+    await tx.insert(sessionToolCalls).values({
+      sessionId,
+      seq,
+      position: 0,
+      callId: toolCallId,
+      tool,
+      input,
+      status: 'done',
+      output: { result },
+    });
+    const output = { type: 'json' as const, value: result as JSONValue };
+    await entry(
+      'tools',
+      { role: 'tool', content: [{ type: 'tool-result', toolCallId, toolName: tool, output }] },
+      step.at,
+    );
+  }
+}
 
 /** The ongoing work of John, who practises, and Sarah, who is live. Maya is paused and has none. */
 export const missionModule: SeedModule = {
@@ -29,7 +95,9 @@ export const missionModule: SeedModule = {
     const owners = [DEMO_AGENTS.john, DEMO_AGENTS.sarah];
     // A worker may have continued them since the last seed.
     await tx.delete(agentSchedules).where(inArray(agentSchedules.agentId, owners));
-    await tx.delete(agentSessions).where(inArray(agentSessions.agentId, owners));
+    await tx
+      .delete(agentSessions)
+      .where(and(inArray(agentSessions.agentId, owners), eq(agentSessions.kind, 'mission')));
 
     await tx.insert(agentSessions).values([
       {
@@ -43,7 +111,7 @@ export const missionModule: SeedModule = {
           'Represent Acme Worklog, discover potential customers, and arrange demos with a human.',
         plan: '1. Look for founders who ask about time tracking (daily).\n2. Offer a demo only after they describe a real problem.\n3. Check whether the demo call was booked.',
         notes: 'Short answers that start with a question get more replies than links.',
-        nextSeq: 5,
+        nextSeq: 8,
         wakeAt: hours(3),
         wakeReason: 'look for new conversations about time tracking',
         spendMicros: 42_000,
@@ -60,6 +128,7 @@ export const missionModule: SeedModule = {
         status: 'sleeping',
         objective: 'Answer product questions, troubleshoot safely, and escalate when needed.',
         plan: 'Answer new mail. Check the billing dispute again tomorrow.',
+        nextSeq: 5,
         wakeAt: hours(20),
         wakeReason: 'check the billing dispute again',
         actor: DEMO_ACTOR,
@@ -67,89 +136,116 @@ export const missionModule: SeedModule = {
         updatedAt: hours(-2),
       },
     ]);
-    await tx.insert(sessionEntries).values([
+    await log(tx, DEMO_MISSIONS.john, [
       {
-        sessionId: DEMO_MISSIONS.john,
-        seq: 1,
-        kind: 'events',
-        message: { role: 'user', content: 'Focus on small teams this week.' },
-        createdAt: hours(-2),
+        at: hours(-2),
+        event: {
+          key: 'orbit-demo:focus',
+          source: 'administrator',
+          type: 'message',
+          body: 'Focus on small teams this week.',
+        },
       },
       {
-        sessionId: DEMO_MISSIONS.john,
-        seq: 2,
-        kind: 'assistant',
-        message: {
-          role: 'assistant',
-          content: [
-            { type: 'text', text: 'Small teams it is. I will put that in my plan.' },
-            {
-              type: 'tool-call',
-              toolCallId: 'demo-plan',
-              toolName: 'update_plan',
-              input: { plan: 'Look for founders of small teams.' },
-            },
-          ],
+        at: hours(-2),
+        text: 'Small teams it is. I will put that in my plan.',
+        call: {
+          tool: 'update_plan',
+          input: { plan: 'Look for founders of small teams.' },
+          result: { saved: true },
         },
-        createdAt: hours(-2),
       },
       {
-        sessionId: DEMO_MISSIONS.john,
-        seq: 3,
-        kind: 'tools',
-        message: {
-          role: 'tool',
-          content: [
-            {
-              type: 'tool-result',
-              toolCallId: 'demo-plan',
-              toolName: 'update_plan',
-              output: { type: 'json', value: { saved: true } },
-            },
-          ],
+        at: hours(-1),
+        event: {
+          key: `x:${post.id}`,
+          source: 'external',
+          type: 'x mention',
+          body: JSON.stringify({ postId: post.id, text: post.text }),
         },
-        createdAt: hours(-2),
       },
       {
-        sessionId: DEMO_MISSIONS.john,
-        seq: 4,
-        kind: 'assistant',
-        message: {
-          role: 'assistant',
-          content: 'Nothing new is worth joining right now. I look again this afternoon.',
+        at: hours(-1),
+        text: 'This author asks for exactly what we do, so an answer helps.',
+        call: {
+          tool: 'x_reply',
+          input: { postId: post.id, text: xDraft, reason: xReason },
+          result: { status: 'waiting for approval' },
         },
+      },
+      { at: hours(-1), text: 'My reply waits for approval. I look again this afternoon.' },
+    ]);
+    await log(tx, DEMO_MISSIONS.sarah, [
+      {
+        at: hours(-2),
+        event: {
+          key: `email:${DEMO_EMAIL.messageId}`,
+          source: 'external',
+          type: 'email.received',
+          body: `From: customer@example.test\nSubject: Invoice history\nmessageId: ${DEMO_EMAIL.messageId}\nthreadId: ${DEMO_EMAIL.threadId}\n\nWhere can I find my invoices?`,
+        },
+      },
+      {
+        at: hours(-2),
+        text: 'I can answer this from the billing guide.',
+        call: {
+          tool: 'reply_to_email',
+          input: { messageId: DEMO_EMAIL.messageId, text: emailDraft },
+          result: { status: 'waiting for approval' },
+        },
+      },
+      { at: hours(-2), text: 'The answer about invoices waits for approval.' },
+    ]);
+    await tx.insert(sessionInbox).values({
+      sessionId: DEMO_MISSIONS.john,
+      key: 'orbit-demo:pricing',
+      source: 'administrator',
+      type: 'message',
+      body: 'The new pricing page is online. Read it before you mention prices.',
+      createdAt: now,
+    });
+
+    for (const proposal of [
+      {
+        id: DEMO_INTENTS.johnXReply,
+        agentId: DEMO_AGENTS.john,
+        sessionId: DEMO_MISSIONS.john,
+        callKey: `session:${DEMO_MISSIONS.john}:5:0`,
+        actionType: X_REPLY_ACTION,
+        recipients: [`x:${post.authorId}`],
+        payload: { postId: post.id, draft: xDraft, reason: xReason },
+        idempotencyKey: legacyXReplyKey(DEMO_AGENTS.john, post.id),
         createdAt: hours(-1),
       },
-    ]);
-    await tx.insert(sessionToolCalls).values({
-      sessionId: DEMO_MISSIONS.john,
-      seq: 2,
-      position: 0,
-      callId: 'demo-plan',
-      tool: 'update_plan',
-      input: { plan: 'Look for founders of small teams.' },
-      status: 'done',
-      output: { result: { saved: true } },
-    });
-    await tx.insert(sessionInbox).values([
       {
-        sessionId: DEMO_MISSIONS.john,
-        key: 'orbit-demo:focus',
-        source: 'administrator',
-        type: 'message',
-        body: 'Focus on small teams this week.',
+        id: DEMO_EMAIL.intentId,
+        agentId: DEMO_AGENTS.sarah,
+        sessionId: DEMO_MISSIONS.sarah,
+        callKey: `session:${DEMO_MISSIONS.sarah}:2:0`,
+        actionType: EMAIL_SEND_ACTION,
+        recipients: ['customer@example.test'],
+        payload: {
+          draft: emailDraft,
+          emailMessageId: DEMO_EMAIL.messageId,
+          threadId: DEMO_EMAIL.threadId,
+        },
+        idempotencyKey: `email.send:${DEMO_EMAIL.messageId}`,
         createdAt: hours(-2),
-        deliveredSeq: 1,
       },
-      {
-        sessionId: DEMO_MISSIONS.john,
-        key: 'orbit-demo:pricing',
-        source: 'administrator',
-        type: 'message',
-        body: 'The new pricing page is online. Read it before you mention prices.',
-        createdAt: now,
-      },
-    ]);
+    ])
+      await tx
+        .insert(actionIntents)
+        .values({
+          ...proposal,
+          reviewStatus: 'pending',
+          decision: 'needs-approval',
+          reasons: ['An administrator must review this proposal.'],
+        })
+        // Its session is new, and what an administrator decided meanwhile stays.
+        .onConflictDoUpdate({
+          target: actionIntents.id,
+          set: { sessionId: proposal.sessionId },
+        });
     await tx.insert(agentSchedules).values([
       {
         id: DEMO_SCHEDULES.johnDemo,

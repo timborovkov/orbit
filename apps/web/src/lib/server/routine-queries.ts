@@ -5,5 +5,5 @@ import { publishingHistory } from '@/lib/runtime/routines/history';
 
 export async function getPublishingActivity(agentId: string) {
   await requireAdmin();
-  return publishingHistory(agentId, { limit: 6, sentOnly: true });
+  return publishingHistory(agentId, 6);
 }

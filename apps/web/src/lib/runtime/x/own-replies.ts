@@ -146,48 +146,44 @@ export async function processXOwnReplies(
       const parent = references.find(({ type }) => type === 'replied_to')?.id;
       if (!parent) continue;
       const parentPost = known.get(parent);
-      await recordXArrival(
-        tx,
-        {
-          agentId: current.agentId,
-          accountId: current.userId,
-          providerEventId: post.id,
-          authorId: author,
-          authorUsername: post.authorUsername,
-          authorName: post.authorName,
-          providerCreatedAt: occurredAt,
-          text: post.text.slice(0, 16000),
-          threadId: root,
-          payload: {
-            kind: 'own-post-reply',
-            connectionId: current.connectionId,
-            threadParent: { id: root, author: current.username, text: earlier },
-            ...(parentPost && parent !== root && parentPost.authorId
-              ? {
-                  discoveryThread: {
-                    notes: [],
-                    posts: [
-                      {
-                        id: root,
-                        role: 'Root',
-                        author: current.userId,
-                        text: earlier.slice(0, 1000),
-                      },
-                      {
-                        id: parent,
-                        role: 'Parent',
-                        author: parentPost.authorId,
-                        text: parentPost.text.slice(0, 1000),
-                      },
-                    ],
-                  },
-                }
-              : {}),
-            replyRestriction: xReplyRestriction(post, current.userId),
-          },
+      await recordXArrival(tx, {
+        agentId: current.agentId,
+        accountId: current.userId,
+        providerEventId: post.id,
+        authorId: author,
+        authorUsername: post.authorUsername,
+        authorName: post.authorName,
+        providerCreatedAt: occurredAt,
+        text: post.text.slice(0, 16000),
+        threadId: root,
+        payload: {
+          kind: 'own-post-reply',
+          connectionId: current.connectionId,
+          threadParent: { id: root, author: current.username, text: earlier },
+          ...(parentPost && parent !== root && parentPost.authorId
+            ? {
+                discoveryThread: {
+                  notes: [],
+                  posts: [
+                    {
+                      id: root,
+                      role: 'Root',
+                      author: current.userId,
+                      text: earlier.slice(0, 1000),
+                    },
+                    {
+                      id: parent,
+                      role: 'Parent',
+                      author: parentPost.authorId,
+                      text: parentPost.text.slice(0, 1000),
+                    },
+                  ],
+                },
+              }
+            : {}),
+          replyRestriction: xReplyRestriction(post, current.userId),
         },
-        true,
-      );
+      });
     }
     const highWater = current.ownRepliesHighWaterId ?? result.posts.at(0)?.id;
     const oldest = result.posts.at(-1)?.id;

@@ -1910,8 +1910,7 @@ html:has(.console-bar) {
 }
 
 /* Choice lists fill the same column as the inputs beside them. */
-.model-setting label,
-.model-add-controls label {
+.model-setting label {
   grid-template-columns: minmax(0, 1fr);
 }
 

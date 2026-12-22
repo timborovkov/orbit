@@ -1,7 +1,7 @@
 import { type RoutineState, routineState } from '@/app/routine-summary';
 import { canAcceptBackgroundWork, type LifecycleState } from '@/lib/lifecycle';
 import { channelRoutines } from '@/lib/runtime/channels/registry';
-import type { StoredAgentConfig } from '@/lib/runtime/config';
+import type { AgentConfig } from '@/lib/runtime/config';
 import {
   EMAIL_REPLY_ROUTINE,
   X_DISCOVERY_ROUTINE,
@@ -26,7 +26,7 @@ const order = [
 
 export interface AgentRoutinesInput {
   lifecycle: LifecycleState;
-  config: StoredAgentConfig;
+  config: AgentConfig;
   xAccount: Awaited<ReturnType<typeof getXReplyConnection>>;
   emailAddress?: string;
   approvalTools: string[];

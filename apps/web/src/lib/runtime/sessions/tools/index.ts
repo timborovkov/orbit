@@ -45,7 +45,12 @@ export async function loadTools(context: ToolContext): Promise<Toolbox> {
   const boxes = loaded.map((entry) =>
     'tools' in entry ? entry : { tools: entry, close: () => Promise.resolve() },
   );
-  const tools = boxes.flatMap((box) => box.tools);
+  const all = boxes.flatMap((box) => box.tools);
+  // A delegated task returns advice, so it is offered nothing that acts.
+  const tools =
+    context.session.kind === 'child'
+      ? all.filter(({ effect }) => effect === 'internal' || effect === 'read')
+      : all;
   return {
     tools: recorded ? evaluationTools(tools, recorded, context.agent.enabledTools) : tools,
     close: async () => {

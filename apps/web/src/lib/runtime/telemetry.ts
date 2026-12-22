@@ -1,7 +1,7 @@
 export { reportFailure } from '@/lib/observability/errors';
 export {
-  createRunTelemetry,
   ensureTelemetryContext,
   recordApprovalDecision,
   shutdownTelemetry,
+  traceModelCall,
 } from '@/lib/observability/telemetry';

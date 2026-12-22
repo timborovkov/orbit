@@ -27,8 +27,7 @@ const posting = {
   mission: 'Find customers',
   instructions: 'Be helpful',
   engagementCriteria: 'Buying intent',
-  mainModel: 'test/main',
-  evaluatorModel: 'test/eval',
+  models: { defaults: { main: { modelId: 'test/main' }, reading: { modelId: 'test/eval' } } },
 };
 
 test('stored search settings of any age still read as suggested searches', () => {
@@ -48,8 +47,8 @@ test('stored search settings of any age still read as suggested searches', () =>
 
 test('editing searches keeps their age and post type', () => {
   const form = new FormData();
-  for (const [key, value] of Object.entries({ ...posting, mainModel: 'fixture' }))
-    form.set(key, value);
+  for (const [key, value] of Object.entries(posting))
+    form.set(key, typeof value === 'string' ? value : JSON.stringify(value));
   form.append('xSearchQuery', 'work history');
   form.append('xSearchQuery', 'audit');
   const queries = configuredXQueries(parseConfigForm(form).data!);

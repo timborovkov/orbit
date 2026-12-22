@@ -14,7 +14,7 @@ import {
   inboundEmailDomain,
   inboundWebhookSecret,
 } from '@/lib/runtime/email/settings';
-import { inboundJobPriority } from '@/lib/runtime/routines/responses';
+import { inboundJobPriority } from '@/lib/runtime/outbound/types';
 import {
   agents,
   audit,

@@ -538,7 +538,6 @@ export class BrowserSession {
     private readonly context: BrowserContext,
     page: Page,
     private readonly owner: {
-      runId?: string | null;
       agentSessionId?: string;
       intentId?: string | null;
     },
@@ -567,7 +566,6 @@ export class BrowserSession {
     purpose: BrowserPurpose;
     holder: string;
     signal: AbortSignal;
-    runId?: string | null;
     agentSessionId?: string;
     intentId?: string | null;
     waitMs?: number;
@@ -627,7 +625,6 @@ export class BrowserSession {
         context,
         page,
         {
-          runId: options.runId,
           agentSessionId: options.agentSessionId,
           intentId: options.intentId,
         },
@@ -1353,7 +1350,6 @@ export class BrowserSession {
       await tx.insert(browserSteps).values({
         agentId: this.agentId,
         sessionId: this.sessionId,
-        runId: this.owner.runId ?? null,
         agentSessionId: this.owner.agentSessionId ?? null,
         intentId: this.owner.intentId ?? null,
         site: this.site.key,
@@ -1369,7 +1365,6 @@ export class BrowserSession {
       await recordOutboundUsage(tx, this.agentId);
       await tx.insert(policyDecisions).values({
         agentId: this.agentId,
-        runId: this.owner.runId ?? null,
         sessionId: this.owner.agentSessionId ?? null,
         actionType: BROWSER_WRITE,
         decision: 'allow',

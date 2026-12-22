@@ -3,42 +3,32 @@
 import { useState } from 'react';
 
 import { saveStartingTools } from '@/actions/tool-access';
-import { ExceptionEditor } from '@/app/tool-exceptions';
 import { useHydrated } from '@/app/use-hydrated';
 import { WorkspaceForm } from '@/app/workspace-form';
 import { ChoiceSelect } from '@/components/ui/choice-select';
-import { startingTools } from '@/lib/starting-tools';
-import {
-  describeException,
-  emptyToolDefaults,
-  exceptionKey,
-  resolveStartingAccess,
-  type ToolDefaults,
-} from '@/lib/tool-access';
+import type { ToolDefaults } from '@/lib/starting-tools';
 
 export function StartingTools({
   options,
   initial,
-  workspace = emptyToolDefaults,
+  workspaceGrant = [],
   template,
   revision,
 }: {
   options: Record<string, string>;
   initial: ToolDefaults;
-  workspace?: ToolDefaults;
+  workspaceGrant?: string[];
   template?: string;
   revision: number;
 }) {
   const hydrated = useHydrated();
   const [draft, setDraft] = useState(() => ({
-    ...initial,
     grant: initial.grant.filter((id) => Object.hasOwn(options, id)),
     remove: initial.remove.filter((id) => Object.hasOwn(options, id)),
   }));
   const removed = new Set(draft.remove),
     granted = new Set(draft.grant),
-    inherited = new Set(workspace.grant);
-  const effective = resolveStartingAccess(workspace, draft);
+    inherited = new Set(workspaceGrant);
   return (
     <WorkspaceForm
       action={saveStartingTools}
@@ -62,7 +52,6 @@ export function StartingTools({
               value={removed.has(id) ? 'remove' : granted.has(id) ? 'grant' : ''}
               onValueChange={(value) =>
                 setDraft({
-                  ...draft,
                   grant: [
                     ...draft.grant.filter((v) => v !== id),
                     ...(value === 'grant' ? [id] : []),
@@ -85,31 +74,6 @@ export function StartingTools({
           </label>
         ))}
       </div>
-      <h3 className="my-3">Blocked tools</h3>
-      <ExceptionEditor
-        labels={options}
-        tools={effective.enabledTools}
-        rules={draft.exceptions}
-        onChange={(exceptions) => setDraft({ ...draft, exceptions })}
-      />
-      {workspace.exceptions.map((rule) => (
-        <label key={exceptionKey(rule)} className="flex gap-2 text-sm">
-          <input
-            type="checkbox"
-            disabled={!hydrated}
-            checked={!draft.removeExceptions.some((r) => exceptionKey(r) === exceptionKey(rule))}
-            onChange={(e) =>
-              setDraft({
-                ...draft,
-                removeExceptions: e.target.checked
-                  ? draft.removeExceptions.filter((r) => exceptionKey(r) !== exceptionKey(rule))
-                  : [...draft.removeExceptions, rule],
-              })
-            }
-          />
-          Inherit {startingTools[rule.tool] ?? rule.tool} block · {describeException(rule)}
-        </label>
-      ))}
     </WorkspaceForm>
   );
 }

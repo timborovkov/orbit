@@ -12,7 +12,7 @@ export type Call = [tool: string, input: unknown];
 type Step = Call[] | ((requests: ModelRequest[]) => Promise<Call[]>);
 
 /** What the engine offered and sent to the model, per request. */
-export interface ModelRequest {
+interface ModelRequest {
   messages: unknown[];
   tools?: { function: { name: string; description: string; parameters: unknown } }[];
 }
@@ -93,6 +93,15 @@ export async function openSession(
   );
 }
 
+/** The mission as a worker holds it, for a test that asks the policy gateway directly. */
+export async function heldMission(sql: Sql, agentId: string) {
+  const sessionId = await mission(agentId);
+  const executionToken = randomUUID();
+  await sql`update agent_sessions set status = 'awake', execution_token = ${executionToken}
+    where id = ${sessionId}`;
+  return { sessionId, executionToken };
+}
+
 /** Wake the session, let the model make these calls through the real engine, and read the results. */
 export async function act(sql: Sql, sessionId: string, ...steps: Step[]) {
   const read = async () =>
@@ -126,7 +135,8 @@ export async function act(sql: Sql, sessionId: string, ...steps: Step[]) {
 }
 
 export async function inbox(sql: Sql, sessionId: string, type?: string) {
-  return await sql<{ key: string; source: string; type: string; body: string }[]>`
+  const rows = await sql<{ key: string; source: string; type: string; body: string }[]>`
     select key, source, type, body from session_inbox where session_id = ${sessionId}
     ${type ? sql`and type = ${type}` : sql``} order by created_at, id`;
+  return [...rows];
 }

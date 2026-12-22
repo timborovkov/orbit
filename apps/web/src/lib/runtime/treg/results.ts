@@ -7,7 +7,7 @@ import { loadPolicyContext, recordRequestUsage } from '@/lib/policy/gateway';
 import { activeJobClaim, enqueueJob } from '@/lib/queue/jobs';
 import type { JobRecord } from '@/lib/queue/types';
 import { readTextBody } from '@/lib/runtime/read-text-body';
-import { reportToSession } from '@/lib/runtime/sessions/store';
+import { reportToOwner } from '@/lib/runtime/sessions/store';
 import { agentTregKey, hashContract, verifyContract } from '@/lib/runtime/treg/catalog';
 import { settleTreg } from '@/lib/runtime/treg/usage';
 import { actionIntents, agents, jobs, tregCatalog, tregUsage } from '@/lib/schema';
@@ -18,15 +18,17 @@ export const TREG_RESULT_JOB = 'treg.result';
 const SAVED_CHARS = 2000;
 const REPORTED_CHARS = 12_000;
 
-/** Tell the session that asked for an operation how it ended. */
+/** Tell the agent how an operation it asked for ended. */
 export async function reportTregResult(
   tx: Tx,
-  intent: { id: string; sessionId: string | null; actionType: string },
+  intent: Pick<
+    typeof actionIntents.$inferSelect,
+    'id' | 'agentId' | 'sessionId' | 'runId' | 'actionType'
+  >,
   status: 'completed' | 'failed' | 'unconfirmed',
   text: string,
 ) {
-  if (!intent.sessionId) return;
-  await reportToSession(tx, intent.sessionId, {
+  await reportToOwner(tx, intent, {
     key: `${TREG_RESULT_JOB}:${intent.id}`,
     source: 'external',
     type: TREG_RESULT_JOB,
@@ -157,8 +159,9 @@ export async function processTregResult(job: JobRecord, signal: AbortSignal) {
     const { usage, intent, contract } = row;
     const [key, ctx] = await Promise.all([
       agentTregKey(tx, agentId),
-      loadPolicyContext(agentId, 'system:treg-result', intent.runId, tx, {
-        sessionId: intent.sessionId ?? undefined,
+      loadPolicyContext(agentId, 'system:treg-result', {
+        sessionId: intent.sessionId,
+        store: tx,
       }),
     ]);
     const retry = () => ({ deferUntil: new Date(Date.now() + 60_000) });
@@ -168,7 +171,7 @@ export async function processTregResult(job: JobRecord, signal: AbortSignal) {
       if (!key || hashContract(key) !== usage.credentialBinding || !ctx) return;
       if (
         checkRequestBudgets(
-          { budgets: ctx.budgets, activeRuns: 0, day: ctx.usage, month: ctx.usage.month },
+          { budgets: ctx.budgets, day: ctx.usage, month: ctx.usage.month },
           BigInt(0),
           1,
           { checkSpend: false },
@@ -230,7 +233,7 @@ export async function processTregResult(job: JobRecord, signal: AbortSignal) {
     )
       return stop('The provider result could not be confirmed within the polling window.');
     const quota = checkRequestBudgets(
-      { budgets: ctx.budgets, activeRuns: 0, day: ctx.usage, month: ctx.usage.month },
+      { budgets: ctx.budgets, day: ctx.usage, month: ctx.usage.month },
       BigInt(0),
       1 + Number(Boolean(descriptor.result?.fetch)) + Number(Boolean(usage.providerCallId)),
       { checkSpend: false },

@@ -4,7 +4,6 @@ import { useState } from 'react';
 
 import { saveApprovalTools } from '@/actions/policy';
 import { WorkspaceForm } from '@/app/workspace-form';
-import { ChoiceSelect } from '@/components/ui/choice-select';
 import {
   Field,
   FieldDescription,
@@ -51,7 +50,6 @@ export function ApprovalToolsForm({
   configurationVersion,
   approvalTools,
   approvalExpiresAfterHours,
-  approvalOnReject,
   approvalSpendCents,
   channelActions,
 }: {
@@ -59,7 +57,6 @@ export function ApprovalToolsForm({
   configurationVersion: number;
   approvalTools: string[];
   approvalExpiresAfterHours: number | null;
-  approvalOnReject: 'continue' | 'end';
   approvalSpendCents: number | null;
   channelActions: { type: string; label: string }[];
 }) {
@@ -118,7 +115,7 @@ export function ApprovalToolsForm({
       ))}
 
       <details className="form-disclosure">
-        <summary>Money, waiting time and what a no means</summary>
+        <summary>Money and waiting time</summary>
         <div className="form-disclosure-body">
           <Field>
             <FieldLabel htmlFor="approval-spend">Ask me once it has spent, today</FieldLabel>
@@ -161,18 +158,6 @@ export function ApprovalToolsForm({
             <FieldDescription id="approval-expiry-help">
               Leave this empty to let requests wait for you.
             </FieldDescription>
-          </Field>
-          <Field>
-            <FieldLabel htmlFor="approval-on-reject">When I say no</FieldLabel>
-            <ChoiceSelect
-              id="approval-on-reject"
-              name="approvalOnReject"
-              defaultValue={approvalOnReject}
-              options={[
-                { value: 'continue', label: 'Carry on, knowing you said no' },
-                { value: 'end', label: 'Stop working on it' },
-              ]}
-            />
           </Field>
         </div>
       </details>

@@ -99,7 +99,7 @@ const finish = sessionTool({
 const delegate = sessionTool({
   name: 'delegate',
   description:
-    'Hand one self-contained task, such as a piece of research, to a separate session of yours. It sees only the task you write, works in parallel and reports back to your inbox.',
+    'Hand one self-contained piece of reading or research to a separate session on a cheaper model. It sees only the task you write, works in parallel and reports back to your inbox. It can look things up but cannot send, change or remember anything, so treat its report as advice and act on it yourself.',
   effect: 'internal',
   input: z.object({
     task: z

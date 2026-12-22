@@ -48,8 +48,6 @@ function usageLine(
       return `${usage.month.outboundActions} used of ${budgets.monthlyOutboundActions} this month`;
     case 'dailyXReads':
       return `${usage.day.xReads} used of ${budgets.dailyXReads} today`;
-    case 'maxConcurrentRuns':
-      return `${usage.activeRuns} now, of ${budgets.maxConcurrentRuns}`;
     default:
       return null;
   }
@@ -75,12 +73,6 @@ const moreLimits = [
       'X charges for every post, profile and message it returns. The agent and its inbox stop reading X for the day at this number.',
     keys: ['dailyXReads'],
   },
-  {
-    id: 'run',
-    title: 'Each piece of work',
-    description: 'Stops one conversation or task from taking over. Work waiting for you counts.',
-    keys: ['maxConcurrentRuns', 'maxToolStepsPerRun', 'runDeadlineSeconds'],
-  },
 ] as const;
 
 const fieldMeta: Record<
@@ -93,9 +85,6 @@ const fieldMeta: Record<
   monthlyRequests: { shortLabel: 'AI calls per month', min: 0 },
   dailyOutboundActions: { shortLabel: 'Sent per day', min: 0 },
   monthlyOutboundActions: { shortLabel: 'Sent per month', min: 0 },
-  maxConcurrentRuns: { shortLabel: 'At the same time', min: 1 },
-  maxToolStepsPerRun: { shortLabel: 'Steps, at most', min: 1 },
-  runDeadlineSeconds: { shortLabel: 'Seconds, at most', min: 30 },
   dailyXReads: { shortLabel: 'Items read per day', min: 0 },
 };
 

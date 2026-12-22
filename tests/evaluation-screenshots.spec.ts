@@ -82,8 +82,10 @@ async function seedComparisonFixture() {
     mission: 'Compare configs',
     instructions: 'Be concise',
     engagementCriteria: 'B2B leads',
-    mainModel: 'fixture/main',
-    evaluatorModel: 'fixture/eval',
+    models: {
+      main: { strategy: 'custom', primary: 'fixture/main' },
+      reading: { strategy: 'custom', primary: 'fixture/reading' },
+    },
   };
   const [v1] = await sql`
     INSERT INTO agent_configurations(agent_id, version, config, actor)

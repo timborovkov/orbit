@@ -1,8 +1,7 @@
 import { expect, test } from 'bun:test';
 
-import { reviewableChatConfig } from '@/lib/runtime/chat-config-proposal';
+import { chatConfigChanges, reviewableChatConfig } from '@/lib/runtime/chat-config-proposal';
 import { configSchema } from '@/lib/runtime/config';
-import { simulationDecisionSchema } from '@/lib/runtime/simulation';
 
 const base = configSchema.parse({
   name: 'Maya',
@@ -11,8 +10,7 @@ const base = configSchema.parse({
   instructions: 'Ask first.',
   personality: 'Warm',
   engagementCriteria: 'Mutual interest',
-  mainModel: 'a/b',
-  evaluatorModel: 'a/c',
+  models: { defaults: { main: { modelId: 'a/b' }, reading: { modelId: 'a/c' } } },
   xSearchQuery: 'founder',
 });
 
@@ -46,25 +44,9 @@ test('legacy search queries can be cleared and the review matches the effective 
   });
 });
 
-test('model proposals validate complete allowed edits and are exclusive to admin chat', () => {
-  const decision = {
-    answer: 'Try this.',
-    citations: [],
-    relevant: true,
-    priority: 1,
-    reason: 'Tune it.',
-    actions: [],
-  };
+test('a suggestion may change only listed settings, each once and completely', () => {
   const changes = [{ field: 'mission', value: 'Help support.' }];
-  const schema = simulationDecisionSchema({ adminChat: true });
-  expect(schema.parse({ ...decision, configChanges: changes })).toHaveProperty(
-    'configChanges',
-    changes,
-  );
-  expect(schema.parse(decision)).toHaveProperty('configChanges', []);
-  expect(
-    simulationDecisionSchema({ grounded: true }).parse({ ...decision, configChanges: changes }),
-  ).not.toHaveProperty('configChanges');
+  expect(chatConfigChanges.safeParse(changes).success).toBe(true);
   for (const invalid of [
     [{ field: 'enabledTools', value: ['x.post'] }],
     [{ field: 'name', value: ' ' }],
@@ -72,12 +54,12 @@ test('model proposals validate complete allowed edits and are exclusive to admin
     [{ field: 'xDiscoveryMaxPostsPerPoll', value: 51 }],
     [{ field: 'instructions', value: 'test', approval: 'applied' }],
   ]) {
-    expect(schema.safeParse({ ...decision, configChanges: invalid }).success).toBe(false);
+    expect(chatConfigChanges.safeParse(invalid).success).toBe(false);
     expect(reviewableChatConfig(base, invalid)).toBeNull();
   }
 });
 
-test('changes a proposed default model while preserving caps and sparse overrides', () => {
+test('changes a proposed model while preserving its cap and the other models', () => {
   const withProfiles = {
     ...base,
     models: {
@@ -86,17 +68,24 @@ test('changes a proposed default model while preserving caps and sparse override
         ...base.models.defaults,
         main: { modelId: 'a/b', maxOutputTokens: 6000, temperature: 0 },
       },
-      overrides: { email: { main: { maxOutputTokens: 8000 } } },
     },
   };
   const proposal = reviewableChatConfig(withProfiles, [{ field: 'mainModel', value: 'a/d' }]);
   expect(proposal?.config).toMatchObject({
     models: {
-      defaults: { main: { modelId: 'a/d', maxOutputTokens: 6000 }, evaluator: { modelId: 'a/c' } },
-      overrides: withProfiles.models.overrides,
+      defaults: { main: { modelId: 'a/d', maxOutputTokens: 6000 }, reading: { modelId: 'a/c' } },
     },
   });
   expect(proposal?.config).not.toHaveProperty('models.defaults.main.temperature');
   expect(proposal?.diff[0].before).toContain('"temperature": 0');
   expect(proposal?.diff[0].after).not.toContain('temperature');
+});
+
+test('the reading model can be suggested as well', () => {
+  const proposal = reviewableChatConfig(base, [{ field: 'readingModel', value: 'a/e' }]);
+  expect(proposal?.diff[0].label).toBe('Delegated reading model');
+  expect(proposal?.config.models.defaults).toMatchObject({
+    main: { modelId: 'a/b' },
+    reading: { modelId: 'a/e' },
+  });
 });

@@ -12,19 +12,16 @@ import { type ModelEditorOptions, ModelProfilesEditor } from '@/app/model-profil
 import { ConsentSettings, ReviewSettings } from '@/app/policy-settings';
 import { ResearchAccess } from '@/app/research-access';
 import { McpPicker, type McpPickerConnection, SkillPicker } from '@/app/resource-pickers';
-import { ToolExceptions } from '@/app/tool-exceptions';
 import { TregAccess } from '@/app/treg-access';
 import { WorkspaceForm } from '@/app/workspace-form';
 import type { AgentBudgets } from '@/lib/budgets';
 import type { LifecycleState } from '@/lib/lifecycle';
-import { mcpToolId } from '@/lib/mcp-allowlist';
 import type { ConsentScope } from '@/lib/policy/scopes';
 import type { ModelProfiles } from '@/lib/runtime/model-profiles';
 import type { OpenRouterKeySource } from '@/lib/runtime/openrouter-key';
 import { accessSectionPanelHidden } from '@/lib/runtime/playground-ui';
 import type { getIntroductionRecipientSettings } from '@/lib/server/introduction-recipient-queries';
 import type { getAgentWorkspace } from '@/lib/server/workspace-queries';
-import { startingTools } from '@/lib/starting-tools';
 
 type Workspace = NonNullable<Awaited<ReturnType<typeof getAgentWorkspace>>>;
 
@@ -37,7 +34,6 @@ export function AccessWorkbench({
   configurationVersion,
   approvalTools,
   approvalExpiresAfterHours,
-  approvalOnReject,
   approvalSpendCents,
   channelActions,
   models,
@@ -53,7 +49,6 @@ export function AccessWorkbench({
   tregGrants,
   tregActivity,
   tregCaps,
-  toolExceptions,
   toolAccessRevision,
   skills,
   skillIds,
@@ -69,7 +64,6 @@ export function AccessWorkbench({
   configurationVersion: number;
   approvalTools: string[];
   approvalExpiresAfterHours: number | null;
-  approvalOnReject: 'continue' | 'end';
   approvalSpendCents: number | null;
   models: ModelProfiles;
   modelOptions: ModelEditorOptions;
@@ -82,7 +76,6 @@ export function AccessWorkbench({
   hasAgentCredential: boolean;
   keySource: OpenRouterKeySource;
   tregKeySource: Workspace['tregKeySource'];
-  toolExceptions: Workspace['agent']['toolExceptions'];
   toolAccessRevision: number;
   tregActivity: Workspace['tregActivity'];
   tregGrants: Workspace['tregGrants'];
@@ -93,7 +86,6 @@ export function AccessWorkbench({
   mcpSelections: Workspace['mcpSelections'];
   research: Omit<Parameters<typeof ResearchAccess>[0], 'agentId'>;
 }) {
-  const attachedSkills = new Set(skillIds);
   const active = useSettingsSection();
 
   const panels: Record<(typeof sections)[number]['id'], ReactNode> = {
@@ -108,7 +100,6 @@ export function AccessWorkbench({
         configurationVersion={configurationVersion}
         approvalTools={approvalTools}
         approvalExpiresAfterHours={approvalExpiresAfterHours}
-        approvalOnReject={approvalOnReject}
         approvalSpendCents={approvalSpendCents}
         channelActions={channelActions}
       />
@@ -132,33 +123,6 @@ export function AccessWorkbench({
       />
     ),
     research: <ResearchAccess key={agentId} agentId={agentId} {...research} />,
-    availability: (
-      <ToolExceptions
-        labels={{
-          'email.send': 'Reply to email',
-          ...startingTools,
-          ...Object.fromEntries(tregGrants.map((g) => [g.id, g.title + ' · ' + g.effect])),
-        }}
-        key={toolAccessRevision}
-        agentId={agentId}
-        revision={toolAccessRevision}
-        initial={toolExceptions}
-        tools={[
-          ...new Set([
-            ...enabledTools,
-            ...(recipientSettings.selected ? ['people.introduce'] : []),
-            'memory.search',
-            'memory.capture',
-            'history.search',
-            ...skills.filter((s) => attachedSkills.has(s.id)).map((s) => 'skill:' + s.name),
-            ...mcpSelections.flatMap((s) => {
-              const c = mcpConnections.find((c) => c.id === s.connectionId);
-              return c ? s.toolNames.map((n) => mcpToolId(c.name, n)) : [];
-            }),
-          ]),
-        ].sort()}
-      />
-    ),
     treg: (
       <TregAccess
         activity={tregActivity}

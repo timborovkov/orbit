@@ -30,21 +30,23 @@ const text = scheduleText.describe(
 );
 
 /** Reminders only ever wake the agent. What it does about one is its own decision. */
-export const schedulesTools: ToolSource = ({ config }) => {
+export const schedulesTools: ToolSource = ({ config, session }) => {
   const timeZone = agentTimeZone(config);
   const own = (agentId: string) =>
     ({ agentId, owner: 'agent', createdBy: 'agent', timeZone }) as const;
-  return [
-    sessionTool({
-      name: 'list_schedules',
-      description:
-        'List your reminders and those your administrator set. You can change only your own.',
-      effect: 'internal',
-      input: z.object({}),
-      execute: async (_input, { session }) => ({
-        result: { schedules: (await listSchedules(db(), session.agentId)).map(view) },
-      }),
+  const list = sessionTool({
+    name: 'list_schedules',
+    description:
+      'List your reminders and those your administrator set. You can change only your own.',
+    effect: 'internal',
+    input: z.object({}),
+    execute: async (_input, { session }) => ({
+      result: { schedules: (await listSchedules(db(), session.agentId)).map(view) },
     }),
+  });
+  if (session.kind === 'child') return [list];
+  return [
+    list,
     sessionTool({
       name: 'create_schedule',
       description:

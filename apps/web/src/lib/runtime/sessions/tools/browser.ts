@@ -1,7 +1,6 @@
 import { z } from 'zod';
 
 import { browserSubmitInput } from '@/lib/browser/submit';
-import { db } from '@/lib/db';
 import { loadPolicyContext } from '@/lib/policy/gateway';
 import { bindBrowserSubmit } from '@/lib/runtime/browser/submit';
 import { BROWSER_SUBMIT, BROWSER_TASK, performBrowserWork } from '@/lib/runtime/browser/work';
@@ -33,7 +32,7 @@ const browserTask = sessionTool({
   // The goal can quote private context, so only the site is kept in the audit record.
   action: ({ site }) => ({ type: BROWSER_TASK, payload: { site } }),
   execute: async ({ site, goal }, { session, token, signal }) => {
-    const policy = await loadPolicyContext(session.agentId, session.actor, null, db(), {
+    const policy = await loadPolicyContext(session.agentId, session.actor, {
       sessionId: session.id,
     });
     const outcome = await performBrowserWork({
@@ -44,8 +43,12 @@ const browserTask = sessionTool({
       agentSession: { id: session.id, token },
       holder: `session:${session.id}`,
       // Browsing is authorized as a lookup, but full control changes a site, so only a live
-      // agent's real sessions may.
-      mayWrite: policy?.lifecycle === 'live' && !policy.globalPaused && !session.simulated,
+      // agent's real sessions may, and never one that only reads for another.
+      mayWrite:
+        policy?.lifecycle === 'live' &&
+        !policy.globalPaused &&
+        !session.simulated &&
+        session.kind !== 'child',
       maxSteps: BROWSER_TASK_STEPS,
       signal,
       requiredTool: BROWSER_TASK,

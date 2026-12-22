@@ -1,6 +1,6 @@
 import { type ActivityMode, routinePermissions } from '@/lib/routine-permissions';
 import { channelAction, type channelRoutines } from '@/lib/runtime/channels/registry';
-import type { StoredAgentConfig } from '@/lib/runtime/config';
+import type { AgentConfig } from '@/lib/runtime/config';
 import {
   configuredRoutine,
   EMAIL_REPLY_ROUTINE,
@@ -64,7 +64,7 @@ function missing(routine: string, sends: boolean, { connection, manualXReplyRevi
 /** Whether what comes in reaches the agent at all. It finds everything else itself. */
 function watched(
   routine: Routine,
-  config: StoredAgentConfig,
+  config: AgentConfig,
   { connection }: XAccount,
   emailEnabled: boolean,
 ) {
@@ -78,7 +78,7 @@ function watched(
 /** How much the agent may do of a kind of work, and what still stands in the way. */
 export function routineState(
   routine: Routine,
-  config: StoredAgentConfig,
+  config: AgentConfig,
   xAccount: XAccount,
   emailEnabled: boolean,
   approvals: { own: ReadonlySet<string>; workspace: ReadonlySet<string> },
