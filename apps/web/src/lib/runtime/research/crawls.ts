@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-import { and, eq, gte, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, sql } from 'drizzle-orm';
 
 import { db, type Tx } from '@/lib/db';
 import { authorizeAction, type CandidateAction, type PolicyContext } from '@/lib/policy/gateway';
@@ -23,7 +23,8 @@ import {
   pageWithinScope,
   publicPageUrl,
 } from '@/lib/runtime/research/urls';
-import { agents, jobs, webCrawls } from '@/lib/schema';
+import { reportToSession } from '@/lib/runtime/sessions/store';
+import { agents, jobs, webCitations, webCrawls } from '@/lib/schema';
 
 type Crawl = typeof webCrawls.$inferSelect;
 const pollIntervalMs = 5_000;
@@ -61,57 +62,122 @@ export async function enqueueWebCrawl(
   return db().transaction(async (tx) => {
     const decision = await authorizeAction(policy, action, tx);
     if (decision.decision !== 'allow')
-      return { error: decision.reasons.join(' '), policy: decision.decision };
-    const [existing] = await tx
-      .select({ id: webCrawls.id, status: webCrawls.status })
-      .from(webCrawls)
-      .where(eq(webCrawls.intentId, decision.intentId));
-    if (existing)
-      return { crawlId: existing.id, status: existing.status, policy: 'allow' as const };
-    if (!decision.created || !policy.runId)
-      return { error: 'This crawl request was already processed.', policy: 'allow' as const };
-
-    const [active] = await tx
-      .select({ id: webCrawls.id })
-      .from(webCrawls)
-      .where(
-        and(eq(webCrawls.agentId, policy.agentId), inArray(webCrawls.status, ACTIVE_CRAWL_STATES)),
-      );
-    if (active)
-      return { error: 'This agent already has an active crawl.', policy: 'allow' as const };
-
-    const now = new Date();
-    const day = new Date(now);
-    day.setUTCHours(0, 0, 0, 0);
-    const [reserved] = await tx
-      .select({ pages: sql<number>`coalesce(sum(${webCrawls.pageLimit}), 0)::int` })
-      .from(webCrawls)
-      .where(and(eq(webCrawls.agentId, policy.agentId), gte(webCrawls.createdAt, day)));
-    if (reserved.pages + pageLimit > crawlLimits.dailyPages)
-      return { error: 'This agent reached its daily crawl page limit.', policy: 'allow' as const };
-
-    const { origin } = parseFirecrawlEnv(process.env);
-    const [crawl] = await tx
-      .insert(webCrawls)
-      .values({
-        agentId: policy.agentId,
-        runId: policy.runId,
-        intentId: decision.intentId,
-        seedUrl: seed.href,
-        originHash: originHash(origin),
-        pageLimit,
-        depthLimit,
-        createdAt: now,
-        deadline: new Date(now.getTime() + crawlLimits.deadlineMs),
-      })
-      .returning({ id: webCrawls.id });
-    const job = await enqueueJob(tx, {
-      type: WEB_CRAWL_JOB,
-      payload: { agentId: policy.agentId, crawlId: crawl.id },
-      idempotencyKey: 'web-crawl:' + crawl.id,
+      return {
+        error: decision.reasons.join(' '),
+        crawlId: undefined,
+        status: undefined,
+        policy: decision.decision,
+      };
+    if (!policy.runId)
+      return {
+        error: 'This crawl request was already processed.',
+        crawlId: undefined,
+        status: undefined,
+        policy: 'allow' as const,
+      };
+    const reserved = await reserveWebCrawl(tx, {
+      agentId: policy.agentId,
+      runId: policy.runId,
+      intentId: decision.intentId,
+      seed,
+      pageLimit,
+      depthLimit,
     });
-    await tx.update(webCrawls).set({ jobId: job.id }).where(eq(webCrawls.id, crawl.id));
-    return { crawlId: crawl.id, status: 'queued' as const, policy: 'allow' as const };
+    return { ...reserved, policy: 'allow' as const };
+  });
+}
+
+/** Queue an allowed crawl within the agent's limits. The caller holds the agent lock. */
+export async function reserveWebCrawl(
+  tx: Tx,
+  request: {
+    agentId: string;
+    runId?: string;
+    sessionId?: string;
+    intentId: string;
+    seed: URL;
+    pageLimit: number;
+    depthLimit: number;
+  },
+): Promise<
+  | { crawlId: string; status: CrawlStatus; error?: undefined }
+  | { error: string; crawlId?: undefined; status?: undefined }
+> {
+  const { agentId, intentId, seed, pageLimit } = request;
+  const [existing] = await tx
+    .select({ id: webCrawls.id, status: webCrawls.status })
+    .from(webCrawls)
+    .where(eq(webCrawls.intentId, intentId));
+  if (existing) return { crawlId: existing.id, status: existing.status };
+
+  const [active] = await tx
+    .select({ id: webCrawls.id })
+    .from(webCrawls)
+    .where(and(eq(webCrawls.agentId, agentId), inArray(webCrawls.status, ACTIVE_CRAWL_STATES)));
+  if (active) return { error: 'This agent already has an active crawl.' };
+
+  const now = new Date();
+  const day = new Date(now);
+  day.setUTCHours(0, 0, 0, 0);
+  const [reserved] = await tx
+    .select({ pages: sql<number>`coalesce(sum(${webCrawls.pageLimit}), 0)::int` })
+    .from(webCrawls)
+    .where(and(eq(webCrawls.agentId, agentId), gte(webCrawls.createdAt, day)));
+  if (reserved.pages + pageLimit > crawlLimits.dailyPages)
+    return { error: 'This agent reached its daily crawl page limit.' };
+
+  const { origin } = parseFirecrawlEnv(process.env);
+  const [crawl] = await tx
+    .insert(webCrawls)
+    .values({
+      agentId,
+      runId: request.runId,
+      sessionId: request.sessionId,
+      intentId,
+      seedUrl: seed.href,
+      originHash: originHash(origin),
+      pageLimit,
+      depthLimit: request.depthLimit,
+      createdAt: now,
+      deadline: new Date(now.getTime() + crawlLimits.deadlineMs),
+    })
+    .returning({ id: webCrawls.id });
+  const job = await enqueueJob(tx, {
+    type: WEB_CRAWL_JOB,
+    payload: { agentId, crawlId: crawl.id },
+    idempotencyKey: 'web-crawl:' + crawl.id,
+  });
+  await tx.update(webCrawls).set({ jobId: job.id }).where(eq(webCrawls.id, crawl.id));
+  return { crawlId: crawl.id, status: 'queued' };
+}
+
+/** Tell the session that started a crawl how it ended, with what it may read now. */
+async function reportCrawl(tx: Tx, crawl: Pick<Crawl, 'id' | 'sessionId' | 'seedUrl'>) {
+  if (!crawl.sessionId) return;
+  const [{ status, reason }] = await tx
+    .select({ status: webCrawls.status, reason: webCrawls.reason })
+    .from(webCrawls)
+    .where(eq(webCrawls.id, crawl.id));
+  const pages = await tx
+    .select({
+      sourceId: webCitations.id,
+      url: webCitations.url,
+      title: webCitations.title,
+      excerpt: sql<string>`left(${webCitations.excerpt}, 160)`,
+    })
+    .from(webCitations)
+    .where(eq(webCitations.crawlId, crawl.id))
+    .orderBy(asc(webCitations.rank))
+    .limit(crawlLimits.maxPages);
+  await reportToSession(tx, crawl.sessionId, {
+    key: `web.crawl:${crawl.id}`,
+    source: 'external',
+    type: 'web.crawl',
+    body: [
+      `Crawl ${crawl.id} of ${crawl.seedUrl}: ${status}.${reason ? ` ${reason}` : ''}`,
+      pages.length ? 'Read a page with web_source and its sourceId.' : 'It saved no pages.',
+      ...pages.map((page) => JSON.stringify(page)),
+    ].join('\n'),
   });
 }
 
@@ -137,7 +203,8 @@ export async function requestCrawlCancellation(
       finishedAt: requestedAt,
     })
     .where(and(filter, eq(webCrawls.status, 'queued')))
-    .returning({ id: webCrawls.id });
+    .returning();
+  for (const crawl of queued) await reportCrawl(tx, crawl);
   const pending = await tx
     .update(webCrawls)
     .set({
@@ -147,7 +214,7 @@ export async function requestCrawlCancellation(
     })
     .where(and(filter, inArray(webCrawls.status, ['submitting', 'running'])))
     .returning({ id: webCrawls.id });
-  return [...queued, ...pending].length > 0;
+  return queued.length + pending.length > 0;
 }
 
 async function withClaim<T>(
@@ -199,6 +266,7 @@ async function finish(tx: Tx, crawl: Crawl, status: CrawlStatus, reason: string 
     .update(webCrawls)
     .set({ status, reason, finishedAt: new Date() })
     .where(eq(webCrawls.id, crawl.id));
+  await reportCrawl(tx, crawl);
 }
 
 async function prepare(tx: Tx, crawl: Crawl, agent: typeof agents.$inferSelect) {
@@ -320,6 +388,7 @@ export async function processWebCrawl(
           {
             agentId: crawl.agentId,
             runId: crawl.runId,
+            sessionId: crawl.sessionId,
             intentId: crawl.intentId,
             crawlId: crawl.id,
             tool: WEB_CRAWL,
@@ -384,17 +453,30 @@ export async function processWebCrawl(
 }
 
 export async function reconcileDeadWebCrawls() {
-  await db().execute(sql`
-    UPDATE web_crawls c SET
-      status = 'failed',
-      reason = CASE
-        WHEN c.provider_job_id IS NULL AND c.status IN ('submitting', 'cancelling') THEN ${ambiguousReason}
-        WHEN c.cancel_requested_at IS NOT NULL THEN 'Firecrawl cancellation could not be confirmed. Check the provider.'
-        ELSE 'The crawl worker exhausted its retries. Check the provider before rerunning.'
-      END,
-      finished_at = now()
-    FROM jobs j
-    WHERE c.job_id = j.id AND j.status = 'dead'
-      AND c.status IN ('queued','submitting','running','cancelling')
-  `);
+  const dead = await db()
+    .select({ id: webCrawls.id, agentId: webCrawls.agentId })
+    .from(webCrawls)
+    .innerJoin(jobs, eq(jobs.id, webCrawls.jobId))
+    .where(and(eq(jobs.status, 'dead'), inArray(webCrawls.status, ACTIVE_CRAWL_STATES)));
+  for (const { id, agentId } of dead)
+    await db().transaction(async (tx) => {
+      await tx.select({ id: agents.id }).from(agents).where(eq(agents.id, agentId)).for('update');
+      const [crawl] = await tx
+        .select()
+        .from(webCrawls)
+        .where(and(eq(webCrawls.id, id), inArray(webCrawls.status, ACTIVE_CRAWL_STATES)))
+        .for('update');
+      if (!crawl) return;
+      const unconfirmed = crawl.status === 'submitting' || crawl.status === 'cancelling';
+      await finish(
+        tx,
+        crawl,
+        'failed',
+        !crawl.providerJobId && unconfirmed
+          ? ambiguousReason
+          : crawl.cancelRequestedAt
+            ? 'Firecrawl cancellation could not be confirmed. Check the provider.'
+            : 'The crawl worker exhausted its retries. Check the provider before rerunning.',
+      );
+    });
 }

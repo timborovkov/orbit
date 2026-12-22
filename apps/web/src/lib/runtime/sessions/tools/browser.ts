@@ -5,7 +5,7 @@ import { db } from '@/lib/db';
 import { loadPolicyContext } from '@/lib/policy/gateway';
 import { bindBrowserSubmit } from '@/lib/runtime/browser/submit';
 import { BROWSER_SUBMIT, BROWSER_TASK, performBrowserWork } from '@/lib/runtime/browser/work';
-import { sessionTool, type ToolSource } from '@/lib/runtime/sessions/types';
+import { inEvaluation, sessionTool, type ToolSource } from '@/lib/runtime/sessions/types';
 
 const BROWSER_TASK_STEPS = 20;
 
@@ -78,7 +78,7 @@ const browserSubmit = sessionTool({
 
 export const browserTools: ToolSource = ({ session, agent }) =>
   // An evaluation compares answers to a saved case, so it never opens the live web.
-  session.kind === 'evaluation'
+  inEvaluation(session)
     ? []
     : [
         ...(agent.enabledTools.includes(BROWSER_TASK) ? [browserTask] : []),

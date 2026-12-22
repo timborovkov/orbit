@@ -123,9 +123,13 @@ function IntroductionSource({ introduction }: { introduction: Introduction }) {
           Proposed by {introduction.agentName} ·{' '}
           <Link
             className="person-source-link"
-            href={`/agents/${introduction.agentId}?run=${introduction.runId}#run-${introduction.runId}`}
+            href={
+              introduction.runId
+                ? `/agents/${introduction.agentId}?run=${introduction.runId}#run-${introduction.runId}`
+                : `/agents/${introduction.agentId}`
+            }
           >
-            View run
+            {introduction.runId ? 'View run' : 'View agent'}
           </Link>
         </p>
         <p className="wrap-break-word">{introduction.rationale}</p>
