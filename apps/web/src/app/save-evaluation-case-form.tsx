@@ -2,7 +2,7 @@
 
 import { useId, useState, useTransition } from 'react';
 
-import { saveCaseFromEmailMessage, saveCaseFromRun } from '@/actions/evaluation';
+import { saveCase } from '@/actions/evaluation';
 import { Field, FieldError, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { SubmitButton } from '@/components/ui/submit-button';
@@ -29,64 +29,17 @@ function ReplayFixtures() {
     </details>
   );
 }
-export function SaveRunCaseForm({
-  agentId,
-  runId,
-  defaultTitle,
-}: {
-  agentId: string;
-  runId: string;
-  defaultTitle: string;
-}) {
-  const formId = useId();
-  const [state, setState] = useState<{ error?: string; message?: string }>({});
-  const [pending, startTransition] = useTransition();
-  return (
-    <form
-      className="save-evaluation-case"
-      action={(data) => {
-        startTransition(async () => {
-          setState({});
-          const result = await saveCaseFromRun(data);
-          if ('error' in result && result.error) {
-            setState({ error: result.error });
-            return;
-          }
-          setState({ message: 'Saved as evaluation case.' });
-        });
-      }}
-    >
-      <input type="hidden" name="agentId" value={agentId} />
-      <input type="hidden" name="runId" value={runId} />
-      <Field data-invalid={state.error ? true : undefined}>
-        <FieldLabel htmlFor={`${formId}-title`}>Case title</FieldLabel>
-        <Input
-          id={`${formId}-title`}
-          name="title"
-          defaultValue={defaultTitle}
-          maxLength={200}
-          required
-        />
-        {state.error && <FieldError>{state.error}</FieldError>}
-      </Field>
-      <ReplayFixtures />
-      {state.message && <p role="status">{state.message}</p>}
-      <SubmitButton disabled={pending} pendingLabel="Saving…" size="sm" variant="outline">
-        {pending ? 'Saving…' : 'Save as case'}
-      </SubmitButton>
-    </form>
-  );
-}
 
-export function SaveEmailCaseForm({
+/** Keeps something the agent received as a case, to compare versions on it later. */
+export function SaveCaseForm({
   agentId,
-  messageId,
-  input,
+  sourceKind,
+  sourceId,
   defaultTitle,
 }: {
   agentId: string;
-  messageId: string;
-  input: string;
+  sourceKind: 'run' | 'session' | 'email';
+  sourceId: string;
   defaultTitle: string;
 }) {
   const formId = useId();
@@ -98,7 +51,7 @@ export function SaveEmailCaseForm({
       action={(data) => {
         startTransition(async () => {
           setState({});
-          const result = await saveCaseFromEmailMessage(data);
+          const result = await saveCase(data);
           if ('error' in result && result.error) {
             setState({ error: result.error });
             return;
@@ -108,8 +61,8 @@ export function SaveEmailCaseForm({
       }}
     >
       <input type="hidden" name="agentId" value={agentId} />
-      <input type="hidden" name="messageId" value={messageId} />
-      <input type="hidden" name="input" value={input} />
+      <input type="hidden" name="sourceKind" value={sourceKind} />
+      <input type="hidden" name="sourceId" value={sourceId} />
       <Field data-invalid={state.error ? true : undefined}>
         <FieldLabel htmlFor={`${formId}-title`}>Case title</FieldLabel>
         <Input

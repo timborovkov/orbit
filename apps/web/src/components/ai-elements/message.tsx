@@ -6,8 +6,6 @@ import type { UIMessage } from 'ai';
 
 import { cn } from '@/lib/utils';
 
-export { MessageResponse } from '@/components/ai-elements/message-response';
-
 export type MessageProps = HTMLAttributes<HTMLDivElement> & {
   from: UIMessage['role'];
 };

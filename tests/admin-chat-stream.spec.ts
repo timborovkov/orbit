@@ -1,7 +1,6 @@
 import { execFile, execFileSync } from 'node:child_process';
 
 import { expect, test } from '@playwright/test';
-import postgres from 'postgres';
 
 import { DEMO_AGENTS } from '@/lib/seed/ids';
 
@@ -26,40 +25,53 @@ test('admin chat streams a private worker reply and exposes a proposal only on c
   await input.fill(question);
   await input.press('Enter');
   await expect(page.getByText(question, { exact: true })).toHaveCount(1);
-  await expect(page.getByText('Waiting for the worker…')).toBeVisible();
-  const sql = postgres(env.DATABASE_URL);
+  await expect(page.getByText('Starting…')).toBeVisible();
+  const worker = execFile(
+    'bun',
+    [
+      '--no-env-file',
+      require.resolve('./fixtures/session-worker.ts'),
+      DEMO_AGENTS.john,
+      JSON.stringify([
+        {
+          text: 'This team requested a demo and gave a timeline.',
+          calls: [
+            [
+              'propose_configuration_change',
+              {
+                changes: [
+                  {
+                    field: 'engagementCriteria',
+                    value: 'Prioritize demo requests with a timeline.',
+                  },
+                ],
+              },
+            ],
+          ],
+        },
+        { text: 'The change waits for you.' },
+      ]),
+    ],
+    { env: { ...env, OPENROUTER_API_KEY: 'fixture' }, timeout: 30000 },
+  );
   try {
-    const [run] =
-      await sql`select id from simulation_runs where agent_id=${DEMO_AGENTS.john} and origin='admin_chat' and actor=${env.ORBIT_ADMIN_EMAIL} and input=${question}`;
-    const worker = execFile(
-      'bun',
-      ['--no-env-file', require.resolve('./fixtures/admin-chat-stream.ts'), run.id],
-      {
-        env: { ...env, OPENROUTER_API_KEY: 'fixture' },
-        timeout: 30000,
-      },
-    );
-    try {
-      const partial = page.getByText('This team requested a demo', { exact: true });
-      await expect(partial).toBeVisible();
-      const cards = page.getByRole('article', { name: 'Proposed configuration change' });
-      await expect(cards).toHaveCount(1); // Only the pre-existing demo proposal.
-      await page.screenshot({ path: testInfo.outputPath('streaming-reply.png') });
-      worker.stdin?.end();
-      await expect(
-        page.getByText('This team requested a demo and gave a timeline.', { exact: true }),
-      ).toBeVisible();
-      await expect(cards).toHaveCount(2);
-      await expect(page.getByText(question, { exact: true })).toHaveCount(1);
-      await expect(input).toBeEnabled();
-      await page.reload();
-      await expect(cards).toHaveCount(2);
-      await expect(page.getByText(question, { exact: true })).toHaveCount(1);
-    } finally {
-      worker.stdin?.end();
-      worker.kill();
-    }
+    await expect(page.getByText('This team requested a de', { exact: true })).toBeVisible();
+    const cards = page.getByRole('article', { name: 'Proposed configuration change' });
+    await expect(cards).toHaveCount(1); // Only the pre-existing demo proposal.
+    await page.screenshot({ path: testInfo.outputPath('streaming-reply.png') });
+    worker.stdin?.end();
+    await expect(page.getByText('The change waits for you.', { exact: true })).toBeVisible();
+    await expect(
+      page.getByText('This team requested a demo and gave a timeline.', { exact: true }),
+    ).toHaveCount(1);
+    await expect(cards).toHaveCount(2);
+    await expect(page.getByText(question, { exact: true })).toHaveCount(1);
+    await expect(input).toBeEnabled();
+    await page.reload();
+    await expect(cards).toHaveCount(2);
+    await expect(page.getByText(question, { exact: true })).toHaveCount(1);
   } finally {
-    await sql.end();
+    worker.stdin?.end();
+    worker.kill();
   }
 });

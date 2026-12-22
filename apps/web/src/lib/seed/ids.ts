@@ -142,14 +142,13 @@ export const DEMO_EVAL_COMPARISONS = {
   johnVersions: '00000000-0000-4000-a960-000000000001',
 } as const;
 
-export const DEMO_EVAL_REPLAY_RUNS = {
+export const DEMO_EVAL_SESSIONS = {
   johnLeft: '00000000-0000-4000-a970-000000000001',
   johnRight: '00000000-0000-4000-a970-000000000002',
 } as const;
 
 export const DEMO_EVAL_CASE_IDS = Object.values(DEMO_EVAL_CASES);
 export const DEMO_EVAL_COMPARISON_IDS = Object.values(DEMO_EVAL_COMPARISONS);
-export const DEMO_EVAL_REPLAY_RUN_IDS = Object.values(DEMO_EVAL_REPLAY_RUNS);
 
 export function isDemoAgentId(id: string): boolean {
   return (DEMO_AGENT_IDS as readonly string[]).includes(id);

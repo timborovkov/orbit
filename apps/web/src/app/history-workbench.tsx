@@ -9,7 +9,7 @@ import { ChevronDown, History } from 'lucide-react';
 import { type ActivityEventRow, ActivityTimeline } from '@/app/activity-timeline';
 import { ResearchActivity, type WebResearchActivity } from '@/app/research-activity';
 import { RunContent } from '@/app/run-content';
-import { SaveRunCaseForm } from '@/app/save-evaluation-case-form';
+import { SaveCaseForm } from '@/app/save-evaluation-case-form';
 import { ExternalLink } from '@/components/external-link';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -248,9 +248,10 @@ export function HistoryWorkbench({
                         citations={webResearch.citations.filter((item) => item.runId === run.id)}
                       />
                       {run.status === 'completed' && (
-                        <SaveRunCaseForm
+                        <SaveCaseForm
                           agentId={agentId}
-                          runId={run.id}
+                          sourceKind="run"
+                          sourceId={run.id}
                           defaultTitle={title.slice(0, 80)}
                         />
                       )}

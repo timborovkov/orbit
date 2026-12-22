@@ -7,6 +7,7 @@ import { db, type Tx } from '@/lib/db';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
 import { activeConfiguration } from '@/lib/runtime/active-configuration';
 import { agentTimeZone } from '@/lib/runtime/agent-clock';
+import { lockApprovalAgent } from '@/lib/runtime/approval-work';
 import { configSchema, defaultLimits, type StoredAgentConfig } from '@/lib/runtime/config';
 import { environmentOpenRouterKey } from '@/lib/runtime/openrouter-key';
 import { deliverSchedules, moveSchedules } from '@/lib/runtime/schedules/store';
@@ -16,7 +17,7 @@ import {
   reconcileSessions,
   type SessionEvent,
 } from '@/lib/runtime/sessions/store';
-import { agents, agentSessions, configurations, credentials } from '@/lib/schema';
+import { agents, agentSessions, audit, configurations, credentials } from '@/lib/schema';
 
 const missionOf = (agentId: string) =>
   and(eq(agentSessions.agentId, agentId), eq(agentSessions.kind, 'mission'));
@@ -63,6 +64,31 @@ export async function tellMission(tx: Tx, agentId: string, event: SessionEvent) 
     .from(agentSessions)
     .where(missionOf(agentId));
   if (mission) await postEvent(tx, mission.id, event);
+}
+
+/**
+ * Hand an administrator's words to the mission, from the console, the operations layer or the
+ * private chat. A paused agent reads them after it resumes. `key` keeps a repeat from counting.
+ */
+export async function messageMission(
+  tx: Tx,
+  agentId: string,
+  { key, actor, body }: { key: string; actor: string; body: string },
+) {
+  const agent = await lockApprovalAgent(tx, agentId);
+  if (!agent) return { error: 'Agent not found.' };
+  if (agent.lifecycle === 'stopped')
+    return { error: `${agent.name} is stopped, so it does not read messages.` };
+  const posted = await postToMission(tx, agentId, {
+    key,
+    source: 'administrator',
+    type: 'message',
+    body,
+  });
+  if (posted === 'ended') return { error: 'Write the brief first.' };
+  if (posted === 'posted')
+    await tx.insert(audit).values({ actor, action: `Sent a message to ${agent.name}` });
+  return { agent, posted };
 }
 
 const shown = [

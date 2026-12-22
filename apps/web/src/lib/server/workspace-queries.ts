@@ -10,7 +10,6 @@ import { channelForRun, channelItemHref, channelLabel } from '@/lib/runtime/chan
 import { emailIntroductionReviewFailure } from '@/lib/runtime/email/introduction';
 import { openRouterKeySource } from '@/lib/runtime/openrouter-key';
 import { EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
-import { latestPersistedRun } from '@/lib/runtime/playground-ui';
 import { isExpiredSimulationRun } from '@/lib/runtime/simulation-watch';
 import { environmentTregKey } from '@/lib/runtime/treg/settings';
 import { readXThreadContext } from '@/lib/runtime/x/thread-context';
@@ -575,20 +574,6 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
     };
   };
   const viewedHistory = history.map(describeRun);
-  const latestPlaygroundRun = latestPersistedRun(
-    viewedHistory.filter((run) => run.origin === 'playground'),
-  );
-  const olderPlaygroundRun =
-    !latestPlaygroundRun && history.length === 50
-      ? (
-          await db()
-            .select()
-            .from(runs)
-            .where(and(eq(runs.agentId, id), eq(runs.origin, 'playground')))
-            .orderBy(desc(runs.createdAt))
-            .limit(1)
-        ).at(0)
-      : undefined;
   const today = new Date().toISOString().slice(0, 10);
   const monthStart = `${today.slice(0, 7)}-01`;
   const emptyUsage = { spendMicros: BigInt(0), requests: 0, outboundActions: 0, xReads: 0 };
@@ -610,22 +595,6 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
     tregKeySource,
     keySource: openRouterKeySource(hasAgentCredential),
     history: viewedHistory,
-    latestPlaygroundRun:
-      latestPlaygroundRun ??
-      (olderPlaygroundRun
-        ? describeRun({
-            run: olderPlaygroundRun,
-            personId: null,
-            dmThreadId: null,
-            sourceTitle: null,
-            sourceHref: null,
-            sourceLinkLabel: null,
-            authorHandle: null,
-            sourceProvider: null,
-            sourceProviderId: null,
-            replyRestriction: null,
-          })
-        : undefined),
     reviews: reviews.map(({ sourcePost, ...review }) => ({
       ...review,
       sourcePost: review.followingAccount ? null : describeApprovalPost(sourcePost),

@@ -29,10 +29,10 @@ import {
 } from '@/lib/server/knowledge-queries';
 import { listMcpConnections } from '@/lib/server/mcp-queries';
 import { listAgentMemories } from '@/lib/server/memory-queries';
-import { getMissionLog } from '@/lib/server/mission-log';
 import { getModelEditorOptions } from '@/lib/server/model-catalog';
 import { getWebResearchAccess, getWebResearchActivity } from '@/lib/server/research-queries';
 import { getRoutineBoard, type RoutineBoard } from '@/lib/server/routine-board';
+import { getMissionView, listTries } from '@/lib/server/session-queries';
 import { listSkillSummaries } from '@/lib/server/skills-queries';
 import { getAgentWorkspace, getInboxPresence } from '@/lib/server/workspace-queries';
 import { getDmInbox } from '@/lib/server/x-dm';
@@ -133,7 +133,6 @@ export default async function AgentWorkspace({
     hasAgentCredential,
     keySource,
     history,
-    latestPlaygroundRun,
     current,
     reviews,
     globalPaused,
@@ -160,13 +159,14 @@ export default async function AgentWorkspace({
     dmInbox,
     inboxPresence,
     board,
+    tries,
   ] = await Promise.all([
     listKnowledgeDocuments(id),
     listGrantedKnowledgeLibraries(id),
     listSkillSummaries(),
     listMcpConnections(),
     getEmailInbox(id, selectedThread, emailPage, messagePage, focusMessageId),
-    getMissionLog(id, logBefore),
+    getMissionView(id, { before: logBefore }),
     listActivityEventsForAgent(id),
     getXReplyConnection(
       id,
@@ -189,6 +189,7 @@ export default async function AgentWorkspace({
     ),
     getInboxPresence(id),
     getRoutineBoard(id, now),
+    listTries(id),
   ]);
   const lifecycle = agent.lifecycle;
   const canSimulate = canEnqueueSimulation(lifecycle);
@@ -245,7 +246,7 @@ export default async function AgentWorkspace({
             modelOptions={modelOptions}
             versions={versions}
             history={history}
-            latestPlaygroundRun={latestPlaygroundRun}
+            tries={tries}
             reviews={reviews}
             usage={usage}
             skillIds={skillIds}
@@ -297,6 +298,7 @@ export default async function AgentWorkspace({
             }
             inbox={inbox}
             missionLog={missionLog}
+            logBefore={logBefore}
             workspaceApprovalTools={workspace.workspaceApprovalTools}
             activityEvents={activityEvents}
             xAccount={xReplyConnection}

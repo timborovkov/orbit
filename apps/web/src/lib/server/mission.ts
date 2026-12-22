@@ -16,8 +16,7 @@ import {
   saveSchedule,
   type ScheduleInput,
 } from '@/lib/runtime/schedules/store';
-import { activeConfig } from '@/lib/runtime/sessions/mission';
-import { postToMission } from '@/lib/runtime/sessions/store';
+import { activeConfig, messageMission } from '@/lib/runtime/sessions/mission';
 import { agentSchedules, agentSessions, audit } from '@/lib/schema';
 
 const missing = { error: 'Agent not found.' };
@@ -28,28 +27,23 @@ async function timeZoneOf(tx: Tx, agentId: string) {
 }
 
 /** Write to the agent itself. A paused agent reads it after it resumes. */
-export async function messageMission(actor: string, agentId: string, text: string) {
+export async function sendToMission(
+  actor: string,
+  agentId: string,
+  text: string,
+): Promise<{ message: string } | { error: string }> {
   requirePrincipalScope('operate');
-  return await db().transaction(async (tx) => {
-    const agent = await lockApprovalAgent(tx, agentId);
-    if (!agent) return missing;
-    if (agent.lifecycle === 'stopped')
-      return { error: `${agent.name} is stopped, so it does not read messages.` };
-    const posted = await postToMission(tx, agentId, {
-      key: `message:${randomUUID()}`,
-      source: 'administrator',
-      type: 'message',
-      body: text,
-    });
-    if (posted === 'ended') return { error: 'Write the brief first.' };
-    await tx.insert(audit).values({ actor, action: `Sent a message to ${agent.name}` });
-    return {
-      message:
-        agent.lifecycle === 'paused'
-          ? `Sent. ${agent.name} reads it when you resume it.`
-          : `Sent. ${agent.name} reads it with its next step.`,
-    };
-  });
+  const sent = await db().transaction((tx) =>
+    messageMission(tx, agentId, { key: `message:${randomUUID()}`, actor, body: text }),
+  );
+  if (sent.error !== undefined) return { error: sent.error };
+  const { name, lifecycle } = sent.agent;
+  return {
+    message:
+      lifecycle === 'paused'
+        ? `Sent. ${name} reads it when you resume it.`
+        : `Sent. ${name} reads it with its next step.`,
+  };
 }
 
 /** Add a reminder to the agent, or change one of the administrator's own. */

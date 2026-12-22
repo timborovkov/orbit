@@ -21,7 +21,7 @@ function Reminders({ schedules, agent }: { schedules: Schedule[]; agent: Agent }
               Next <Moment at={nextAt.toISOString()} as="sentence" />
             </span>
           </p>
-          <p className="mission-log-text">{text}</p>
+          <p className="schedule-text">{text}</p>
           {owner === 'administrator' && (
             <div className="schedule-actions">
               <ScheduleDialog

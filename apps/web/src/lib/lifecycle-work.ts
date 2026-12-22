@@ -5,7 +5,6 @@ import { KNOWLEDGE_JOB_TYPE } from '@/lib/knowledge/types';
 import { cancelPendingJobsForAgent } from '@/lib/queue/jobs';
 import { lockApprovalAgent, recordApprovalReviews } from '@/lib/runtime/approval-work';
 import { EMAIL_RECEIVE_JOB } from '@/lib/runtime/email/settings';
-import { finalizeCancelledEvaluationComparisons } from '@/lib/runtime/evaluation';
 import { finalizeOutboundForCancelledJobs } from '@/lib/runtime/outbound/process';
 import { pendingWork } from '@/lib/runtime/pending-work';
 import { actionIntents, agents, emailMessages, runs } from '@/lib/schema';
@@ -22,8 +21,7 @@ export async function cancelWorkForLifecycle(
 ): Promise<string[]> {
   if (!store) {
     return db().transaction(async (tx) => {
-      // Lock order for cancellation: agents → jobs → evaluationComparisons (→ runs / approvals).
-      // Replay admission and exhausted-finalize follow the same agent → job → comparison order.
+      // Lock order for cancellation: agents → jobs → sessions → comparisons (→ runs / approvals).
       await lockApprovalAgent(tx, agentId);
       return cancelWorkForLifecycle(agentId, next, tx);
     });
@@ -53,13 +51,6 @@ export async function cancelWorkForLifecycle(
       ),
     ],
   });
-  await finalizeCancelledEvaluationComparisons(
-    store,
-    cancelledIds,
-    next === 'stopped'
-      ? 'Agent stopped; pending comparison cancelled.'
-      : 'Agent paused; queued comparison cancelled.',
-  );
   await Promise.all(
     pendingWork.map((work) =>
       work.finalizeLifecycle(store, {

@@ -8,7 +8,7 @@ const fresh = {
   mission: '',
   instructions: '',
   hasChannel: false,
-  liveBlocker: 'This version has not completed a run yet.',
+  liveBlocker: 'This version has not been checked yet.',
   lifecycle: 'shadow',
 } as const;
 

@@ -102,6 +102,16 @@ beforeAll(async () => {
       ${encrypt(plaintextSecrets[4])})
   `;
   await sql`
+    INSERT INTO agent_sessions(agent_id, configuration_id, kind, simulated, objective, status, plan,
+      notes, wake_reason, actor)
+    VALUES (${agentId}, ${version.id}, 'mission', false, '', 'sleeping', 'Answer founders', ${injection},
+      ${injection}, 'test')
+  `;
+  await sql`
+    INSERT INTO agent_schedules(agent_id, owner, text, next_at, created_by)
+    VALUES (${agentId}, 'agent', ${injection}, now() + interval '1 day', 'test')
+  `;
+  await sql`
     INSERT INTO simulation_runs(id, agent_id, configuration_id, origin, input, status, result, actor,
       expires_at, finished_at)
     VALUES (${runId}, ${agentId}, ${version.id}, 'playground', ${injection}, 'completed',
@@ -245,6 +255,16 @@ test('read tools return view data with external text marked untrusted', async ()
     notes: { untrusted: true, text: injection },
     entries: [{ content: { untrusted: true, text: injection } }],
   });
+  const plan = await call(client, 'get_agent_plan', { agentId });
+  expect(plan.structuredContent).toMatchObject({
+    status: 'sleeping',
+    notes: { untrusted: true, text: injection },
+    wakeReason: { untrusted: true, text: injection },
+  });
+  const schedules = await call(client, 'list_schedules', { agentId });
+  expect(schedules.structuredContent?.schedules).toEqual([
+    expect.objectContaining({ owner: 'agent', text: { untrusted: true, text: injection } }),
+  ]);
   const missing = await call(client, 'get_agent', { agentId: randomUUID() });
   expect(missing).toMatchObject({ isError: true, content: [{ text: 'Agent not found.' }] });
   await client.close();
@@ -441,14 +461,20 @@ test('an administrator save in Orbit ends the draft hold and activates the draft
   await client.close();
 });
 
-test('a playground run is queued for the worker', async () => {
+test('a test session is queued for the worker', async () => {
   const client = await connect('operate-token');
-  const queued = await call(client, 'start_playground_run', { agentId, input: 'What do you do?' });
-  expect(queued.structuredContent).toMatchObject({ version: 3 });
-  const [run] = await sql`
-    SELECT origin, status, actor FROM simulation_runs WHERE id = ${queued.structuredContent?.runId as string}
+  const started = await call(client, 'start_test_session', { agentId, input: 'What do you do?' });
+  expect(started.structuredContent).toMatchObject({ version: 3 });
+  const [session] = await sql`
+    SELECT s.kind, s.simulated, s.actor, j.status FROM agent_sessions s JOIN jobs j ON j.id = s.job_id
+    WHERE s.id = ${started.structuredContent?.sessionId as string}
   `;
-  expect(run).toEqual({ origin: 'playground', status: 'queued', actor: operator.actor });
+  expect(session).toEqual({
+    kind: 'playground',
+    simulated: true,
+    actor: operator.actor,
+    status: 'pending',
+  });
   await client.close();
 });
 

@@ -4,22 +4,16 @@ import { useActionState } from 'react';
 
 import { reviewChatConfig } from '@/actions/admin-chat';
 import { Button } from '@/components/ui/button';
-import type { ChatConfigReview } from '@/lib/runtime/chat-config-proposal';
+import type { SessionLogProposal } from '@/lib/server/session-queries';
 
 export function ChatConfigCard({
   agentId,
-  turnId,
-  version,
   currentVersion,
-  changes,
-  review,
+  proposal: { id, version, changes, review },
 }: {
   agentId: string;
-  turnId: string;
-  version: number;
   currentVersion: number;
-  changes: { field: string; label: string; before: string; after: string }[];
-  review?: ChatConfigReview;
+  proposal: SessionLogProposal;
 }) {
   const [error, submit, pending] = useActionState(reviewChatConfig, '');
   const stale = currentVersion !== version;
@@ -53,7 +47,7 @@ export function ChatConfigCard({
       ) : (
         <form action={submit} className="grid gap-2">
           <input type="hidden" name="agentId" value={agentId} />
-          <input type="hidden" name="turnId" value={turnId} />
+          <input type="hidden" name="proposalId" value={id} />
           {stale && (
             <p>Configuration v{currentVersion} is now active. Ask for an updated proposal.</p>
           )}

@@ -1554,7 +1554,6 @@ fieldset[aria-disabled='true'] textarea {
   display: grid;
   gap: 12px;
 }
-.playground-knowledge-sources,
 .knowledge-citations {
   display: grid;
   gap: 8px;
@@ -1980,19 +1979,6 @@ fieldset[aria-disabled='true'] textarea {
   margin-top: 4px;
 }
 
-.playground-latest-run > h3 {
-  margin-bottom: 8px;
-}
-.playground-watch-notice {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  font-size: 0.875rem;
-}
-.playground-watch-notice a {
-  text-decoration: underline;
-}
-
 .workspace-main.admin-chat-main {
   max-width: 880px;
 }
@@ -2103,36 +2089,6 @@ fieldset[aria-disabled='true'] textarea {
   color: var(--ink);
   font-size: 0.875rem;
   line-height: 1.45;
-}
-.playground-block-notice {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  margin-top: 12px;
-  padding: 12px;
-  border: 1px solid var(--danger, #b42318);
-  border-radius: 8px;
-  background: var(--danger-bg, #fff5f4);
-  color: var(--ink);
-  font-size: 0.875rem;
-  line-height: 1.45;
-}
-.playground-block-notice > svg {
-  flex-shrink: 0;
-  margin-top: 2px;
-  color: var(--danger, #b42318);
-}
-.playground-block-copy {
-  display: grid;
-  gap: 10px;
-  min-width: 0;
-  flex: 1;
-}
-.playground-block-copy p {
-  margin: 0;
-}
-.playground-block-copy button {
-  justify-self: start;
 }
 .simulation-note {
   display: flex;

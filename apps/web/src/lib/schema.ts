@@ -28,6 +28,7 @@ import type { McpToolAllowlistJson } from '@/lib/mcp-allowlist';
 import type { ConsentScope } from '@/lib/policy/scopes';
 import type { Scope } from '@/lib/principal';
 import type { CrawlStatus, WebTool } from '@/lib/research';
+import type { ChatConfigChanges, ChatConfigReview } from '@/lib/runtime/chat-config-proposal';
 import type { StoredAgentConfig } from '@/lib/runtime/config';
 import type {
   FollowUpOutcomeKind,
@@ -601,6 +602,20 @@ export const emailMessages = pgTable(
 
 export type EvaluationCaseSource = 'playground' | 'email' | 'channel';
 export type EvaluationComparisonStatus = 'queued' | 'running' | 'completed' | 'failed';
+/** What reaches the agent, as its inbox would show it. */
+export interface EvaluationEvent {
+  source: Extract<SessionEventSource, 'administrator' | 'external'>;
+  type: string;
+  body: string;
+}
+/** A result a tool returned when the case was recorded. */
+export interface RecordedResult {
+  tool: string;
+  inputHash: string;
+  /** Older cases kept only the hash. */
+  input?: unknown;
+  output: unknown;
+}
 
 export const evaluationCases = pgTable('evaluation_cases', {
   id: uuid('id').defaultRandom().primaryKey(),
@@ -610,18 +625,16 @@ export const evaluationCases = pgTable('evaluation_cases', {
   title: text('title').notNull(),
   sourceKind: text('source_kind').$type<EvaluationCaseSource>().notNull(),
   sourceChannel: text('source_channel'),
-  toolFlow: text('tool_flow').$type<ToolFlow>(),
-  introductionWork: boolean('introduction_work').notNull().default(false),
-  toolFixtures: jsonb('tool_fixtures')
-    .$type<NonNullable<SimulationResult['toolFixtures']>>()
-    .notNull()
-    .default([]),
+  toolFixtures: jsonb('tool_fixtures').$type<RecordedResult[]>().notNull().default([]),
   sourceRunId: uuid('source_run_id').references(() => runs.id, { onDelete: 'set null' }),
+  sourceSessionId: uuid('source_session_id').references((): AnyPgColumn => agentSessions.id, {
+    onDelete: 'set null',
+  }),
   sourceEmailMessageId: uuid('source_email_message_id').references(() => emailMessages.id, {
     onDelete: 'set null',
   }),
-  input: text('input').notNull(),
-  recipients: jsonb('recipients').$type<string[]>().notNull().default([]),
+  /** Delivered one after another, each once the agent has finished with the one before. */
+  events: jsonb('events').$type<EvaluationEvent[]>().notNull(),
   actor: text('actor').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 });
@@ -644,6 +657,12 @@ export const evaluationComparisons = pgTable('evaluation_comparisons', {
     .references(() => configurations.id),
   leftRunId: uuid('left_run_id').references(() => runs.id, { onDelete: 'set null' }),
   rightRunId: uuid('right_run_id').references(() => runs.id, { onDelete: 'set null' }),
+  leftSessionId: uuid('left_session_id').references((): AnyPgColumn => agentSessions.id, {
+    onDelete: 'set null',
+  }),
+  rightSessionId: uuid('right_session_id').references((): AnyPgColumn => agentSessions.id, {
+    onDelete: 'set null',
+  }),
   status: text('status').$type<EvaluationComparisonStatus>().notNull().default('queued'),
   actor: text('actor').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
@@ -683,6 +702,8 @@ export const agentSessions = pgTable(
     summary: text('summary').notNull().default(''),
     contextFrom: integer('context_from').notNull().default(1),
     nextSeq: integer('next_seq').notNull().default(1),
+    /** The answer the model is writing now. Empty once the step is saved. */
+    preview: text('preview').notNull().default(''),
     report: text('report'),
     wakeAt: timestamp('wake_at', { withTimezone: true }),
     wakeReason: text('wake_reason'),
@@ -705,6 +726,9 @@ export const agentSessions = pgTable(
     uniqueIndex('agent_sessions_mission_idx')
       .on(table.agentId)
       .where(sql`${table.kind} = 'mission'`),
+    uniqueIndex('agent_sessions_admin_chat_idx')
+      .on(table.agentId, table.actor)
+      .where(sql`${table.kind} = 'admin_chat' AND ${table.status} <> 'ended'`),
     index('agent_sessions_agent_idx').on(table.agentId, table.createdAt.desc()),
   ],
 );
@@ -719,8 +743,34 @@ export const sessionEntries = pgTable(
     kind: text('kind').$type<'events' | 'assistant' | 'tools'>().notNull(),
     message: jsonb('message').$type<ModelMessage>().notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    /** The version it ran on. A mission and a chat outlive theirs. */
+    configurationId: uuid('configuration_id').references(() => configurations.id, {
+      onDelete: 'set null',
+    }),
   },
   (table) => [primaryKey({ columns: [table.sessionId, table.seq] })],
+);
+
+/** Changes an agent suggested in a chat. Only an administrator applies one. */
+export const configurationProposals = pgTable(
+  'configuration_proposals',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    sessionId: uuid('session_id')
+      .notNull()
+      .references(() => agentSessions.id, { onDelete: 'cascade' }),
+    /** The assistant entry that made the suggestion. */
+    seq: integer('seq').notNull(),
+    callKey: text('call_key').notNull().unique(),
+    baseConfigurationId: uuid('base_configuration_id')
+      .notNull()
+      .references(() => configurations.id, { onDelete: 'cascade' }),
+    changes: jsonb('changes').$type<ChatConfigChanges>().notNull(),
+    review: jsonb('review').$type<ChatConfigReview>(),
+    reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index('configuration_proposals_session_idx').on(table.sessionId, table.seq)],
 );
 
 export const sessionInbox = pgTable(

@@ -6,12 +6,7 @@ import { z } from 'zod';
 
 import { checkOrigin, requireAdmin } from '@/lib/auth';
 import { cadenceSchema, scheduleText } from '@/lib/runtime/schedules/cadence';
-import {
-  messageMission,
-  moveSchedule,
-  persistSchedule,
-  removeSchedule,
-} from '@/lib/server/mission';
+import { moveSchedule, persistSchedule, removeSchedule, sendToMission } from '@/lib/server/mission';
 
 const message = z.object({ agentId: z.uuid(), text: z.string().trim().min(1).max(16_000) });
 
@@ -20,7 +15,7 @@ export async function sendMissionMessage(form: FormData) {
   const actor = await requireAdmin();
   const parsed = message.safeParse(Object.fromEntries(form));
   if (!parsed.success) return { error: 'Write a message of up to 16,000 characters.' };
-  const result = await messageMission(actor, parsed.data.agentId, parsed.data.text);
+  const result = await sendToMission(actor, parsed.data.agentId, parsed.data.text);
   revalidatePath(`/agents/${parsed.data.agentId}`);
   return result;
 }

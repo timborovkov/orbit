@@ -192,8 +192,8 @@ test('template copies, independent versions, encrypted keys and durable manual r
       .locator('.playground-conversation')
       .getByText('No OpenRouter credential available.', { exact: false }),
   ).toBeVisible({ timeout: 15000 });
-  await expect(page.getByText('Working on it. This can take a minute…')).toBeHidden();
-  await expect(versionPicker).toContainText('Version 1 · John');
+  await expect(page.getByText('Working on it…')).toBeHidden();
+  await expect(page.getByText('Brief version 1', { exact: false })).toBeVisible();
   const transcript = page.locator('#simulation').getByRole('log');
   await page.setViewportSize({ width: 1080, height: 1600 });
   const originalHeight = await transcript.evaluate((element) => element.clientHeight);
@@ -204,18 +204,13 @@ test('template copies, independent versions, encrypted keys and durable manual r
   await expect(page.getByLabel(/^Message or post/)).toBeInViewport({ ratio: 1 });
   await capturePage(page, 'test-results/agent-Playground-portrait.png');
   await page.setViewportSize({ width: 1440, height: 900 });
-  await openWorkspaceTab(page, /^History/);
-  const runSummary = page.locator('#history .run-detail > summary').filter({ hasText: input });
-  await expect(runSummary.getByText('Failed', { exact: true })).toBeVisible({ timeout: 30000 });
-  await runSummary.click();
-  await expect(
-    page.locator('#history').getByText('No OpenRouter credential available.', { exact: false }),
-  ).toBeVisible();
   await page.reload();
-  await openWorkspaceTab(page, /^History/);
-  await runSummary.click();
+  await openWorkspaceTab(page, 'Try it out');
+  await page.getByText('Earlier tries', { exact: true }).click();
+  await page.getByRole('button', { name: /^Can you help me with product setup/ }).click();
+  await expect(transcript.getByText(input, { exact: true })).toBeVisible();
   await expect(
-    page.locator('#history .run-content').getByText(input, { exact: true }),
+    transcript.getByText('No OpenRouter credential available.', { exact: false }),
   ).toBeVisible();
   await openWorkspaceTab(page, 'Settings');
   await openAccessSection(page, 'AI model');

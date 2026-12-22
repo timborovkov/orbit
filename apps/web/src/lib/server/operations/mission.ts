@@ -7,9 +7,9 @@ import type { Schedule } from '@/lib/runtime/schedules/store';
 import {
   getMission,
   getSchedules,
-  messageMission,
   persistSchedule,
   removeSchedule,
+  sendToMission,
 } from '@/lib/server/mission';
 import {
   defineOperation,
@@ -99,7 +99,7 @@ export const missionOperations = [
     output: message,
     input: z.object({ agentId, text: z.string().trim().min(1).max(16_000) }),
     async handler(target, { actor }) {
-      return settle(await messageMission(actor, target.agentId, target.text));
+      return settle(await sendToMission(actor, target.agentId, target.text));
     },
   }),
   defineOperation({

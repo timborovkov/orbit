@@ -1,8 +1,10 @@
+import { evaluationResults } from '@/lib/runtime/evaluation';
 import { actionsTools } from '@/lib/runtime/sessions/tools/actions';
 import { browserTools } from '@/lib/runtime/sessions/tools/browser';
 import { chatTools } from '@/lib/runtime/sessions/tools/chat';
 import { coreTools } from '@/lib/runtime/sessions/tools/core';
 import { emailTools } from '@/lib/runtime/sessions/tools/email';
+import { evaluationTools } from '@/lib/runtime/sessions/tools/evaluation';
 import { knowledgeTools } from '@/lib/runtime/sessions/tools/knowledge';
 import { mcpTools } from '@/lib/runtime/sessions/tools/mcp';
 import { memoryTools } from '@/lib/runtime/sessions/tools/memory';
@@ -38,12 +40,14 @@ export interface Toolbox {
 
 /** Everything this session can use. The gateway still decides each call that leaves it. */
 export async function loadTools(context: ToolContext): Promise<Toolbox> {
+  const recorded = await evaluationResults(context.session);
   const loaded = await Promise.all(sources.map(async (source) => await source(context)));
   const boxes = loaded.map((entry) =>
     'tools' in entry ? entry : { tools: entry, close: () => Promise.resolve() },
   );
+  const tools = boxes.flatMap((box) => box.tools);
   return {
-    tools: boxes.flatMap(({ tools }) => tools),
+    tools: recorded ? evaluationTools(tools, recorded, context.agent.enabledTools) : tools,
     close: async () => {
       await Promise.allSettled(boxes.map(({ close }) => close()));
     },

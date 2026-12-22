@@ -26,6 +26,11 @@ const optionalTables = [
   'browser_steps',
   'browser_sites',
   'do_not_contact',
+  'agent_sessions',
+  'session_entries',
+  'session_inbox',
+  'session_tool_calls',
+  'configuration_proposals',
 ];
 
 /** Truncate dependent tables together when a fixture runs against either feature schema. */

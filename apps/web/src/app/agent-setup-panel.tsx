@@ -116,7 +116,7 @@ export function AgentSetupPanel({
         <p>
           {liveBlocker?.startsWith('The newest evaluation')
             ? liveBlocker
-            : `Give ${agentName} a real example and read what it writes. It needs one finished run on the current brief before it can go live.`}
+            : `Give ${agentName} a real example and read what it writes. It needs one finished try on the current brief before it can go live.`}
         </p>
         <Button asChild>
           <Link href={`${base}?tab=playground`}>

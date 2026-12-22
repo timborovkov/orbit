@@ -3208,42 +3208,29 @@ p.routine-note a {
   gap: 16px;
   max-width: 52rem;
 }
-.mission-log > .decisions,
 .schedules > .decisions {
   width: 100%;
 }
-.mission-log h3,
 .schedules h3 {
   margin: 12px 0 0;
   font-size: 0.9375rem;
   font-weight: 600;
 }
-.mission-log-text,
+.schedule-text,
 .agent-plan-text {
   overflow-wrap: anywhere;
   white-space: pre-wrap;
   font-size: 0.9375rem;
   line-height: 1.6;
 }
-.decision > .mission-log-text {
+.decision > .schedule-text {
   margin-top: 8px;
 }
-.decision > .run-detail {
-  max-width: none;
-}
-.decision > .mission-log-text + .run-detail {
-  margin-top: 12px;
-}
-.mission-log-part pre {
-  max-height: 20rem;
-  margin: 4px 0 12px;
-  padding: 10px 14px;
-  overflow: auto;
-  border-radius: 8px;
-  background: var(--subtle);
-  font-size: 0.8125rem;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+.mission-log-entries {
+  display: grid;
+  gap: 20px;
+  width: 100%;
+  min-width: 0;
 }
 .decision > .schedule-actions {
   margin-top: 10px;

@@ -5,6 +5,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import postgres from 'postgres';
 
+import { completeTry } from './completed-try';
+
 import './shim-server-only';
 
 import * as rest from '@/app/api/v1/[...path]/route';
@@ -267,14 +269,13 @@ test('an operate token pauses and resumes; a refused transition is a 409', async
 });
 
 test('an admin token switches lifecycle, the global pause and budgets, audited as the token', async () => {
-  await sql`UPDATE simulation_runs SET status = 'failed' WHERE id = ${runId}`;
   const early = await call('PUT', `/agents/${agentId}/lifecycle`, {
     scope: 'admin',
     body: { lifecycle: 'live' },
   });
   expect(early.status).toBe(409);
-  expect(early.body.error.message).toContain('has not completed a run');
-  await sql`UPDATE simulation_runs SET status = 'completed' WHERE id = ${runId}`;
+  expect(early.body.error.message).toContain('has not been checked');
+  await completeTry(sql, agentId);
   const live = await call('PUT', `/agents/${agentId}/lifecycle`, {
     scope: 'admin',
     body: { lifecycle: 'live' },

@@ -47,7 +47,7 @@ const endings: Record<Session['kind'], string> = {
   mission:
     'This is your mission session. It lasts as long as you do. Work towards the mission, using what arrives in your inbox and what you find yourself. When nothing useful is left to do now, call sleep with the time you want to look again; an event wakes you earlier. Do not stay awake to wait. Text you write without a tool call is a private note that nobody receives.',
   admin_chat:
-    'This is a private conversation with your administrator. Answer them in plain text without a tool call. External writes are not sent from here.',
+    'This is a private conversation with your administrator, beside your mission session, which does the real work. Look that work up with your tools before you explain it, and separate what you proposed from what is confirmed. Answer in plain text without a tool call. External writes are not sent from here. Keep this conversation out of what you pass to outside tools. You cannot change your configuration, only suggest a change that your administrator reviews.',
   evaluation:
     'This is an evaluation. External writes are recorded, not sent. When you have done what the event calls for, answer in plain text without a tool call.',
   playground:
