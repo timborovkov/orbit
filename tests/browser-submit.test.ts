@@ -1,4 +1,4 @@
-import { afterAll, expect, test } from 'bun:test';
+import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
 
 import postgres from 'postgres';
@@ -23,7 +23,14 @@ const agents: string[] = [];
 const events: string[] = [];
 const workerId = `browser-submit-${randomUUID()}`;
 
+let pausedBefore = false;
+beforeAll(async () => {
+  const [controls] = await sql`select paused from controls where id = 1`;
+  pausedBefore = controls.paused;
+  await sql`update controls set paused = false where id = 1`;
+});
 afterAll(async () => {
+  await sql`update controls set paused = ${pausedBefore} where id = 1`;
   for (const id of agents) {
     await sql`delete from outbound_actions where agent_id = ${id}`;
     await sql`delete from policy_decisions where agent_id = ${id}`;
