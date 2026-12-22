@@ -1,5 +1,6 @@
 import { inArray } from 'drizzle-orm';
 
+import { type Cadence, nextOccurrence } from '@/lib/runtime/schedules/cadence';
 import {
   agentSchedules,
   agentSessions,
@@ -18,6 +19,7 @@ import {
 import type { SeedModule } from '@/lib/seed/types';
 
 const HOUR = 60 * 60 * 1000;
+const weekly: Cadence = { every: 'week', days: [1], time: '09:00' };
 
 /** The ongoing work of John, who practises, and Sarah, who is live. Maya is paused and has none. */
 export const missionModule: SeedModule = {
@@ -162,8 +164,8 @@ export const missionModule: SeedModule = {
         agentId: DEMO_AGENTS.john,
         owner: 'administrator',
         text: 'Review last week’s conversations and write down what worked.',
-        cadence: { every: 'week', days: [1], time: '09:00' },
-        nextAt: hours(72),
+        cadence: weekly,
+        nextAt: nextOccurrence(weekly, now, 'UTC'),
         createdBy: DEMO_ACTOR,
       },
       {

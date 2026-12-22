@@ -56,8 +56,8 @@ export function SchedulesWorkbench({
           {!canAcceptBackgroundWork(lifecycle) &&
             ' They wait while it is paused, and each comes once when you resume it.'}
         </p>
-        <ScheduleDialog {...agent}>Add a reminder</ScheduleDialog>
       </div>
+      <ScheduleDialog {...agent}>Add a reminder</ScheduleDialog>
       <h3>Yours</h3>
       {administrator.length ? (
         <Reminders schedules={administrator} agent={agent} />

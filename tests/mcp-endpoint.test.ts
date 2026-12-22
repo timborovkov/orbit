@@ -255,6 +255,8 @@ test('read tools never return credentials or secret-bearing fields', async () =>
   const inputs: Record<string, Record<string, unknown>[]> = {
     list_agents: [{}],
     get_agent: [{ agentId }],
+    get_agent_plan: [{ agentId }],
+    list_schedules: [{ agentId }],
     list_agent_runs: [{ agentId }],
     get_run: [{ agentId, runId }],
     list_conversations: [

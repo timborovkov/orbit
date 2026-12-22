@@ -250,6 +250,8 @@ export async function getRoutineBoard(agentId: string, now: Date) {
 }
 export type RoutineBoard = Awaited<ReturnType<typeof getRoutineBoard>>;
 
+const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
 /** The next reminders and wake-ups of every agent that is working. */
 export async function getComingUp() {
   await requireAdmin();
@@ -278,7 +280,7 @@ export async function getComingUp() {
     agent: row.agent,
     practising: row.lifecycle !== 'live',
     at: new Date(row.at),
-    text: plainTextSnippet(row.text ?? '', 120) || 'Looks at its work again',
+    text: sentence(plainTextSnippet(row.text ?? '', 120)) || 'Looks at its work again',
     href: `/agents/${row.agent_id}?tab=${row.kind === 'schedule' ? 'schedules' : 'overview'}`,
   }));
 }
