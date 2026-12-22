@@ -93,8 +93,11 @@ test('Try it out keeps a try over a reload and shows what the agent did', async 
   await page.getByText('Plan and notes', { exact: true }).click();
   await expect(page.getByRole('region', { name: 'Plan' })).toContainText('Explain the reset link.');
   await page.getByText('Save as evaluation case', { exact: true }).click();
-  await page.getByRole('button', { name: 'Save as case', exact: true }).click();
-  await expect(page.getByText('Saved as evaluation case.')).toBeVisible();
+  await page.getByRole('button', { name: 'Save as a test case', exact: true }).click();
+  const saved = page.getByRole('dialog', { name: 'Save as a test case' });
+  await saved.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(saved).toBeHidden();
+  await expect(page.getByText('Saved. You find it in Settings, Test cases.')).toBeVisible();
 
   await page.getByRole('button', { name: 'Start over', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'What might someone ask?' })).toBeVisible();

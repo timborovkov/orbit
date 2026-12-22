@@ -4,6 +4,7 @@ import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 
 import { requireAdmin } from '@/lib/auth';
 import { db } from '@/lib/db';
+import { readableEvent } from '@/lib/readable-event';
 import { channelAdapter, channelItemHref, channelLabel } from '@/lib/runtime/channels/registry';
 import {
   agents,
@@ -28,6 +29,15 @@ const caseSourceJoin = and(
 
 const versionNumber = (id: AnyPgColumn) =>
   sql<number>`(select version from agent_configurations where id = ${id})`;
+
+/** What the agent was given, as a person would read it. */
+const given = (events: { source: string; body: string }[]) =>
+  events
+    .map(readableEvent)
+    .map(({ from, subject, body }) =>
+      [from && `From ${from}`, subject, body].filter(Boolean).join('\n'),
+    )
+    .join('\n\n');
 
 export async function listEvaluationWorkspace(agentId?: string, caseId?: string) {
   await requireAdmin();
@@ -88,7 +98,7 @@ export async function listEvaluationWorkspace(agentId?: string, caseId?: string)
       const id = row.sourceChannel ?? channelAdapter(row.sourceKind)?.id;
       return {
         ...row,
-        input: events.map(({ body }) => body).join('\n\n'),
+        input: given(events),
         sourceLabel: id ? channelLabel(id) : 'Try-out',
         externalSourceHref: channelItemHref(sourceProvider, sourceProviderId),
       };
@@ -176,6 +186,7 @@ export async function getEvaluationComparison(comparisonId: string) {
 
   return {
     comparison,
+    input: given(comparison.caseEvents),
     sourceLabel: channelId ? channelLabel(channelId) : 'Try-out',
     externalSourceHref: channelItemHref(comparison.sourceProvider, comparison.sourceProviderId),
     preferDraftAnswer: channelId === 'email',

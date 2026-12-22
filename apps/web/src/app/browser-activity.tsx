@@ -40,8 +40,9 @@ export async function BrowserActivity({ agentId }: { agentId: string }) {
   ];
   const labels = new Map(liveSites.map(({ site, label }) => [site, label]));
   const visits = [...Map.groupBy(steps, (step) => step.sessionId ?? step.id).values()];
+  const now = new Date().toISOString();
   return (
-    <Clock now={new Date().toISOString()}>
+    <Clock now={now}>
       <BrowserNotices agentId={agentId} workspace={workspace} />
       {liveSites.length > 0 && (
         <Group title="Live view">

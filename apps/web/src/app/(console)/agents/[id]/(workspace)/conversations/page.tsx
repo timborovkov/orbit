@@ -175,8 +175,9 @@ export default async function AgentConversationsPage({
   const [view, views] = await Promise.all([getAgent(id), getConversationViews(id)]);
   if (!view) notFound();
   const conversation = opened(view, search);
+  const now = new Date().toISOString();
   return (
-    <Clock now={new Date().toISOString()}>
+    <Clock now={now}>
       <div className="conversations-page">
         {conversation ??
           (Object.values(views).some(Boolean) ? (

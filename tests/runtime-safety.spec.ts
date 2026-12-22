@@ -93,7 +93,7 @@ test('lifecycle controls, budgets and run states on desktop and mobile', async (
   await capturePage(page, 'test-results/runtime-access-mobile.png');
 
   await openAgentPlace(page, 'history');
-  await expect(page.getByRole('heading', { name: 'History', level: 2, exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Older work', exact: true })).toBeVisible();
   await expect(page.getByText('No earlier work.', { exact: false })).toBeVisible();
   await page.setViewportSize({ width: 1440, height: 900 });
   await capturePage(page, 'test-results/runtime-history-desktop.png');

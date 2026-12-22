@@ -14,8 +14,9 @@ export default async function IntroductionsPage({
   const { page: value } = await searchParams;
   const page = z.coerce.number().int().min(1).max(100_000).safeParse(value).data ?? 1;
   const { rows, hasOlder } = await listIntroductions(page);
+  const now = new Date().toISOString();
   return (
-    <Clock now={new Date().toISOString()}>
+    <Clock now={now}>
       {rows.length ? (
         <ListRows label="Introductions">
           {rows.map((row) => (

@@ -8,6 +8,14 @@ const post = z.object({
   postId: z.string().optional(),
   threadId: z.string().optional(),
 });
+/** How an email was handed over before agents had an ongoing log. Old test cases keep it. */
+const earlierEmail = z.object({
+  currentMessage: z.object({
+    subject: z.string().optional(),
+    body: z.string(),
+    sender: z.string().optional(),
+  }),
+});
 const emailHead =
   /^From: (.+)\n(?:(Warning from Orbit: .+)\n)?Subject: (.*)\nmessageId: ([\da-f-]{36})\nthreadId: ([\da-f-]{36})\n\n/;
 
@@ -42,7 +50,10 @@ export function readableEvent({ source, body }: { source: string; body: string }
   }
   if (!body.startsWith('{')) return { body };
   try {
-    const { text, author, from, postId, threadId } = post.parse(JSON.parse(body));
+    const json: unknown = JSON.parse(body);
+    const earlier = earlierEmail.safeParse(json).data?.currentMessage;
+    if (earlier) return known(earlier.body, { from: earlier.sender, subject: earlier.subject });
+    const { text, author, from, postId, threadId } = post.parse(json);
     const username = (author ?? from)?.username;
     return known(text, { from: username && `@${username}`, post: postId, thread: threadId });
   } catch {

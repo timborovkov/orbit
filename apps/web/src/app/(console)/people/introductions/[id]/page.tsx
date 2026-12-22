@@ -157,8 +157,9 @@ export default async function IntroductionPage({ params }: { params: Promise<{ i
   if (!introduction) notFound();
   const [first, second] = introduction.parties;
   const blocked = Boolean(introduction.blockedReason) && !introduction.canLinkFounderEmail;
+  const now = new Date().toISOString();
   return (
-    <Clock now={new Date().toISOString()}>
+    <Clock now={now}>
       <main className="workspace-main people-workspace person-record" id="main" tabIndex={-1}>
         <PageHeading
           title={`${first.name} and ${second.name}`}

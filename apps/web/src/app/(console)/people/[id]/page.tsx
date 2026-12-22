@@ -372,8 +372,9 @@ export default async function PersonPage({
   if (!('name' in person)) redirect(personHref(person.movedTo));
   const contact = contactOf(person);
 
+  const now = new Date().toISOString();
   return (
-    <Clock now={new Date().toISOString()}>
+    <Clock now={now}>
       <main className="workspace-main people-workspace person-record" id="main" tabIndex={-1}>
         <PageHeading
           title={person.name}

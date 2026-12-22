@@ -18,8 +18,9 @@ export default async function EvaluationComparisonPage({
   const detail = await getEvaluationComparison(id);
   if (!detail) notFound();
 
+  const now = new Date().toISOString();
   return (
-    <Clock now={new Date().toISOString()}>
+    <Clock now={now}>
       <main className="workspace-main" id="main" tabIndex={-1}>
         <EvaluationComparisonView detail={detail} />
       </main>

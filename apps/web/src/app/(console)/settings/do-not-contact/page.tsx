@@ -18,8 +18,9 @@ export default async function DoNotContactPage({
 }) {
   const query = searchText((await searchParams).q);
   const { entries, total } = await listDoNotContact(query);
+  const now = new Date().toISOString();
   return (
-    <Clock now={new Date().toISOString()}>
+    <Clock now={now}>
       <main className="workspace-main" id="main" tabIndex={-1}>
         <PageHeading
           title="Do not contact"

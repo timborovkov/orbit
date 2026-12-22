@@ -19,8 +19,9 @@ export default async function AgentSentPage({
   const [{ id }, search] = await Promise.all([params, searchParams]);
   const page = z.coerce.number().int().min(1).max(100_000).safeParse(search.page).data ?? 1;
   const { items, more } = await getSentFeed(id, page);
+  const now = new Date().toISOString();
   return (
-    <Clock now={new Date().toISOString()}>
+    <Clock now={now}>
       {items.length > 0 ? (
         <ActivityFeed items={items} label="What it sent" />
       ) : (

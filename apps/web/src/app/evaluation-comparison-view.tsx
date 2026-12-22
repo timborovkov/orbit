@@ -92,9 +92,7 @@ export function EvaluationComparisonView({ detail }: { detail: Detail }) {
       />
       <section className="evaluation-shared-input" aria-label="What they were given">
         <h2>What they were given</h2>
-        <p className="preserve-text">
-          {detail.comparison.caseEvents.map(({ body }) => body).join('\n\n')}
-        </p>
+        <p className="preserve-text">{detail.input}</p>
         {detail.externalSourceHref && (
           <ExternalLink className="person-source-link" href={detail.externalSourceHref}>
             View original on {sourceLabel}

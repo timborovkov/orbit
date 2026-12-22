@@ -88,33 +88,18 @@ export function XReplyDecision({ agentId, draft }: { agentId: string; draft: Dra
 
   return (
     <form className="reply-decision" onSubmit={submit} aria-busy={busy}>
-      {editing ? (
-        <Textarea
-          id={`draft-${draft.id}`}
-          aria-label="Edit the reply"
-          value={edited}
-          rows={5}
-          required
-          onChange={(event) => {
-            setEdited(event.target.value);
-          }}
-        />
-      ) : (
-        <p className="conversation-text">{body}</p>
-      )}
-      {!valid && text.trim() && <p role="status">A reply can have up to 25,000 characters.</p>}
-      {draft.siblingsPosted > 0 && (
-        <label className="reply-blocked">
-          <input
-            type="checkbox"
-            checked={!mustConfirm}
-            onChange={(event) => {
-              setAcknowledged(event.target.checked ? draft.siblingsPosted : 0);
-            }}
-          />
-          You already replied to this post. Post another reply anyway.
-        </label>
-      )}
+      <ReplyText
+        id={`draft-${draft.id}`}
+        body={body}
+        edited={edited}
+        valid={valid}
+        onChange={setEdited}
+      />
+      <RepliedBefore
+        posted={draft.siblingsPosted}
+        confirmed={!mustConfirm}
+        onConfirm={setAcknowledged}
+      />
       {error && (
         <p role="alert" className="form-error">
           {error}
@@ -163,27 +148,100 @@ export function XReplyDecision({ agentId, draft }: { agentId: string; draft: Dra
         </Button>
         {!editing && (
           <>
-            <Button
-              size="sm"
-              type="button"
-              variant="ghost"
-              onClick={async () => {
-                try {
-                  await navigator.clipboard.writeText(text);
-                  toast('Copied');
-                } catch {
-                  // Without the clipboard the text is opened, where it can be selected.
-                  setEdited(body);
-                }
+            <CopyButton
+              text={text}
+              onFail={() => {
+                // Without the clipboard the text is opened, where it can be selected.
+                setEdited(body);
               }}
-            >
-              <Copy size={14} aria-hidden="true" /> Copy
-            </Button>
+            />
             <RejectPanel draft={draft} disabled={busy} send={send} />
           </>
         )}
       </div>
     </form>
+  );
+}
+
+function ReplyText({
+  id,
+  body,
+  edited,
+  valid,
+  onChange,
+}: {
+  id: string;
+  body: string;
+  edited?: string;
+  valid: boolean;
+  onChange: (text: string) => void;
+}) {
+  return (
+    <>
+      {edited === undefined ? (
+        <p className="conversation-text">{body}</p>
+      ) : (
+        <Textarea
+          id={id}
+          aria-label="Edit the reply"
+          value={edited}
+          rows={5}
+          required
+          onChange={(event) => {
+            onChange(event.target.value);
+          }}
+        />
+      )}
+      {!valid && (edited ?? body).trim() && (
+        <p role="status">A reply can have up to 25,000 characters.</p>
+      )}
+    </>
+  );
+}
+
+/** Two replies to one post look automatic, so a second one needs a clear yes. */
+function RepliedBefore({
+  posted,
+  confirmed,
+  onConfirm,
+}: {
+  posted: number;
+  confirmed: boolean;
+  onConfirm: (posted: number) => void;
+}) {
+  if (!posted) return null;
+  return (
+    <label className="reply-blocked">
+      <input
+        type="checkbox"
+        checked={confirmed}
+        onChange={(event) => {
+          onConfirm(event.target.checked ? posted : 0);
+        }}
+      />
+      You already replied to this post. Post another reply anyway.
+    </label>
+  );
+}
+
+function CopyButton({ text, onFail }: { text: string; onFail: () => void }) {
+  const { toast } = useToast();
+  return (
+    <Button
+      size="sm"
+      type="button"
+      variant="ghost"
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(text);
+          toast('Copied');
+        } catch {
+          onFail();
+        }
+      }}
+    >
+      <Copy size={14} aria-hidden="true" /> Copy
+    </Button>
   );
 }
 

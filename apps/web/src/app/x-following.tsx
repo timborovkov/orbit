@@ -8,10 +8,8 @@ import type { RoutineSetting } from '@/lib/runtime/routines/settings';
 import { followingSettings } from '@/lib/runtime/x/following/settings';
 import { followingList } from '@/lib/server/following';
 
-const day = (value: string) =>
-  new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeZone: 'UTC' }).format(
-    new Date(value),
-  );
+const days = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeZone: 'UTC' });
+const day = (value: string) => days.format(new Date(value));
 
 /** The accounts an agent follows on X, with its reason for each one it chose. */
 export async function FollowingList({

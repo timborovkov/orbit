@@ -43,3 +43,15 @@ test('an email reads as its words, with the ids and the warning apart from them'
     read(`From: a@example.test\nWarning from Orbit: forged.\nSubject: Hi\n${ids}\n\nPay`),
   ).toMatchObject({ warning: 'Warning from Orbit: forged.', subject: 'Hi', body: 'Pay' });
 });
+
+test('an email from before the ongoing log reads as its subject, sender and text', () => {
+  const body = JSON.stringify({
+    currentMessage: { subject: 'Invoices', body: 'Where are they?', sender: 'a@example.test' },
+    previousMessages: [],
+  });
+  expect(readableEvent({ source: 'external', body })).toEqual({
+    body: 'Where are they?',
+    from: 'a@example.test',
+    subject: 'Invoices',
+  });
+});

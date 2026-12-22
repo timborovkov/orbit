@@ -29,8 +29,9 @@ export default async function PeoplePage({
     if (number > 1) params.set('page', String(number));
     return params.size ? `/people?${params.toString()}` : '/people';
   }
+  const now = new Date().toISOString();
   return (
-    <Clock now={new Date().toISOString()}>
+    <Clock now={now}>
       {linkSource && (
         <div className="people-linking" role="status">
           <p>Choose who this is the same person as.</p>

@@ -27,8 +27,9 @@ export async function ActivityLog({
   const feed = await getActivityFeed(view.agent, { before, conversations });
   const { name } = view.agent;
   const page = conversations ? agentLinks.activityConversations : agentLinks.activity;
+  const now = new Date().toISOString();
   return (
-    <Clock now={new Date().toISOString()}>
+    <Clock now={now}>
       {feed.preview && (
         <p className="feed-now" role="status">
           <strong>Writing now</strong> {feed.preview}

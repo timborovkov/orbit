@@ -260,10 +260,12 @@ test('John reviews a discovered X reply and sees its fixture delivery in History
     const step = page.locator(new URL(page.url()).hash);
     await expect(step).toBeInViewport();
     await expect(step.getByText('X reply', { exact: true })).toBeVisible();
-    await openAgentPlace(page, 'history');
-    const activity = page.getByRole('region', { name: 'What it sent' });
-    const outcome = activity.getByRole('listitem').filter({ hasText: 'Fixture X reply sent' });
-    await expect(outcome.getByText('Reply ID 90001')).toBeVisible();
+    await openAgentPlace(page, 'sent');
+    const activity = page.getByRole('main');
+    const outcome = activity.getByRole('listitem').filter({ hasText: draft });
+    await outcome.locator('summary').first().click();
+    await outcome.getByText('Details', { exact: true }).click();
+    await expect(outcome).toContainText('90001');
     await expect(outcome.getByRole('link', { name: 'See how it got here' })).toHaveAttribute(
       'href',
       origin!,
@@ -540,17 +542,19 @@ test('two X accounts expose isolated settings and a practice preview', async ({ 
     const entry = page.locator(new URL(origin!, page.url()).hash);
     await expect(entry).toBeInViewport();
     await expect(entry).toContainText(draft);
-    await openAgentPlace(page, 'history');
-    const delivery = page.getByRole('region', { name: 'What it sent' });
-    await expect(delivery.getByText('X post sent', { exact: true })).toBeVisible();
-    await expect(delivery.getByText('Post ID 95001', { exact: true })).toBeVisible();
+    await openAgentPlace(page, 'sent');
+    const delivery = page.getByRole('main').getByRole('listitem').filter({ hasText: draft });
+    await delivery.locator('summary').first().click();
     await expect(delivery.getByRole('link', { name: 'View published post on X' })).toHaveAttribute(
       'href',
       'https://x.com/i/web/status/95001',
     );
-    await expect(
-      delivery.getByRole('link', { name: 'See how it got here' }).first(),
-    ).toHaveAttribute('href', origin!);
+    await expect(delivery.getByRole('link', { name: 'See how it got here' })).toHaveAttribute(
+      'href',
+      origin!,
+    );
+    await delivery.getByText('Details', { exact: true }).click();
+    await expect(delivery).toContainText('95001');
     await screenshotToArtifacts(page, 'x-post-fixture-activity.png');
 
     await page.setViewportSize({ width: 390, height: 844 });

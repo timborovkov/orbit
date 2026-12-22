@@ -25,8 +25,9 @@ const ended = { expired: 'Expired', revoked: 'Revoked' };
 
 export default async function AccessPage() {
   const [tokens, grants] = await Promise.all([listApiTokens(), listOAuthGrants()]);
+  const now = new Date().toISOString();
   return (
-    <Clock now={new Date().toISOString()}>
+    <Clock now={now}>
       <main className="workspace-main" id="main" tabIndex={-1}>
         <PageHeading
           title="API access and apps"

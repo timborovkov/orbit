@@ -62,43 +62,11 @@ function EmailExchange({
 }) {
   const { draft, review, sendOutcome } = message;
   const answer = review?.draft ?? draft?.answer;
-  const failed = message.status === 'Failed';
+  const answered = Boolean(answer) || Boolean(sendOutcome);
   return (
     <>
-      <ConversationTurn
-        id={`message-${message.id}`}
-        who={message.sender}
-        at={message.receivedAt.toISOString()}
-        state={
-          answer || sendOutcome
-            ? undefined
-            : { label: message.status, tone: failed ? 'problem' : 'quiet' }
-        }
-      >
-        {message.senderAuthentication === 'fail' && (
-          <p className="conversation-warning" role="note">
-            Unverified sender. The sending domain’s checks failed, so this may not be from the
-            address shown.
-          </p>
-        )}
-        {subject && <p className="conversation-subject">{subject}</p>}
-        {message.body && <p className="conversation-text">{message.body}</p>}
-        {!sendOutcome && message.detail && <p className="muted">{message.detail}</p>}
-        {message.body && (
-          <SaveCaseForm
-            agentId={agent.id}
-            sourceKind="email"
-            sourceId={message.id}
-            defaultTitle={message.subject || message.body.slice(0, 80)}
-            trigger={
-              <button type="button" className="conversation-aside">
-                Save as a test case
-              </button>
-            }
-          />
-        )}
-      </ConversationTurn>
-      {(answer || sendOutcome) && (
+      <ReceivedEmail agentId={agent.id} message={message} subject={subject} answered={answered} />
+      {answered && (
         <ConversationTurn
           own
           id={review ? `answer-${review.intentId}` : undefined}
@@ -124,6 +92,54 @@ function EmailExchange({
         </ConversationTurn>
       )}
     </>
+  );
+}
+
+function ReceivedEmail({
+  agentId,
+  message,
+  subject,
+  answered,
+}: {
+  agentId: string;
+  message: Email;
+  subject: string | null;
+  answered: boolean;
+}) {
+  return (
+    <ConversationTurn
+      id={`message-${message.id}`}
+      who={message.sender}
+      at={message.receivedAt.toISOString()}
+      state={
+        answered
+          ? undefined
+          : { label: message.status, tone: message.status === 'Failed' ? 'problem' : 'quiet' }
+      }
+    >
+      {message.senderAuthentication === 'fail' && (
+        <p className="conversation-warning" role="note">
+          Unverified sender. The sending domain’s checks failed, so this may not be from the address
+          shown.
+        </p>
+      )}
+      {subject && <p className="conversation-subject">{subject}</p>}
+      {message.body && <p className="conversation-text">{message.body}</p>}
+      {!message.sendOutcome && message.detail && <p className="muted">{message.detail}</p>}
+      {message.body && (
+        <SaveCaseForm
+          agentId={agentId}
+          sourceKind="email"
+          sourceId={message.id}
+          defaultTitle={message.subject || message.body.slice(0, 80)}
+          trigger={
+            <button type="button" className="conversation-aside">
+              Save as a test case
+            </button>
+          }
+        />
+      )}
+    </ConversationTurn>
   );
 }
 

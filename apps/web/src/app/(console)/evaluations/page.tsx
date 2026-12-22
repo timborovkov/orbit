@@ -25,8 +25,9 @@ export default async function EvaluationsPage({
   const agent = agents.find(({ id }) => id === agentId);
   // The versions page asks to compare two versions on one of these cases.
   const comparing = agent && params.left && params.right;
+  const now = new Date().toISOString();
   return (
-    <Clock now={new Date().toISOString()}>
+    <Clock now={now}>
       <main className="workspace-main" id="main" tabIndex={-1}>
         <PageHeading
           title="Test cases"

@@ -120,12 +120,6 @@ export function channelAction(
     .find(({ action }) => action.type === type);
 }
 
-export function channelActivityActions() {
-  return [...channels.values()].flatMap(({ actions }) =>
-    (actions ?? []).filter(({ activity }) => activity).map(({ type }) => type),
-  );
-}
-
 /** Every action on a channel that an administrator can ask to see first. */
 export function channelGrantOptions() {
   const actions = [...channels.values()].flatMap((adapter) =>

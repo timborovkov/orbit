@@ -21,8 +21,9 @@ export default async function TestCasePage({ params }: { params: Promise<{ id: s
   const { cases, comparisons, versions } = await listEvaluationWorkspace(undefined, id);
   const testCase = cases[0];
   if (!testCase) notFound();
+  const now = new Date().toISOString();
   return (
-    <Clock now={new Date().toISOString()}>
+    <Clock now={now}>
       <main className="workspace-main person-record" id="main" tabIndex={-1}>
         <PageHeading
           title={testCase.title}

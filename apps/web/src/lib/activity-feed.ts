@@ -71,7 +71,7 @@ export interface FeedItem {
   turns?: FeedTurn[];
 }
 
-export const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const plainName = (name: string) => sentence(name.replaceAll(/[._:-]+/g, ' ').trim());
 const text = (value: unknown) => (typeof value === 'string' && value.trim() ? value : undefined);
 const recipientName = (recipient: string) => recipient.replace(/^\w+:/, '');

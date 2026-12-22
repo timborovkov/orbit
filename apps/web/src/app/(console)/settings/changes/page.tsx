@@ -26,8 +26,9 @@ export default async function ChangesPage({
     if (records) query.set('exact', '1');
     return `/settings/changes${query.size ? `?${query.toString()}` : ''}`;
   };
+  const now = new Date().toISOString();
   return (
-    <Clock now={new Date().toISOString()}>
+    <Clock now={now}>
       <main className="workspace-main" id="main" tabIndex={-1}>
         <PageHeading title="Recent changes" trail={[{ href: '/settings', label: 'Settings' }]} />
         {changes.length > 0 ? (

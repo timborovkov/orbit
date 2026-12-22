@@ -75,7 +75,7 @@ export function SkillPanel({ skill }: { skill?: Skill }) {
 
 function SkillFields({ skill }: { skill?: Skill }) {
   const [title, setTitle] = useState(skill?.title ?? '');
-  const [ownName, setOwnName] = useState(skill?.name);
+  const [typedName, setTypedName] = useState<string>();
   const [body, setBody] = useState(skill?.body ?? '');
   return (
     <>
@@ -140,9 +140,9 @@ function SkillFields({ skill }: { skill?: Skill }) {
             maxLength={80}
             pattern="[a-z0-9][a-z0-9_\-]{0,79}"
             aria-describedby="skill-name-hint"
-            value={ownName ?? (title ? slugifyTitle(title) : '')}
+            value={typedName ?? skill?.name ?? (title ? slugifyTitle(title) : '')}
             onChange={(event) => {
-              setOwnName(event.target.value);
+              setTypedName(event.target.value);
             }}
           />
           <FieldDescription id="skill-name-hint">
