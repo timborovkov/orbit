@@ -12,7 +12,6 @@ import { persistApprovalTools } from '@/lib/server/lifecycle-mutations';
 import {
   persistBrowserTaskGrant,
   persistChannelGrant,
-  persistCommitmentGrant,
   persistConsentRequirements,
   persistFeedGrant,
   recordConsent,
@@ -144,19 +143,6 @@ export async function saveBrowserTaskGrant(form: FormData) {
   if (!parsed.success) return { error: 'Choose a valid browsing permission.' };
   const { agentId, enabled } = parsed.data;
   const result = await persistBrowserTaskGrant(actor, agentId, enabled === 'true');
-  revalidatePath(`/agents/${agentId}`);
-  return result;
-}
-
-export async function saveCommitmentGrant(form: FormData) {
-  await checkOrigin();
-  const actor = await requireAdmin();
-  const parsed = z
-    .object({ agentId: z.uuid(), type: z.string().max(80), enabled: z.enum(['true', 'false']) })
-    .safeParse(Object.fromEntries(form));
-  if (!parsed.success) return { error: 'Choose a valid commitment tool.' };
-  const { agentId, type, enabled } = parsed.data;
-  const result = await persistCommitmentGrant(actor, agentId, type, enabled === 'true');
   revalidatePath(`/agents/${agentId}`);
   return result;
 }

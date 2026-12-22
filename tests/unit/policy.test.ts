@@ -67,7 +67,7 @@ test('shadow and live suppress writes when adapters are absent', () => {
 });
 
 test('email.send waits in Shadow and where approvals say so, and allows after approval in Live', () => {
-  const email = { ...base, runChannel: 'email' };
+  const email = { ...base, runChannel: 'email', enabledTools: ['email.send'] };
   expect(
     evaluateActionForTest(email, { type: 'email.send', idempotencyKey: 'email-shadow' }).decision,
   ).toBe('needs-approval');
@@ -97,6 +97,13 @@ test('email.send waits in Shadow and where approvals say so, and allows after ap
       { skipApproval: true },
     ).decision,
   ).toBe('allow');
+  // An agent without any listed tool may use its other tools, but never send mail.
+  expect(
+    evaluateActionForTest(
+      { ...email, lifecycle: 'live', enabledTools: [] },
+      { type: 'email.send', idempotencyKey: 'email-not-granted' },
+    ).decision,
+  ).toBe('deny');
 });
 
 test('read-only tools can allow when budgets permit', () => {

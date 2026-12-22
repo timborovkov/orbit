@@ -1,5 +1,7 @@
 import 'server-only';
 
+import { randomUUID } from 'node:crypto';
+
 import { and, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 
 import { type AgentBudgets, budgetDefaults, budgetsSchema, parseBudgets } from '@/lib/budgets';
@@ -16,6 +18,7 @@ import { requirePrincipalScope } from '@/lib/principal';
 import { activeConfiguration, activeConfigurationId } from '@/lib/runtime/active-configuration';
 import { scheduleChannelWork } from '@/lib/runtime/channels/registry';
 import { configSchema } from '@/lib/runtime/config';
+import { startMission, tellMission } from '@/lib/runtime/sessions/mission';
 import {
   agents,
   agentSessions,
@@ -142,6 +145,17 @@ export async function persistLifecycle(
           .limit(1)
       ).at(0);
       if (version) await scheduleChannelWork(tx, agentId, configSchema.parse(version.config));
+      if (canAcceptBackgroundWork(agent.lifecycle))
+        await tellMission(tx, agentId, {
+          key: `lifecycle:${randomUUID()}`,
+          source: 'orbit',
+          type: 'lifecycle.changed',
+          body:
+            parsed.data === 'live'
+              ? 'Your administrator took you live. What you send now goes out, except where approval is required.'
+              : 'Your administrator moved you to practice. Nothing you send leaves Orbit now: it is recorded or waits for approval.',
+        });
+      else await startMission(tx, agentId);
     }
 
     return {

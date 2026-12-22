@@ -11,7 +11,7 @@ import { xReader, XReadLimitError } from '@/lib/runtime/x/reads';
 import { xPostId } from '@/lib/runtime/x/reply-input';
 import { resolveXBearerToken } from '@/lib/runtime/x/settings';
 import { compareSnowflake } from '@/lib/runtime/x/snowflake';
-import { lockXWork, readsXReplies, recordXPoll, xReadLimitResult } from '@/lib/runtime/x/work';
+import { lockXWork, recordXPoll, xReadLimitResult } from '@/lib/runtime/x/work';
 import { xReplyCredentials } from '@/lib/schema';
 
 const pollInterval = 15 * 60_000;
@@ -27,7 +27,7 @@ async function availableWork(tx: Parameters<typeof lockXWork>[0], job: JobRecord
   return work &&
     !work.connection.revokedAt &&
     canAcceptBackgroundWork(work.agent.lifecycle) &&
-    readsXReplies(work)
+    work.repliesEnabled
     ? work
     : undefined;
 }

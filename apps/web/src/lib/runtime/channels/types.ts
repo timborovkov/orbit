@@ -49,8 +49,6 @@ export interface ChannelAction {
   /** Retry only while a provider can still deduplicate an earlier attempt. */
   idempotencyWindowMs?: number;
   consentScope?: ConsentScope;
-  /** Existing channels may use an equivalent provider-specific agent grant. */
-  usesProviderGrant?: boolean;
   /** Compatibility for already-queued jobs and their workers. */
   jobType?: string;
   legacyReferences?: (

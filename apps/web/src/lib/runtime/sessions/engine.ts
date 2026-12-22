@@ -18,6 +18,7 @@ import {
   summaryRequest,
   systemPrompt,
 } from '@/lib/runtime/sessions/context';
+import { routineGuidance } from '@/lib/runtime/sessions/guidance';
 import { callSessionModel } from '@/lib/runtime/sessions/model';
 import {
   appendEntry,
@@ -106,7 +107,8 @@ async function work(
     signal,
   });
   try {
-    await takeSteps({ sessionId, token, slept, signal, options, config, tools });
+    const guidance = await routineGuidance(row.agent, config);
+    await takeSteps({ sessionId, token, slept, signal, options, config, guidance, tools });
   } finally {
     await close();
   }
@@ -119,6 +121,7 @@ async function takeSteps({
   signal,
   options,
   config,
+  guidance,
   tools,
 }: {
   sessionId: string;
@@ -127,6 +130,7 @@ async function takeSteps({
   signal: AbortSignal;
   options: EngineOptions;
   config: AgentConfig;
+  guidance: readonly string[];
   tools: readonly SessionTool[];
 }) {
   const deadline = Date.now() + TURN_MS;
@@ -160,7 +164,7 @@ async function takeSteps({
     let old: typeof entries = [];
     const reply = await callSessionModel({
       ...request,
-      system: systemPrompt(session, config),
+      system: systemPrompt(session, config, guidance),
       messages: buildMessages(session, entries, agentClock(agentTimeZone(config))),
       tools,
       onPreview:

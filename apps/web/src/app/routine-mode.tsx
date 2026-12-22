@@ -3,7 +3,6 @@
 import { useId, useOptimistic, useState, useTransition } from 'react';
 
 import { saveRoutine } from '@/actions/routines';
-import type { ActivityMode } from '@/app/routine-summary';
 import { type FormValues, withChanges } from '@/app/routine-values';
 import { useHydrated } from '@/app/use-hydrated';
 import {
@@ -16,8 +15,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { Button } from '@/components/ui/button';
 import { useToast } from '@/components/ui/toast';
+import type { ActivityMode } from '@/lib/routine-permissions';
 
 export type ModeOption = { value: ActivityMode; label: string; hint: string };
 
@@ -113,30 +112,5 @@ export function RoutineMode({
         </AlertDialogContent>
       </AlertDialog>
     </div>
-  );
-}
-
-/** Grants what a routine that is already on still lacks. */
-export function AllowRoutine({
-  title,
-  choice,
-  values,
-}: {
-  title: string;
-  choice: ActivityMode;
-  values: FormValues;
-}) {
-  const [pending, save] = useRoutineSave(values, title);
-  return (
-    <Button
-      type="button"
-      size="sm"
-      disabled={pending}
-      onClick={() => {
-        save(choice, 'allowed');
-      }}
-    >
-      Allow it
-    </Button>
   );
 }

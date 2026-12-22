@@ -32,6 +32,7 @@ import {
   MEMORY_SEARCH,
   memoryCaptureOrigin,
 } from '@/lib/runtime/memory/types';
+import { postLimitRefusal } from '@/lib/runtime/outbound/limits';
 import { crawlAllowed, publicPageUrl } from '@/lib/runtime/research/urls';
 import { routineActionPolicy } from '@/lib/runtime/routines/responses';
 import { countCompetingActiveRuns } from '@/lib/runtime/run-lanes';
@@ -297,17 +298,16 @@ function isMeteredLookup(type: string) {
 }
 
 /** An agent whose list names no native tool may use them all. */
-export function nativeToolGranted(enabledTools: readonly string[], type: string) {
+function nativeToolGranted(enabledTools: readonly string[], type: string) {
   // knowledge.search is opt-in and must not flip empty-list semantics for other native tools.
   const native = enabledTools.filter((tool) => {
-    const channelGrant = channelAction(tool)?.action;
     return (
       !isMeteredLookup(tool) &&
       tool !== KNOWLEDGE_SEARCH_TOOL &&
       tool !== X_ENGAGE_GRANT &&
       !isCommitmentTool(tool) &&
       !peopleGrant.safeParse(tool).success &&
-      (!channelGrant || channelGrant.usesProviderGrant)
+      !channelAction(tool)
     );
   });
   return !native.length || native.includes(type);
@@ -537,14 +537,10 @@ export function evaluateCandidate(
   ) {
     return { decision: 'deny', reasons: ['Action is unavailable for this run’s channel.'] };
   }
-  if (registered && !registered.action.usesProviderGrant && !ctx.enabledTools.includes(grant)) {
+  if (registered && !ctx.enabledTools.includes(grant)) {
     return { decision: 'deny', reasons: [`Tool ${grant} is not enabled for this agent.`] };
   }
-  if (
-    action.toolTargetRunId &&
-    !registered?.action.usesProviderGrant &&
-    !ctx.enabledTools.includes(grant)
-  )
+  if (action.toolTargetRunId && !ctx.enabledTools.includes(grant))
     return { decision: 'deny', reasons: ['The action is no longer granted to this agent.'] };
   const toolDenied = isMcp
     ? !mcpGranted
@@ -552,8 +548,7 @@ export function evaluateCandidate(
       ? false
       : meteredLookup || action.type === KNOWLEDGE_SEARCH_TOOL
         ? !readGranted && !ctx.enabledTools.includes(action.type)
-        : (!registered || registered.action.usesProviderGrant) &&
-          !nativeToolGranted(ctx.enabledTools, action.type);
+        : !registered && !nativeToolGranted(ctx.enabledTools, action.type);
   if (toolDenied) {
     reasons.push(`Tool ${action.type} is not enabled for this agent.`);
     return { decision: 'deny', reasons };
@@ -763,6 +758,8 @@ export async function authorizeAction(
             current.consentRequiredTools,
             action.payload,
           );
+    const limitFailure =
+      ctx.session && !action.readOnly ? await postLimitRefusal(tx, current.agentId, action) : null;
     const mcp = action.type.startsWith('mcp:') && action.readOnly ? action.mcp : undefined;
     const grant =
       mcp &&
@@ -835,7 +832,7 @@ export async function authorizeAction(
               routineAutomatic: routine.automatic && current.lifecycle === 'live',
               requiresReview: action.requiresReview || routine.requiresApproval,
             },
-            consentFailure,
+            consentFailure ?? limitFailure,
             mcpGranted,
           )
       : {

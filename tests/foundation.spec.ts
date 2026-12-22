@@ -390,9 +390,9 @@ test('agent directory filters and agent tasks can be reopened by URL', async ({ 
   await expect(page).toHaveURL(/tab=knowledge/);
   await page.reload();
   await expect(knowledge).toHaveAttribute('aria-selected', 'true');
-  await openWorkspaceTab(page, 'Follow-ups');
+  await openWorkspaceTab(page, 'History');
   await page.goBack();
-  await expect(page.getByRole('tab', { name: /^History/ })).toHaveAttribute(
+  await expect(page.getByRole('tab', { name: /^What it did/ })).toHaveAttribute(
     'aria-selected',
     'true',
   );

@@ -13,7 +13,7 @@ import { xPostId } from '@/lib/runtime/x/reply-input';
 import { xRetryAt } from '@/lib/runtime/x/reply-provider';
 import { compareSnowflake } from '@/lib/runtime/x/snowflake';
 import { quotedOriginalContext, xThreadPost } from '@/lib/runtime/x/thread-context';
-import { lockXWork, readsXReplies, recordXPoll, xReadLimitResult } from '@/lib/runtime/x/work';
+import { lockXWork, recordXPoll, xReadLimitResult } from '@/lib/runtime/x/work';
 import { xReplyCredentials } from '@/lib/schema';
 
 const mentionInterval = 15 * 60_000;
@@ -98,7 +98,7 @@ export async function processXMentions(job: JobRecord, signal: AbortSignal, fetc
   const snapshot = await db().transaction(async (tx) => {
     const work = await lockXWork(tx, job);
     if (!work) return;
-    if (!canAcceptBackgroundWork(work.agent.lifecycle) || !readsXReplies(work))
+    if (!canAcceptBackgroundWork(work.agent.lifecycle) || !work.repliesEnabled)
       return { waiting: true } as const;
     await deliverWaitingXArrivals(tx, work.agent.id, work.connection.userId);
     const credential = await getXUserToken(tx, work.agent.id);
@@ -156,7 +156,7 @@ export async function processXMentions(job: JobRecord, signal: AbortSignal, fetc
   return db().transaction(async (tx) => {
     const work = await lockXWork(tx, job);
     if (!work) return;
-    if (!canAcceptBackgroundWork(work.agent.lifecycle) || !readsXReplies(work)) return defer();
+    if (!canAcceptBackgroundWork(work.agent.lifecycle) || !work.repliesEnabled) return defer();
     const current = work.connection;
     if (
       current.mentionsSinceId !== connection.mentionsSinceId ||

@@ -11,7 +11,7 @@ import { xDmChannel } from '@/lib/runtime/channels/x-dm';
 import type { AgentConfig } from '@/lib/runtime/config';
 import type { ModelChannel } from '@/lib/runtime/model-profiles';
 import { CHANNEL_OUTBOUND_JOB } from '@/lib/runtime/outbound/types';
-import { DM_ACTION } from '@/lib/runtime/x/dm/input';
+import { X_ENGAGE_GRANT } from '@/lib/runtime/x/reply-input';
 import { isCatalogCapability } from '@/lib/treg';
 
 const channels = new Map<string, ChannelAdapter>();
@@ -140,16 +140,17 @@ export function channelActivityActions() {
   );
 }
 
+/** Every action on a channel that an administrator can ask to see first. */
 export function channelGrantOptions() {
-  return [...channels.values()].flatMap((adapter) =>
-    (adapter.actions ?? [])
-      .filter((action) => action.type !== DM_ACTION)
-      .map((action) => ({
-        type: action.type,
-        label: action.label ?? `${adapter.label} · ${action.type.slice(adapter.id.length + 1)}`,
-        alwaysRequiresApproval: action.alwaysRequiresApproval,
-      })),
+  const actions = [...channels.values()].flatMap((adapter) =>
+    (adapter.actions ?? []).map((action) => ({
+      type: action.type,
+      label: action.label ?? `${adapter.label} · ${action.type.slice(adapter.id.length + 1)}`,
+      alwaysRequiresApproval: action.alwaysRequiresApproval,
+    })),
   );
+  // Joining in uninvited is delivered as a reply, but it is allowed and reviewed on its own.
+  return [...actions, { type: X_ENGAGE_GRANT, label: 'X · engage', alwaysRequiresApproval: false }];
 }
 
 export function channelRunJobTypes(defaultType: string) {

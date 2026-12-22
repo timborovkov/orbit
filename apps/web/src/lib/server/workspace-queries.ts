@@ -518,7 +518,11 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
       })
       .from(agentMcpConnections)
       .where(eq(agentMcpConnections.agentId, id)),
-    db().select({ paused: controls.paused }).from(controls).where(eq(controls.id, 1)).limit(1),
+    db()
+      .select({ paused: controls.paused, approvalTools: controls.approvalTools })
+      .from(controls)
+      .where(eq(controls.id, 1))
+      .limit(1),
   ]);
 
   if (!current) return null;
@@ -597,6 +601,7 @@ export async function getAgentWorkspace(id: string, focusRunId?: string) {
     })),
     pendingApprovalCount: pendingApprovals,
     globalPaused: controlRows[0]?.paused ?? true,
+    workspaceApprovalTools: controlRows[0]?.approvalTools ?? [],
     consents,
     current,
     skillIds: skillRows.map((row) => row.skillId),

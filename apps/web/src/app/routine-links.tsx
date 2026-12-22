@@ -10,7 +10,7 @@ export function RoutineLine({ line }: { line: RoutineNext }) {
   if (typeof line === 'string') return line;
   return (
     <>
-      Next {line.next} <Moment at={line.at} as={line.next === 'post' ? 'sentence' : 'due'} />
+      Reminded <Moment at={line.at} as="sentence" />
     </>
   );
 }

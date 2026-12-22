@@ -3,7 +3,8 @@ import { expect, type Locator, type Page } from '@playwright/test';
 // Views that share an area only render their tab while that area is open.
 const areaViews: Record<string, string[]> = {
   Inbox: ['Approvals', 'X Reply Review', 'Email', 'X DMs'],
-  Activity: ['History', 'Follow-ups', 'Following', 'Browser'],
+  Routines: ['Schedules'],
+  Activity: ['What it did', 'History', 'Following', 'Browser'],
   Knowledge: ['Memory'],
 };
 

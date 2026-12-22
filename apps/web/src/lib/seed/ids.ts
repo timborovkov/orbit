@@ -116,31 +116,22 @@ export const DEMO_DISCOVERY_RUNS = {
 export const DEMO_SOURCE_EVENT_IDS = Object.values(DEMO_SOURCE_EVENTS);
 export const DEMO_DISCOVERY_RUN_IDS = Object.values(DEMO_DISCOVERY_RUNS);
 
-/** Durable follow-ups and their delayed jobs owned by the demo seed. */
-export const DEMO_FOLLOW_UPS = {
-  johnScheduled: '00000000-0000-4000-a920-000000000001',
-  sarahCompleted: '00000000-0000-4000-a920-000000000011',
-  sarahReplyReceived: '00000000-0000-4000-a920-000000000012',
+/** The missions of the demo agents and the reminders that wake them. */
+export const DEMO_MISSIONS = {
+  john: '00000000-0000-4000-a920-000000000001',
+  sarah: '00000000-0000-4000-a920-000000000011',
 } as const;
 
-export const DEMO_FOLLOW_UP_JOBS = {
-  johnScheduled: '00000000-0000-4000-a930-000000000001',
-  sarahCompleted: '00000000-0000-4000-a930-000000000011',
+export const DEMO_SCHEDULES = {
+  johnDemo: '00000000-0000-4000-a930-000000000001',
+  johnReview: '00000000-0000-4000-a930-000000000002',
+  sarahBilling: '00000000-0000-4000-a930-000000000011',
 } as const;
-
-export const DEMO_ACTIVITY = {
-  sarahFollowUpCompleted: '00000000-0000-4000-a940-000000000011',
-  sarahReplyReceived: '00000000-0000-4000-a940-000000000012',
-} as const;
-
-export const DEMO_FOLLOW_UP_IDS = Object.values(DEMO_FOLLOW_UPS);
-export const DEMO_FOLLOW_UP_JOB_IDS = Object.values(DEMO_FOLLOW_UP_JOBS);
-export const DEMO_ACTIVITY_IDS = Object.values(DEMO_ACTIVITY);
 
 /**
  * Evaluation cases and comparisons owned by the demo seed.
  * Uses a950–a970 so they never collide with email (a800), discovery (a900/a910),
- * or follow-ups (a920/a930/a940).
+ * or missions (a920/a930).
  */
 export const DEMO_EVAL_CASES = {
   johnPlayground: '00000000-0000-4000-a950-000000000001',

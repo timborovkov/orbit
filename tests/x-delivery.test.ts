@@ -357,6 +357,10 @@ test('one reply per post belongs to the account that wrote it', async () => {
   // Replying is switched off for a new account until an administrator allows it again.
   expect(await processXMentions(await check(second, X_MENTIONS_JOB), signal)).toBeDefined();
   expect(xApi.requests.filter(({ url }) => url.pathname.endsWith('/mentions'))).toHaveLength(0);
+  const [{ enabled_tools: afterSwitch }] =
+    await sql`SELECT enabled_tools FROM agents WHERE id=${agent.id}`;
+  expect(afterSwitch).not.toContain(X_REPLY_ACTION);
+  await sql`UPDATE agents SET enabled_tools=enabled_tools || ${sql.json([X_REPLY_ACTION])} WHERE id=${agent.id}`;
   await sql`UPDATE agent_configurations SET config=jsonb_set(config,'{routines,x.public-replies,enabled}','true')
     WHERE agent_id=${agent.id}`;
   xApi.answer = () => ({

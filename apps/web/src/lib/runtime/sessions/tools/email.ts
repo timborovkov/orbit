@@ -2,7 +2,6 @@ import { and, asc, desc, eq, inArray, isNotNull, or, type SQL, sql } from 'drizz
 import { z } from 'zod';
 
 import { db, type Tx } from '@/lib/db';
-import { nativeToolGranted } from '@/lib/policy/gateway';
 import { loginMail } from '@/lib/runtime/browser/codes';
 import { proposeReply } from '@/lib/runtime/email/replies';
 import { EMAIL_SEND_ACTION } from '@/lib/runtime/outbound/types';
@@ -171,6 +170,6 @@ export const emailTools: ToolSource = async ({ agent }) => {
   return [
     listThreads,
     readThread,
-    ...(nativeToolGranted(agent.enabledTools, EMAIL_SEND_ACTION) ? [reply] : []),
+    ...(agent.enabledTools.includes(EMAIL_SEND_ACTION) ? [reply] : []),
   ];
 };

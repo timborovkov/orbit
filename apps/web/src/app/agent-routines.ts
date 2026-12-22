@@ -30,6 +30,8 @@ export interface AgentRoutinesInput {
   xAccount: Awaited<ReturnType<typeof getXReplyConnection>>;
   emailAddress?: string;
   approvalTools: string[];
+  /** Actions that ask first for every agent of the workspace. */
+  workspaceApprovalTools: string[];
   enabledTools: string[];
   board: RoutineBoard;
 }
@@ -43,10 +45,11 @@ export function agentRoutines({
   xAccount,
   emailAddress,
   approvalTools,
+  workspaceApprovalTools,
   enabledTools,
   board,
 }: AgentRoutinesInput) {
-  const approvals = new Set(approvalTools);
+  const approvals = { own: new Set(approvalTools), workspace: new Set(workspaceApprovalTools) };
   const tools = new Set(enabledTools);
   return channelRoutines()
     .toSorted((a, b) => order.indexOf(a.id) - order.indexOf(b.id))
@@ -59,24 +62,23 @@ export function agentRoutines({
         approvals,
         tools,
       );
-      const planned = board.planned.filter((run) => run.routineId === routine.id);
+      const schedules = board.schedules.filter(({ routineId }) => routineId === routine.id);
       return {
         routine,
         state,
-        planned,
+        schedules,
         tone: state.problem
           ? ('problem' as const)
           : state.choice === 'off'
             ? ('off' as const)
             : ('on' as const),
-        line: routineLine(routine, state, planned, lifecycle),
+        line: routineLine(routine, state, schedules, lifecycle),
       };
     });
 }
 
 /** Where the thing a routine still needs can be given. */
-export function problemHref(agentId: string, { routine, state }: AgentRoutine) {
-  if (state.problem?.startsWith('Not allowed')) return routineHref(agentId, routine.id);
+export function problemHref(agentId: string, { routine }: AgentRoutine) {
   return `/agents/${agentId}?tab=${routine.id === EMAIL_REPLY_ROUTINE ? 'email-channel' : 'x-channel'}`;
 }
 
@@ -85,20 +87,19 @@ export function routineHref(agentId: string, id: string) {
 }
 
 /** What a routine does next: words, or a time that only the reader's clock can put in words. */
-export type RoutineNext = string | { next: 'post' | 'check'; at: string };
+export type RoutineNext = string | { at: string };
 
 function routineLine(
   routine: Routine,
   state: RoutineState,
-  planned: RoutineBoard['planned'],
+  schedules: RoutineBoard['schedules'],
   lifecycle: LifecycleState,
 ): RoutineNext {
   if (state.choice === 'off') return 'Off';
   if (state.problem) return state.problem;
   if (!canAcceptBackgroundWork(lifecycle)) return 'On hold while the agent is paused';
-  if (routine.id === EMAIL_REPLY_ROUTINE) return 'Answers as mail arrives';
-  const publishing = routine.id === X_PUBLISH_ROUTINE;
-  if (!planned.length) return publishing ? 'No regular posts' : 'Nothing planned yet';
-  if (planned.some((run) => run.running)) return 'Working on it now';
-  return { next: publishing ? 'post' : 'check', at: planned[0].at.toISOString() };
+  if (schedules.length) return { at: schedules[0].nextAt.toISOString() };
+  if (routine.trigger === 'inbound')
+    return state.choice === 'read' ? 'Reads what arrives' : 'Answers what arrives';
+  return 'When it sees a good moment';
 }

@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { ArrowRight, CircleCheck } from 'lucide-react';
 
 import { setAgentLifecycle } from '@/actions/lifecycle';
+import { AgentPlan } from '@/app/agent-plan';
 import { type AgentRoutine, problemHref, routineHref } from '@/app/agent-routines';
 import type { BudgetUsageView } from '@/app/budget-settings';
 import { Moment } from '@/app/moment';
@@ -229,40 +230,32 @@ function RecentRunsPanel({
     <section className="surface" aria-labelledby="agent-recent-heading">
       <div className="panel-heading">
         <h2 id="agent-recent-heading">Recent work</h2>
-        {runs.length > 0 && (
-          <Link className="text-action" href={`${base}?tab=history`}>
-            See all
-            <ArrowRight aria-hidden="true" size={14} />
-          </Link>
-        )}
+        <Link className="text-action" href={`${base}?tab=history`}>
+          See all
+          <ArrowRight aria-hidden="true" size={14} />
+        </Link>
       </div>
-      {runs.length ? (
-        <ul className="overview-runs" role="list">
-          {runs.slice(0, 6).map((run) => (
-            <li key={run.id}>
-              <Link href={`${base}?run=${run.id}`}>
-                <span className="overview-run-source">{run.channelName}</span>
-                <span className="overview-run-title">
-                  {plainTextSnippet(run.sourceTitle, 100) || 'Untitled'}
-                </span>
-                <span className="overview-run-state" data-state={run.displayStatus}>
-                  {runStatusLabel(run.displayStatus)}
-                </span>
-                <time
-                  dateTime={run.createdAt.toISOString()}
-                  title={formatUtcTimestamp(run.createdAt)}
-                >
-                  {formatAge(run.createdAt, now)} ago
-                </time>
-              </Link>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="panel-body muted">
-          No work yet. <Link href={`${base}?tab=playground`}>Give it something to try</Link>.
-        </p>
-      )}
+      <ul className="overview-runs" role="list">
+        {runs.slice(0, 6).map((run) => (
+          <li key={run.id}>
+            <Link href={`${base}?run=${run.id}`}>
+              <span className="overview-run-source">{run.channelName}</span>
+              <span className="overview-run-title">
+                {plainTextSnippet(run.sourceTitle, 100) || 'Untitled'}
+              </span>
+              <span className="overview-run-state" data-state={run.displayStatus}>
+                {runStatusLabel(run.displayStatus)}
+              </span>
+              <time
+                dateTime={run.createdAt.toISOString()}
+                title={formatUtcTimestamp(run.createdAt)}
+              >
+                {formatAge(run.createdAt, now)} ago
+              </time>
+            </Link>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }
@@ -275,39 +268,27 @@ interface UpNextItem {
   href: string;
 }
 
-/** What it will do at a known time. Checks happen all day, so the routines list shows those. */
-function upNext(
-  id: string,
-  base: string,
-  routines: AgentRoutine[],
-  board: RoutineBoard,
-  followUps: { id: string; subject: string; dueAt: Date }[],
-): UpNextItem[] {
-  const publishing = routines.find(({ routine }) => routine.id === X_PUBLISH_ROUTINE);
-  const posts = publishing?.tone === 'on' ? publishing.planned : [];
+const firstLine = (text: string) => plainTextSnippet(text, 90);
+
+/** What happens at a known time. When the agent itself wakes is part of its plan. */
+function upNext(id: string, base: string, board: RoutineBoard): UpNextItem[] {
   return [
-    ...posts
-      .filter((run) => !run.running)
-      .map((run) => ({
-        id: run.jobId,
-        at: run.at,
-        text: 'Writes a post',
-        detail: publishing?.state.summary ?? '',
-        href: routineHref(id, X_PUBLISH_ROUTINE),
-      })),
-    ...board.delayed.map((reply) => ({
-      id: reply.id,
-      at: reply.at,
-      text: `Answers ${reply.author ?? 'a message'}`,
-      detail: 'Waits in case they write more',
-      href: routineHref(id, reply.routine),
+    ...board.schedules.map((schedule) => ({
+      id: schedule.id,
+      at: schedule.nextAt,
+      text: firstLine(schedule.text),
+      detail: schedule.owner === 'administrator' ? 'Your reminder' : 'Its own reminder',
+      href: `${base}?tab=schedules`,
     })),
-    ...followUps.map((item) => ({
-      id: item.id,
-      at: item.dueAt,
-      text: item.subject,
-      detail: 'Follow-up',
-      href: `${base}?tab=follow-ups`,
+    ...board.delayed.map((action) => ({
+      id: action.id,
+      at: action.at,
+      text:
+        action.routine === X_PUBLISH_ROUTINE
+          ? 'Publishes a post'
+          : `Answers ${action.author ?? 'a message'}`,
+      detail: 'Written, and waits for its time',
+      href: routineHref(id, action.routine),
     })),
   ]
     .toSorted((a, b) => a.at.getTime() - b.at.getTime())
@@ -337,7 +318,7 @@ function UpNextPanel({ items, working }: { items: UpNextItem[]; working: boolean
       ) : (
         <p className="panel-body muted">
           {working
-            ? 'No posts or follow-ups are planned. It still answers what comes in.'
+            ? 'No reminders are set. It still answers what comes in.'
             : 'Nothing happens until you resume it.'}
         </p>
       )}
@@ -394,19 +375,16 @@ function UsagePanel({
   base,
   usage,
   budgets,
-  scheduledFollowUps,
 }: {
   base: string;
   usage: BudgetUsageView;
   budgets: AgentBudgets;
-  scheduledFollowUps: number;
 }) {
   const facts = [
     ['Spent today', spendLine(usage.day.spendMicros, budgets.dailySpendCents)],
     ['Spent this month', spendLine(usage.month.spendMicros, budgets.monthlySpendCents)],
     ['Messages and posts sent today', String(usage.day.outboundActions)],
     ['Working on now', String(usage.activeRuns)],
-    ['Follow-ups planned', String(scheduledFollowUps)],
   ];
   return (
     <section className="surface" aria-labelledby="agent-usage-heading">
@@ -446,7 +424,6 @@ export function AgentOverview({
   routines,
   board,
   failedKnowledge,
-  followUps,
   renderedAt,
 }: {
   id: string;
@@ -468,8 +445,6 @@ export function AgentOverview({
   routines: AgentRoutine[];
   board: RoutineBoard;
   failedKnowledge: number;
-  /** Those still to come. */
-  followUps: { id: string; subject: string; dueAt: Date }[];
   renderedAt: string;
 }) {
   const base = `/agents/${id}`;
@@ -487,7 +462,7 @@ export function AgentOverview({
     routines,
   });
   // A new agent has nothing to report, so its setup steps are the whole page.
-  if (setup && !runs.length)
+  if (setup && !runs.length && !board.mission)
     return (
       <div className="agent-overview agent-overview-new">
         {setup}
@@ -507,11 +482,12 @@ export function AgentOverview({
       <div className="agent-overview-grid">
         <div className="agent-overview-column">
           <AttentionPanel items={items} />
+          <AgentPlan id={id} name={name} mission={board.mission} lifecycle={lifecycle} />
           <UpNextPanel
-            items={upNext(id, base, routines, board, followUps)}
+            items={upNext(id, base, board)}
             working={canAcceptBackgroundWork(lifecycle)}
           />
-          <RecentRunsPanel base={base} runs={runs} now={now} />
+          {runs.length > 0 && <RecentRunsPanel base={base} runs={runs} now={now} />}
         </div>
         <div className="agent-overview-column">
           <RoutinesPanel
@@ -521,12 +497,7 @@ export function AgentOverview({
             runningVersion={runningVersion}
             routines={routines}
           />
-          <UsagePanel
-            base={base}
-            usage={usage}
-            budgets={budgets}
-            scheduledFollowUps={followUps.length}
-          />
+          <UsagePanel base={base} usage={usage} budgets={budgets} />
         </div>
       </div>
     </div>

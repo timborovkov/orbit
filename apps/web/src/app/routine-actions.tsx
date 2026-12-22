@@ -2,7 +2,7 @@
 
 import { type FormEvent, useState, useTransition } from 'react';
 
-import { changePlannedPostTime, checkRoutine } from '@/actions/routine-schedule';
+import { changeScheduleTime, sendMissionMessage } from '@/actions/mission';
 import { useHydrated } from '@/app/use-hydrated';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
@@ -12,13 +12,14 @@ import { useToast } from '@/components/ui/toast';
 
 type Action = (form: FormData) => Promise<{ error?: string; message?: string }>;
 
-function useAction() {
+export function useAction() {
   const { toast } = useToast();
   const [pending, startTransition] = useTransition();
-  function run(action: Action, fields: Record<string, string>, done?: () => void) {
+  function run(action: Action, fields: Record<string, string> | FormData, done?: () => void) {
     startTransition(async () => {
-      const form = new FormData();
-      for (const [name, value] of Object.entries(fields)) form.set(name, value);
+      const form = fields instanceof FormData ? fields : new FormData();
+      if (!(fields instanceof FormData))
+        for (const [name, value] of Object.entries(fields)) form.set(name, value);
       try {
         const result = await action(form);
         if (result.error) {
@@ -35,7 +36,16 @@ function useAction() {
   return [pending, run] as const;
 }
 
-export function CheckNow({ agentId, routineId }: { agentId: string; routineId: string }) {
+/** Asks the agent in a message. What comes of it follows the same rules as everything else. */
+export function AskRoutine({
+  agentId,
+  label,
+  text,
+}: {
+  agentId: string;
+  label: string;
+  text: string;
+}) {
   const [pending, run] = useAction();
   const hydrated = useHydrated();
   return (
@@ -45,27 +55,27 @@ export function CheckNow({ agentId, routineId }: { agentId: string; routineId: s
       size="sm"
       disabled={pending || !hydrated}
       onClick={() => {
-        run(checkRoutine, { agentId, routineId });
+        run(sendMissionMessage, { agentId, text });
       }}
     >
-      {pending ? 'Checking…' : 'Check now'}
+      {pending ? 'Asking…' : label}
     </Button>
   );
 }
 
 /** A local date and time as `datetime-local` holds it. */
-function localValue(at: Date) {
+export function localValue(at: Date) {
   return new Date(at.getTime() - at.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 }
 
-/** Moves or skips a single post. The rhythm itself is a setting. */
-export function ChangePostTime({
+/** Moves or skips a single time. How often it comes back stays as it is. */
+export function ChangeScheduleTime({
   agentId,
-  jobId,
+  scheduleId,
   at,
 }: {
   agentId: string;
-  jobId: string;
+  scheduleId: string;
   at: string;
 }) {
   const [open, setOpen] = useState(false);
@@ -78,7 +88,7 @@ export function ChangePostTime({
     event.preventDefault();
     const value = new FormData(event.currentTarget).get('time');
     if (typeof value === 'string' && value)
-      run(changePlannedPostTime, { agentId, jobId, at: new Date(value).toISOString() }, close);
+      run(changeScheduleTime, { agentId, scheduleId, at: new Date(value).toISOString() }, close);
   }
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -88,7 +98,7 @@ export function ChangePostTime({
         </Button>
       </DialogTrigger>
       <DialogContent className="setting-dialog" aria-describedby={undefined}>
-        <DialogTitle>When should it write this post?</DialogTitle>
+        <DialogTitle>When should it post?</DialogTitle>
         <form onSubmit={move}>
           <fieldset disabled={pending}>
             <Field>
@@ -101,9 +111,7 @@ export function ChangePostTime({
                 defaultValue={localValue(new Date(at))}
               />
             </Field>
-            <p className="muted">
-              Later posts follow from this one. To change the rhythm, use How often.
-            </p>
+            <p className="muted">This changes only the next time.</p>
           </fieldset>
           <div className="setting-dialog-footer">
             <Button
@@ -111,7 +119,7 @@ export function ChangePostTime({
               variant="ghost"
               disabled={pending}
               onClick={() => {
-                run(changePlannedPostTime, { agentId, jobId, skip: 'true' }, close);
+                run(changeScheduleTime, { agentId, scheduleId, at: 'skip' }, close);
               }}
             >
               Skip this one

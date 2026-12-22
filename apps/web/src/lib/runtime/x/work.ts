@@ -28,16 +28,6 @@ async function loadConnection(tx: Tx, agentId: string) {
   return connection;
 }
 
-/** Whether posts that address the account go to the agent. */
-export function readsXReplies({
-  agent,
-  repliesEnabled,
-}: Pick<NonNullable<Awaited<ReturnType<typeof lockXWork>>>, 'agent' | 'repliesEnabled'>) {
-  return (
-    repliesEnabled && (agent.manualXReplyReview || agent.enabledTools.includes(X_REPLY_ACTION))
-  );
-}
-
 /** Each check waits on its own while the agent has no use for it, and reads nothing meanwhile. */
 export async function scheduleXWork(tx: Tx, agentId: string, reset = false, only?: string) {
   const connection = await loadConnection(tx, agentId);

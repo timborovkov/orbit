@@ -1,6 +1,5 @@
 import {
   BookOpen,
-  CalendarClock,
   Cpu,
   Fingerprint,
   Globe,
@@ -91,13 +90,6 @@ export const settingsSections = [
     title: 'Web research',
     icon: Globe,
     terms: 'Firecrawl web search crawl seeds sources',
-  },
-  {
-    id: 'commitments',
-    category: abilities,
-    title: 'Follow-ups',
-    icon: CalendarClock,
-    terms: 'commitments reminder schedule wait for reply',
   },
   {
     id: 'consent',

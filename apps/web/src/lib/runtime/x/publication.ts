@@ -6,7 +6,7 @@ import type { ActionIntent, ChannelAction, OutboundRow } from '@/lib/runtime/cha
 import type { StoredAgentConfig } from '@/lib/runtime/config';
 import { configuredRoutine, X_PUBLISH_ROUTINE } from '@/lib/runtime/routines/settings';
 import type { OutboundProposal } from '@/lib/runtime/sessions/types';
-import { type EditorialPolicy, editorialRestriction } from '@/lib/runtime/x/editorial-policy';
+import type { EditorialPolicy } from '@/lib/runtime/x/editorial-policy';
 import { getXUserToken, markXTokenRevoked } from '@/lib/runtime/x/oauth';
 import { parsePublication, X_POST_ACTION } from '@/lib/runtime/x/publication-input';
 import { sendPublication } from '@/lib/runtime/x/rich-publication';
@@ -149,41 +149,6 @@ export const prepareXPublication: ChannelAction['prepareDelivery'] = async (
   const { policy, config } = await publishingSettings(tx, intent.agentId);
   const changed = await guidanceChanged(tx, intent, connection, config);
   if (changed) return { error: changed };
-  if (policy) {
-    const activityAt =
-      sql<Date>`coalesce(${outboundActions.threadStartedAt}, ${outboundActions.dispatchedAt})`.mapWith(
-        outboundActions.dispatchedAt,
-      );
-    const recent = await tx
-      .select({ at: activityAt })
-      .from(outboundActions)
-      .innerJoin(actionIntents, eq(actionIntents.id, outboundActions.intentId))
-      .where(
-        and(
-          eq(outboundActions.agentId, outbound.agentId),
-          eq(outboundActions.actionType, X_POST_ACTION),
-          ne(outboundActions.id, outbound.id),
-          sql`${actionIntents.payload}->>'accountId' = ${connection.userId}`,
-          sql`${activityAt} >= now() - interval '8 days'`,
-          or(
-            isNotNull(outboundActions.threadStartedAt),
-            eq(outboundActions.status, 'sent'),
-            eq(outboundActions.status, 'sending'),
-            and(
-              eq(outboundActions.status, 'failed'),
-              isNotNull(outboundActions.dispatchAttempt),
-              sql`${outboundActions.providerResult}->>'status' IS NULL`,
-            ),
-          ),
-        ),
-      );
-    const reason = editorialRestriction(
-      policy,
-      recent.flatMap(({ at }) => (at ? [at] : [])),
-      new Date(),
-    );
-    if (reason) return { error: reason, deferUntil: new Date(Date.now() + 15 * 60000) };
-  }
   const draft = parsePublication(outbound.body, intent.payload.richDraft === true);
   if (!draft) return { error: 'The saved X post is invalid.' };
   const formatError = unavailableFormat(draft.format, policy, connection);

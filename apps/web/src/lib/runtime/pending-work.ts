@@ -8,23 +8,13 @@ import {
   reconcileEvaluations,
 } from '@/lib/runtime/evaluation';
 import {
-  finalizeFailedFollowUpJob,
-  FOLLOW_UP_JOB_TYPE,
-  processFollowUpJob,
-  reconcileDeadFollowUpJobs,
-  skipScheduledFollowUpsForLifecycle,
-} from '@/lib/runtime/follow-ups/process';
-import {
   processWebCrawl,
   reconcileDeadWebCrawls,
   requestCrawlCancellation,
 } from '@/lib/runtime/research/crawls';
 import { runSession } from '@/lib/runtime/sessions/engine';
-import {
-  abandonSession,
-  endSessionsForStop,
-  reconcileSessions,
-} from '@/lib/runtime/sessions/store';
+import { reconcileMissions } from '@/lib/runtime/sessions/mission';
+import { abandonSession, endSessionsForStop } from '@/lib/runtime/sessions/store';
 import { SESSION_JOB_TYPE } from '@/lib/runtime/sessions/types';
 import {
   abandonTregResults,
@@ -64,7 +54,7 @@ export const pendingWork: readonly PendingWorkDefinition[] = [
         await abandonSession(job.payload.sessionId, job.id);
     },
     async reconcile() {
-      await reconcileSessions();
+      await reconcileMissions();
       await reconcileEvaluations();
     },
     async finalizeLifecycle(tx, { agentId, lifecycle }) {
@@ -81,15 +71,6 @@ export const pendingWork: readonly PendingWorkDefinition[] = [
     },
     reconcile: () => reconcileTregResults(),
     finalizeLifecycle: (tx, { agentId }) => abandonTregResults(tx, agentId),
-  },
-  {
-    type: FOLLOW_UP_JOB_TYPE,
-    handle: processFollowUpJob,
-    onDeadLetter: (job, reason) =>
-      finalizeFailedFollowUpJob(job.payload, reason, { attempts: job.attempts }),
-    reconcile: reconcileDeadFollowUpJobs,
-    finalizeLifecycle: (tx, { agentId, lifecycle }) =>
-      skipScheduledFollowUpsForLifecycle(agentId, lifecycle, tx),
   },
   {
     type: WEB_CRAWL_JOB,

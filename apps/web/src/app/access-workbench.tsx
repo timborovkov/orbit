@@ -2,7 +2,6 @@
 
 import type { ReactNode } from 'react';
 
-import { saveCommitmentGrant } from '@/actions/policy';
 import { saveConfiguration } from '@/actions/workspace';
 import { AccessPanel } from '@/app/access-panel';
 import { AgentSettingsNav, useSettingsSection } from '@/app/agent-settings-nav';
@@ -13,7 +12,6 @@ import { type ModelEditorOptions, ModelProfilesEditor } from '@/app/model-profil
 import { ConsentSettings, ReviewSettings } from '@/app/policy-settings';
 import { ResearchAccess } from '@/app/research-access';
 import { McpPicker, type McpPickerConnection, SkillPicker } from '@/app/resource-pickers';
-import { SettingSwitch } from '@/app/setting-switch';
 import { ToolExceptions } from '@/app/tool-exceptions';
 import { TregAccess } from '@/app/treg-access';
 import { WorkspaceForm } from '@/app/workspace-form';
@@ -21,7 +19,6 @@ import type { AgentBudgets } from '@/lib/budgets';
 import type { LifecycleState } from '@/lib/lifecycle';
 import { mcpToolId } from '@/lib/mcp-allowlist';
 import type { ConsentScope } from '@/lib/policy/scopes';
-import { commitmentGrants, type CommitmentTool } from '@/lib/runtime/follow-ups/types';
 import type { ModelProfiles } from '@/lib/runtime/model-profiles';
 import type { OpenRouterKeySource } from '@/lib/runtime/openrouter-key';
 import { accessSectionPanelHidden } from '@/lib/runtime/playground-ui';
@@ -30,12 +27,6 @@ import type { getAgentWorkspace } from '@/lib/server/workspace-queries';
 import { startingTools } from '@/lib/starting-tools';
 
 type Workspace = NonNullable<Awaited<ReturnType<typeof getAgentWorkspace>>>;
-
-const commitmentCopy: Record<CommitmentTool, string> = {
-  'commitments.schedule_follow_up':
-    'Sets itself a reminder, for example to check in again next week.',
-  'commitments.wait_for_reply': 'Watches for an answer and picks the conversation up again.',
-};
 
 export function AccessWorkbench({
   agentId,
@@ -53,7 +44,6 @@ export function AccessWorkbench({
   modelOptions,
   configurationId,
   enabledTools,
-  enabledCommitmentTools,
   consentRequiredTools,
   consents,
   recipientSettings,
@@ -61,7 +51,6 @@ export function AccessWorkbench({
   keySource,
   tregKeySource,
   tregGrants,
-  mailboxEnabled,
   tregActivity,
   tregCaps,
   toolExceptions,
@@ -86,7 +75,6 @@ export function AccessWorkbench({
   modelOptions: ModelEditorOptions;
   configurationId: string;
   enabledTools: string[];
-  enabledCommitmentTools: CommitmentTool[];
   channelActions: Parameters<typeof ReviewSettings>[0]['channelActions'];
   consentRequiredTools: ConsentScope[];
   consents: Workspace['consents'];
@@ -96,7 +84,6 @@ export function AccessWorkbench({
   tregKeySource: Workspace['tregKeySource'];
   toolExceptions: Workspace['agent']['toolExceptions'];
   toolAccessRevision: number;
-  mailboxEnabled: boolean;
   tregActivity: Workspace['tregActivity'];
   tregGrants: Workspace['tregGrants'];
   tregCaps: { day: number | null; month: number | null };
@@ -109,7 +96,6 @@ export function AccessWorkbench({
   const attachedSkills = new Set(skillIds);
   const active = useSettingsSection();
 
-  const commitmentToolSet = new Set(enabledCommitmentTools);
   const panels: Record<(typeof sections)[number]['id'], ReactNode> = {
     lifecycle: <LifecycleControls agentId={agentId} lifecycle={lifecycle} />,
     budgets: <BudgetSettings agentId={agentId} budgets={budgets} usage={usage} />,
@@ -126,29 +112,6 @@ export function AccessWorkbench({
         approvalSpendCents={approvalSpendCents}
         channelActions={channelActions}
       />
-    ),
-    commitments: (
-      <section className="access-workbench space-y-4" aria-labelledby="commitment-permissions">
-        <div className="editor-section-heading">
-          <h2 id="commitment-permissions">Follow-ups</h2>
-          <p className="muted">
-            Let {agentName} come back to a conversation later by itself. What it wants to send then
-            waits in Approvals.
-          </p>
-        </div>
-        <div className="setting-list">
-          {commitmentGrants.map(({ type, label }) => (
-            <SettingSwitch
-              key={type}
-              action={saveCommitmentGrant}
-              fields={{ agentId, type }}
-              enabled={commitmentToolSet.has(type)}
-              title={label}
-              description={commitmentCopy[type]}
-            />
-          ))}
-        </div>
-      </section>
     ),
     consent: (
       <ConsentSettings
@@ -183,9 +146,7 @@ export function AccessWorkbench({
         tools={[
           ...new Set([
             ...enabledTools,
-            ...enabledCommitmentTools,
             ...(recipientSettings.selected ? ['people.introduce'] : []),
-            ...(mailboxEnabled ? ['email.send'] : []),
             'memory.search',
             'memory.capture',
             'history.search',

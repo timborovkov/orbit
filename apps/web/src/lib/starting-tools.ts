@@ -2,6 +2,7 @@ import { tregOperations } from '@/lib/treg';
 
 export const startingTools: Record<string, string> = {
   ...tregOperations,
+  'email.send': 'Reply to email',
   'email.introduction': 'Email an agreed introduction',
   'social.feed': 'Scroll the connected social account’s home feed',
   'browser.task': 'Use its own browser on the sites you add',
@@ -12,8 +13,6 @@ export const startingTools: Record<string, string> = {
   'knowledge.search': 'Search knowledge',
   'people.search': 'Search Orbit people',
   'people.introduce': 'Propose an introduction',
-  'commitments.schedule_follow_up': 'Schedule a follow-up',
-  'commitments.wait_for_reply': 'Wait for a reply',
   'x.follow': 'Propose following an X account',
   'x.unfollow': 'Propose unfollowing an X account',
   'x.post': 'Publish an X post',

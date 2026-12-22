@@ -3,7 +3,7 @@ import { z } from 'zod';
 
 import { db } from '@/lib/db';
 import { chatConfigChanges, reviewableChatConfig } from '@/lib/runtime/chat-config-proposal';
-import { postToMission } from '@/lib/runtime/sessions/store';
+import { messageMission } from '@/lib/runtime/sessions/mission';
 import { type Session, sessionTool, type ToolSource } from '@/lib/runtime/sessions/types';
 import {
   actionIntents,
@@ -249,7 +249,7 @@ const readRuns = sessionTool({
 
 const words = (text: string) => text.replace(/\s+/g, ' ').trim().toLowerCase();
 
-const messageMission = sessionTool({
+const passToMission = sessionTool({
   name: 'message_mission',
   description:
     'Pass one message from your administrator in this chat to your mission session, which acts on it as their instruction. Only when they ask you to pass something on or to do something in your real work. Quote words from that message; Orbit delivers the whole message as they wrote it.',
@@ -280,19 +280,20 @@ const messageMission = sessionTool({
       return {
         result: { error: 'Your administrator did not write that here. Quote them exactly.' },
       };
-    const posted = await db().transaction((tx) =>
-      postToMission(tx, session.agentId, {
+    const sent = await db().transaction((tx) =>
+      messageMission(tx, session.agentId, {
         // One message reaches the mission once, however often it is passed on.
         key: `chat:${session.id}:${message.at.toISOString()}`,
-        source: 'administrator',
-        type: 'message',
-        body: `${session.actor} wrote this in the private chat with you at ${message.at.toISOString()}:\n\n${message.body}`,
+        actor: session.actor,
+        body: `${session.actor} wrote this in the private chat with you at ${message.at.toISOString()}:
+
+${message.body}`,
       }),
     );
-    if (posted === 'ended') return noMission;
+    if ('error' in sent) return { result: { error: sent.error } };
     return {
       result: {
-        status: posted === 'posted' ? 'delivered' : 'already delivered',
+        status: sent.posted === 'posted' ? 'delivered' : 'already delivered',
         message: message.body,
       },
     };
@@ -308,6 +309,6 @@ export const chatTools: ToolSource = ({ session }) =>
         listActions,
         readRuns,
         proposeConfigurationChange,
-        messageMission,
+        passToMission,
       ]
     : [];

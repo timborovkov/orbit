@@ -102,6 +102,16 @@ beforeAll(async () => {
       ${encrypt(plaintextSecrets[4])})
   `;
   await sql`
+    INSERT INTO agent_sessions(agent_id, configuration_id, kind, simulated, objective, status, plan,
+      notes, wake_reason, actor)
+    VALUES (${agentId}, ${version.id}, 'mission', false, '', 'sleeping', 'Answer founders', ${injection},
+      ${injection}, 'test')
+  `;
+  await sql`
+    INSERT INTO agent_schedules(agent_id, owner, text, next_at, created_by)
+    VALUES (${agentId}, 'agent', ${injection}, now() + interval '1 day', 'test')
+  `;
+  await sql`
     INSERT INTO simulation_runs(id, agent_id, configuration_id, origin, input, status, result, actor,
       expires_at, finished_at)
     VALUES (${runId}, ${agentId}, ${version.id}, 'playground', ${injection}, 'completed',
@@ -245,6 +255,16 @@ test('read tools return view data with external text marked untrusted', async ()
     notes: { untrusted: true, text: injection },
     entries: [{ content: { untrusted: true, text: injection } }],
   });
+  const plan = await call(client, 'get_agent_plan', { agentId });
+  expect(plan.structuredContent).toMatchObject({
+    status: 'sleeping',
+    notes: { untrusted: true, text: injection },
+    wakeReason: { untrusted: true, text: injection },
+  });
+  const schedules = await call(client, 'list_schedules', { agentId });
+  expect(schedules.structuredContent?.schedules).toEqual([
+    expect.objectContaining({ owner: 'agent', text: { untrusted: true, text: injection } }),
+  ]);
   const missing = await call(client, 'get_agent', { agentId: randomUUID() });
   expect(missing).toMatchObject({ isError: true, content: [{ text: 'Agent not found.' }] });
   await client.close();
@@ -255,6 +275,8 @@ test('read tools never return credentials or secret-bearing fields', async () =>
   const inputs: Record<string, Record<string, unknown>[]> = {
     list_agents: [{}],
     get_agent: [{ agentId }],
+    get_agent_plan: [{ agentId }],
+    list_schedules: [{ agentId }],
     list_agent_runs: [{ agentId }],
     get_run: [{ agentId, runId }],
     list_conversations: [

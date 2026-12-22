@@ -551,16 +551,6 @@ export async function abandonSession(id: string, jobId: string) {
   await closeSession(id, { error: 'The worker could not continue this session.' }, { jobId });
 }
 
-/** Called with the agent locked, when it goes from paused or stopped to an active lifecycle. */
-export async function startMission(tx: Tx, agentId: string) {
-  await postToMission(tx, agentId, {
-    key: `started:${randomUUID()}`,
-    source: 'orbit',
-    type: 'agent.started',
-    body: 'Your administrator started you. Look at your mission and plan, and carry on.',
-  });
-}
-
 /** Queue open sessions whose job is gone: after a resume, or after a worker let one go. */
 export async function reconcileSessions() {
   const orphans = await db()

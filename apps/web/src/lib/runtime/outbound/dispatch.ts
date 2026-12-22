@@ -5,18 +5,42 @@ import { enqueueJob } from '@/lib/queue/jobs';
 import { channelAction } from '@/lib/runtime/channels/registry';
 import type { ActionIntent } from '@/lib/runtime/channels/types';
 import { INTRODUCTION_REVIEW } from '@/lib/runtime/introductions/types';
+import { limitDelay } from '@/lib/runtime/outbound/limits';
 import { CHANNEL_OUTBOUND_JOB, type OutboundActionStatus } from '@/lib/runtime/outbound/types';
 import { inboundJobPriority, routineActionPolicy } from '@/lib/runtime/routines/responses';
 import { reportAction } from '@/lib/runtime/sessions/store';
 import { manualXReplyBlocksDelivery } from '@/lib/runtime/x/manual-reply-review';
 import { actionIntents, outboundActions } from '@/lib/schema';
 
-/** Sessions carry their own earliest delivery time. Runs take it from their routine. */
+type DeliveryTiming = Awaited<ReturnType<typeof routineActionPolicy>> & {
+  eligibleAt?: Date;
+  /** What a delivery waits for, once it is due to go out. */
+  waitingFor?: string;
+};
+
+/** When an action may leave: after the response delay, and within the administrator's limits. */
 export async function deliveryTiming(
   tx: Tx,
   intent: ActionIntent,
-): Promise<Awaited<ReturnType<typeof routineActionPolicy>> & { eligibleAt?: Date }> {
-  if (intent.sessionId) return { eligibleAt: intent.notBefore ?? undefined };
+  outbound?: Pick<typeof outboundActions.$inferSelect, 'id' | 'threadStartedAt'>,
+): Promise<DeliveryTiming> {
+  if (intent.sessionId) {
+    // A thread that has begun is finished.
+    if (outbound?.threadStartedAt) return {};
+    const now = new Date();
+    const due = intent.notBefore && intent.notBefore > now ? intent.notBefore : undefined;
+    const held = await limitDelay(
+      tx,
+      intent.agentId,
+      { type: intent.actionType, payload: intent.payload },
+      outbound?.id,
+      due,
+    );
+    return {
+      eligibleAt: held?.until ?? due,
+      waitingFor: held?.reason ?? 'Waiting for the response delay.',
+    };
+  }
   const timing = await routineActionPolicy(tx, {
     agentId: intent.agentId,
     type: intent.actionType,
@@ -97,7 +121,7 @@ export async function enqueueOutbound(
   const job = await enqueueJob(tx, {
     type: adapter.jobType ?? CHANNEL_OUTBOUND_JOB,
     availableAt: timing.eligibleAt,
-    priority: timing.eligibleAt ? inboundJobPriority : undefined,
+    priority: timing.eligibleAt || intent.notBefore ? inboundJobPriority : undefined,
     payload: {
       outboundId: outbound.id,
       intentId: intent.id,

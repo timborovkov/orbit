@@ -276,7 +276,8 @@ test('answers and uninvited replies are allowed separately, whatever the agent c
   expect((await call(joining, 'x_reply', { postId: other, ...text })).result).toMatchObject({
     status: 'queued',
   });
-  // Mentions are only read for an agent that may answer them.
+  // Reading what arrives has its own switch.
+  await sql`UPDATE x_reply_credentials SET mentions_enabled=false WHERE agent_id=${joining.id}`;
   xApi.requests = [];
   await receiveMention(joining, author);
   expect(xApi.requests).toHaveLength(0);
@@ -375,6 +376,7 @@ test('replies in the agent’s own threads reach its inbox', async () => {
 test('nothing is read for an agent that is paused or has no use for it', async () => {
   const paused = await seed({ tools: ['x.reply'], lifecycle: 'paused' });
   const posting = await seed({ tools: ['x.post'], scopes: ['follows.read', 'follows.write'] });
+  await sql`UPDATE x_reply_credentials SET mentions_enabled=false WHERE agent_id=${posting.id}`;
   for (const agent of [paused, posting]) {
     await processXMentions(await check(agent, X_MENTIONS_JOB), signal);
     await processXOwnReplies(await check(agent, X_OWN_REPLIES_JOB), signal);
