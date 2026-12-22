@@ -29,10 +29,15 @@ import {
   loadBrowserProfile,
   resolveBrowserSite,
   saveBrowserProfile,
+  setBrowserAccountStatus,
 } from '@/lib/runtime/browser/store';
 import { performBrowserWork } from '@/lib/runtime/browser/work';
 import { encryptSecret } from '@/lib/runtime/secrets';
-import { removeBrowserAccount } from '@/lib/server/browser-mutations';
+import {
+  removeBrowserAccount,
+  saveBrowserAccount,
+  saveBrowserSite,
+} from '@/lib/server/browser-mutations';
 
 // Real Chromium, the real session guards and real PostgreSQL. X and Reddit are local HTTPS
 // fixtures reached through a test egress proxy; `received` is what actually got to the "site".
@@ -1368,6 +1373,126 @@ test('log-in stops typing a password the site keeps rejecting', async () => {
     await session.close(false);
   }
 }, 30_000);
+
+test('a password that did not work is not tried again until an administrator acts', async () => {
+  const id = await agent();
+  await addedSite(id, 'example.com', 'read');
+  await sql`update browser_sites set home_url = 'https://example.com/rejects' where agent_id = ${id}`;
+  await sql`update agents set enabled_tools = '["browser.task"]',
+    budgets = ${sql.json({ ...budgetDefaults, dailySpendCents: null, monthlySpendCents: null })}
+    where id = ${id}`;
+  await sql`insert into agent_configurations (agent_id, version, config, actor)
+    select ${id}, 1, config || '{"name":"Held"}', ${actor} from templates where id = 'sales'`;
+  const login = {
+    agentId: id,
+    site: 'example.com',
+    username: 'fixture-forum',
+    handle: 'fixture_forum',
+    removeTotp: false,
+    disclosed: true,
+  };
+  await saveBrowserAccount(actor, { ...login, password: 'rejected' });
+  const saved = async () => (await loadBrowserAccount(id, 'example.com'))!;
+  const key = process.env.OPENROUTER_API_KEY;
+  process.env.OPENROUTER_API_KEY = 'test-key';
+  let calls = 0;
+  type Turn = { name: string; input: Record<string, unknown> }[] | 'cut off';
+  const visit = (...turns: Turn[]) => {
+    const cutOff = turns.indexOf('cut off');
+    const model = scriptedModel(turns.filter((turn) => turn !== 'cut off'));
+    calls = 0;
+    return performBrowserWork({
+      agentId: id,
+      site: 'example.com',
+      mode: 'task',
+      goal: 'Read the forum.',
+      holder: `test:${randomUUID()}`,
+      maxSteps: 3,
+      signal: new AbortController().signal,
+      requiredTool: 'browser.task',
+      fetchImpl: Object.assign(
+        (...args: Parameters<typeof fetch>) => {
+          if (!String(args[0] instanceof Request ? args[0].url : args[0]).includes('/chat/'))
+            return Promise.resolve(new Response(null, { status: 404 }));
+          if (calls++ === cutOff) return Promise.resolve(new Response(null, { status: 500 }));
+          return model(...args);
+        },
+        { preconnect: fetch.preconnect },
+      ),
+    });
+  };
+  const giveUp = [{ name: 'finish', input: { status: 'failed', summary: 'Wrong password.' } }];
+  const typePassword = [{ name: 'type_secret', input: { ref: 1, secret: 'password' } }];
+  try {
+    // The password never went in, so the next visit may log in.
+    expect((await visit(giveUp)).status).toBe('needs_login');
+    expect((await saved()).status).toBe('needs_login');
+
+    expect((await visit(typePassword, giveUp)).status).toBe('needs_login');
+    expect(calls).toBe(2);
+    const old = await saved();
+    expect(old).toMatchObject({ status: 'rejected', statusDetail: 'Wrong password.' });
+
+    const held = await visit(typePassword);
+    expect(held.status).toBe('needs_login');
+    expect(held.summary).toContain('stopped logging in');
+    expect(calls).toBe(0);
+
+    // Settings that do not touch the log-in keep it held; a new password releases it.
+    await saveBrowserAccount(actor, login);
+    expect((await saved()).status).toBe('rejected');
+    await saveBrowserAccount(actor, { ...login, password: 'new' });
+    expect((await saved()).status).toBe('unknown');
+
+    // An attempt with the old password that ends late does not hold the new one.
+    await setBrowserAccountStatus(old, 'rejected', 'Wrong password.');
+    expect((await saved()).status).toBe('unknown');
+
+    // So does a new authenticator key.
+    await setBrowserAccountStatus(await saved(), 'rejected', 'Wrong code.');
+    await saveBrowserAccount(actor, { ...login, totpSecret: 'JBSWY3DPEHPK3PXP' });
+    expect((await saved()).status).toBe('unknown');
+
+    // A log-in cut off after the password went in gets one more try, then waits too.
+    await visit(typePassword, 'cut off').catch(() => undefined);
+    expect((await saved()).status).toBe('needs_login');
+    await visit(typePassword, 'cut off').catch(() => undefined);
+    expect((await saved()).status).toBe('rejected');
+
+    // A corrected page releases it, since a wrong one can be why the log-in failed.
+    const site = { agentId: id, domain: 'example.com', writeMode: 'read' as const };
+    await saveBrowserSite(actor, {
+      ...site,
+      homeUrl: 'https://example.com/rejects',
+      loginUrl: 'https://example.com/',
+      writesPerHour: 10,
+    });
+    expect((await saved()).status).toBe('unknown');
+
+    // A run that waited for the browser sees what happened to the account meanwhile.
+    const busy = await open(id, 'example.com', 'task');
+    const waited = visit(typePassword);
+    await Bun.sleep(1000);
+    await setBrowserAccountStatus(await saved(), 'rejected', 'Wrong password.');
+    await busy.close(false);
+    expect((await waited).summary).toContain('stopped logging in');
+    expect(calls).toBe(0);
+
+    // A takeover that ends by itself, without a sign-in, keeps the hold; handing back lifts it.
+    await setBrowserAccountStatus(await saved(), 'rejected', 'Wrong password.');
+    const takeover = { site: 'example.com', admin: actor };
+    expect((await live(id, 'POST', 'takeover', takeover)).status).toBe(200);
+    await stopAllTakeovers();
+    expect((await saved()).status).toBe('rejected');
+    expect((await live(id, 'POST', 'takeover', takeover)).status).toBe(200);
+    await live(id, 'DELETE', 'takeover');
+    expect((await saved()).status).toBe('unknown');
+  } finally {
+    if (key === undefined) delete process.env.OPENROUTER_API_KEY;
+    else process.env.OPENROUTER_API_KEY = key;
+    await sql`delete from agent_configurations where agent_id = ${id}`;
+  }
+}, 60_000);
 
 test('a read-only added site is browsed but never written to', async () => {
   const agentId = await agent();

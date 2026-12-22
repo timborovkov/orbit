@@ -25,7 +25,7 @@ import { configSchema } from '@/lib/runtime/config';
 import { resolveBrowserModelProfile } from '@/lib/runtime/model-profiles';
 import { openRouterInference, settleRejection } from '@/lib/runtime/openrouter';
 import { resolveOpenRouterApiKey } from '@/lib/runtime/openrouter-key';
-import { configurations, credentials, sourceEvents } from '@/lib/schema';
+import { type BrowserAccountStatus, configurations, credentials, sourceEvents } from '@/lib/schema';
 
 export const BROWSER_PROVIDER = 'browser';
 export const BROWSER_TASK = 'browser.task';
@@ -140,19 +140,31 @@ export async function performBrowserWork(options: {
           : `${options.site} is not one of this agent’s sites.`,
     };
   // Built-in sites need the agent's own account; added sites log in only when one is stored.
-  const account = site.key === OPEN_WEB ? undefined : await loadBrowserAccount(agentId, site.key);
+  let account = site.key === OPEN_WEB ? undefined : await loadBrowserAccount(agentId, site.key);
   if (!account && site.builtIn)
     return {
       ...empty,
       status: 'unavailable',
       summary: `This agent has no ${site.label} account in Orbit.`,
     };
-  if (account?.status === 'challenge')
-    return {
-      ...empty,
-      status: 'challenge',
-      summary: `${site.label} asked for a check only an administrator can complete. It is waiting in the Browser tab.`,
-    };
+  /** Why this account waits for an administrator, or undefined when the agent may log in. */
+  const held = (status?: BrowserAccountStatus): BrowserWorkOutcome | undefined =>
+    status === 'challenge'
+      ? {
+          ...empty,
+          status: 'challenge',
+          summary: `${site.label} asked for a check only an administrator can complete. It is waiting in the Browser tab.`,
+        }
+      : // Typing a password the site did not accept again on every run can lock the account.
+        status === 'rejected'
+        ? {
+            ...empty,
+            status: 'needs_login',
+            summary: `Orbit stopped logging in to ${site.label}, because the last log-in failed after the password was entered. An administrator can check the log-in and save the password again under Channels, or sign in from the Browser tab.`,
+          }
+        : undefined;
+  const waiting = held(account?.status);
+  if (waiting) return waiting;
   const { profile, apiKey } = await modelFor(agentId);
   const quote = await openRouterInference(apiKey, options.fetchImpl).quote?.(
     profile.modelId,
@@ -173,6 +185,8 @@ export async function performBrowserWork(options: {
   const calls = { beforeCall: budget.beforeCall, afterCall: budget.afterCall };
   let session: BrowserSession | undefined;
   let save = false;
+  /** The password was typed and the site has not shown the account since. */
+  const attempt = { unanswered: false };
   try {
     session = await BrowserSession.open({
       agentId,
@@ -191,17 +205,31 @@ export async function performBrowserWork(options: {
     await session.record(site.home ? 'open home' : 'start');
     save = true;
     if (account && !looksLoggedIn(site, page, account)) {
+      // Another visit or an administrator may have changed the account during the wait.
+      account = await loadBrowserAccount(agentId, site.key);
+      if (!account)
+        return {
+          ...empty,
+          status: 'unavailable',
+          summary: `This agent’s ${site.label} account was removed.`,
+        };
+      const changed = held(account.status);
+      if (changed) return changed;
       const opened = session;
+      const current = account;
       const login = await opened.duringLogin(() =>
         runBrowserAgent({
           session: opened,
           mode: 'login',
-          goal: `Log in to ${site.label} as ${account.username}. Start from ${site.login ?? site.home}.`,
+          goal: `Log in to ${site.label} as ${current.username}. Start from ${site.login ?? site.home}.`,
           apiKey,
           profile,
           maxSteps: options.maxSteps,
           signal,
-          account,
+          account: current,
+          onPassword: (typed) => {
+            attempt.unanswered = typed;
+          },
           ...calls,
           fetchImpl: options.fetchImpl,
         }),
@@ -215,7 +243,12 @@ export async function performBrowserWork(options: {
           login.status === 'done'
             ? `${site.label} still shows its home page signed out.`
             : login.summary;
-        await setBrowserAccountStatus(account.id, challenged ? 'challenge' : 'needs_login', reason);
+        await setBrowserAccountStatus(
+          account,
+          challenged ? 'challenge' : attempt.unanswered ? 'rejected' : 'needs_login',
+          reason,
+        );
+        attempt.unanswered = false;
         return {
           ...empty,
           status: challenged ? 'challenge' : 'needs_login',
@@ -224,10 +257,11 @@ export async function performBrowserWork(options: {
             : `Log-in did not complete: ${reason}`,
         };
       }
+      attempt.unanswered = false;
       // Save right after a successful log-in so a later failure does not lose it.
       await session.saveProfile();
     }
-    if (account) await setBrowserAccountStatus(account.id, 'active', null);
+    if (account) await setBrowserAccountStatus(account, 'active', null);
     const result = await runBrowserAgent({
       session,
       mode: options.mode,
@@ -242,7 +276,7 @@ export async function performBrowserWork(options: {
       fetchImpl: options.fetchImpl,
     });
     if (result.status === 'challenge' && account)
-      await setBrowserAccountStatus(account.id, 'challenge', result.summary);
+      await setBrowserAccountStatus(account, 'challenge', result.summary);
     await recordSeenPosts(agentId, site.key, result.posts, options.runId ?? null);
     const ready = result.readyRef;
     if (options.mode === 'submit' && ready === undefined && result.status === 'done')
@@ -268,9 +302,16 @@ export async function performBrowserWork(options: {
     }).catch(() => undefined);
     if (error instanceof BrowserBusyError)
       return { ...empty, status: 'busy', summary: error.message };
+    // A log-in cut off here may have sent a wrong password. One more try is safe; a second waits.
+    if (account && attempt.unanswered)
+      await setBrowserAccountStatus(
+        account,
+        account.status === 'needs_login' ? 'rejected' : 'needs_login',
+        `The log-in was cut off before ${site.label} confirmed it.`,
+      );
     // Settings then names the refusal; the next successful visit clears it.
-    if (account && error instanceof BrowserPageError && error.refused)
-      await setBrowserAccountStatus(account.id, 'failed', error.message);
+    else if (account && error instanceof BrowserPageError && error.refused)
+      await setBrowserAccountStatus(account, 'failed', error.message);
     if (error instanceof BrowserSessionError || error instanceof BudgetError)
       return { ...empty, status: 'failed', summary: error.message };
     if (!signal.aborted && isPageError(error))

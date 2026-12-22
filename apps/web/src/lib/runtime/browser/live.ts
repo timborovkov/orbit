@@ -7,6 +7,7 @@ import {
   takeoverInputSchema,
   takeoverStartSchema,
 } from '@/lib/browser/takeover';
+import { looksLoggedIn } from '@/lib/runtime/browser/agent';
 import { verifyBrowserLiveToken } from '@/lib/runtime/browser/live-token';
 import {
   BrowserSession,
@@ -98,17 +99,31 @@ async function takeoverInput(agentId: string, events: TakeoverEvent[]) {
   return entry.session.takeoverInput(events);
 }
 
-/** Hand back: save the profile and let the agent continue on its own. */
-async function stopTakeover(agentId: string) {
+/**
+ * Hand back: save the profile and let the agent continue on its own. A takeover that just ends,
+ * idle or with the worker, resumes a paused log-in only when the administrator had signed in.
+ */
+async function stopTakeover(agentId: string, handedBack = false) {
   const entry = takeovers.get(agentId);
   if (!entry) return;
   forget(agentId);
   const { session } = entry;
+  // A page whose script hangs never answers; it must not keep the browser or a shutdown waiting.
+  const page = handedBack
+    ? undefined
+    : await Promise.race([
+        session.observe().catch(() => undefined),
+        new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 3000)),
+      ]);
   await session.record('takeover handed back').catch(() => undefined);
   await session.close(true);
   const account = await loadBrowserAccount(agentId, session.site.key);
-  if (account)
-    await setBrowserAccountStatus(account.id, 'unknown', 'Handed back by an administrator.');
+  const resumes =
+    handedBack ||
+    account?.status !== 'rejected' ||
+    (page && looksLoggedIn(session.site, page, account));
+  if (account && resumes)
+    await setBrowserAccountStatus(account, 'unknown', 'Handed back by an administrator.');
 }
 
 export async function stopAllTakeovers() {
@@ -193,7 +208,7 @@ export async function handleBrowserLiveRequest(request: Request) {
       return Response.json(await startTakeover(agentId, input.data));
     }
     if (path === 'takeover' && request.method === 'DELETE') {
-      await stopTakeover(agentId);
+      await stopTakeover(agentId, true);
       return new Response(null, { status: 204 });
     }
     if (path === 'takeover/input' && request.method === 'POST') {

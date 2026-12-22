@@ -631,8 +631,8 @@ Sites lists one collapsible card per site: X and Reddit first, then added
 domains, then Add a site, which opens when there are no added sites. A
 collapsed card shows a mark, the name, a line with the handle or the write mode
 and hourly limit, and state labels: sign-in state, No log-in, and Not labelled
-as automated. Attention states (Needs you, Sign-in failed, Browser refused, not
-labelled) use the violet selection tint; Signed in adds a dot; a card whose
+as automated. Attention states (Needs you, Sign-in failed, Log-in paused, Browser
+refused, not labelled) use the violet selection tint; Signed in adds a dot; a card whose
 site needs a human check opens by default. An added site's card holds its
 settings form, then a Log-in section with the optional account form. Each form
 has one footer: Remove on the left as a danger outline, Save on the right.

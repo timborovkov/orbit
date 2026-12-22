@@ -12,12 +12,13 @@ import { SettingSwitch } from '@/app/setting-switch';
 import { getBrowserWorkspace } from '@/lib/server/browser-queries';
 import { toolPrice } from '@/lib/tool-prices';
 
-type AccountStatus = 'unknown' | 'active' | 'needs_login' | 'challenge' | 'failed';
+type AccountStatus = 'unknown' | 'active' | 'needs_login' | 'rejected' | 'challenge' | 'failed';
 
 const statusLabels: Record<AccountStatus, string> = {
   unknown: 'Not checked yet',
   active: 'Signed in',
   needs_login: 'Sign-in failed',
+  rejected: 'Log-in paused',
   challenge: 'Needs you',
   failed: 'Browser refused',
 };
@@ -26,6 +27,7 @@ const statusTones: Record<AccountStatus, 'ok' | 'attention' | 'quiet'> = {
   unknown: 'quiet',
   active: 'ok',
   needs_login: 'attention',
+  rejected: 'attention',
   challenge: 'attention',
   failed: 'attention',
 };
