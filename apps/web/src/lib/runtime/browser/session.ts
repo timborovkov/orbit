@@ -1,13 +1,5 @@
 import { and, eq, gt, inArray, ne, sql } from 'drizzle-orm';
-import type {
-  Browser,
-  BrowserContext,
-  CDPSession,
-  Page,
-  Request,
-  Response,
-  Route,
-} from 'playwright-core';
+import type { Browser, BrowserContext, Page, Request, Response, Route } from 'playwright-core';
 
 import {
   type BrowserSiteId,
@@ -24,7 +16,7 @@ import {
   OPEN_WEB,
 } from '@/lib/browser/sites';
 import type { BrowserSubmitPlan } from '@/lib/browser/submit';
-import { browserViewport, type TakeoverInput } from '@/lib/browser/takeover';
+import { browserViewport, type TakeoverEvent, type TakeoverReply } from '@/lib/browser/takeover';
 import { parseBudgets } from '@/lib/budgets';
 import { db } from '@/lib/db';
 import { browserDisplay, closeBrowserDisplay } from '@/lib/runtime/browser/display';
@@ -38,6 +30,7 @@ import {
   renewBrowserLease,
   saveBrowserProfile,
 } from '@/lib/runtime/browser/store';
+import { BrowserView } from '@/lib/runtime/browser/view';
 import { recordOutboundUsage } from '@/lib/runtime/outbound/usage';
 import { isPublicPage, publicPageUrl } from '@/lib/runtime/research/urls';
 import {
@@ -191,12 +184,12 @@ function notifyWatchers(agentId: string) {
 export function watchBrowser(agentId: string, onChange: () => void) {
   const current = watchers.get(agentId) ?? new Set();
   watchers.set(agentId, current.add(onChange));
-  void open.get(agentId)?.syncScreencast();
+  open.get(agentId)?.view.watch(true);
   return () => {
     current.delete(onChange);
     if (current.size || watchers.get(agentId) !== current) return;
     watchers.delete(agentId);
-    void open.get(agentId)?.syncScreencast();
+    open.get(agentId)?.view.watch(false);
   };
 }
 
@@ -554,10 +547,7 @@ export class BrowserSession {
   private stopped = false;
   /** An administrator took the browser over from this session. */
   private interrupted = false;
-  private screencast?: CDPSession;
-  private screencastQueue: Promise<void> = Promise.resolve();
-  /** The latest live-view frame, as base64 JPEG. */
-  frame?: string;
+  readonly view: BrowserView;
   observed?: PageObservation;
 
   private constructor(
@@ -585,6 +575,9 @@ export class BrowserSession {
     private readonly mayWrite = false,
   ) {
     this.page = page;
+    this.view = new BrowserView(context, page, purpose === 'takeover', () =>
+      notifyWatchers(agentId),
+    );
   }
 
   static async open(options: {
@@ -663,9 +656,10 @@ export class BrowserSession {
       await context.route('**/*', (route) => opened.guard(route));
       context.on('response', (response) => void opened.noteRecipient(response.url(), response));
       page.on('download', (download) => void download.cancel());
+      await opened.view.prepare();
       open.set(agentId, opened);
       notifyWatchers(agentId);
-      void opened.syncScreencast();
+      opened.view.watch(watchers.has(agentId));
       // An administrator drives a takeover, so only the agent's own sessions stop with it.
       if (purpose !== 'takeover') {
         const before = await stopSignals(agentId);
@@ -1309,42 +1303,6 @@ export class BrowserSession {
     await this.page.waitForTimeout(800);
   }
 
-  /** Start or stop Chromium's frames to match whether anyone is watching. */
-  syncScreencast() {
-    this.screencastQueue = this.screencastQueue
-      .then(async () => {
-        const wanted = !this.closed && watchers.has(this.agentId);
-        if (!wanted) {
-          const current = this.screencast;
-          this.screencast = undefined;
-          this.frame = undefined;
-          await current?.detach();
-          return;
-        }
-        if (this.screencast) return;
-        const cdp = await this.context.newCDPSession(this.page);
-        this.screencast = cdp;
-        cdp.on('Page.screencastFrame', ({ data, sessionId }) => {
-          // Chromium sends the next frame only after this one is acknowledged.
-          void cdp.send('Page.screencastFrameAck', { sessionId }).catch(() => undefined);
-          if (this.closed || this.screencast !== cdp) return;
-          this.frame = data;
-          notifyWatchers(this.agentId);
-        });
-        await cdp.send('Page.startScreencast', {
-          format: 'jpeg',
-          quality: 60,
-          maxWidth: viewport.width,
-          maxHeight: viewport.height,
-        });
-      })
-      // A closing page takes its frames with it; the browser work must not fail over them.
-      .catch(() => {
-        this.screencast = undefined;
-      });
-    return this.screencastQueue;
-  }
-
   /** Close the agent's session so an administrator can take over, keeping its log-ins. */
   async interrupt() {
     if (this.purpose === 'submit')
@@ -1355,18 +1313,17 @@ export class BrowserSession {
     await this.close(true);
   }
 
-  /** An administrator's input during takeover, in page coordinates. */
-  async takeoverInput(input: TakeoverInput) {
+  /** An administrator's input during takeover, in order. */
+  async takeoverInput(events: readonly TakeoverEvent[]) {
     if (this.purpose !== 'takeover')
       throw new BrowserSessionError('Only an administrator takeover accepts direct input.');
-    if (input.type === 'click') {
-      const x = Math.min(Math.max(0, input.x), viewport.width);
-      const y = Math.min(Math.max(0, input.y), viewport.height);
-      await this.page.mouse.click(x, y);
-    } else if (input.type === 'type') await this.page.keyboard.insertText(input.text);
-    else if (input.type === 'key') await this.page.keyboard.press(input.key);
-    else if (input.type === 'scroll') await this.page.mouse.wheel(0, input.dy);
-    else await this.goto(input.url);
+    const reply: TakeoverReply = {};
+    for (const event of events) {
+      const answer = await this.view.input(event, (url) => browserRequestAllowed(url, this.signal));
+      if (!answer) throw new BrowserSessionError('Orbit’s browser opens only public web pages.');
+      Object.assign(reply, answer);
+    }
+    return reply;
   }
 
   get closedReason() {
@@ -1444,7 +1401,7 @@ export class BrowserSession {
       await this.context.close().catch(() => undefined);
       releaseSlot();
       if (open.get(this.agentId) === this) open.delete(this.agentId);
-      this.frame = undefined;
+      this.view.close();
       notifyWatchers(this.agentId);
       await releaseBrowserLease(this.agentId, this.sessionId);
     }

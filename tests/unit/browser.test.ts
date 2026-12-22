@@ -13,7 +13,7 @@ import {
   type BrowserSubmitPlan,
   planBrowserSubmit,
 } from '@/lib/browser/submit';
-import { takeoverInputSchema } from '@/lib/browser/takeover';
+import { addressUrl, takeoverInputSchema } from '@/lib/browser/takeover';
 import { parseTotpSecret, totpCode } from '@/lib/browser/totp';
 import { looksLoggedIn } from '@/lib/runtime/browser/agent';
 import { extractLoginCode } from '@/lib/runtime/browser/codes';
@@ -221,12 +221,13 @@ test('live tokens are per agent, method and path, and expire', () => {
 });
 
 test('takeover input is bounded', () => {
-  expect(takeoverInputSchema.safeParse({ type: 'click', x: 10, y: 20 }).success).toBe(true);
-  expect(takeoverInputSchema.safeParse({ type: 'type', text: 'a'.repeat(501) }).success).toBe(
-    false,
-  );
-  expect(takeoverInputSchema.safeParse({ type: 'scroll', dy: 5000 }).success).toBe(false);
-  expect(takeoverInputSchema.safeParse({ type: 'eval', code: '1' }).success).toBe(false);
+  const accepts = (event: unknown) => takeoverInputSchema.safeParse({ events: [event] }).success;
+  expect(accepts({ type: 'down', x: 10, y: 20, button: 'left', clicks: 2 })).toBe(true);
+  expect(accepts({ type: 'move', x: 1281, y: 20 })).toBe(false);
+  expect(accepts({ type: 'key', key: 'Control+Shift+ArrowLeft' })).toBe(true);
+  expect(accepts({ type: 'key', key: 'Control+Launch' })).toBe(false);
+  expect(accepts({ type: 'wheel', x: 1, y: 1, dx: 0, dy: 9000 })).toBe(false);
+  expect(accepts({ type: 'eval', code: '1' })).toBe(false);
 });
 
 test('browser pages never reach local files', async () => {
@@ -285,4 +286,11 @@ test('an added site counts as signed in only without a log-in offer, or with the
       account,
     ),
   ).toBe(false);
+});
+
+test('the address bar opens URLs and domains, and searches for anything else', () => {
+  expect(addressUrl(' https://x.com/home ')).toBe('https://x.com/home');
+  expect(addressUrl('reddit.com/r/bun?x=1')).toBe('https://reddit.com/r/bun?x=1');
+  for (const text of ['bun 1.5 release', 'localhost:3000', 'file:///etc/a.txt', 'javascript:a.b'])
+    expect(addressUrl(text)).toBe(`https://duckduckgo.com/?q=${encodeURIComponent(text)}`);
 });

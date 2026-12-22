@@ -2284,25 +2284,133 @@ input[type='checkbox']:not([aria-hidden='true']):disabled {
     gap: 4px;
   }
 }
-.browser-live-frame {
-  display: block;
-  width: 100%;
-  max-width: 960px;
-  aspect-ratio: 1280 / 900;
+.browser-session {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+.browser-window {
   overflow: hidden;
-  border: 1px solid var(--border);
+  border: 1px solid var(--strong-border);
   border-radius: 8px;
   background: var(--subtle);
-  padding: 0;
 }
-.browser-live-frame img {
+.browser-window-tabs {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  margin: 0;
+  padding: 6px 6px 0;
+  list-style: none;
+}
+.browser-window-tabs li {
+  display: flex;
+  flex: 0 1 13rem;
+  align-items: center;
+  min-width: 7rem;
+  border-radius: 6px;
+  color: var(--muted);
+}
+.browser-window-tabs li:hover {
+  background: var(--hover);
+}
+.browser-window-tabs li[data-active] {
+  background: var(--surface);
+  color: var(--ink);
+}
+.browser-window-tabs button {
+  min-height: 32px;
+  padding: 0 8px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: 0.75rem;
+}
+.browser-window-tabs button:first-child {
+  flex: 1;
+  overflow: hidden;
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.browser-window-tabs svg {
+  width: 14px;
+  height: 14px;
+}
+.browser-window-bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 6px;
+  border-block-end: 1px solid var(--border);
+}
+.browser-window-bar svg {
+  width: 16px;
+  height: 16px;
+}
+.browser-window-address {
+  flex: 1;
+  min-width: 0;
+  margin-inline: 4px;
+}
+.browser-window-address input {
+  width: 100%;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.8125rem;
+  text-overflow: ellipsis;
+}
+.browser-window-page {
+  position: relative;
+  aspect-ratio: 1280 / 900;
+  background: var(--surface);
+}
+.browser-window-page:has(:focus-visible) {
+  box-shadow: inset 0 0 0 2px var(--focus);
+}
+.browser-window-page img {
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: contain;
 }
-button.browser-live-frame {
-  cursor: crosshair;
+.browser-window-page .browser-window-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  /* Phones zoom into fields with smaller text. */
+  font-size: 16px;
+  resize: none;
+  touch-action: none;
+}
+.browser-window:fullscreen {
+  display: flex;
+  flex-direction: column;
+  border: 0;
+  border-radius: 0;
+}
+.browser-window:fullscreen .browser-window-page {
+  flex: 1;
+  width: auto;
+  max-width: 100%;
+  min-height: 0;
+  margin-inline: auto;
+}
+@media (max-width: 640px), (pointer: coarse) {
+  .browser-window-address input {
+    font-size: 1rem;
+  }
 }
 
 /* Writing surfaces grow with the text, so a brief reads as one page instead of scrolling boxes. */

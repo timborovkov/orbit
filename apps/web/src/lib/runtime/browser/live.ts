@@ -2,7 +2,8 @@ import type { z } from 'zod';
 
 import { onRulesDomain, OPEN_WEB } from '@/lib/browser/sites';
 import {
-  type TakeoverInput,
+  type BrowserLiveStatus,
+  type TakeoverEvent,
   takeoverInputSchema,
   takeoverStartSchema,
 } from '@/lib/browser/takeover';
@@ -32,9 +33,11 @@ function touch(agentId: string) {
   entry.idle = setTimeout(() => void stopTakeover(agentId), takeoverIdleMs);
 }
 
-function browserLiveStatus(agentId: string) {
+function browserLiveStatus(agentId: string): BrowserLiveStatus {
   const session = openSession(agentId);
-  return { session: session ? { purpose: session.purpose, site: session.site.key } : null };
+  if (!session) return { session: null };
+  const { tabs, back, forward } = session.view;
+  return { session: { purpose: session.purpose, site: session.site.key, tabs, back, forward } };
 }
 
 /**
@@ -88,11 +91,11 @@ function forget(agentId: string) {
   clearTimeout(entry.idle);
 }
 
-async function takeoverInput(agentId: string, input: TakeoverInput) {
+async function takeoverInput(agentId: string, events: TakeoverEvent[]) {
   const entry = takeovers.get(agentId);
   if (!entry || entry.session.isClosed) throw new BrowserSessionError('No takeover is open.');
   touch(agentId);
-  await entry.session.takeoverInput(input);
+  return entry.session.takeoverInput(events);
 }
 
 /** Hand back: save the profile and let the agent continue on its own. */
@@ -131,11 +134,11 @@ function browserLiveStream(agentId: string, signal: AbortSignal) {
           const status = JSON.stringify(browserLiveStatus(agentId));
           if (status !== sentStatus) {
             sentStatus = status;
-            sentFrame = undefined;
             send(`event: status\ndata: ${status}\n\n`);
           }
           // A slow viewer skips to the newest frame instead of falling behind.
-          const frame = openSession(agentId)?.frame;
+          const frame = openSession(agentId)?.view.frame;
+          if (!openSession(agentId)) sentFrame = undefined;
           if (!frame || frame === sentFrame || (controller.desiredSize ?? 0) <= 0) return;
           sentFrame = frame;
           send(`event: frame\ndata: ${frame}\n\n`);
@@ -196,8 +199,7 @@ export async function handleBrowserLiveRequest(request: Request) {
     if (path === 'takeover/input' && request.method === 'POST') {
       const input = takeoverInputSchema.safeParse(await request.json().catch(() => null));
       if (!input.success) return new Response(null, { status: 400 });
-      await takeoverInput(agentId, input.data);
-      return new Response(null, { status: 204 });
+      return Response.json(await takeoverInput(agentId, input.data.events));
     }
     return new Response(null, { status: 405 });
   } catch (error) {

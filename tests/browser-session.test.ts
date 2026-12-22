@@ -19,6 +19,7 @@ import {
   BrowserPageError,
   BrowserSession,
   BrowserSessionError,
+  openSession,
   useTestBrowserNetwork,
 } from '@/lib/runtime/browser/session';
 import {
@@ -523,10 +524,8 @@ test('the browser runs with a window and streams what it shows across sessions',
         await session.goto('https://example.com/');
         expect(await session.page.evaluate(() => navigator.userAgent)).not.toContain('Headless');
         await view.until(() => view.frames().length > 0);
-        expect(view.events[0]).toEqual({
-          event: 'status',
-          data: '{"session":{"purpose":"task","site":"example.com"}}',
-        });
+        expect(view.events[0].event).toBe('status');
+        await view.until(() => view.events.some(({ data }) => data.includes('"title":"Forum"')));
         await Bun.sleep(500);
         const before = view.frames().length;
         await session.page.evaluate(() => (document.body.style.background = 'red'));
@@ -580,9 +579,30 @@ test('an administrator takes over the page the agent is on, but not an approved 
       where agent_id = ${agentId} and action = 'takeover started'`;
     expect(steps.map(({ url }) => url as string)).toEqual(['https://example.com/thread/2']);
     await view.until(() => view.events.some(({ data }) => data.includes('"takeover"')));
-    await view.until(() => view.events.at(-1)?.event === 'frame');
-    const input = await live(agentId, 'POST', 'takeover/input', { type: 'click', x: 100, y: 100 });
-    expect(input.status).toBe(204);
+    const input = (...events: unknown[]) => live(agentId, 'POST', 'takeover/input', { events });
+    const shows = (text: string) =>
+      view.until(() =>
+        view.events.findLast(({ event }) => event === 'status')!.data.includes(text),
+      );
+    // A real mouse and keyboard: click a field, type, select it all and copy it.
+    const { page } = openSession(agentId)!;
+    const box = (await page.getByLabel('Comment').boundingBox())!;
+    const at = { x: box.x + 5, y: box.y + 5, button: 'left', clicks: 1 };
+    const clicked = await input({ type: 'down', ...at }, { type: 'up', ...at });
+    expect(await clicked.json()).toEqual({ cursor: 'text' });
+    await input({ type: 'text', text: 'h' }, { type: 'text', text: 'ello wörld' });
+    const copied = await input({ type: 'key', key: 'Control+a' }, { type: 'copy' });
+    expect(await copied.json()).toEqual({ copied: 'hello wörld' });
+    // The address bar, history, and a tab the page opens.
+    await input({ type: 'open', address: 'example.com' });
+    await shows('"url":"https://example.com/","title":"Forum","active":true}],"back":true');
+    await input({ type: 'back' });
+    await shows('/thread/2","title":"Another thread","active":true}],"back":');
+    expect((await input({ type: 'open', address: 'https://127.0.0.1/' })).status).toBe(409);
+    await page.evaluate(() => void window.open('/u/other_agent'));
+    await shows('"title":"Another agent","active":true');
+    await input({ type: 'close-tab', tab: 2 });
+    await shows('"title":"Another thread","active":true}]');
     expect((await live(agentId, 'DELETE', 'takeover')).status).toBe(204);
     await view.until(() => view.events.at(-1)?.data === '{"session":null}');
 
