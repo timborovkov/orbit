@@ -12,17 +12,20 @@ export function waitText(seconds: number) {
   return `After ${count} ${unit}${count === 1 ? '' : 's'}`;
 }
 
-export function rhythmText(
-  { maxPostsPerDay }: AgentLimits,
-  policy?: Pick<EditorialPolicy, 'weeklyMinimum' | 'weeklyMaximum'>,
-) {
-  const { weeklyMinimum: least, weeklyMaximum: most } = policy ?? {};
-  const weekly = !policy
-    ? 'When it has something to say'
-    : least === most
-      ? `${most} a week`
-      : `${least} to ${most} a week`;
-  return maxPostsPerDay ? `${weekly}, at most ${maxPostsPerDay} a day` : weekly;
+type Weekly = Pick<EditorialPolicy, 'weeklyMinimum' | 'weeklyMaximum'>;
+
+/** How many posts a week were asked for, or nothing when the agent decides. */
+export function weeklyText({ weeklyMinimum: least, weeklyMaximum: most }: Weekly, posts = '') {
+  if (least === undefined && most === undefined) return undefined;
+  if (most === undefined) return `at least ${least}${posts} a week`;
+  if (!least) return `up to ${most}${posts} a week`;
+  return `${least === most ? most : `${least} to ${most}`}${posts} a week`;
+}
+
+export function rhythmText({ maxPostsPerDay }: AgentLimits, policy: Weekly = {}) {
+  const weekly = weeklyText(policy) ?? 'when it has something to say';
+  const text = weekly[0].toUpperCase() + weekly.slice(1);
+  return maxPostsPerDay ? `${text}, at most ${maxPostsPerDay} a day` : text;
 }
 
 /** What became of one thing the agent looked at. */

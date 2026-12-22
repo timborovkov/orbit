@@ -9,7 +9,6 @@ import {
   X_PUBLISH_ROUTINE,
   X_REPLY_ROUTINE,
 } from '@/lib/runtime/routines/settings';
-import { X_OUT_OF_CREDITS } from '@/lib/runtime/x/credits';
 import { followingRoutine } from '@/lib/runtime/x/following/settings';
 import type { getXReplyConnection } from '@/lib/server/x-reply-connection';
 
@@ -49,25 +48,11 @@ const activities: Record<string, { title: string; description: string }> = {
 
 export const outOfCredits = 'X API credits have run out';
 
-/**
- * Whether X refused the last call for lack of credits. Mentions and messages are looked up on a
- * schedule and each say how that went. Everything else spends the same credits.
- */
-function unpaid(routine: string, connection: NonNullable<XAccount['connection']>) {
-  const mentions =
-    connection.mentionsEnabled &&
-    [connection.mentionsPollResult, connection.ownRepliesPollResult].includes(X_OUT_OF_CREDITS);
-  const messages = connection.dmEnabledAt && connection.dmPollResult === X_OUT_OF_CREDITS;
-  if (routine === X_REPLY_ROUTINE) return mentions;
-  if (routine === X_DM_ROUTINE) return messages;
-  return mentions || messages;
-}
-
 function missing(routine: string, sends: boolean, { connection, manualXReplyReview }: XAccount) {
   if (routine === EMAIL_REPLY_ROUTINE) return undefined;
   if (!connection) return 'Needs an X account';
   if (connection.revokedAt) return 'Reconnect the X account';
-  if (unpaid(routine, connection)) return outOfCredits;
+  if (connection.outOfCreditsAt) return outOfCredits;
   if (routine === X_DM_ROUTINE && !connection.dmScopes)
     return 'Reconnect X to allow direct messages';
   if (routine === followingRoutine && !connection.followScopes)

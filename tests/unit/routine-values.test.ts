@@ -63,7 +63,6 @@ test('changing one setting sends every other one back as it was', () => {
     agentId: 'agent',
     version: '4',
     choice: 'ask',
-    editorialEnabled: 'on',
     topics: 'Release notes',
     weeklyMinimum: '2',
     postSpacingHours: '12',

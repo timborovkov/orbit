@@ -44,7 +44,8 @@ export async function persistActionMode(
     if ((granted ? (asks ? 'ask' : 'auto') : 'off') !== was)
       return { error: 'This was changed in another tab. Reload before saving.' };
     // A save also ends the hold on a draft, whose rules the agent does not follow yet.
-    if (choice !== 'off' && (agent.draftHold || asks !== (choice === 'ask')))
+    const rewrites = choice !== 'off' && (agent.draftHold || asks !== (choice === 'ask'));
+    if (rewrites)
       await saveNextConfiguration(tx, actor, current, current.config, {
         approvalTools:
           choice === 'ask'
@@ -63,7 +64,7 @@ export async function persistActionMode(
       message: 'Changes saved.',
       notice: applies
         ? undefined
-        : 'Saved in a new version. This agent runs an older one, so nothing changes until you switch.',
+        : `${rewrites ? 'Saved in a new version. This' : 'This'} agent runs an older version, so nothing changes until you switch.`,
     };
   });
 }

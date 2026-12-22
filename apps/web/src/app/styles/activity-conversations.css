@@ -373,7 +373,7 @@
   display: grid;
   gap: 16px;
 }
-.conversation-page {
+.conversation-older {
   margin-block: 16px;
   text-align: center;
   font-size: 0.8125rem;

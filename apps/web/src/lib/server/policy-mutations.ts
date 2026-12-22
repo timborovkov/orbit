@@ -181,7 +181,7 @@ export async function reviewProposedAction(
       intent &&
       (intent.movedToManualReview || (intent.actionType === 'x.reply' && agent.manualXReplyReview))
     )
-      return { error: 'Review this draft in X Reply Review.' };
+      return { error: 'Decide this draft under Conversations.' };
     if (intent?.reviewStatus !== 'pending') {
       return { error: 'This proposal is no longer awaiting review.' };
     }

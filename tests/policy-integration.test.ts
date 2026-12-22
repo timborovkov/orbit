@@ -24,7 +24,7 @@ import {
 } from '@/lib/runtime/outbound/process';
 import { CHANNEL_OUTBOUND_JOB } from '@/lib/runtime/outbound/types';
 import { encryptCredential } from '@/lib/runtime/secrets';
-import { persistApprovalTools, persistLifecycle } from '@/lib/server/lifecycle-mutations';
+import { persistApprovalLimits, persistLifecycle } from '@/lib/server/lifecycle-mutations';
 import {
   persistConsentRequirements,
   recordConsent,
@@ -265,11 +265,7 @@ test('consent and administrator review are independent requirements', async () =
   expect(unreviewed.decision).toBe('suppressed');
   expect((await intentOf(unreviewed.intentId)).review_status).toBeNull();
 
-  await persistApprovalTools(actor, id, 1, {
-    approvalTools: ['introduce'],
-    approvalExpiresAfterHours: null,
-    approvalSpendCents: null,
-  });
+  await sql`UPDATE agents SET approval_tools='["introduce"]' WHERE id=${id}`;
   const proposed = await introduce();
   expect(proposed.decision).toBe('needs-approval');
   await consent('fixture-b', false);
@@ -313,19 +309,22 @@ test('consent and administrator review are independent requirements', async () =
   expect((await escalate()).decision).toBe('suppressed');
 });
 
-test('saved approval rules make a new version and apply to the next proposal', async () => {
-  const { id } = await seed({ tools: [SEND] });
-  expect((await propose(id, { type: SEND, payload: { draft: 'One' } })).decision).toBe('allow');
+test('saved approval limits make a new version, keep what asks first and apply at once', async () => {
+  const { id } = await seed({ tools: [SEND], approve: [SEND] });
+  const before = await propose(id, { type: SEND, payload: { draft: 'One' } });
+  expect((await intentOf(before.intentId)).review_expires_at).toBeNull();
   expect(
-    await persistApprovalTools(actor, id, 1, {
-      approvalTools: [SEND],
+    await persistApprovalLimits(actor, id, 1, {
       approvalExpiresAfterHours: 2,
       approvalSpendCents: null,
     }),
-  ).toEqual({ message: 'Approval requirements saved.' });
+  ).toEqual({ message: 'Approval limits saved.' });
   const versions = await sql`
     SELECT approval_settings FROM agent_configurations WHERE agent_id=${id} ORDER BY version`;
-  expect(versions.map((version) => version.approval_settings.approvalTools)).toEqual([[], [SEND]]);
+  expect(versions.map((version) => version.approval_settings.approvalTools)).toEqual([
+    [SEND],
+    [SEND],
+  ]);
   const proposed = await propose(id, { type: SEND, payload: { draft: 'Two' } });
   expect(proposed.decision).toBe('needs-approval');
   expect((await intentOf(proposed.intentId)).review_expires_at).toBeInstanceOf(Date);

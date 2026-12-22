@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm';
 
 import { db } from '@/lib/db';
+import { weeklyText } from '@/lib/routine-plan';
 import { agentTimeZone } from '@/lib/runtime/agent-clock';
 import { type AgentConfig, defaultLimits } from '@/lib/runtime/config';
 import { configuredRoutine, X_PUBLISH_ROUTINE } from '@/lib/runtime/routines/settings';
@@ -19,9 +20,10 @@ function posting(config: AgentConfig, publicFacts?: string) {
     config,
     X_PUBLISH_ROUTINE,
   );
+  const weekly = policy && weeklyText(policy, ' posts');
   return lines(
     publishingInstructions,
-    policy && `Aim for ${policy.weeklyMinimum} to ${policy.weeklyMaximum} posts a week.`,
+    weekly && `Aim for ${weekly}.`,
     policy?.preferred &&
       `Best time to post: ${policy.preferred.start} to ${policy.preferred.end}, in your time zone.`,
     labelled('Topics', policy?.topics),

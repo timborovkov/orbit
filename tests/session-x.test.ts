@@ -7,6 +7,7 @@ import { runAsPrincipal } from '@/lib/principal';
 import { scheduleChannelWork } from '@/lib/runtime/channels/registry';
 import { configSchema } from '@/lib/runtime/config';
 import { xTools } from '@/lib/runtime/sessions/tools/x';
+import { X_OUT_OF_CREDITS } from '@/lib/runtime/x/credits';
 import { DM_POLL } from '@/lib/runtime/x/dm/input';
 import { processDmPoll } from '@/lib/runtime/x/dm/poll';
 import { syncFollowing } from '@/lib/runtime/x/following/work';
@@ -18,7 +19,11 @@ import { X_FOLLOWING_JOB, X_MENTIONS_JOB, X_OWN_REPLIES_JOB } from '@/lib/runtim
 import { agents, agentSessions } from '@/lib/schema';
 import { listConversations } from '@/lib/server/conversation-queries';
 import { setManualXReplyReview } from '@/lib/server/manual-x-reply-cutover';
-import { getXReplyConversation, reviewXReply } from '@/lib/server/manual-x-reply-reviews';
+import {
+  countRepliesToPost,
+  getXReplyConversation,
+  reviewXReply,
+} from '@/lib/server/manual-x-reply-reviews';
 import { reviewProposedAction } from '@/lib/server/policy-mutations';
 
 import {
@@ -66,6 +71,42 @@ const reviews = (agent: Agent) =>
       pending: groups.flatMap(({ drafts }) => drafts).filter(({ outcome }) => !outcome).length,
     };
   });
+
+const toPost = (agent: Agent) =>
+  runAsPrincipal({ actor: admin, scope: 'operate', credentialId: 'session-x' }, async () =>
+    (await countRepliesToPost()).get(agent.id),
+  );
+
+test('an empty X balance is told to the agent, and the next paid answer ends it', async () => {
+  const agent = await seed({
+    tools: ['x.follow'],
+    scopes: ['follows.read', 'follows.write', 'users.read', 'tweet.read'],
+  });
+  const since = async () => {
+    const [row] = await sql`SELECT out_of_credits_at AS at FROM x_reply_credentials
+      WHERE agent_id=${agent.id}`;
+    return row!.at as Date | null;
+  };
+  xApi.answer = () => ({ data: [], meta: { result_count: 0 } });
+  await syncFollowing(await check(agent, X_FOLLOWING_JOB), signal);
+  const follow = { username: 'source', reason: 'Posts primary data' };
+  xApi.answer = () => new Response('{}', { status: 402 });
+  expect((await call(agent, 'x_follow', follow)).result).toEqual({ error: X_OUT_OF_CREDITS });
+  const first = await since();
+  expect(first).toBeInstanceOf(Date);
+
+  // Neither another refusal nor an unrelated failure moves it.
+  await call(agent, 'x_follow', follow);
+  xApi.answer = () => new Response('{}', { status: 503 });
+  expect((await call(agent, 'x_follow', follow)).result).toEqual({
+    error: expect.stringContaining('did not answer'),
+  });
+  expect(await since()).toEqual(first);
+
+  xApi.answer = () => ({ data: { id: '4102', username: 'source' } });
+  await call(agent, 'x_follow', follow);
+  expect(await since()).toBeNull();
+});
 
 test('a search returns new posts once, remembers them and counts what X billed', async () => {
   const agent = await seed({
@@ -484,6 +525,7 @@ test('a reply posted by hand waits for the administrator and its outcome comes b
 
   const { groups, pending } = await reviews(agent);
   expect(pending).toBe(1);
+  expect(await toPost(agent)).toBe(1);
   const [draft] = groups[0].drafts;
   expect(draft).toMatchObject({ postId, original: reply.text, rationale: reply.reason });
   const common = { agentId: agent.id, reviewId: draft.id, revision: draft.revision };
@@ -496,6 +538,7 @@ test('a reply posted by hand waits for the administrator and its outcome comes b
       acknowledged: 0,
     }),
   ).toHaveProperty('message');
+  expect(await toPost(agent)).toBeUndefined();
   const outcome = (await inbox(agent)).find(({ type }) => type === 'x reply review')!;
   expect(JSON.parse(outcome.body)).toMatchObject({
     postId,

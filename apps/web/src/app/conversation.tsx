@@ -54,7 +54,7 @@ export function Conversation({
 
 function PageLink({ href, children }: { href: string; children: ReactNode }) {
   return (
-    <p className="conversation-page">
+    <p className="conversation-older">
       <Link className="person-source-link" href={href}>
         {children}
       </Link>

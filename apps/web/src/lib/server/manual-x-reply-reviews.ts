@@ -1,3 +1,4 @@
+import { isNull } from 'drizzle-orm';
 import 'server-only';
 
 import { and, desc, eq, ne, sql } from 'drizzle-orm';
@@ -31,6 +32,21 @@ const latestEdit = sql<string | null>`(
   select body from x_reply_review_edits where review_id = ${xReplyReviews.id}
   order by revision desc limit 1
 )`;
+
+/** Replies an agent wrote for an administrator to post by hand, for every agent that has some. */
+export async function countRepliesToPost(agentId?: string) {
+  await requireAdmin();
+  const rows = await db()
+    .select({
+      agentId: xReplyReviews.agentId,
+      count: sql<number>`count(distinct ${xReplyReviews.postId})::int`,
+    })
+    .from(xReplyReviews)
+    .leftJoin(xReplyReviewOutcomes, outcomeJoin)
+    .where(and(isNull(xReplyReviewOutcomes.reviewId), agentId ? scope(agentId) : undefined))
+    .groupBy(xReplyReviews.agentId);
+  return new Map(rows.map((row) => [row.agentId, row.count]));
+}
 
 /** The post that asked for this reply, with every reply Orbit holds for it, newest first. */
 export async function getXReplyConversation(agentId: string, reviewId: string) {

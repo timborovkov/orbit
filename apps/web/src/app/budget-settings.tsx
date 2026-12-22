@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 
+import { MoreOptions } from '@/app/more-options';
 import { Field, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -172,14 +173,11 @@ export function BudgetFields({
       {(['dailySpendCents', 'monthlySpendCents'] as const).map((key) => (
         <SpendCapField key={key} fieldKey={key} budgets={budgets} usage={usage} />
       ))}
-      <details className="form-disclosure">
-        <summary>More options</summary>
-        <div className="form-disclosure-body">
-          {quotas.map((key) => (
-            <QuotaField key={key} fieldKey={key} budgets={budgets} usage={usage} />
-          ))}
-        </div>
-      </details>
+      <MoreOptions>
+        {quotas.map((key) => (
+          <QuotaField key={key} fieldKey={key} budgets={budgets} usage={usage} />
+        ))}
+      </MoreOptions>
     </>
   );
 }

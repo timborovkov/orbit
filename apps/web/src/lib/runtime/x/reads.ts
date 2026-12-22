@@ -1,8 +1,8 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 
 import { parseBudgets } from '@/lib/budgets';
 import { db, type Tx } from '@/lib/db';
-import { agents, usageCounters } from '@/lib/schema';
+import { agents, usageCounters, xReplyCredentials } from '@/lib/schema';
 
 /** What is left of the agent's daily X reads does not cover a request. They renew at `renewsAt`. */
 export class XReadLimitError extends Error {
@@ -87,6 +87,26 @@ async function remainingReads(tx: Tx, agentId: string, now: Date) {
 }
 
 /**
+ * Whether X turned the last call away because the API balance is empty. Every kind of work spends
+ * the same balance, so one answer speaks for all of them. The caller holds the agent's lock.
+ */
+export async function recordXCredits(tx: Tx, agentId: string, response: { status: number }) {
+  const { outOfCreditsAt } = xReplyCredentials;
+  const empty = response.status === 402;
+  const paid = response.status >= 200 && response.status < 300;
+  if (empty || paid)
+    await tx
+      .update(xReplyCredentials)
+      .set({ outOfCreditsAt: empty ? new Date() : null })
+      .where(
+        and(
+          eq(xReplyCredentials.agentId, agentId),
+          empty ? isNull(outOfCreditsAt) : isNotNull(outOfCreditsAt),
+        ),
+      );
+}
+
+/**
  * A `fetch` for the X API that keeps within the agent's daily reads. Every item X could return is
  * reserved before the request and the difference is given back once the answer is known, so
  * neither parallel work nor a crash can pass the limit. A page is made smaller when less is left.
@@ -107,8 +127,12 @@ export function xReader(agentId: string, tx?: Tx, fetchImpl: typeof fetch = fetc
         });
   const read = async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : input);
-    if ((init?.method ?? 'GET') !== 'GET' || url.hostname !== 'api.x.com')
-      return fetchImpl(input, init);
+    if (url.hostname !== 'api.x.com') return fetchImpl(input, init);
+    if ((init?.method ?? 'GET') !== 'GET') {
+      const written = await fetchImpl(input, init);
+      await locked((store) => recordXCredits(store, agentId, written));
+      return written;
+    }
     const { each, items, paged } = readBound(url);
     const now = new Date();
     const reserved = await locked(async (store) => {
@@ -126,9 +150,10 @@ export function xReader(agentId: string, tx?: Tx, fetchImpl: typeof fetch = fetc
     // A request that fails without an answer may still have been billed, so it keeps its reads.
     const response = await fetchImpl(url, init);
     const body: unknown = response.ok ? await response.clone().json() : null;
-    await locked((store) =>
-      addReads(store, agentId, reserved.day, billedItems(body) - reserved.reads),
-    );
+    await locked(async (store) => {
+      await addReads(store, agentId, reserved.day, billedItems(body) - reserved.reads);
+      await recordXCredits(store, agentId, response);
+    });
     return response;
   };
   return Object.assign(read, fetchImpl);

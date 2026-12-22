@@ -178,5 +178,7 @@ export async function verifyContract(contract: TregContract, key: string) {
     ? await bindTeamTool(key, contract.endpoint, contract.path, contract.method, contract.effect)
     : await getCatalogOperation(contract.endpoint, contract.effect);
   if (capabilityFor(current) !== capabilityFor(contract))
-    throw new Error('The Treg operation changed. Review its grant in Access.');
+    throw new Error(
+      'The Treg operation changed. Remove it under Paid lookups on Abilities and add it again.',
+    );
 }

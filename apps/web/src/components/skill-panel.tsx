@@ -7,6 +7,7 @@ import Link from 'next/link';
 import { Plus } from 'lucide-react';
 
 import { removeSkill, saveSkill } from '@/actions/skills';
+import { MoreOptions } from '@/app/more-options';
 import { ConfirmButton } from '@/components/confirm-button';
 import { EditPanel } from '@/components/edit-panel';
 import { ListRow } from '@/components/list-row';
@@ -129,9 +130,8 @@ function SkillFields({ skill }: { skill?: Skill }) {
           ))}
         </p>
       )}
-      <details>
-        <summary>More options</summary>
-        <Field className="mt-3">
+      <MoreOptions>
+        <Field>
           <FieldLabel htmlFor="skill-name">Short name</FieldLabel>
           <Input
             id="skill-name"
@@ -149,7 +149,7 @@ function SkillFields({ skill }: { skill?: Skill }) {
             What agents call the skill by. Small letters, digits and hyphens.
           </FieldDescription>
         </Field>
-      </details>
+      </MoreOptions>
     </>
   );
 }

@@ -127,15 +127,15 @@ function OperationRow({
         </span>
       </summary>
       <div className="mt-3 space-y-3 text-sm">
-        <code className="break-all">{c.endpoint}</code>
-        {source === 'catalog' && (
-          <div className="break-all text-muted-foreground">
-            {c.method} {c.path}
-          </div>
-        )}
         <p>{c.price}</p>
         <details>
-          <summary>What it needs</summary>
+          <summary>Technical details</summary>
+          <code className="break-all">{c.endpoint}</code>
+          {source === 'catalog' && (
+            <div className="break-all text-muted-foreground">
+              {c.method} {c.path}
+            </div>
+          )}
           <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all">
             {JSON.stringify(c.parameters, null, 2)}
           </pre>

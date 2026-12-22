@@ -298,7 +298,7 @@
   font-size: 0.9375rem;
   line-height: 1.6;
 }
-.decision-reason {
+.decision .decision-reason {
   margin-top: 8px;
   color: var(--muted);
   font-size: 0.875rem;
@@ -424,6 +424,7 @@ button.ability-open::after {
 }
 .ability-unused {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 16px;

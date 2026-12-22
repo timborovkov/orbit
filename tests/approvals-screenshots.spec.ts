@@ -715,7 +715,7 @@ test('X publishing shows account formats and saves a flexible editorial policy',
   const rhythm = await openSetting(form, 'How often');
   await rhythm.getByLabel('At least per week').fill('2');
   await saveSetting(rhythm);
-  await expect(form.getByRole('button', { name: /^How often/ })).toContainText('2 to 5 a week');
+  await expect(form.getByRole('button', { name: /^How often/ })).toContainText('At least 2 a week');
   const topics = await openSetting(form, 'Topics and formats');
   await expect(topics.getByLabel('Threads', { exact: true })).toBeVisible();
   await expect(topics.getByLabel('Images with a description')).toHaveCount(0);
@@ -730,7 +730,8 @@ test('X publishing shows account formats and saves a flexible editorial policy',
   const hours = await openSetting(form, 'Best time to post');
   await hours.getByLabel('From').fill('09:00');
   await hours.getByLabel('Until').fill('17:00');
-  await hours.getByLabel('Timezone').fill('Europe/London');
+  // Hours follow the zone of the brief, so there is one place to choose it.
+  await expect(hours.getByRole('link', { name: 'Change it in the brief' })).toBeVisible();
   await saveSetting(hours);
   // Each of these saved on its own and left the others as they were.
   await expect
@@ -740,7 +741,7 @@ test('X publishing shows account formats and saves a flexible editorial policy',
       return latest?.config;
     })
     .toMatchObject({
-      timeZone: 'Europe/London',
+      timeZone: expect.any(String),
       routines: {
         'x.publication': {
           editorialPolicy: {
@@ -797,7 +798,7 @@ test('paused X reply review opens the right composer, then confirms wording edit
   const byHand = account.getByRole('switch', { name: 'I post the replies myself' });
   await byHand.click();
   await expect(byHand).toBeChecked();
-  await account.getByRole('link', { name: 'X Reply Review' }).click();
+  await account.getByRole('link', { name: 'Conversations' }).click();
 
   await page.getByRole('link', { name: /@fixture-author/ }).click();
   const conversation = page.getByRole('region', { name: 'Conversation with @fixture-author' });

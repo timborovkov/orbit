@@ -1,6 +1,7 @@
 import Link from 'next/link';
 
 import { configureMemoryRetention } from '@/actions/memory';
+import { MoreOptions } from '@/app/more-options';
 import { EditRow } from '@/components/edit-row';
 import { ChoiceSelect } from '@/components/ui/choice-select';
 import { Field, FieldLabel } from '@/components/ui/field';
@@ -58,23 +59,20 @@ export function MemoryRetentionRow({
       <Link className="text-action" href={agentLinks.memory(agentId)}>
         See what it has learned
       </Link>
-      <details className="form-disclosure">
-        <summary>More options</summary>
-        <div className="form-disclosure-body">
-          <Field>
-            <FieldLabel htmlFor="memory-interval">Clear out old memories</FieldLabel>
-            <ChoiceSelect
-              id="memory-interval"
-              name="intervalDays"
-              defaultValue={String(retention.intervalDays)}
-              options={[
-                { value: '1', label: 'Every day' },
-                { value: '7', label: 'Every week' },
-              ]}
-            />
-          </Field>
-        </div>
-      </details>
+      <MoreOptions>
+        <Field>
+          <FieldLabel htmlFor="memory-interval">Clear out old memories</FieldLabel>
+          <ChoiceSelect
+            id="memory-interval"
+            name="intervalDays"
+            defaultValue={String(retention.intervalDays)}
+            options={[
+              { value: '1', label: 'Every day' },
+              { value: '7', label: 'Every week' },
+            ]}
+          />
+        </Field>
+      </MoreOptions>
     </EditRow>
   );
 }

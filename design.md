@@ -168,7 +168,8 @@ Reading pages keep a 47.5rem column. Everything starts with a skip link to the m
 like the content, outside the accessibility tree, with a visible status.
 
 Every address of an agent comes from `lib/agent-links.ts`, in pages, actions and the worker
-alike. An open panel is part of the address, so a link can lead to it and Back closes it.
+alike. An open panel is part of the address, so a link can lead to it and Back closes it. Closing it
+leaves no extra step behind.
 
 When something came from outside, link to the original with the shared external link component,
 which announces the new tab.
@@ -202,12 +203,14 @@ Use these everywhere and add no variant for one page.
   own switch.
 - **EditRow and EditPanel** open a sheet from the right, full screen on phones, with one Save. A
   save sends only what its panel owns, so it never overwrites what changed elsewhere, and a
-  conflict keeps what was written. Closing with edits asks first.
+  conflict keeps what was written. Closing or leaving with edits asks first.
 - **Segment** and **Switch** save at once and show the choice immediately. Letting an agent act alone
   asks for confirmation.
 - **DecisionCard** is a request from a colleague: a sentence, why, what it answers with a link to
   the original, and the exact text, with Approve and Reject. The text can be edited in place. A
-  reason that blocks approval stays on the card, and Reject still works.
+  reason that blocks approval stays on the card, and Reject still works. A direct message is decided in
+  its conversation, because the answer depends on what was said before.
+- **MoreOptions** is the one disclosure for what is rarely needed, at the end of a panel.
 - **EmptyState** is one sentence and one action.
 
 Buttons are primary, outline, ghost or destructive. Touch targets are at least 44px on coarse
@@ -227,7 +230,7 @@ for email and approvals are plain text. Render everything that came from outside
 ## Home, Approvals and agents
 
 Home answers one question: does anything need me? **Needs you** leads with decision cards and one
-sentence for each thing to fix, with its link. **Coming up** and the agents follow, each with what it
+sentence for each thing to fix or to post by hand, with its link. **Coming up** and the agents follow, each with what it
 is doing. When sending is off for every agent, a banner there and on Today says so with
 **Resume sending**. Pausing everything stays available but quiet. The action submits the
 wanted state, so repeating it has the same effect.
@@ -241,8 +244,8 @@ has been tried, showing only the next one open.
 
 ## Agent pages
 
-The header holds the picture, the name, a status menu, **Try it out** and **Message {name}**. The
-status menu says in a sentence what each choice does. One row of tabs follows, and each tab is a
+The header holds the picture, the name, a status menu, **Try it out** and **Message {name}**. status menu says in a sentence what each choice does, and is the only place that starts, pauses or
+stops the agent. One row of tabs follows, and each tab is a
 route of its own that loads only what it shows.
 
 - **Today**: what needs you, what it is doing and its plan in its own words, what is coming up, and
@@ -257,8 +260,8 @@ route of its own that loads only what it shows.
   shared libraries, skills and what it learned. Asking the agent to rewrite a section opens the chat,
   which proposes a card with the text before and after.
 - **Abilities**: see below.
-- **Settings**: spending limits, what things cost, model and key, approval rules, memory, versions and
-  stopping, one row each.
+- **Settings**: spending limits, what things cost, model and key, approval limits, memory and
+  versions, one row each.
 
 Word states the same everywhere. Never word an ability as if it ran on a clock: the agent
 decides when work is worth doing.
@@ -272,7 +275,9 @@ never true), and at most one line that answers what happens next or what is miss
 
 The row opens a panel in the same order for every ability: what is missing and how to fix it, what
 comes next, how it works, the last 7 days, and what it decided with its own reasons. Say when a
-value is a limit for the whole agent. Searches are suggestions, so an empty list reads **Its own choice**.
+value is a limit for the whole agent. Searches and posts per week are suggestions, so an empty one reads
+**Its own choice**. The time zone is chosen in the brief, and hours elsewhere name it and link there. A
+saved choice that the account cannot use now is kept, not shown.
 
 A price is quiet text beside the name, for one use, or the plan or balance that pays. **Free** means
 nothing beyond the AI model. Show no price when Orbit does not know one, so that nothing looks free by

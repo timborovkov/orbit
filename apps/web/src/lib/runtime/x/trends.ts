@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import { db } from '@/lib/db';
 import type { Session } from '@/lib/runtime/sessions/types';
+import { xFailure } from '@/lib/runtime/x/credits';
 import { getXUserToken } from '@/lib/runtime/x/oauth';
 import { xReader } from '@/lib/runtime/x/reads';
 import { xReplyCredentials } from '@/lib/schema';
@@ -33,7 +34,7 @@ export async function readXTrends(
       error:
         response.status === 403
           ? 'This X account has no access to trends.'
-          : 'X trends are unavailable.',
+          : xFailure(response.status, 'X trends are unavailable.'),
     };
   const page = trends.parse(await response.json());
   const now = Date.now();

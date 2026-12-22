@@ -11,8 +11,8 @@ export const editorialPolicy = z
     topics: z.string().max(2000),
     formatMix: z.string().max(1000),
     preferred: timeWindow.optional(),
-    weeklyMinimum: z.number().int().min(0).max(168),
-    weeklyMaximum: z.number().int().min(1).max(168),
+    weeklyMinimum: z.number().int().min(0).max(168).optional(),
+    weeklyMaximum: z.number().int().min(1).max(168).optional(),
   })
-  .refine((p) => p.weeklyMinimum <= p.weeklyMaximum);
+  .refine(({ weeklyMinimum = 0, weeklyMaximum = 168 }) => weeklyMinimum <= weeklyMaximum);
 export type EditorialPolicy = z.infer<typeof editorialPolicy>;

@@ -2,7 +2,6 @@ import { notFound } from 'next/navigation';
 
 import { saveAgentBudgets } from '@/actions/lifecycle';
 import { AgentModelSettings } from '@/app/agent-model-settings';
-import { AgentStopRow } from '@/app/agent-stop-row';
 import { ApprovalLimits } from '@/app/approval-limits';
 import { BudgetFields } from '@/app/budget-settings';
 import { MemoryRetentionRow } from '@/app/memory-retention';
@@ -79,7 +78,6 @@ export default async function AgentSettingsPage({ params }: { params: Promise<{ 
           }
           href={agentLinks.versions(id)}
         />
-        <AgentStopRow agentId={id} name={agent.name} lifecycle={agent.lifecycle} />
       </Group>
       <OpenTarget />
     </div>

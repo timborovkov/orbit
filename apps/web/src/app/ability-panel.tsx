@@ -1,6 +1,6 @@
 'use client';
 
-import type { ReactNode } from 'react';
+import { type ReactNode, useRef } from 'react';
 
 import { useSearchParams } from 'next/navigation';
 
@@ -9,13 +9,12 @@ import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
 
 /** The open panel is part of the address, so a link can lead to it and Back closes it. */
-function show(id: string | undefined) {
+function address(id?: string) {
   const url = new URL(window.location.href);
   url.hash = '';
   if (id) url.searchParams.set('routine', id);
   else url.searchParams.delete('routine');
-  if (id) window.history.pushState(null, '', url);
-  else window.history.replaceState(null, '', url);
+  return url;
 }
 
 /** Everything about one ability or account, beside the page. */
@@ -34,11 +33,16 @@ export function AbilityPanel({
   children: ReactNode;
 }) {
   const open = useSearchParams().get('routine') === id;
+  // Closing goes back over the step that opening made, so Back never opens it again.
+  const openedHere = useRef(false);
   return (
     <Sheet
       open={open}
       onOpenChange={(next) => {
-        show(next ? id : undefined);
+        if (next) window.history.pushState(null, '', address(id));
+        else if (openedHere.current) window.history.back();
+        else window.history.replaceState(null, '', address());
+        openedHere.current = next;
       }}
     >
       <SheetTrigger asChild>{trigger}</SheetTrigger>

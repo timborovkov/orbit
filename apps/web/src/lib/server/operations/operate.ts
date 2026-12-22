@@ -36,7 +36,7 @@ export const operateOperations = [
   defineOperation({
     name: 'decide_approval',
     title: 'Approve or reject a proposed action',
-    description: `Approve or reject one pending proposed action from list_pending_approvals. Approval re-runs every policy check and may queue a real external send when the agent is live and the global outbound pause is off. ${confirm} Show the draft you are approving. X DM replies and drafts moved to X Reply Review must be decided in the browser.`,
+    description: `Approve or reject one pending proposed action from list_pending_approvals. Approval re-runs every policy check and may queue a real external send when the agent is live and the global outbound pause is off. ${confirm} Show the draft you are approving. X DM replies and replies an administrator posts by hand must be decided in the browser.`,
     scope: 'operate',
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
     http: { method: 'POST', path: '/agents/{agentId}/approvals/{intentId}/decision' },

@@ -224,7 +224,7 @@ function XAccountOptions({
           <>
             {agentName} only drafts. Each reply waits in{' '}
             <Link className="person-source-link" href={agentLinks.xReplies(agentId)}>
-              X Reply Review
+              Conversations
             </Link>{' '}
             for you to post on X.
           </>

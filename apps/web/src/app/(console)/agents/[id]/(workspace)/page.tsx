@@ -12,14 +12,15 @@ import { type Attention, AttentionRow } from '@/app/attention-row';
 import { DecisionList } from '@/app/decision-list';
 import { Clock } from '@/app/moment';
 import { OpenTarget } from '@/app/open-target';
+import { repliesToPost } from '@/app/replies-to-post';
 import { SendingNotice } from '@/app/sending-notice';
 import { UpNext } from '@/app/up-next';
 import { Group } from '@/components/group';
 import { MarkdownText } from '@/components/markdown-text';
 import { agentLinks } from '@/lib/agent-links';
+import { briefValues } from '@/lib/brief-texts';
 import { formatCapDollars, formatSpendDollars } from '@/lib/budget-money';
 import type { AgentBudgets } from '@/lib/budgets';
-import type { FormValues } from '@/lib/form-values';
 import type { LifecycleState } from '@/lib/lifecycle';
 import { agentTimeZone } from '@/lib/runtime/agent-clock';
 import { getRoutineInput } from '@/lib/server/ability-queries';
@@ -30,28 +31,9 @@ import {
   listAgentReviews,
 } from '@/lib/server/approval-queries';
 import { countFailedDocuments } from '@/lib/server/knowledge-queries';
+import { countRepliesToPost } from '@/lib/server/manual-x-reply-reviews';
 import type { Mission } from '@/lib/server/mission';
 import type { getXReplyConnection } from '@/lib/server/x-reply-connection';
-
-/** What saving the brief replaces as a whole. */
-const briefFields = [
-  'name',
-  'role',
-  'personality',
-  'mission',
-  'instructions',
-  'engagementCriteria',
-] as const;
-
-const briefValues = (
-  id: string,
-  current: { version: number; config: Partial<Record<(typeof briefFields)[number], string>> },
-): FormValues => [
-  ['section', 'brief'],
-  ['agentId', id],
-  ['version', String(current.version)],
-  ...briefFields.map((name): [string, string] => [name, current.config[name] ?? '']),
-];
 
 /** More than this is quicker to decide on the page made for it. */
 const decisionsShown = 5;
@@ -249,16 +231,25 @@ function NeedsYou({
 /** What the page says about an agent that is open, read together. */
 async function loadToday(id: string, view: NonNullable<Awaited<ReturnType<typeof getAgent>>>) {
   const now = new Date();
-  const [{ mailbox, emailConfigured, routines }, setup, key, usage, reviews, pendingCount, failed] =
-    await Promise.all([
-      getRoutineInput(view, now),
-      getAgentSetup(id),
-      getAgentKey(id),
-      getAgentUsage(id),
-      listAgentReviews(id),
-      getPendingApprovalCount(id),
-      countFailedDocuments(id),
-    ]);
+  const [
+    { mailbox, emailConfigured, routines },
+    setup,
+    key,
+    usage,
+    reviews,
+    pendingCount,
+    failed,
+    toPost,
+  ] = await Promise.all([
+    getRoutineInput(view, now),
+    getAgentSetup(id),
+    getAgentKey(id),
+    getAgentUsage(id),
+    listAgentReviews(id),
+    getPendingApprovalCount(id),
+    countFailedDocuments(id),
+    countRepliesToPost(id),
+  ]);
   const { board, xAccount } = routines;
   const settingUp = setup?.settingUp ? setup : null;
   return {
@@ -273,15 +264,18 @@ async function loadToday(id: string, view: NonNullable<Awaited<ReturnType<typeof
     usage: usage.usage,
     pendingCount,
     waiting: reviews.filter(({ status }) => status === 'pending').slice(0, decisionsShown),
-    broken: problems({
-      id,
-      connected: Boolean(settingUp) || key.keySource !== 'none',
-      xAccount,
-      lastError: board.mission?.lastError ?? null,
-      recentFailures: usage.recentFailures,
-      failedKnowledge: failed,
-      routines: agentRoutines(routines),
-    }),
+    broken: [
+      ...repliesToPost(id, 'It', toPost.get(id)),
+      ...problems({
+        id,
+        connected: Boolean(settingUp) || key.keySource !== 'none',
+        xAccount,
+        lastError: board.mission?.lastError ?? null,
+        recentFailures: usage.recentFailures,
+        failedKnowledge: failed,
+        routines: agentRoutines(routines),
+      }),
+    ],
   };
 }
 
@@ -304,7 +298,12 @@ export default async function AgentTodayPage({ params }: { params: Promise<{ id:
             agentId={id}
             agentName={agent.name}
             setup={settingUp.setup}
-            brief={briefValues(id, current)}
+            brief={[
+              ['section', 'brief'],
+              ['agentId', id],
+              ['version', String(current.version)],
+              ...briefValues(current.config),
+            ]}
             emailConfigured={today.emailConfigured}
             emailAddress={today.emailAddress}
             liveBlocker={settingUp.liveBlocker}

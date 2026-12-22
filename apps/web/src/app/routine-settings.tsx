@@ -2,20 +2,14 @@ import { saveRoutine } from '@/actions/routines';
 import { updateXPublicMaterial } from '@/actions/x-reply';
 import { XSearchFields } from '@/app/discovery-fields';
 import { MoreOptions } from '@/app/more-options';
-import {
-  CheckField,
-  NumberField,
-  PresetField,
-  TimeRange,
-  TimeZoneField,
-} from '@/app/routine-fields';
+import { CheckField, HoursZone, NumberField, PresetField, TimeRange } from '@/app/routine-fields';
 import type { RoutineState } from '@/app/routine-summary';
 import { EditRow } from '@/components/edit-row';
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import type { FormValues } from '@/lib/form-values';
-import { rhythmText, waitText } from '@/lib/routine-plan';
+import { rhythmText, waitText, weeklyText } from '@/lib/routine-plan';
 import type { channelRoutines } from '@/lib/runtime/channels/registry';
 import { type AgentConfig, type AgentLimits, defaultLimits } from '@/lib/runtime/config';
 import {
@@ -26,6 +20,7 @@ import {
 import type { TimeWindow } from '@/lib/runtime/time-zone';
 import type { EditorialPolicy } from '@/lib/runtime/x/editorial-policy';
 import { followingRoutine, followingSettings } from '@/lib/runtime/x/following/settings';
+import { richFormats } from '@/lib/runtime/x/publication-input';
 import { configuredXQueries } from '@/lib/runtime/x/search-query';
 import type { getXReplyConnection } from '@/lib/server/x-reply-connection';
 import { plainTextSnippet } from '@/lib/text/plain-snippet';
@@ -88,7 +83,11 @@ function hoursText(window: TimeWindow | undefined, timeZone: string | undefined,
 }
 
 /** Nothing leaves then, whichever routine wrote it. */
-function QuietHoursRow({ config, values }: Pick<RoutineSettingsInput, 'config' | 'values'>) {
+function QuietHoursRow({
+  agentId,
+  config,
+  values,
+}: Pick<RoutineSettingsInput, 'agentId' | 'config' | 'values'>) {
   const quiet = config.limits?.quietHours;
   return (
     <EditRow
@@ -106,7 +105,7 @@ function QuietHoursRow({ config, values }: Pick<RoutineSettingsInput, 'config' |
         hint="Leave both empty to send at any time."
         {...{ start: '', end: '', ...quiet }}
       />
-      <TimeZoneField value={config.timeZone} />
+      <HoursZone agentId={agentId} value={config.timeZone} />
     </EditRow>
   );
 }
@@ -130,9 +129,19 @@ function TopicFields({
   const publishes = connection?.publishScope && !connection.revokedAt;
   const premium = ['Premium', 'PremiumPlus'].includes(connection?.subscriptionType ?? '');
   const trends = connection?.trendSnapshot;
+  // What the account cannot do now stays chosen for when it can again.
+  const hidden = richFormats.filter(
+    (format) =>
+      formats.has(format) &&
+      (!publishes ||
+        (format === 'image' && !connection.mediaScope) ||
+        (format === 'long' && !premium)),
+  );
   return (
     <>
-      <input type="hidden" name="editorialEnabled" value="on" />
+      {hidden.map((format) => (
+        <input key={format} type="hidden" name="formats" value={format} />
+      ))}
       <Field>
         <FieldLabel htmlFor="routine-topics">Topics</FieldLabel>
         <Textarea
@@ -213,19 +222,12 @@ function PostRhythmRow({
     <EditRow
       label="How often"
       value={rhythmText(limits, policy)}
-      unset={!policy && !limits.maxPostsPerDay}
+      unset={!(policy && weeklyText(policy)) && !limits.maxPostsPerDay}
       description="It aims for the number a week. The other two are limits it cannot pass."
       values={values}
-      owns={[
-        'editorialEnabled',
-        'weeklyMinimum',
-        'weeklyMaximum',
-        'maxPostsPerDay',
-        'postSpacingHours',
-      ]}
+      owns={['weeklyMinimum', 'weeklyMaximum', 'maxPostsPerDay', 'postSpacingHours']}
       action={saveRoutine}
     >
-      <input type="hidden" name="editorialEnabled" value="on" />
       <div className="field-pair">
         <NumberField
           name="weeklyMinimum"
@@ -233,6 +235,8 @@ function PostRhythmRow({
           value={field.get('weeklyMinimum') ?? ''}
           min={0}
           max={168}
+          required={false}
+          placeholder="Its own choice"
         />
         <NumberField
           name="weeklyMaximum"
@@ -240,6 +244,8 @@ function PostRhythmRow({
           value={field.get('weeklyMaximum') ?? ''}
           min={1}
           max={168}
+          required={false}
+          placeholder="Its own choice"
         />
       </div>
       <div className="field-pair">
@@ -301,7 +307,7 @@ function PublishingRows({ state, config, connection, values }: RoutineSettingsIn
         value={topics.length ? topics.join(' · ') : 'Its own choice, short posts'}
         unset={!topics.length}
         values={values}
-        owns={['editorialEnabled', 'topics', 'formatMix', 'formats', 'providerTrends']}
+        owns={['topics', 'formatMix', 'formats', 'providerTrends']}
         action={saveRoutine}
       >
         <TopicFields policy={policy} connection={connection} />
@@ -320,17 +326,16 @@ function RarePublishingRows({ agentId, state, config, connection, values }: Rout
         value={hoursText(policy?.preferred, config.timeZone, 'Any time of day')}
         unset={!policy?.preferred}
         values={values}
-        owns={['editorialEnabled', 'preferredStart', 'preferredEnd', 'timeZone']}
+        owns={['preferredStart', 'preferredEnd', 'timeZone']}
         action={saveRoutine}
       >
-        <input type="hidden" name="editorialEnabled" value="on" />
         <TimeRange
           name="preferred"
           legend="Best time to post"
           hint="It aims for these hours."
           {...{ start: '', end: '', ...policy?.preferred }}
         />
-        <TimeZoneField value={config.timeZone} />
+        <HoursZone agentId={agentId} value={config.timeZone} />
       </EditRow>
       {connection && (
         <EditRow
@@ -476,16 +481,23 @@ function FollowingRows({ state, values }: RoutineSettingsInput) {
           action={saveRoutine}
           size="wide"
         >
-          <input
-            type="hidden"
-            name={`${permission}Was`}
-            value={field.has(permission) ? 'on' : ''}
-          />
-          <div className="check-list">
-            <CheckField name={permission} checked={field.has(permission)}>
-              {allow}
-            </CheckField>
-          </div>
+          {state.choice === 'off' ? (
+            // Switching it on decides this. Until then there is no permission to change.
+            field.has(permission) && <input type="hidden" name={permission} value="on" />
+          ) : (
+            <>
+              <input
+                type="hidden"
+                name={`${permission}Was`}
+                value={field.has(permission) ? 'on' : ''}
+              />
+              <div className="check-list">
+                <CheckField name={permission} checked={field.has(permission)}>
+                  {allow}
+                </CheckField>
+              </div>
+            </>
+          )}
           <LongText name={key} label={label} value={following[key]} placeholder={placeholder} />
         </EditRow>
       ))}
@@ -581,7 +593,7 @@ export function RareRoutineSettings(input: RoutineSettingsInput) {
         {id === followingRoutine ? (
           <FollowingListRows {...input} />
         ) : (
-          <QuietHoursRow config={input.config} values={input.values} />
+          <QuietHoursRow agentId={input.agentId} config={input.config} values={input.values} />
         )}
       </div>
     </MoreOptions>

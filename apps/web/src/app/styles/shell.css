@@ -250,6 +250,7 @@
 }
 .agent-header-actions {
   display: flex;
+  min-width: 0;
   gap: 8px;
   margin-inline-start: auto;
 }
@@ -405,11 +406,12 @@
     margin-inline-start: auto;
   }
   .agent-header-actions {
+    flex-wrap: wrap;
     flex-basis: 100%;
     margin: 0;
   }
   .agent-header-actions > .button {
-    flex: 1;
+    flex: 1 1 7.5rem;
     min-width: 0;
     min-height: 44px;
     white-space: nowrap;

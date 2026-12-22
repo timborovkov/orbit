@@ -19,10 +19,9 @@ const databaseUrl =
   'postgres://orbit:orbit_dev@localhost:5432/orbit_test';
 process.env.DATABASE_URL = databaseUrl;
 const sql = postgres(databaseUrl);
-const { saveApprovalTools } = await import('@/actions/policy');
+const { saveApprovalLimits } = await import('@/actions/policy');
 const { updateVersionRef } = await import('@/actions/version-refs');
 const { saveConfiguration, saveTemplate } = await import('@/actions/workspace');
-const { approvalLimitFields, approvalValues } = await import('@/app/approval-values');
 const { templateValues } = await import('@/app/template-values');
 const { briefValues } = await import('@/lib/brief-texts');
 const { budgetDefaults } = await import('@/lib/budgets');
@@ -32,7 +31,8 @@ const { getTemplates } = await import('@/lib/server/workspace-queries');
 const { versionHistory } = await import('@/lib/server/version-refs');
 
 const approvals = {
-  approvalTools: ['x.reply', 'x.post'],
+  // Unfollowing always asks, whatever is saved, so nothing may refuse to keep it here.
+  approvalTools: ['x.reply', 'x.post', 'x.unfollow'],
   approvalSpendCents: 1250,
   approvalExpiresAfterHours: 36,
 };
@@ -128,13 +128,7 @@ test('the time zone is cleared only by whoever clears it, and must exist', async
 
 test('the amount and the waiting time change without changing what asks first', async () => {
   const save = (fields: Record<string, string>, version: number) =>
-    saveApprovalTools(
-      withChanges(
-        approvalValues(agentId, version, approvals),
-        approvalLimitFields,
-        changes(fields),
-      ),
-    );
+    saveApprovalLimits(changes({ agentId, configurationVersion: String(version), ...fields }));
   expect(
     await save({ approvalSpendDollars: '20', approvalExpiresAfterHours: '' }, 1),
   ).not.toHaveProperty('error');
@@ -195,7 +189,7 @@ test('requests from another site are refused', async () => {
   const form = withChanges(brief(config, 1), []);
   await expect(saveConfiguration(form)).rejects.toThrow('origin');
   await expect(saveTemplate(form)).rejects.toThrow('origin');
-  await expect(saveApprovalTools(form)).rejects.toThrow('origin');
+  await expect(saveApprovalLimits(form)).rejects.toThrow('origin');
   await expect(updateVersionRef(form)).rejects.toThrow('origin');
   expect((await latest()).version).toBe(1);
 });

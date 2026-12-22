@@ -200,11 +200,12 @@ export async function persistBudgets(
   return { message: 'Limits saved.', budgets: result.budgets };
 }
 
-export async function persistApprovalTools(
+/** Which actions ask first is chosen with each ability, and stays as it is saved. */
+export async function persistApprovalLimits(
   actor: string,
   agentId: string,
   version: number,
-  settings: ApprovalSettings,
+  limits: Omit<ApprovalSettings, 'approvalTools'>,
 ) {
   return db().transaction(async (tx) => {
     const agent = (await tx.select().from(agents).where(eq(agents.id, agentId)).for('update')).at(
@@ -223,6 +224,7 @@ export async function persistApprovalTools(
       return { error: 'Configuration changed. Refresh the workspace and try again.' };
     }
     const { approvalTools, approvalExpiresAfterHours, approvalSpendCents } = agent;
+    const settings = { ...(current.approvalSettings ?? { approvalTools }), ...limits };
     await tx
       .update(configurations)
       .set({
@@ -246,8 +248,8 @@ export async function persistApprovalTools(
       await tx.update(agents).set(settings).where(eq(agents.id, agentId));
     await tx.insert(audit).values({
       actor,
-      action: `Changed approval requirements for ${agent.name} in configuration v${version + 1}`,
+      action: `Changed approval limits for ${agent.name} in configuration v${version + 1}`,
     });
-    return { message: 'Approval requirements saved.' };
+    return { message: 'Approval limits saved.' };
   });
 }

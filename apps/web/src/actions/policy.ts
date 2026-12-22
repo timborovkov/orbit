@@ -6,10 +6,9 @@ import { z } from 'zod';
 
 import { checkOrigin, requireAdmin } from '@/lib/auth';
 import { consentScope, recipientId } from '@/lib/policy/scopes';
-import { channelGrantOptions } from '@/lib/runtime/channels/registry';
 import { X_REPLY_ACTION, xRecipientId } from '@/lib/runtime/x/reply-input';
 import { persistActionMode } from '@/lib/server/action-mode';
-import { persistApprovalTools } from '@/lib/server/lifecycle-mutations';
+import { persistApprovalLimits } from '@/lib/server/lifecycle-mutations';
 import {
   persistBrowserTaskGrant,
   persistChannelGrant,
@@ -19,9 +18,9 @@ import {
   reviewProposedAction,
   reviewProposedActionsBulk,
 } from '@/lib/server/policy-mutations';
-import { isCatalogCapability } from '@/lib/treg';
 
-export async function saveApprovalTools(form: FormData) {
+/** From which amount on the agent must ask, and how long a request waits for an answer. */
+export async function saveApprovalLimits(form: FormData) {
   await checkOrigin();
   const actor = await requireAdmin();
   const fields = z
@@ -29,50 +28,23 @@ export async function saveApprovalTools(form: FormData) {
     .safeParse(Object.fromEntries(form));
   if (!fields.success) return { error: 'Choose a valid agent and configuration.' };
   const { agentId, configurationVersion } = fields.data;
-  const allowed = channelGrantOptions()
-    .filter((option) => !option.alwaysRequiresApproval)
-    .map(({ type }) => type);
-  const tools = z
-    .array(
-      z
-        .string()
-        .refine(
-          (id) => allowed.includes(id) || (isCatalogCapability(id) && id.startsWith('treg.write.')),
-        ),
-    )
-    .max(500)
-    .safeParse(form.getAll('tool'));
-  if (!tools.success) return { error: 'Choose valid action types.' };
-
-  const expiresValue = form.get('approvalExpiresAfterHours');
-  const spendValue = form.get('approvalSpendDollars') ?? form.get('approvalSpendCents');
-  const expiresRaw = typeof expiresValue === 'string' ? expiresValue.trim() : '';
-  const spendRaw = typeof spendValue === 'string' ? spendValue.trim() : '';
-
-  let approvalExpiresAfterHours: number | null = null;
-  if (expiresRaw) {
-    const parsed = z.coerce.number().int().min(1).max(720).safeParse(expiresRaw);
-    if (!parsed.success) return { error: 'Expiry must be between 1 and 720 hours.' };
-    approvalExpiresAfterHours = parsed.data;
-  }
-
-  let approvalSpendCents: number | null = null;
-  if (spendRaw) {
-    if (form.has('approvalSpendDollars')) {
-      const dollars = z.coerce.number().min(0.01).max(1_000_000).safeParse(spendRaw);
-      if (!dollars.success) return { error: 'Spend threshold must be a positive dollar amount.' };
-      approvalSpendCents = Math.round(dollars.data * 100);
-    } else {
-      const parsed = z.coerce.number().int().min(1).max(100_000_000).safeParse(spendRaw);
-      if (!parsed.success) return { error: 'Spend threshold must be a positive cent amount.' };
-      approvalSpendCents = parsed.data;
-    }
-  }
-
-  const result = await persistApprovalTools(actor, agentId, configurationVersion, {
-    approvalTools: [...new Set(tools.data)],
-    approvalExpiresAfterHours,
-    approvalSpendCents,
+  const optional = <T extends z.ZodType>(name: string, schema: T) =>
+    z
+      .preprocess((value) => (typeof value === 'string' && value.trim() ? value : null), schema)
+      .safeParse(form.get(name));
+  const hours = optional(
+    'approvalExpiresAfterHours',
+    z.coerce.number().int().min(1).max(720).nullable(),
+  );
+  if (!hours.success) return { error: 'Enter between 1 and 720 hours.' };
+  const dollars = optional(
+    'approvalSpendDollars',
+    z.coerce.number().min(0.01).max(1_000_000).nullable(),
+  );
+  if (!dollars.success) return { error: 'Enter an amount above zero.' };
+  const result = await persistApprovalLimits(actor, agentId, configurationVersion, {
+    approvalExpiresAfterHours: hours.data,
+    approvalSpendCents: dollars.data === null ? null : Math.round(dollars.data * 100),
   });
   revalidatePath(`/agents/${agentId}`);
   revalidatePath('/approvals');

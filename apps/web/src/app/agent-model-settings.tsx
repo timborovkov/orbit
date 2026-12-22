@@ -107,11 +107,13 @@ export function AgentModelSettings({
       }
       problem={keySource === 'none'}
       action={(form) => saveModelAndKey(form, JSON.stringify(models))}
+      values={[
+        ['agentId', agentId],
+        ['version', String(version)],
+        ['section', 'models'],
+      ]}
       aside={keySource === 'agent' && <RemoveKey agentId={agentId} name={name} />}
     >
-      <input type="hidden" name="agentId" value={agentId} />
-      <input type="hidden" name="version" value={version} />
-      <input type="hidden" name="section" value="models" />
       <Field>
         <FieldLabel htmlFor={keyField}>OpenRouter key</FieldLabel>
         <Input

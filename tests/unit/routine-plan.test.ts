@@ -17,7 +17,10 @@ test('waits read as words', () => {
 test('how often it posts names the weekly aim and the daily limit', () => {
   const limits = { responseDelaySeconds: 60 };
   expect(rhythmText(limits)).toBe('When it has something to say');
+  expect(rhythmText(limits, {})).toBe('When it has something to say');
   expect(rhythmText(limits, { weeklyMinimum: 3, weeklyMaximum: 5 })).toBe('3 to 5 a week');
+  expect(rhythmText(limits, { weeklyMinimum: 2 })).toBe('At least 2 a week');
+  expect(rhythmText(limits, { weeklyMaximum: 4 })).toBe('Up to 4 a week');
   expect(rhythmText({ ...limits, maxPostsPerDay: 2 }, { weeklyMinimum: 4, weeklyMaximum: 4 })).toBe(
     '4 a week, at most 2 a day',
   );

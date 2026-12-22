@@ -31,7 +31,7 @@ test('searching, posting and messaging all name an empty X credit balance', asyn
   });
 });
 
-function routines(mentionsPollResult: string | null, connection: object = {}) {
+function routines(connection: object) {
   const input = {
     lifecycle: 'live',
     config: { routines: {} },
@@ -39,9 +39,7 @@ function routines(mentionsPollResult: string | null, connection: object = {}) {
       connection: {
         username: 'fixture',
         mentionsEnabled: true,
-        mentionsPollResult,
-        ownRepliesPollResult: null,
-        dmPollResult: null,
+        outOfCreditsAt: null,
         dmEnabledAt: new Date(),
         dmReplyMode: 'review',
         aiReplyApprovedAt: new Date(),
@@ -58,24 +56,16 @@ function routines(mentionsPollResult: string | null, connection: object = {}) {
   return new Map(agentRoutines(input).map((entry) => [entry.routine.id, entry]));
 }
 
-test('a routine whose last X call was refused for credits asks for attention', () => {
-  const broke = routines(X_OUT_OF_CREDITS);
-  expect(broke.get(X_REPLY_ROUTINE)).toMatchObject({ tone: 'problem', line: outOfCredits });
-  expect(broke.get(X_DM_ROUTINE)?.state.problem).toBeUndefined();
-  expect(routines('Mentions checked.').get(X_REPLY_ROUTINE)?.state.problem).toBeUndefined();
-});
-
-test('work with no lookup of its own reports what the lookups that are on ran into', () => {
-  const problem = (connection: object) =>
-    routines(X_OUT_OF_CREDITS, connection).get(X_PUBLISH_ROUTINE)?.state.problem;
-  expect(problem({})).toBe(outOfCredits);
-  // The last result of a lookup that was turned off since may be long out of date.
-  expect(problem({ mentionsEnabled: false })).toBeUndefined();
+test('an empty X balance stands in the way of every kind of X work', () => {
+  const broke = routines({ outOfCreditsAt: new Date() });
+  for (const id of [X_REPLY_ROUTINE, X_DM_ROUTINE, X_PUBLISH_ROUTINE])
+    expect(broke.get(id)).toMatchObject({ tone: 'problem', state: { problem: outOfCredits } });
+  expect(routines({}).get(X_REPLY_ROUTINE)?.state.problem).toBeUndefined();
 });
 
 test('credits come before other missing setup, but not before a lost connection', () => {
   const problem = (connection: object) =>
-    routines(X_OUT_OF_CREDITS, connection).get(X_REPLY_ROUTINE)?.state.problem;
+    routines({ outOfCreditsAt: new Date(), ...connection }).get(X_REPLY_ROUTINE)?.state.problem;
   expect(problem({ aiReplyApprovedAt: null })).toBe(outOfCredits);
   expect(problem({ revokedAt: new Date() })).toBe('Reconnect the X account');
 });

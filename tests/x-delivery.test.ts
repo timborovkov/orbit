@@ -24,11 +24,7 @@ import {
 } from '@/lib/runtime/x/reply-input';
 import { X_MENTIONS_JOB, X_OWN_REPLIES_JOB } from '@/lib/runtime/x/types';
 import { persistGlobalPause } from '@/lib/server/controls-mutations';
-import {
-  persistApprovalTools,
-  persistBudgets,
-  persistLifecycle,
-} from '@/lib/server/lifecycle-mutations';
+import { persistBudgets, persistLifecycle } from '@/lib/server/lifecycle-mutations';
 import {
   persistChannelGrant,
   recordConsent,
@@ -219,12 +215,9 @@ test.each([
   ],
   [
     'current approval requirements',
-    ({ id }: Agent) =>
-      persistApprovalTools(admin, id, 1, {
-        approvalTools: [X_REPLY_ACTION],
-        approvalSpendCents: null,
-        approvalExpiresAfterHours: null,
-      }),
+    async ({ id }: Agent) => {
+      await sql`UPDATE agents SET approval_tools=${sql.json([X_REPLY_ACTION])} WHERE id=${id}`;
+    },
     'An administrator must review',
   ],
 ] as const)('queued X delivery rechecks %s', async (_name, change, reason) => {

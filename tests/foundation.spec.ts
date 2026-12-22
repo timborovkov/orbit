@@ -463,5 +463,5 @@ test('agent pages state what is true and hold no field until something is edited
     await expect(fields, place).toHaveCount(0);
   }
   await page.getByRole('button', { name: /^Spending limits/ }).click();
-  await expect(page.getByRole('dialog').getByRole('textbox').first()).toBeVisible();
+  await expect(page.getByRole('dialog').getByRole('spinbutton').first()).toBeVisible();
 });

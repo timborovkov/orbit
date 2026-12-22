@@ -383,7 +383,7 @@ function ProblemNote({ agentId, entry }: { agentId: string; entry: AgentRoutine 
     return (
       <p className="ability-note">
         It still asks first, because every {routine.publication ? 'post' : 'reply'} in this
-        workspace needs a yes. <Link href="/settings">Change it in Settings</Link>.
+        workspace needs a yes.
       </p>
     );
   if (!state.problem) return null;

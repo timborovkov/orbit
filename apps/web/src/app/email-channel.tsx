@@ -74,7 +74,7 @@ export function EmailPlace({
                   : `${agentName} receives no new mail.`}{' '}
                 The address stays reserved for it.
               </p>
-              {enabled ? turn(false, 'Turn off email') : configured && turn(true, 'Turn on email')}
+              {enabled && turn(false, 'Turn off email')}
             </AccountPanel>
           </div>
         )

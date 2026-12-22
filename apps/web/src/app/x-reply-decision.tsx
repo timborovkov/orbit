@@ -53,7 +53,8 @@ export function XReplyDecision({ agentId, draft }: { agentId: string; draft: Dra
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
+    // The panels below are forms of their own, which bubble through React.
+    if (event.target !== event.currentTarget || busy) return;
     const submitter = (event.nativeEvent as SubmitEvent).submitter;
     const open = submitter?.getAttribute('value') === 'open';
     const form = new FormData();

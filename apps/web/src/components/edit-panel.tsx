@@ -9,6 +9,7 @@ import {
   useTransition,
 } from 'react';
 
+import { useLeaveGuard } from '@/app/use-leave-guard';
 import { DiscardDialog } from '@/components/discard-dialog';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
@@ -69,6 +70,8 @@ export function EditPanel({
 }: EditPanelProps) {
   const [opened, setOpened] = useState(false);
   const [discarding, setDiscarding] = useState(false);
+  const [changed, setChanged] = useState(false);
+  const guard = useLeaveGuard(changed);
   const [error, setError] = useState<string>();
   const [pending, startTransition] = useTransition();
   const form = useRef<HTMLFormElement>(null);
@@ -83,6 +86,7 @@ export function EditPanel({
     onOpenChange?.(next);
     setError(undefined);
     setDiscarding(false);
+    setChanged(false);
   }
 
   function request(next: boolean) {
@@ -143,6 +147,9 @@ export function EditPanel({
             ref={form}
             className="sheet-form"
             onSubmit={submit}
+            onChange={(event) => {
+              setChanged(held(event.currentTarget) !== initial.current);
+            }}
             onInvalidCapture={(event) => {
               // The browser cannot focus an invalid field inside a closed disclosure.
               const field = event.target instanceof Element ? event.target : null;
@@ -190,6 +197,7 @@ export function EditPanel({
           change(false);
         }}
       />
+      <DiscardDialog {...guard.dialog} />
     </>
   );
 }

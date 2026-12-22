@@ -6,6 +6,7 @@ import Link from 'next/link';
 
 import { correctMemory, removeMemory } from '@/actions/memory';
 import { Moment } from '@/app/moment';
+import { MoreOptions } from '@/app/more-options';
 import { useHydrated } from '@/app/use-hydrated';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { EditPanel } from '@/components/edit-panel';
@@ -172,29 +173,26 @@ export function MemoryList({
             </Link>
           )}
         </p>
-        <details className="form-disclosure">
-          <summary>More options</summary>
-          <div className="form-disclosure-body">
-            <Field>
-              <FieldLabel htmlFor={field('expiry')}>Stop using it on</FieldLabel>
-              <Input
-                id={field('expiry')}
-                type="date"
-                name="expiresOn"
-                defaultValue={item.expiresOn ?? ''}
-              />
-            </Field>
-            <Field>
-              <FieldLabel htmlFor={field('review')}>Remind me to check it on</FieldLabel>
-              <Input
-                id={field('review')}
-                type="date"
-                name="reviewOn"
-                defaultValue={item.reviewOn ?? ''}
-              />
-            </Field>
-          </div>
-        </details>
+        <MoreOptions>
+          <Field>
+            <FieldLabel htmlFor={field('expiry')}>Stop using it on</FieldLabel>
+            <Input
+              id={field('expiry')}
+              type="date"
+              name="expiresOn"
+              defaultValue={item.expiresOn ?? ''}
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor={field('review')}>Remind me to check it on</FieldLabel>
+            <Input
+              id={field('review')}
+              type="date"
+              name="reviewOn"
+              defaultValue={item.reviewOn ?? ''}
+            />
+          </Field>
+        </MoreOptions>
       </EditPanel>
     );
   });

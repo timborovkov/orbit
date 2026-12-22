@@ -49,7 +49,11 @@ export function ConfirmDialog({
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
-          if (opener.current instanceof HTMLElement) opener.current.focus();
+          // What it was opened from may be what it removed.
+          const place = opener.current?.isConnected
+            ? opener.current
+            : document.getElementById('main');
+          if (place instanceof HTMLElement) place.focus({ preventScroll: true });
         }}
       >
         <AlertDialogHeader>

@@ -94,6 +94,7 @@ export async function getXReplyConnection(agentId: string, oauthStatus?: XConnec
         ownRepliesPollResult: xReplyCredentials.ownRepliesPollResult,
         ownRepliesPolledAt: xReplyCredentials.ownRepliesPolledAt,
         mentionsPollResult: xReplyCredentials.mentionsPollResult,
+        outOfCreditsAt: xReplyCredentials.outOfCreditsAt,
         postPublicMaterial: xReplyCredentials.postPublicMaterial,
         connectionId: xReplyCredentials.connectionId,
       })

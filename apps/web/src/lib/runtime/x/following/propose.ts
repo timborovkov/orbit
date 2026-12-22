@@ -5,6 +5,7 @@ import { and, desc, eq, gte, isNotNull, sql } from 'drizzle-orm';
 import type { Tx } from '@/lib/db';
 import { browserFollowExists } from '@/lib/runtime/browser/submit';
 import type { OutboundProposal } from '@/lib/runtime/sessions/types';
+import { xFailure } from '@/lib/runtime/x/credits';
 import { resolveFollowingUser, XFollowingError } from '@/lib/runtime/x/following/provider';
 import { currentFollowing, occupiedSlots } from '@/lib/runtime/x/following/store';
 import { getXUserToken } from '@/lib/runtime/x/oauth';
@@ -42,7 +43,15 @@ async function resolveAccount(
   } catch (error) {
     signal.throwIfAborted();
     if (error instanceof XReadLimitError) return { error: error.message };
-    if (error instanceof XFollowingError) return { error: 'X does not know this account.' };
+    if (error instanceof XFollowingError)
+      return {
+        error: xFailure(
+          error.status,
+          error.status === 429 || error.status >= 500
+            ? 'X did not answer. Try again later.'
+            : 'X does not know this account.',
+        ),
+      };
     throw error;
   }
 }

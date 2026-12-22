@@ -7,6 +7,7 @@ import { AgentRoster } from '@/app/agent-roster';
 import { type Attention, AttentionRow } from '@/app/attention-row';
 import { DecisionList } from '@/app/decision-list';
 import { Clock, Moment } from '@/app/moment';
+import { repliesToPost } from '@/app/replies-to-post';
 import { SendingNotice } from '@/app/sending-notice';
 import { EmptyState } from '@/components/empty-state';
 import { Group } from '@/components/group';
@@ -15,6 +16,7 @@ import { Button } from '@/components/ui/button';
 import { SubmitButton } from '@/components/ui/submit-button';
 import { agentLinks } from '@/lib/agent-links';
 import { getPendingApprovalCount, getUrgentRequests } from '@/lib/server/approval-queries';
+import { countRepliesToPost } from '@/lib/server/manual-x-reply-reviews';
 import { getComingUp } from '@/lib/server/routine-board';
 import { getAgentDirectory, getGlobalPause } from '@/lib/server/workspace-queries';
 
@@ -61,14 +63,18 @@ function problems(team: Team): Attention[] {
 
 /** Home: what needs a decision, what needs fixing, and what every agent is doing. */
 export default async function Home() {
-  const [{ team }, { paused }, urgent, waiting, comingUp] = await Promise.all([
+  const [{ team }, { paused }, urgent, waiting, comingUp, toPost] = await Promise.all([
     getAgentDirectory(),
     getGlobalPause(),
     getUrgentRequests(decisionsShown),
     getPendingApprovalCount(),
     getComingUp(),
+    countRepliesToPost(),
   ]);
-  const broken = problems(team);
+  const broken = [
+    ...team.flatMap(({ id, name }) => repliesToPost(id, name, toPost.get(id))),
+    ...problems(team),
+  ];
   if (!team.length)
     return (
       <main id="main" tabIndex={-1} className="workspace-main">

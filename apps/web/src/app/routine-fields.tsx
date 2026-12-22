@@ -2,10 +2,13 @@
 
 import { type ReactNode, useId, useState } from 'react';
 
+import Link from 'next/link';
+
 import { useTimeZone } from '@/app/viewer-clock';
 import { type Choice, ChoiceSelect } from '@/components/ui/choice-select';
-import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
+import { Field, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
+import { agentLinks } from '@/lib/agent-links';
 
 const custom = 'custom';
 
@@ -132,21 +135,18 @@ export function TimeRange({
   );
 }
 
-/** Whose clock its hours follow. The reader's own is the best guess until one was chosen. */
-export function TimeZoneField({ value }: { value?: string }) {
-  const id = useId();
+/** Whose clock the hours follow. The brief is where it is chosen; until then it is the reader's. */
+export function HoursZone({ agentId, value }: { agentId: string; value?: string }) {
   const here = useTimeZone();
+  const zone = value ?? here;
   return (
-    <Field>
-      <FieldLabel htmlFor={id}>Timezone</FieldLabel>
-      <Input id={id} name="timeZone" list={`${id}-zones`} defaultValue={value ?? here} required />
-      <FieldDescription>Everything the agent does at a time of day follows it.</FieldDescription>
-      <datalist id={`${id}-zones`}>
-        {Intl.supportedValuesOf('timeZone').map((zone) => (
-          <option key={zone} value={zone} />
-        ))}
-      </datalist>
-    </Field>
+    <p className="muted">
+      <input type="hidden" name="timeZone" value={zone} />
+      On {zone.replaceAll('_', ' ')} time.{' '}
+      <Link className="text-action" href={agentLinks.brief(agentId)}>
+        Change it in the brief
+      </Link>
+    </p>
   );
 }
 

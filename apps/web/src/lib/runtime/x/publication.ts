@@ -9,6 +9,7 @@ import type { OutboundProposal } from '@/lib/runtime/sessions/types';
 import type { EditorialPolicy } from '@/lib/runtime/x/editorial-policy';
 import { getXUserToken, markXTokenRevoked } from '@/lib/runtime/x/oauth';
 import { parsePublication, X_POST_ACTION } from '@/lib/runtime/x/publication-input';
+import { recordXCredits } from '@/lib/runtime/x/reads';
 import { sendPublication } from '@/lib/runtime/x/rich-publication';
 import { actionIntents, configurations, outboundActions, xReplyCredentials } from '@/lib/schema';
 
@@ -171,6 +172,8 @@ export const prepareXPublication: ChannelAction['prepareDelivery'] = async (
         signal,
       );
       if (result.raw.status === 401) await markXTokenRevoked(tx, outbound.agentId);
+      if (result.raw.status)
+        await recordXCredits(tx, outbound.agentId, { status: result.raw.status });
       return result;
     },
   };

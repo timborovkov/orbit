@@ -364,7 +364,7 @@ export function evaluateCandidate(
     if (!action.tregCredentialReady)
       return {
         decision: 'deny',
-        reasons: ['Configure a usable Treg key in Access or the deployment environment.'],
+        reasons: ['Connect a Treg key under Paid lookups on Abilities.'],
       };
   }
 

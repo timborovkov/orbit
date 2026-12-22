@@ -5,6 +5,7 @@ import { useState } from 'react';
 import Link from 'next/link';
 
 import type { McpDiscoveredTool } from '@/actions/mcp';
+import { MoreOptions } from '@/app/more-options';
 import type { ConnectedTool } from '@/components/connected-tool-panel';
 import { type HeaderRow, McpHeaderRows } from '@/components/mcp-header-rows';
 import { McpTools } from '@/components/mcp-tools';
@@ -91,28 +92,25 @@ export function ConnectedToolFields({
       />
       <ToolChoice tools={tools} health={health} onChange={setTools} />
       {connection && <UsedBy agents={connection.agents} />}
-      <details>
-        <summary>More options</summary>
-        <div className="connection-more">
-          {connection && (
-            <>
-              <NameField name={connection.name} />
-              <AddressField url={url} onChange={setUrl} />
-              {!clearHeaders && (
-                <KeyField stored={connection.hasHeaders} value={key} onChange={setKey} />
-              )}
-            </>
-          )}
-          <TransportField value={transport} onChange={setTransport} />
-          <McpHeaderRows
-            rows={rows}
-            onChange={setRows}
-            stored={Boolean(connection?.hasHeaders)}
-            clear={clearHeaders}
-            onClear={setClearHeaders}
-          />
-        </div>
-      </details>
+      <MoreOptions>
+        {connection && (
+          <>
+            <NameField name={connection.name} />
+            <AddressField url={url} onChange={setUrl} />
+            {!clearHeaders && (
+              <KeyField stored={connection.hasHeaders} value={key} onChange={setKey} />
+            )}
+          </>
+        )}
+        <TransportField value={transport} onChange={setTransport} />
+        <McpHeaderRows
+          rows={rows}
+          onChange={setRows}
+          stored={Boolean(connection?.hasHeaders)}
+          clear={clearHeaders}
+          onClear={setClearHeaders}
+        />
+      </MoreOptions>
     </>
   );
 }

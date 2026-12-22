@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { Plus } from 'lucide-react';
 
 import { addPersonContact, linkPersonIdentity, saveInternalEmail } from '@/actions/people';
+import { MoreOptions } from '@/app/more-options';
 import { WorkspaceField } from '@/app/workspace-field';
 import { EditPanel } from '@/components/edit-panel';
 import { Button } from '@/components/ui/button';
@@ -140,16 +141,14 @@ function ContactFields({ named }: { named: boolean }) {
             required
             maxLength={31}
           />
-          <details>
-            <summary>More options</summary>
+          <MoreOptions>
             <WorkspaceField
-              className="mt-3"
               id="person-instagram-id"
               name="providerAccountId"
               label="Instagram account ID"
               maxLength={128}
             />
-          </details>
+          </MoreOptions>
         </>
       )}
     </>

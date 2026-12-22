@@ -64,11 +64,6 @@
   gap: 8px;
   margin-top: 8px;
 }
-.connection-more {
-  display: grid;
-  gap: 20px;
-  margin-top: 16px;
-}
 
 /* Library: one description and one action under the switch between its parts */
 .library-heading {

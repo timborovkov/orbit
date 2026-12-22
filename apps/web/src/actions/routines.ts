@@ -89,18 +89,15 @@ export async function saveRoutine(
     }),
     ...(routineId === X_PUBLISH_ROUTINE && {
       publishingInstructions: form.get('publishingInstructions'),
-      editorialPolicy:
-        form.get('editorialEnabled') === 'on'
-          ? {
-              formats: form.getAll('formats'),
-              providerTrends: form.get('providerTrends') === 'on',
-              topics: form.get('topics'),
-              formatMix: form.get('formatMix'),
-              preferred: window('preferred'),
-              weeklyMinimum: Number(form.get('weeklyMinimum') || NaN),
-              weeklyMaximum: Number(form.get('weeklyMaximum') || NaN),
-            }
-          : undefined,
+      editorialPolicy: {
+        formats: form.getAll('formats'),
+        providerTrends: form.get('providerTrends') === 'on',
+        topics: form.get('topics') ?? '',
+        formatMix: form.get('formatMix') ?? '',
+        preferred: window('preferred'),
+        weeklyMinimum: optionalNumber(form.get('weeklyMinimum')),
+        weeklyMaximum: optionalNumber(form.get('weeklyMaximum')),
+      },
     }),
   });
   if (!input.success)

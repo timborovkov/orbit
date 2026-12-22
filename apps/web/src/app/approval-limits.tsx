@@ -1,7 +1,6 @@
 import Link from 'next/link';
 
-import { saveApprovalTools } from '@/actions/policy';
-import { approvalLimitFields, approvalValues } from '@/app/approval-values';
+import { saveApprovalLimits } from '@/actions/policy';
 import { EditRow } from '@/components/edit-row';
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
@@ -22,7 +21,7 @@ export function ApprovalLimits({
   settings: ApprovalSettings;
 }) {
   const { approvalSpendCents: cents, approvalExpiresAfterHours: expiry } = settings;
-  const [spend, wait] = approvalLimitFields;
+  const [spend, wait] = ['approvalSpendDollars', 'approvalExpiresAfterHours'];
   return (
     <EditRow
       id="approvals"
@@ -33,9 +32,11 @@ export function ApprovalLimits({
           : `Asks about everything after spending $${cents / 100} in a day`,
         expiry === null ? 'requests wait until you answer' : `requests end after ${hours(expiry)}`,
       ].join(', ')}
-      action={saveApprovalTools}
-      values={approvalValues(agentId, version, settings)}
-      owns={approvalLimitFields}
+      action={saveApprovalLimits}
+      values={[
+        ['agentId', agentId],
+        ['configurationVersion', String(version)],
+      ]}
     >
       <Field>
         <FieldLabel htmlFor={spend}>
