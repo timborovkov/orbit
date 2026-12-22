@@ -106,6 +106,7 @@ export async function createSession(
     | 'actor'
     | 'parentId'
     | 'parentCall'
+    | 'summary'
   >,
 ) {
   const [session] = await tx
@@ -260,9 +261,13 @@ export async function appendEntry(
   message: ModelMessage,
 ) {
   const seq = session.nextSeq;
-  await tx
-    .insert(sessionEntries)
-    .values({ sessionId: session.id, seq, kind, message: storable(message) });
+  await tx.insert(sessionEntries).values({
+    sessionId: session.id,
+    seq,
+    kind,
+    message: storable(message),
+    configurationId: session.configurationId,
+  });
   await change(tx, session.id, { nextSeq: seq + 1 });
   return seq;
 }
@@ -328,6 +333,7 @@ export async function recordStep(
     await change(tx, id, {
       failures: 0,
       lastError: null,
+      preview: '',
       spendMicros: session.spendMicros + step.costMicros,
     });
     if (!step.message) return;
@@ -412,6 +418,7 @@ export async function sleepSession(
       jobId: options.at ? await enqueue(tx, session, options.at) : null,
       lastError: options.error ?? null,
       failures: options.failures ?? 0,
+      preview: '',
     });
     return true;
   });
@@ -424,11 +431,19 @@ export async function yieldSession(id: string, token: string) {
   );
 }
 
+/** Show whoever is watching what the model has written so far. */
+export async function savePreview(id: string, token: string, text: string) {
+  await db()
+    .update(agentSessions)
+    .set({ preview: storable(text.slice(0, 16_000)) })
+    .where(and(eq(agentSessions.id, id), eq(agentSessions.executionToken, token)));
+}
+
 /** Let go without a new job. `reconcileSessions` continues it when the agent is active. */
 export async function releaseSession(id: string, token: string) {
   await db()
     .update(agentSessions)
-    .set({ executionToken: null, updatedAt: new Date() })
+    .set({ executionToken: null, preview: '', updatedAt: new Date() })
     .where(and(eq(agentSessions.id, id), eq(agentSessions.executionToken, token)));
 }
 
@@ -466,7 +481,13 @@ export async function closeSession(
       });
       return;
     }
-    const ended = { endedAt: new Date(), executionToken: null, wakeAt: null, jobId: null };
+    const ended = {
+      endedAt: new Date(),
+      executionToken: null,
+      wakeAt: null,
+      jobId: null,
+      preview: '',
+    };
     const failed = 'error' in outcome;
     await change(tx, id, {
       ...ended,
@@ -563,6 +584,7 @@ export async function endSessionsForStop(tx: Tx, agentId: string) {
       executionToken: null,
       wakeAt: null,
       jobId: null,
+      preview: '',
       lastError: 'The agent was stopped.',
     });
 }

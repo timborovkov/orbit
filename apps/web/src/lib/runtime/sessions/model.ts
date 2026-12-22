@@ -4,6 +4,7 @@ import {
   type AssistantModelMessage,
   generateText,
   type ModelMessage,
+  streamText,
   tool,
   type ToolSet,
 } from 'ai';
@@ -30,6 +31,7 @@ import { agents, credentials } from '@/lib/schema';
 
 const CALL_TIMEOUT_MS = 180_000;
 const MAX_PROVIDERS = 3;
+const PREVIEW_EVERY_MS = 250;
 
 export interface ModelStep {
   /** Undefined when the model returned nothing at all. */
@@ -55,6 +57,8 @@ export async function callSessionModel(options: {
   signal: AbortSignal;
   /** Told the model's context size once it is known. Returning true abandons this call. */
   onContextLength?: (tokens: number | undefined) => boolean;
+  /** Told the text so far while the model writes. The answer is streamed only when this is set. */
+  onPreview?: (text: string) => Promise<void>;
   fetchImpl?: typeof fetch;
 }): Promise<ModelStep | undefined> {
   const { agentId, profile, system, messages } = options;
@@ -106,7 +110,7 @@ export async function callSessionModel(options: {
       signal: options.signal,
     });
     try {
-      const response = await generateText({
+      const request = {
         model: provider(profile.modelId, {
           usage: { include: true },
           extraBody: reasoning ? { reasoning } : undefined,
@@ -131,7 +135,10 @@ export async function callSessionModel(options: {
         maxRetries: 0,
         abortSignal: AbortSignal.any([options.signal, AbortSignal.timeout(CALL_TIMEOUT_MS)]),
         telemetry: { isEnabled: false },
-      });
+      };
+      const response = options.onPreview
+        ? await streamReply(request, options.onPreview)
+        : await generateText(request);
       const billed = costMicrosFromSteps(response.steps);
       // Without a billed cost the full reservation stands.
       if (billed !== undefined) await settle(billed);
@@ -159,6 +166,37 @@ export async function callSessionModel(options: {
       );
     }
   }
+}
+
+async function streamReply(
+  request: Parameters<typeof streamText>[0],
+  onPreview: (text: string) => Promise<void>,
+) {
+  let failure: unknown;
+  const stream = streamText({
+    ...request,
+    onError: ({ error }) => {
+      failure ??= error;
+    },
+  });
+  let text = '';
+  let previewAt = 0;
+  for await (const delta of stream.textStream) {
+    text += delta;
+    if (Date.now() < previewAt) continue;
+    previewAt = Date.now() + PREVIEW_EVERY_MS;
+    await onPreview(text);
+  }
+  if (failure) {
+    if (APICallError.isInstance(failure) || request.abortSignal?.aborted) throw failure;
+    throw new ProviderInferenceError('The model stopped before it finished answering.');
+  }
+  request.abortSignal?.throwIfAborted();
+  return {
+    steps: await stream.steps,
+    text: await stream.text,
+    responseMessages: await stream.responseMessages,
+  };
 }
 
 /** Keep the assistant's own message. The engine answers its calls, including malformed ones. */

@@ -29,6 +29,7 @@ import {
   recordStep,
   recordSummary,
   releaseSession,
+  savePreview,
   SessionLostError,
   sleepSession,
   storable,
@@ -63,6 +64,8 @@ export interface EngineOptions {
   loadTools?: (context: ToolContext) => Promise<Toolbox>;
   fetchImpl?: typeof fetch;
   turnSteps?: number;
+  /** Save answers as they are written, in sessions that an administrator is watching. */
+  preview?: boolean;
 }
 
 /** Run one job's worth of a session: think, act, see the result, and repeat. */
@@ -160,6 +163,10 @@ async function takeSteps({
       system: systemPrompt(session, config),
       messages: buildMessages(session, entries, agentClock(agentTimeZone(config))),
       tools,
+      onPreview:
+        options.preview && (session.kind === 'admin_chat' || session.kind === 'playground')
+          ? (text) => savePreview(sessionId, token, text)
+          : undefined,
       onContextLength: (length) => (old = entriesToCompact(entries, length)).length > 0,
     });
     if (!reply) {
