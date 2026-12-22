@@ -1,10 +1,9 @@
 'use client';
 
 import { addDoNotContactAction } from '@/actions/do-not-contact';
+import { WorkspaceField } from '@/app/workspace-field';
 import { EditPanel } from '@/components/edit-panel';
 import { Button } from '@/components/ui/button';
-import { Field, FieldLabel } from '@/components/ui/field';
-import { Input } from '@/components/ui/input';
 
 /** Puts who the agent writes with on the do-not-contact list, from where they are read. */
 export function StopContact({ contact, name = contact }: { contact: string; name?: string }) {
@@ -24,17 +23,14 @@ export function StopContact({ contact, name = contact }: { contact: string; name
       }}
     >
       <input type="hidden" name="contact" value={contact} />
-      <Field>
-        <FieldLabel htmlFor="stop-contact-reason">Reason</FieldLabel>
-        <Input
-          id="stop-contact-reason"
-          name="reason"
-          maxLength={500}
-          autoComplete="off"
-          placeholder="They asked us to stop"
-          required
-        />
-      </Field>
+      <WorkspaceField
+        id="stop-contact-reason"
+        name="reason"
+        label="Reason"
+        maxLength={500}
+        placeholder="They asked us to stop"
+        required
+      />
     </EditPanel>
   );
 }

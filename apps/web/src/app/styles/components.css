@@ -97,7 +97,7 @@
   border-radius: 10px;
   background: var(--surface);
 }
-.group-surface > * + * {
+.group-surface > :not(:first-child) {
   border-top: 1px solid var(--border);
 }
 
