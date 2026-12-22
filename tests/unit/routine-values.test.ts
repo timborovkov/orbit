@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test';
 
 import { routineState } from '@/app/routine-summary';
-import { routineValues, withChanges } from '@/app/routine-values';
+import { routineValues } from '@/app/routine-values';
+import { withChanges } from '@/lib/form-values';
 import { channelRoutines } from '@/lib/runtime/channels/registry';
 import { X_PUBLISH_ROUTINE } from '@/lib/runtime/routines/settings';
 import { X_POST_ACTION } from '@/lib/runtime/x/publication-input';

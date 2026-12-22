@@ -12,8 +12,9 @@ import { processEmailSendJob } from '@/lib/runtime/email/send';
 import { createStubEmailTransport } from '@/lib/runtime/email/transport';
 import { EMAIL_SEND_JOB } from '@/lib/runtime/outbound/types';
 
+import { agentLinks } from '../apps/web/src/lib/agent-links';
 import { truncateWorkspaceFixtures } from './fixture-cleanup';
-import { openWorkspaceTab } from './workspace-nav';
+import { openAgentPlace } from './workspace-nav';
 
 const databaseUrl = 'postgres://orbit:orbit_dev@127.0.0.1:5432/orbit_test';
 const sql = postgres(databaseUrl);
@@ -124,8 +125,8 @@ test('review, approve, reject, and send outcome at desktop and mobile', async ({
   process.env.DATABASE_URL = databaseUrl;
   const pending = await seedLiveAgentWithDraft();
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto(`/agents/${pending.agentId}?tab=email&emailThread=${pending.threadId}`);
-  await openWorkspaceTab(page, 'Email');
+  await page.goto(agentLinks.email(pending.agentId, { thread: pending.threadId }));
+  await openAgentPlace(page, 'email inbox');
   await expect(page.getByRole('button', { name: 'Approve & queue' })).toBeVisible();
   await screenshotToArtifacts(page, 'email-reply-review-desktop-1440.png', { fullPage: true });
 
@@ -135,7 +136,7 @@ test('review, approve, reject, and send outcome at desktop and mobile', async ({
   // Reject path on a second agent/thread
   const rejected = await seedLiveAgentWithDraft();
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto(`/agents/${rejected.agentId}?tab=email&emailThread=${rejected.threadId}`);
+  await page.goto(agentLinks.email(rejected.agentId, { thread: rejected.threadId }));
   await page.getByRole('button', { name: 'Reject' }).click();
   await expect(page.getByRole('region', { name: 'Send outcome' })).toContainText('Rejected');
   await screenshotToArtifacts(page, 'email-reply-rejected-desktop-1440.png', { fullPage: true });
@@ -145,14 +146,14 @@ test('review, approve, reject, and send outcome at desktop and mobile', async ({
   // Approve + stubbed worker send for outcome UI
   const approved = await seedLiveAgentWithDraft();
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto(`/agents/${approved.agentId}?tab=email&emailThread=${approved.threadId}`);
+  await page.goto(agentLinks.email(approved.agentId, { thread: approved.threadId }));
   const editedBody = 'Edited approved reply for screenshots.';
   const draft = page.getByLabel('Reply draft');
   await draft.fill(editedBody);
   await expect(draft).toHaveValue(editedBody);
   await page.getByRole('button', { name: 'Approve & queue' }).click();
   await expect(page.getByRole('region', { name: 'Send outcome' })).toContainText('Queued');
-  const emailPanel = page.getByRole('tabpanel', { name: 'Email' });
+  const emailPanel = page.locator('#email');
   await expect(emailPanel.locator('.email-draft .preserve-text')).toHaveText(editedBody);
   await screenshotToArtifacts(page, 'email-reply-queued-desktop-1440.png', { fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
@@ -170,11 +171,11 @@ test('review, approve, reject, and send outcome at desktop and mobile', async ({
   expect(transport.calls.map(({ text }) => text)).toEqual([editedBody]);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.reload();
-  await openWorkspaceTab(page, 'Email');
+  await openAgentPlace(page, 'email inbox');
   await expect(page.getByRole('region', { name: 'Send outcome' })).toContainText('Sent');
-  await expect(
-    page.getByRole('tabpanel', { name: 'Email' }).locator('.email-draft .preserve-text'),
-  ).toHaveText(editedBody);
+  await expect(page.locator('#email').locator('.email-draft .preserve-text')).toHaveText(
+    editedBody,
+  );
   await screenshotToArtifacts(page, 'email-reply-sent-desktop-1440.png', { fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   await screenshotToArtifacts(page, 'email-reply-sent-mobile-390.png', { fullPage: true });

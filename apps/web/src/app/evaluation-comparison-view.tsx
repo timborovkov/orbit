@@ -1,9 +1,8 @@
-import Link from 'next/link';
-
 import { PendingRunRefresh } from '@/app/pending-run-refresh';
 import { RunContent } from '@/app/run-content';
 import { SessionLog, SessionWork } from '@/app/session-log';
 import { ExternalLink } from '@/components/external-link';
+import { PageHeading } from '@/components/page-heading';
 import { comparisonStatusLabel } from '@/lib/evaluation-status';
 import { formatUtcTimestamp } from '@/lib/format';
 import type { getEvaluationComparison } from '@/lib/server/evaluation-queries';
@@ -74,23 +73,23 @@ export function EvaluationComparisonView({ detail }: { detail: Detail }) {
   return (
     <div className="evaluation-comparison">
       <PendingRunRefresh active={pending} />
-      <nav className="agent-breadcrumb" aria-label="Breadcrumb">
-        <Link href="/evaluations">Evaluations</Link>
-      </nav>
-      <div className="library-page-heading">
-        <div>
-          <h1>{detail.comparison.caseTitle}</h1>
-          <p className="muted">
+      <PageHeading
+        title={detail.comparison.caseTitle}
+        description={
+          <>
             {detail.comparison.agentName} · {sourceLabel} case ·{' '}
             <time dateTime={detail.comparison.createdAt.toISOString()}>
               {formatUtcTimestamp(detail.comparison.createdAt)}
             </time>
-          </p>
-        </div>
-        <span className="state-label" role="status">
-          {comparisonStatusLabel(detail.comparison.status)}
-        </span>
-      </div>
+          </>
+        }
+        trail={[{ href: '/evaluations', label: 'Test cases' }]}
+        action={
+          <span className="state-label" role="status">
+            {comparisonStatusLabel(detail.comparison.status)}
+          </span>
+        }
+      />
       <section className="evaluation-shared-input" aria-label="Shared case input">
         <h2>Shared input</h2>
         <p className="preserve-text">

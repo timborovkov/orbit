@@ -93,7 +93,3 @@ export function personMemorySubject(author: string | null) {
   if (!result.success || /^[^\s@]+@[^\s@]+$/.test(result.data)) return 'This person';
   return result.data;
 }
-
-export function memoryEvidenceHref(agentId: string, entry: MemoryRef) {
-  return `/agents/${agentId}/memory/${entry.id}/evidence?revision=${entry.revision}`;
-}

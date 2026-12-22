@@ -5,6 +5,7 @@ import { KnowledgeCitations } from '@/app/knowledge-citations';
 import { MemoryCitations } from '@/app/memory-citations';
 import { SaveCaseForm } from '@/app/save-evaluation-case-form';
 import { Button } from '@/components/ui/button';
+import { agentLinks } from '@/lib/agent-links';
 import { formatUtcTimestamp } from '@/lib/format';
 import type { getEmailInbox } from '@/lib/server/email-queries';
 
@@ -27,7 +28,7 @@ function MailboxSummary({ agentId, mailbox }: Pick<Inbox, 'mailbox'> & { agentId
         </p>
       </div>
       <Button variant="outline" asChild>
-        <Link href={`/agents/${agentId}?tab=email-channel`}>Email settings</Link>
+        <Link href={agentLinks.abilities(agentId, 'email')}>Email settings</Link>
       </Button>
     </section>
   );
@@ -43,7 +44,7 @@ function ThreadList({ inbox, page, inboxUrl }: { inbox: Inbox; page: number; inb
           {inbox.threads.map((thread) => (
             <li key={thread.id}>
               <Link
-                href={inboxUrl(thread.id) + '#email-thread-heading'}
+                href={inboxUrl(thread.id)}
                 aria-current={thread.id === inbox.selectedId ? 'true' : undefined}
               >
                 <strong>{thread.subject || '(No subject)'}</strong>
@@ -206,13 +207,8 @@ export function EmailInbox({
   page: number;
   messagePage: number;
 }) {
-  const inboxUrl: InboxUrl = (thread, threadPage = page, messages = 1) => {
-    const query = new URLSearchParams({ tab: 'email' });
-    if (thread) query.set('emailThread', thread);
-    if (threadPage > 1) query.set('emailPage', String(threadPage));
-    if (messages > 1) query.set('messagePage', String(messages));
-    return `/agents/${agentId}?${query}`;
-  };
+  const inboxUrl: InboxUrl = (thread, threadPage = page, messages = 1) =>
+    agentLinks.email(agentId, { thread, page: threadPage, messagePage: messages });
 
   return (
     <div className="email-inbox">

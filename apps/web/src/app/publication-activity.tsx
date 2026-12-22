@@ -1,5 +1,6 @@
 import Link from 'next/link';
 
+import { agentLinks } from '@/lib/agent-links';
 import { getPublishingActivity } from '@/lib/server/routine-queries';
 
 const number = new Intl.NumberFormat('en');
@@ -29,9 +30,7 @@ export async function PublicationActivity({ agentId }: { agentId: string }) {
               ))}
             </div>
           )}
-          {action.runId && (
-            <Link href={`/agents/${agentId}?tab=history&run=${action.runId}`}>View run</Link>
-          )}
+          {action.runId && <Link href={agentLinks.run(agentId, action.runId)}>View run</Link>}
           {action.metrics.length ? (
             <ul className="muted">
               {action.metrics.map((metric) => (

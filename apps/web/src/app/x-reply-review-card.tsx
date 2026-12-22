@@ -20,6 +20,7 @@ import {
 } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/components/ui/toast';
+import { agentLinks } from '@/lib/agent-links';
 import { manualReplyDraft } from '@/lib/runtime/x/manual-reply-input';
 import type { getXReplyReviews } from '@/lib/server/manual-x-reply-reviews';
 
@@ -38,8 +39,9 @@ export function XReplyReviewCard({
   initiallyOpen: boolean;
 }) {
   const pendingLabel = draft.openedAt ? 'Opened on X · Pending' : 'Pending';
-  const work = draft.runId ? '?run=' + draft.runId : draft.sessionId && '?tab=log';
-  const source = work && '/agents/' + agentId + work;
+  const source = draft.runId
+    ? agentLinks.run(agentId, draft.runId)
+    : draft.sessionId && agentLinks.activity(agentId);
   const label = draft.outcome ? stateLabels[draft.outcome.status] : pendingLabel;
   return (
     <article className="x-review-draft" id={'x-reply-' + draft.id}>

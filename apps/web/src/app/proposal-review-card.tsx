@@ -11,6 +11,7 @@ import { TregWritePreview } from '@/app/treg-write-preview';
 import { Button } from '@/components/ui/button';
 import { useToast } from '@/components/ui/toast';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { agentLinks } from '@/lib/agent-links';
 import {
   approvalBlockReason,
   clarifyApprovalError,
@@ -20,7 +21,6 @@ import { hasMessage } from '@/lib/approvals/request-text';
 import type { LifecycleState } from '@/lib/lifecycle';
 import { INTRODUCTION_REVIEW } from '@/lib/runtime/introductions/types';
 import { EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
-import { dmReviewHref } from '@/lib/runtime/x/dm/input';
 import { parsePublication, X_POST_ACTION } from '@/lib/runtime/x/publication-input';
 import type { TregWriteReview } from '@/lib/treg';
 
@@ -115,7 +115,9 @@ export function ProposalReviewCard({
 
   if (proposal.actionType === 'x_dm.reply')
     return (
-      <Link href={dmReviewHref(agentId, proposal.dmThreadId, proposal.id)}>Review in X DMs</Link>
+      <Link href={agentLinks.dms(agentId, { thread: proposal.dmThreadId, intent: proposal.id })}>
+        Review in X DMs
+      </Link>
     );
   const approveDisabled =
     pending || Boolean(blockReason) || invalidOriginalDraft(proposal.actionType, draft);

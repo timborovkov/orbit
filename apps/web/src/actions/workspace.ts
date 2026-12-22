@@ -6,12 +6,12 @@ import { z } from 'zod';
 
 import { checkOrigin, requireAdmin } from '@/lib/auth';
 import { parseConfigForm, parseConfigSection } from '@/lib/config-form';
+import { getPendingApprovalCount } from '@/lib/server/approval-queries';
 import {
   persistConfigurationSection,
   persistCredential,
   persistTemplate,
 } from '@/lib/server/workspace-mutations';
-import { getPendingApprovalCount } from '@/lib/server/workspace-queries';
 
 const uuid = z.uuid();
 

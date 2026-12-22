@@ -56,7 +56,7 @@ again if you still need them. Before resuming an agent, check:
 - **Routines**: each routine kept how much it may do. What did not go out by itself
   before now asks first.
 - **Schedules**: publishing timers and open follow-ups became reminders.
-- **Settings → Ask me first**: a tool that was blocked only for some kinds of work now
+- **Abilities → Ask me first**: a tool that was blocked only for some kinds of work now
   waits for approval, because one session does all of it.
 - **Settings → Spending limits**: the mission spends whenever it is awake, not only when
   something arrives.
@@ -226,7 +226,7 @@ For Firecrawl Local or another custom endpoint, set it to the same trusted
 HTTP(S) origin on web and worker. `http://127.0.0.1:3002` works when Firecrawl
 Local listens in the worker’s network namespace.
 
-In **Settings → Web research**, independently enable search, page reads or
+In **Abilities → Web research**, independently enable search, page reads or
 crawls. Firecrawl Cloud requires an API key. An encrypted key saved there
 takes precedence over the optional `FIRECRAWL_API_KEY` deployment default. If
 you set a deployment key, use the same value on web and worker. Compose reads
@@ -243,7 +243,7 @@ Search forwards to Firecrawl Cloud. Set `FIRECRAWL_CLOUD=off` on the Local
 process for local-only operation. This also disables the Cloud fallback for
 blocked reads, and Orbit reports search as unavailable. [Firecrawl Local documentation](https://docs.firecrawl.dev/quickstarts/firecrawl-local#what-runs-where)
 
-Check **Activity → History** for progress, cited pages and cancellation. Orbit
+Check **Activity → Older work** for progress, cited pages and cancellation. Orbit
 resumes saved jobs after a worker restart. When Firecrawl Local loses an
 in-memory job, History records the failure for an operator to review. Import
 eligible saved pages from there into a selected shared Knowledge library.

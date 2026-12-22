@@ -1,91 +1,70 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 
-// Views that share an area only render their tab while that area is open.
-const areaViews: Record<string, string[]> = {
-  Inbox: ['Approvals', 'X Reply Review', 'Email', 'X DMs'],
-  Routines: ['Schedules'],
-  Activity: ['What it did', 'History', 'Following', 'Browser'],
-  Knowledge: ['Memory'],
+import { agentLinks } from '../apps/web/src/lib/agent-links';
+
+const places = {
+  today: (id: string) => agentLinks.today(id),
+  'needs you': (id: string) => agentLinks.today(id, 'needs-you'),
+  activity: (id: string) => agentLinks.activity(id),
+  history: agentLinks.history,
+  following: (id: string) => agentLinks.following(id),
+  'email inbox': (id: string) => agentLinks.email(id),
+  brief: (id: string) => agentLinks.brief(id),
+  knowledge: (id: string) => agentLinks.brief(id, 'knowledge'),
+  skills: (id: string) => agentLinks.brief(id, 'skills'),
+  memory: (id: string) => agentLinks.memory(id),
+  abilities: (id: string) => agentLinks.abilities(id),
+  x: (id: string) => agentLinks.abilities(id, 'x'),
+  email: (id: string) => agentLinks.abilities(id, 'email'),
+  browser: (id: string) => agentLinks.abilities(id, 'browser'),
+  'approval rules': (id: string) => agentLinks.abilities(id, 'approvals'),
+  research: (id: string) => agentLinks.abilities(id, 'research'),
+  people: (id: string) => agentLinks.abilities(id, 'people'),
+  'connected tools': (id: string) => agentLinks.abilities(id, 'tools'),
+  lookups: (id: string) => agentLinks.abilities(id, 'lookups'),
+  settings: (id: string) => agentLinks.settings(id),
+  spending: (id: string) => agentLinks.settings(id, 'spending'),
+  model: (id: string) => agentLinks.settings(id, 'model'),
+  'try it out': agentLinks.tryOut,
 };
+export type AgentPlace = keyof typeof places;
 
-/** Open an entry of the Settings list, using the compact Select on narrow viewports. */
-async function openSettingsEntry(page: Page, name: string) {
-  const button = page
-    .getByRole('navigation', { name: 'Settings sections', exact: true })
-    .getByRole('button', { name, exact: true });
-  const select = page.getByRole('combobox', { name: 'Settings section', exact: true });
-
-  await expect(button.or(select).first()).toBeVisible({ timeout: 15000 });
-
-  if (await button.isVisible()) {
-    await button.click();
-    await expect(button).toHaveAttribute('aria-pressed', 'true');
-    return;
-  }
-
-  await select.click();
-  await page.getByRole('option', { name, exact: true }).click();
-  // The next step must not start before the chosen editor is showing.
-  await expect(select).toHaveText(name);
+/** Go to a page of the agent that is open, or to one group on it. */
+export async function openAgentPlace(page: Page, place: AgentPlace) {
+  await page.waitForURL(/\/agents\/[^/?]+/);
+  const id = /^\/agents\/([^/]+)/.exec(new URL(page.url()).pathname)?.[1];
+  if (!id) throw new Error(`No agent is open at ${page.url()}`);
+  // A click before hydration does nothing.
+  await page.goto(places[place](id), { waitUntil: 'networkidle' });
+  await expect(page.getByRole('navigation', { name: 'Agent', exact: true })).toBeVisible();
 }
 
-/** Open a workspace task tab, using the compact Select on narrow viewports. */
-export async function openWorkspaceTab(page: Page, name: string | RegExp) {
-  const pattern = typeof name === 'string' ? new RegExp(`^${name}`) : name;
-  const tab = page.getByRole('tab', { name: pattern });
-  const select = page.getByRole('combobox', { name: 'Agent workspace section', exact: true });
-
-  // The page header opens this one, so it is not in the navigation.
-  if (name === 'Try it out') {
-    const heading = page.getByRole('heading', { name, level: 2, exact: true });
-    // A click before hydration loads the page, one after it only switches the view.
-    if (!(await heading.isVisible()))
-      await page.getByRole('link', { name, exact: true }).first().click({ timeout: 15000 });
-    await expect(heading).toBeVisible({ timeout: 15000 });
-    return;
-  }
-
-  const compact = await page.evaluate(() => matchMedia('(max-width: 600px)').matches);
-  if (!compact) {
-    const area = Object.keys(areaViews).find((label) =>
-      areaViews[label].some((view) => pattern.test(view)),
-    );
-    if (area) {
-      const areaTab = page
-        .getByRole('tablist', { name: 'Agent workspace', exact: true })
-        .getByRole('tab', { name: new RegExp(`^${area}`) });
-      await areaTab.click({ timeout: 15000 });
-      await expect(areaTab).toHaveAttribute('aria-selected', 'true');
-      // An area with a single view has no second row.
-      if (pattern.test(areaViews[area][0]) && (await tab.count()) === 0) return;
-    }
-    await tab.first().click({ timeout: 15000 });
-    await expect(tab.first()).toHaveAttribute('aria-selected', 'true');
-    return;
-  }
-
-  await select.click({ timeout: 15000 });
-  await page.getByRole('option', { name: pattern }).click();
+/** The dialog for a new agent, as the navigation opens it from every page. */
+export async function openNewAgent(page: Page) {
+  // Leaving while signing in would cancel it.
+  await page.waitForURL((url) => url.pathname !== '/login');
+  await page.goto('/agents?new=1');
+  await expect(page.getByRole('dialog')).toBeVisible();
 }
 
-/** Open an Access subsection, using the compact Select on narrow viewports. */
-export async function openAccessSection(page: Page, name: string) {
-  await openSettingsEntry(page, name);
-}
-
-/** Open a page under Channels, whose names repeat views of other areas. */
-export async function openChannel(page: Page, name: 'Email' | 'X' | 'Browser') {
-  const tab = { Email: 'email-channel', X: 'x-channel', Browser: 'browser-settings' }[name];
-  const url = new URL(page.url());
-  await page.goto(`${url.pathname}?tab=${tab}`);
-  await expect(page.getByRole('heading', { name, level: 2, exact: true })).toBeVisible();
+/** Choose light or dark in the account menu, which phones have inside the menu. */
+export async function chooseTheme(page: Page, label: string) {
+  const menu = page.getByRole('button', { name: 'Menu', exact: true });
+  const account = page.getByRole('button', { name: /^Account/ });
+  await expect(menu.or(account).filter({ visible: true }).first()).toBeVisible();
+  const phone = await menu.isVisible();
+  if (phone) await menu.click();
+  await account.click();
+  await page.getByRole('menuitemradio', { name: label, exact: true }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', label.toLowerCase());
+  await page.keyboard.press('Escape');
+  if (phone) await page.keyboard.press('Escape');
 }
 
 /** Open one of the agent's routines from the page of any of its views. */
 export async function openRoutine(page: Page, name: string) {
   const routine = page.getByRole('article', { name, exact: true });
-  const url = new URL(page.url());
-  if (url.searchParams.get('tab') !== 'routines') await page.goto(`${url.pathname}?tab=routines`);
+  if (!new URL(page.url()).pathname.endsWith('/abilities')) await openAgentPlace(page, 'abilities');
   const list = page.getByRole('navigation', { name: 'Routines', exact: true });
   const back = page.getByRole('button', { name: 'All routines' });
   await expect(list.or(back).first()).toBeVisible({ timeout: 15000 });

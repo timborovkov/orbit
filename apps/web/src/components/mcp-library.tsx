@@ -6,9 +6,10 @@ import { Plug, Plus } from 'lucide-react';
 
 import { removeMcpConnection } from '@/actions/mcp';
 import { ConfirmDialog } from '@/components/confirm-dialog';
+import { EmptyState } from '@/components/empty-state';
 import { LibraryFilter, useLibraryFilter } from '@/components/library-filter';
 import { LibraryRowMenu } from '@/components/library-row-menu';
-import { LibraryEmpty, LibraryPageHeading, LibraryTable } from '@/components/library-table';
+import { LibraryHeading, LibraryTable } from '@/components/library-table';
 import { McpConnectionForm } from '@/components/mcp-connection-form';
 import { emptyMcpEditor, type McpEditorState } from '@/components/mcp-editor-state';
 import { type AgentOption, OpenAgentMenu } from '@/components/open-agent-menu';
@@ -75,7 +76,7 @@ export function McpLibrary({ items, agents }: { items: McpListItem[]; agents: Ag
 
   return (
     <>
-      <LibraryPageHeading
+      <LibraryHeading
         title="Connected tools"
         description="Connect tool servers and choose which tools each agent can use."
         action={
@@ -105,13 +106,11 @@ export function McpLibrary({ items, agents }: { items: McpListItem[]; agents: Ag
       </div>
 
       {!items.length ? (
-        <LibraryEmpty
-          icon={<Plug />}
-          title="Nothing connected yet"
-          description="Register a server, then grant an agent access to its tools."
-        />
+        <EmptyState icon={<Plug />} title="Nothing connected yet">
+          Register a server, then grant an agent access to its tools.
+        </EmptyState>
       ) : !visible.length ? (
-        <LibraryEmpty title="No matches" description="Try another search or clear the filters." />
+        <EmptyState title="No matches">Try another search or clear the filters.</EmptyState>
       ) : (
         <>
           <LibraryTable columns={['Connection', 'Agents', 'Updated']}>

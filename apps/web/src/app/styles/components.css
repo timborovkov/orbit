@@ -1,0 +1,423 @@
+/*
+  Shared building blocks: page heading, group, setting row, segment, empty state and the side
+  panel. Every page uses these as they are; a page file only styles what is its own.
+*/
+
+/* Page heading */
+.page-header {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 28px;
+}
+.page-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
+}
+.page-title > div:first-child {
+  min-width: 0;
+}
+.page-title p {
+  max-width: 60ch;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 0.9375rem;
+}
+.page-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.page-trail ol {
+  display: flex;
+  flex-wrap: wrap;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.8125rem;
+}
+.page-trail li:not(:last-child)::after {
+  content: '/';
+  margin-inline: 8px;
+  color: var(--faint);
+}
+.page-trail a {
+  display: inline-block;
+  padding-block: 4px;
+  color: var(--muted);
+}
+
+/* Group: a heading over one surface */
+.group-section {
+  margin-block: 32px;
+  scroll-margin-top: 24px;
+}
+.group-section:is(:first-child, .page-header + *) {
+  margin-top: 0;
+}
+.group-section:last-child {
+  margin-bottom: 0;
+}
+.group-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px 16px;
+  min-height: 32px;
+  margin-bottom: 10px;
+}
+.group-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  min-width: 0;
+}
+.group-heading h2 {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.group-status {
+  color: var(--muted);
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+.group-heading > p {
+  flex-basis: 100%;
+  max-width: 68ch;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.group-surface {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.group-surface > * + * {
+  border-top: 1px solid var(--border);
+}
+
+/* Setting row */
+.setting-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 56px;
+  padding: 10px 16px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  text-align: start;
+}
+.setting-row-icon {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 20px;
+  color: var(--muted);
+}
+.setting-row-text {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(9rem, 13rem) minmax(0, 1fr);
+  align-items: baseline;
+  gap: 2px 20px;
+  min-width: 0;
+}
+.setting-row-label {
+  font-weight: 500;
+}
+.setting-row-value {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.setting-row-value[data-unset] {
+  color: var(--faint);
+}
+.setting-row-value[data-problem] {
+  color: var(--danger);
+}
+.setting-row-control {
+  flex-shrink: 0;
+}
+.setting-row-chevron {
+  flex-shrink: 0;
+  color: var(--faint);
+}
+.setting-row:focus-visible {
+  outline-offset: -2px;
+  border-radius: 9px;
+}
+@media (hover: hover) and (pointer: fine) {
+  a.setting-row:hover,
+  button.setting-row:enabled:hover {
+    background: var(--subtle);
+  }
+  .setting-row:hover .setting-row-chevron {
+    color: var(--ink);
+  }
+  .page-trail a:hover {
+    color: var(--ink);
+  }
+}
+
+/* Segment */
+.segment {
+  display: inline-flex;
+  max-width: 100%;
+  margin: 0;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--subtle);
+}
+/* As a switch between pages it stands above the content it switches. */
+nav.segment {
+  display: flex;
+  width: fit-content;
+  margin-bottom: 24px;
+}
+.segment > :is(label, a) {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  padding: 0 12px;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  text-align: center;
+  cursor: pointer;
+}
+.segment input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+.segment > :is(label:has(input:checked), a[aria-current]) {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow:
+    0 0 0 1px var(--strong-border),
+    0 1px 2px #0000000d;
+}
+.segment label:has(input:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.segment label:has(input:disabled) {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+@media (hover: hover) and (pointer: fine) {
+  .segment > :is(label:not(:has(input:disabled)), a):hover {
+    color: var(--ink);
+  }
+}
+
+/* Empty state */
+.empty-state {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 36px 24px;
+  color: var(--muted);
+  text-align: center;
+}
+.empty-state-icon {
+  margin-bottom: 4px;
+  color: var(--faint);
+}
+.empty-state h3 {
+  color: var(--ink);
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+.empty-state > p {
+  max-width: 46ch;
+  font-size: 0.875rem;
+}
+.empty-state > .button {
+  margin-top: 10px;
+}
+
+/* Side panel */
+.sheet-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: #0006;
+  animation: sheet-fade 160ms ease-out;
+}
+.sheet {
+  position: fixed;
+  inset-block: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  width: min(29rem, 100vw);
+  outline: none;
+  background: var(--surface);
+  box-shadow: 0 0 40px #0000001f;
+  animation: sheet-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.sheet[data-size='wide'] {
+  width: min(44rem, 100vw);
+}
+.sheet[data-side='right'] {
+  --sheet-from: 32px;
+  inset-inline-end: 0;
+  border-inline-start: 1px solid var(--border);
+}
+.sheet[data-side='left'] {
+  --sheet-from: -32px;
+  inset-inline-start: 0;
+  border-inline-end: 1px solid var(--border);
+}
+@keyframes sheet-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes sheet-in {
+  from {
+    opacity: 0;
+    transform: translateX(var(--sheet-from));
+  }
+}
+.sheet-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: calc(20px + env(safe-area-inset-top, 0px)) 16px 14px 24px;
+}
+.sheet-title {
+  font-size: 1.125rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.sheet-description {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+.sheet-close {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin-top: -5px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--muted);
+}
+.sheet-form {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.sheet-body {
+  display: grid;
+  flex: 1;
+  align-content: start;
+  gap: 20px;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 10px 24px 28px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  font-size: 0.875rem;
+}
+.sheet-body fieldset {
+  min-width: 0;
+}
+.sheet-body legend {
+  padding: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.sheet-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 14px 24px calc(14px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--border);
+}
+.sheet-footer .form-error {
+  flex-basis: 100%;
+  margin: 0 0 6px;
+}
+.sheet-aside {
+  margin-inline-end: auto;
+}
+@media (hover: hover) and (pointer: fine) {
+  .sheet-close:hover {
+    background: var(--hover);
+    color: var(--ink);
+  }
+}
+
+@media (width <= 600px) {
+  .page-header {
+    margin-bottom: 20px;
+  }
+  .group-section + .group-section {
+    margin-top: 28px;
+  }
+  .setting-row {
+    min-height: 60px;
+    padding-inline: 14px;
+  }
+  .setting-row-text {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .segment > :is(label, a) {
+    flex: 1 1 auto;
+    min-height: 40px;
+    padding-inline: 10px;
+  }
+  .sheet[data-side='right'] {
+    width: 100vw;
+    border: 0;
+  }
+  .sheet-header {
+    padding-inline: 16px 8px;
+  }
+  .sheet-close {
+    width: 44px;
+    height: 44px;
+    margin-top: -9px;
+  }
+  .sheet-body {
+    padding-inline: 16px;
+  }
+  .sheet-footer {
+    padding-inline: 16px;
+  }
+  .sheet-footer .button {
+    min-height: 44px;
+  }
+}

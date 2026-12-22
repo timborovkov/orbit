@@ -4,7 +4,7 @@ import postgres from 'postgres';
 import { completeTry } from './completed-try';
 import { truncateWorkspaceFixtures } from './fixture-cleanup';
 import { capturePage } from './screenshot';
-import { openAccessSection, openWorkspaceTab } from './workspace-nav';
+import { openAgentPlace, openNewAgent } from './workspace-nav';
 
 const sql = postgres('postgres://orbit:orbit_dev@localhost:5432/orbit_test');
 const email = 'admin@example.com';
@@ -19,7 +19,7 @@ async function signIn(page: Page) {
 }
 
 async function createAgent(page: Page, name: string) {
-  await page.getByRole('button', { name: 'Create agent', exact: true }).click();
+  await openNewAgent(page);
   await page.getByLabel(/^Name/).fill(name);
   await page.getByLabel(/^Mission/).fill('Operate within budgets and lifecycle controls.');
   await page.getByRole('button', { name: 'Create agent', exact: true }).click();
@@ -44,62 +44,55 @@ test('lifecycle controls, budgets and run states on desktop and mobile', async (
   test.setTimeout(120000);
   await signIn(page);
   await createAgent(page, 'Runtime');
-  await page.getByRole('link', { name: 'Runtime' }).click();
+  await page.getByRole('link', { name: 'Runtime', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Runtime', exact: true })).toBeVisible();
   await expect(page.getByText('Practice', { exact: true }).first()).toBeVisible();
 
-  await openWorkspaceTab(page, 'Settings');
-  await openAccessSection(page, 'On, off and practice');
-  await expect(
-    page.getByRole('heading', { name: 'On, off and practice', exact: true }),
-  ).toBeVisible();
-  await expect(
-    page.getByText('It can send through the channels you allowed', { exact: false }),
-  ).toBeVisible();
-  const lifecycle = page.getByRole('list', { name: 'Modes' });
-  const pause = lifecycle.getByRole('button', { name: 'Pause', exact: true });
-  await pause.focus();
-  await expect(pause).toBeFocused();
+  const status = page.getByRole('button', { name: /^Status:/ });
+  await status.focus();
   await page.keyboard.press('Enter');
-  // Lifecycle form unmounts on success (Current replaces the button), so assert durable UI.
-  await expect(page.locator('.agent-name-line')).toContainText('Paused');
-  await expect(page.locator('#lifecycle .lifecycle-card.is-selected h3')).toHaveText('Paused');
+  const live = page.getByRole('menuitemradio', { name: /^Live/ });
+  await expect(live).toContainText('It can send through the channels you allowed');
+  await page.getByRole('menuitemradio', { name: /^Paused/ }).press('Enter');
+  await expect(status).toHaveAccessibleName(/Paused/);
 
   const agentId = new URL(page.url()).pathname.split('/')[2]!;
-  await page.getByRole('button', { name: 'Go live', exact: true }).click();
-  await expect(
-    page
-      .getByRole('list', { name: 'Modes' })
-      .getByText('This version has not been checked yet', { exact: false }),
-  ).toBeVisible();
+  await status.click();
+  await live.click();
+  const confirm = page.getByRole('alertdialog');
+  await confirm.getByRole('button', { name: 'Go live', exact: true }).click();
+  await expect(confirm.getByRole('alert')).toContainText('This version has not been checked yet');
+  await confirm.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(status).toHaveAccessibleName(/Paused/);
   const checked = await completeTry(sql, agentId);
-  await page.getByRole('button', { name: 'Go live', exact: true }).click();
-  await expect(page.locator('.agent-name-line')).toContainText('Live');
-  await expect(page.locator('#lifecycle .lifecycle-card.is-selected h3')).toHaveText('Live');
-  await expect(
-    page.getByText('It can send through the channels you allowed', { exact: false }),
-  ).toBeVisible();
+  await status.click();
+  await live.click();
+  await confirm.getByRole('button', { name: 'Go live', exact: true }).click();
+  await expect(confirm).toBeHidden();
+  await expect(status).toHaveAccessibleName(/Live/);
+  await page.reload();
+  await expect(status).toHaveAccessibleName(/Live/);
 
   await sql`DELETE FROM agent_sessions WHERE id=${checked}`;
 
-  await openAccessSection(page, 'Spending limits');
+  await openAgentPlace(page, 'spending');
   await expect(page.getByRole('heading', { name: 'Spending limits', exact: true })).toBeVisible();
   await page.getByText('More limits', { exact: false }).click();
   await page.getByLabel('Sent per day', { exact: true }).fill('8');
   await page.getByRole('button', { name: 'Save limits', exact: true }).click();
   await expect(page.getByText('Limits saved.', { exact: false })).toBeVisible();
 
-  await openWorkspaceTab(page, 'Try it out');
+  await openAgentPlace(page, 'try it out');
   await expect(page.getByLabel(/^Message or post/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Submit', exact: true })).toBeVisible();
 
   await page.setViewportSize({ width: 1440, height: 900 });
-  await openWorkspaceTab(page, 'Settings');
+  await openAgentPlace(page, 'settings');
   await capturePage(page, 'test-results/runtime-access-desktop.png');
   await page.setViewportSize({ width: 390, height: 844 });
   await capturePage(page, 'test-results/runtime-access-mobile.png');
 
-  await openWorkspaceTab(page, 'History');
+  await openAgentPlace(page, 'history');
   await expect(page.getByRole('heading', { name: 'History', level: 2, exact: true })).toBeVisible();
   await expect(page.getByText('No earlier work.', { exact: false })).toBeVisible();
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -113,9 +106,8 @@ test('administrators control independent spend caps, consent and proposal review
 }) => {
   await signIn(page);
   await createAgent(page, 'Review Agent');
-  await page.getByRole('link', { name: 'Review Agent' }).click();
-  await openWorkspaceTab(page, 'Settings');
-  await openAccessSection(page, 'Spending limits');
+  await page.getByRole('link', { name: 'Review Agent', exact: true }).click();
+  await openAgentPlace(page, 'spending');
   const dailyCap = page.getByRole('switch', { name: /No limit for daily/ });
   await dailyCap.click();
   await expect(dailyCap).toHaveAttribute('aria-checked', 'true');
@@ -128,7 +120,7 @@ test('administrators control independent spend caps, consent and proposal review
   const [agent] = await sql`SELECT id, budgets FROM agents WHERE name='Review Agent'`;
   expect(agent.budgets).toMatchObject({ dailySpendCents: null, monthlySpendCents: 450 });
 
-  await openAccessSection(page, 'People and introductions');
+  await openAgentPlace(page, 'people');
   const introductionConsent = page.getByRole('checkbox', { name: 'Introductions', exact: true });
   await expect(introductionConsent).toBeChecked();
   await introductionConsent.uncheck();
@@ -150,7 +142,7 @@ test('administrators control independent spend caps, consent and proposal review
   await page.getByRole('button', { name: 'Save answer', exact: true }).click();
   await expect(page.getByRole('list', { name: 'Recent consent records' })).toContainText('· No');
 
-  await openAccessSection(page, 'Ask me first');
+  await openAgentPlace(page, 'approval rules');
   const replyApproval = page.getByRole('switch', { name: 'Answer someone on X', exact: true });
   await replyApproval.click();
   await expect(replyApproval).toHaveAttribute('aria-checked', 'true');
@@ -182,7 +174,7 @@ test('administrators control independent spend caps, consent and proposal review
   `;
 
   await page.reload();
-  await openWorkspaceTab(page, /Approvals/);
+  await openAgentPlace(page, 'needs you');
   const proposals = page.getByRole('list', { name: 'Requests, waiting ones first' });
   const toApprove = proposals.getByRole('listitem').filter({ hasText: 'First fixture' });
   await toApprove.getByRole('button', { name: 'Approve', exact: true }).click();

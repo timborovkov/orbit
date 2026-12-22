@@ -13,10 +13,10 @@ import { MemoryCitations } from '@/app/memory-citations';
 import { ModelCallDetails } from '@/app/model-call-details';
 import { TregCitations } from '@/app/treg-citations';
 import { WebCitations } from '@/app/web-citations';
+import { agentLinks } from '@/lib/agent-links';
 import { formatUtcTimestamp } from '@/lib/format';
 import { emailMessageText } from '@/lib/runtime/email/input';
 import { draftAnswerFromResult, groundedAnswerFromResult } from '@/lib/runtime/run-history';
-import { xReplyReviewUrl } from '@/lib/runtime/x/manual-reply-input';
 import type { runs } from '@/lib/schema';
 
 function PolicyLabel({ policy }: { policy: string | undefined }) {
@@ -169,15 +169,7 @@ export function RunContent({
               <ul>
                 {step.replyFeedback.map(({ id, kind, cited }) => (
                   <li key={id}>
-                    <a
-                      href={
-                        xReplyReviewUrl(run.agentId) +
-                        '&replyHistory=1&replyExample=' +
-                        id +
-                        '#x-reply-' +
-                        id
-                      }
-                    >
+                    <a href={agentLinks.xReplies(run.agentId, { history: true, draft: id })}>
                       {
                         {
                           posted: 'Posted as drafted',
@@ -242,15 +234,7 @@ function ProposedActions({ run, pending }: { run: typeof runs.$inferSelect; pend
           {action.draft && <blockquote className="preserve-text">{action.draft}</blockquote>}
           <p className="muted">{action.effect}</p>
           {action.replyReviewId && (
-            <a
-              href={
-                xReplyReviewUrl(run.agentId) +
-                '&replyExample=' +
-                action.replyReviewId +
-                '#x-reply-' +
-                action.replyReviewId
-              }
-            >
+            <a href={agentLinks.xReplies(run.agentId, { draft: action.replyReviewId })}>
               View draft review
             </a>
           )}

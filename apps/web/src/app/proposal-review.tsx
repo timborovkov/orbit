@@ -6,20 +6,12 @@ import { ApprovalSourcePost } from '@/app/approval-source-post';
 import { FollowingProposal } from '@/app/following-proposal';
 import { ProposalReviewCard } from '@/app/proposal-review-card';
 import { SendingOffNotice } from '@/app/sending-off-notice';
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from '@/components/ui/empty';
+import { EmptyState } from '@/components/empty-state';
+import { agentLinks } from '@/lib/agent-links';
 import { requestText } from '@/lib/approvals/request-text';
 import type { LifecycleState } from '@/lib/lifecycle';
 import { EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
-import type { getAgentWorkspace } from '@/lib/server/workspace-queries';
-import { originQuery } from '@/lib/session-display';
-
-type Workspace = NonNullable<Awaited<ReturnType<typeof getAgentWorkspace>>>;
+import type { AgentReview } from '@/lib/server/approval-queries';
 
 export function ProposalReview({
   agentId,
@@ -28,7 +20,7 @@ export function ProposalReview({
   globalPaused,
 }: {
   agentId: string;
-  reviews: Workspace['reviews'];
+  reviews: AgentReview[];
   lifecycle: LifecycleState;
   globalPaused: boolean;
 }) {
@@ -43,29 +35,19 @@ export function ProposalReview({
             : `${waiting} ${waiting === 1 ? 'request is' : 'requests are'} waiting for your yes or no.`}
         </p>
         <nav className="history-shortcuts" aria-label="Related approvals">
-          <Link href={`/agents/${agentId}?tab=access&access=approvals`}>
-            Choose what it asks about
-          </Link>
+          <Link href={agentLinks.abilities(agentId, 'approvals')}>Choose what it asks about</Link>
           <Link href={`/approvals?agent=${agentId}`}>Decide several at once</Link>
         </nav>
       </div>
       {globalPaused && waiting > 0 && <SendingOffNotice />}
       {reviews.length === 0 ? (
-        <Empty className="border border-border py-10 md:py-12">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <Inbox aria-hidden="true" />
-            </EmptyMedia>
-            <EmptyTitle>No requests yet</EmptyTitle>
-            <EmptyDescription>
-              When this agent needs your yes before it acts, the request appears here.
-            </EmptyDescription>
-          </EmptyHeader>
-        </Empty>
+        <EmptyState icon={<Inbox size={24} />}>
+          When this agent needs your yes before it acts, the request appears here.
+        </EmptyState>
       ) : (
         <ul className="policy-records" aria-label="Requests, waiting ones first">
           {reviews.map((proposal) => {
-            const origin = originQuery(proposal);
+            const origin = agentLinks.origin(agentId, proposal);
             return (
               <li id={`proposal-${proposal.id}`} key={proposal.id}>
                 <div className="approvals-row-meta">
@@ -123,7 +105,7 @@ export function ProposalReview({
                   <p className="field-hint">Decided by {proposal.reviewedBy}</p>
                 )}
                 {origin && (
-                  <Link className="person-source-link" href={`/agents/${agentId}${origin}`}>
+                  <Link className="person-source-link" href={origin}>
                     See how it got here
                   </Link>
                 )}

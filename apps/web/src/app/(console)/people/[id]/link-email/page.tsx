@@ -1,4 +1,3 @@
-import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 
 import { z } from 'zod';
@@ -6,6 +5,7 @@ import { z } from 'zod';
 import { linkFounderEmail } from '@/actions/people';
 import { WorkspaceField } from '@/app/workspace-field';
 import { WorkspaceForm } from '@/app/workspace-form';
+import { PageHeading } from '@/components/page-heading';
 import { FieldGroup } from '@/components/ui/field';
 import { getIntroduction } from '@/lib/server/introduction-queries';
 
@@ -28,10 +28,10 @@ export default async function LinkFounderEmailPage({
 
   return (
     <main className="workspace-main people-workspace space-y-4" id="main" tabIndex={-1}>
-      <nav className="agent-breadcrumb" aria-label="Breadcrumb">
-        <Link href={back}>Back to introduction</Link>
-      </nav>
-      <h1>Link email for {introduction.parties[0].name}</h1>
+      <PageHeading
+        title={`Link email for ${introduction.parties[0].name}`}
+        trail={[{ href: back, label: 'Introduction' }]}
+      />
       <WorkspaceForm action={linkFounderEmail} label="Link email and return">
         <input type="hidden" name="introductionId" value={introduction.id} />
         <input type="hidden" name="personId" value={id} />

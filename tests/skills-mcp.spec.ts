@@ -6,7 +6,7 @@ import postgres from 'postgres';
 
 import { truncateWorkspaceFixtures } from './fixture-cleanup';
 import { mcpFixtureAuthorization, startMcpFixture } from './fixtures/mcp-server';
-import { openAccessSection, openWorkspaceTab } from './workspace-nav';
+import { chooseTheme, openAgentPlace, openNewAgent } from './workspace-nav';
 
 const databaseUrl = 'postgres://orbit:orbit_dev@localhost:5432/orbit_test';
 const sql = postgres(databaseUrl);
@@ -22,7 +22,7 @@ async function signIn(page: Page) {
 }
 
 async function setTheme(page: Page, mode: 'light' | 'dark') {
-  await page.getByRole('radio', { name: mode === 'dark' ? 'Dark' : 'Light', exact: true }).check();
+  await chooseTheme(page, mode === 'dark' ? 'Dark' : 'Light');
   await page.emulateMedia({ colorScheme: mode });
 }
 
@@ -92,18 +92,17 @@ test('saved Skills and authenticated MCP grants reach the agent and show in its 
     await page.getByRole('button', { name: 'Cancel', exact: true }).click();
 
     await page.goto('/');
-    await page.getByRole('button', { name: 'Create agent', exact: true }).click();
+    await openNewAgent(page);
     await page.getByRole('radio', { name: 'Customer Support', exact: true }).check();
     await page.getByLabel(/^Name/).fill('Resource fixture agent');
     await page.getByRole('button', { name: 'Create agent', exact: true }).click();
     await expect(page).toHaveURL(/\/agents\//);
-    await openWorkspaceTab(page, 'Settings');
-    await openAccessSection(page, 'Skills');
+    await openAgentPlace(page, 'skills');
     await page.getByRole('checkbox', { name: 'Release check' }).check();
     await page.getByRole('button', { name: 'Save skills' }).click();
     await expect(page.getByText('Skills saved.')).toBeVisible();
     await expect(page.getByRole('checkbox', { name: 'Release check' })).toBeChecked();
-    await openAccessSection(page, 'Connected tools');
+    await openAgentPlace(page, 'connected tools');
     for (const transport of ['http', 'sse'] as const) {
       await page.getByRole('checkbox', { name: `${transport}-fixture` }).check();
       const grant = page.getByRole('checkbox', { name: `${transport}_lookup` });
@@ -114,10 +113,9 @@ test('saved Skills and authenticated MCP grants reach the agent and show in its 
     await expect(page.getByText('Connected tools saved.')).toBeVisible();
 
     await page.reload();
-    await openWorkspaceTab(page, 'Settings');
-    await openAccessSection(page, 'Skills');
+    await openAgentPlace(page, 'skills');
     await expect(page.getByRole('checkbox', { name: 'Release check' })).toBeChecked();
-    await openAccessSection(page, 'Connected tools');
+    await openAgentPlace(page, 'connected tools');
     await expect(page.getByRole('checkbox', { name: 'http_lookup' })).toBeChecked();
     await expect(page.getByRole('checkbox', { name: 'sse_lookup' })).toBeChecked();
 
@@ -149,7 +147,7 @@ test('saved Skills and authenticated MCP grants reach the agent and show in its 
     expect(fixture.calls.toSorted()).toEqual(['http_lookup', 'sse_lookup']);
 
     await page.reload();
-    await openWorkspaceTab(page, 'Try it out');
+    await openAgentPlace(page, 'try it out');
     await page.getByText('Earlier tries', { exact: true }).click();
     await page.getByRole('button', { name: new RegExp(asked) }).click();
     const did = page.getByRole('log').getByRole('list', { name: 'What it did' });
@@ -190,13 +188,12 @@ test('skills and MCP library UI across empty, create, data and themes', async ({
     await shot(page, `skills-empty-desktop-${mode}`, { width: 1440, height: 900 });
     await shot(page, `skills-empty-mobile-${mode}`, { width: 390, height: 844 });
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.getByRole('button', { name: 'Workspace navigation' }).click();
-    await expect(page.getByRole('menuitem', { name: 'Skills' })).toHaveAttribute(
+    const library = page.getByRole('navigation', { name: 'Library', exact: true });
+    await expect(library.getByRole('link', { name: 'Skills' })).toHaveAttribute(
       'aria-current',
       'page',
     );
-    await expect(page.getByRole('menuitem', { name: 'Connected tools' })).toBeVisible();
-    await page.keyboard.press('Escape');
+    await expect(library.getByRole('link', { name: 'Connected tools' })).toBeVisible();
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.getByRole('button', { name: 'New skill', exact: true }).click();
@@ -209,7 +206,7 @@ test('skills and MCP library UI across empty, create, data and themes', async ({
     await expect(page.getByRole('heading', { name: 'Nothing connected yet' })).toBeVisible();
     await expect(
       page
-        .getByRole('navigation', { name: 'Workspace' })
+        .getByRole('navigation', { name: 'Library', exact: true })
         .getByRole('link', { name: 'Connected tools' }),
     ).toHaveAttribute('aria-current', 'page');
     await shot(page, `mcp-empty-desktop-${mode}`, { width: 1440, height: 900 });
@@ -280,7 +277,7 @@ test('skills and MCP library UI across empty, create, data and themes', async ({
   await expect(page.getByText('docs-mcp').first()).toBeVisible();
 
   await page.goto('/');
-  await page.getByRole('button', { name: 'Create agent', exact: true }).click();
+  await openNewAgent(page);
   await page.getByRole('radio', { name: 'Customer Support', exact: true }).check();
   await page.getByLabel(/^Name/).fill('Support desk');
   await page.getByRole('button', { name: 'Create agent', exact: true }).click();
@@ -330,18 +327,11 @@ test('skills and MCP library UI across empty, create, data and themes', async ({
     await setTheme(page, mode);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(agentUrl);
-    await openWorkspaceTab(page, 'Settings');
-    await page
-      .getByRole('navigation', { name: 'Settings sections' })
-      .getByRole('button', { name: 'Skills' })
-      .click();
+    await openAgentPlace(page, 'skills');
     await expect(page.getByRole('heading', { name: 'Skills', exact: true })).toBeVisible();
     await expect(page.getByText('Research brief').first()).toBeVisible();
     await shot(page, `access-skills-desktop-${mode}`, { width: 1440, height: 900 });
-    await page
-      .getByRole('navigation', { name: 'Settings sections' })
-      .getByRole('button', { name: 'Connected tools' })
-      .click();
+    await openAgentPlace(page, 'connected tools');
     await expect(page.getByRole('heading', { name: 'Connected tools', exact: true })).toBeVisible();
     await expect(page.getByText('docs-mcp').first()).toBeVisible();
     await shot(page, `access-mcp-desktop-${mode}`, { width: 1440, height: 900 });

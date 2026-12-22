@@ -9,8 +9,10 @@ import { DismissIntroductionButton } from '@/app/dismiss-introduction-button';
 import { WorkspaceField, WorkspaceSelect } from '@/app/workspace-field';
 import { WorkspaceForm } from '@/app/workspace-form';
 import { ExternalLink } from '@/components/external-link';
+import { PageHeading } from '@/components/page-heading';
 import { Badge } from '@/components/ui/badge';
 import { FieldGroup } from '@/components/ui/field';
+import { agentLinks } from '@/lib/agent-links';
 import { formatUtcTimestamp } from '@/lib/format';
 import { getIntroduction } from '@/lib/server/introduction-queries';
 import { personHref } from '@/lib/server/people-queries';
@@ -125,8 +127,8 @@ function IntroductionSource({ introduction }: { introduction: Introduction }) {
             className="person-source-link"
             href={
               introduction.runId
-                ? `/agents/${introduction.agentId}?run=${introduction.runId}#run-${introduction.runId}`
-                : `/agents/${introduction.agentId}`
+                ? agentLinks.run(introduction.agentId, introduction.runId)
+                : agentLinks.today(introduction.agentId)
             }
           >
             {introduction.runId ? 'View run' : 'View agent'}
@@ -185,21 +187,21 @@ export default async function IntroductionPage({ params }: { params: Promise<{ i
   if (!introduction) notFound();
   return (
     <>
-      <nav className="agent-breadcrumb" aria-label="Breadcrumb">
-        <Link href="/people/introductions">Back to Introductions</Link>
-      </nav>
-      <div className="people-heading">
-        <h1>{introduction.parties.map(({ name }) => name).join(' and ')}</h1>
-        <Badge
-          variant={
-            introduction.blockedReason && !introduction.canLinkFounderEmail
-              ? 'destructive'
-              : 'outline'
-          }
-        >
-          {introduction.status}
-        </Badge>
-      </div>
+      <PageHeading
+        title={introduction.parties.map(({ name }) => name).join(' and ')}
+        trail={[{ href: '/people/introductions', label: 'Introductions' }]}
+        action={
+          <Badge
+            variant={
+              introduction.blockedReason && !introduction.canLinkFounderEmail
+                ? 'destructive'
+                : 'outline'
+            }
+          >
+            {introduction.status}
+          </Badge>
+        }
+      />
       {introduction.blockedReason && <p>{introduction.blockedReason}</p>}
       <IntroductionSource introduction={introduction} />
       <section className="space-y-4" aria-labelledby="introduction-scope">

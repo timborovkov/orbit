@@ -2,8 +2,9 @@ import Link from 'next/link';
 
 import { ChevronRight } from 'lucide-react';
 
-import { type AgentRoutine, routineHref, type RoutineNext } from '@/app/agent-routines';
+import type { AgentRoutine, RoutineNext } from '@/app/agent-routines';
 import { Moment } from '@/app/moment';
+import { agentLinks } from '@/lib/agent-links';
 
 /** The answer to “what happens next?” in one line. */
 export function RoutineLine({ line }: { line: RoutineNext }) {
@@ -21,7 +22,7 @@ export function RoutineLinks({ agentId, routines }: { agentId: string; routines:
     <ul className="routine-links" role="list">
       {routines.map(({ routine, state, tone, line }) => (
         <li key={routine.id} data-tone={tone}>
-          <Link href={routineHref(agentId, routine.id)}>
+          <Link href={agentLinks.ability(agentId, routine.id)}>
             <span className="routine-dot" aria-hidden="true" />
             <span>
               <strong>{state.title}</strong>

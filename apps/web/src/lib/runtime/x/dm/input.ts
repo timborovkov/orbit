@@ -26,13 +26,3 @@ export function dmOptOut(text: string) {
     text.trim(),
   );
 }
-
-export function dmReviewHref(
-  agentId: string,
-  threadId: string | null | undefined,
-  intentId: string,
-) {
-  const params = new URLSearchParams({ tab: 'x-dms', dmIntent: intentId });
-  if (threadId) params.set('dmThread', threadId);
-  return `/agents/${agentId}?${params.toString()}#dm-${intentId}`;
-}

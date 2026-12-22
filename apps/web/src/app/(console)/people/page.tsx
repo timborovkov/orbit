@@ -7,6 +7,7 @@ import { InternalEmailForm } from '@/app/internal-email-form';
 import { ExternalLink } from '@/components/external-link';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { agentLinks } from '@/lib/agent-links';
 import { formatRelativeTime, formatUtcTimestamp } from '@/lib/format';
 import { personInitials } from '@/lib/people-display';
 import { listPeople, personHref } from '@/lib/server/people-queries';
@@ -63,7 +64,10 @@ function PeopleResults({
                 <dt>Source agent</dt>
                 <dd>
                   {person.sourceAgent ? (
-                    <Link className="people-agent-link" href={`/agents/${person.sourceAgent.id}`}>
+                    <Link
+                      className="people-agent-link"
+                      href={agentLinks.today(person.sourceAgent.id)}
+                    >
                       {person.sourceAgent.name}
                     </Link>
                   ) : (

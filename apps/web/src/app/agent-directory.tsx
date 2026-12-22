@@ -7,6 +7,7 @@ import { useSearchParams } from 'next/navigation';
 import { Search } from 'lucide-react';
 
 import { AgentRoster, type AgentSummary } from '@/app/agent-roster';
+import { EmptyState } from '@/components/empty-state';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -126,9 +127,7 @@ export function AgentDirectory({ agents }: { agents: AgentSummary[] }) {
       {filtered.length || !agents.length ? (
         <AgentRoster agents={filtered} />
       ) : (
-        <div className="roster-empty">
-          <h3>No matching agents</h3>
-        </div>
+        <EmptyState>No agent matches.</EmptyState>
       )}
     </section>
   );

@@ -4,9 +4,11 @@ import { notFound } from 'next/navigation';
 import { z } from 'zod';
 
 import { updateVersionRef } from '@/actions/version-refs';
+import { PageHeading } from '@/components/page-heading';
 import { Button } from '@/components/ui/button';
 import { ChoiceSelect } from '@/components/ui/choice-select';
 import { Input } from '@/components/ui/input';
+import { agentLinks } from '@/lib/agent-links';
 import { configurationDiff } from '@/lib/configuration-diff';
 import { refChoices, type VersionSummary } from '@/lib/configuration-ref';
 import { configSchema } from '@/lib/runtime/config';
@@ -38,7 +40,7 @@ export default async function VersionsPage({
   const latest = versions[0];
   if (!agent || !latest) notFound();
   const active = versions.find((v) => v.id === agent.pin) ?? latest;
-  const path = '/agents/' + id + '/versions';
+  const path = agentLinks.versions(id);
 
   const find = (ref?: string) =>
     versions.find((v) => v.id === (typeof ref === 'string' ? ref.split(':')[0] : undefined));
@@ -54,15 +56,18 @@ export default async function VersionsPage({
 
   return (
     <main className="workspace-main version-workspace" id="main" tabIndex={-1}>
-      <nav className="agent-breadcrumb" aria-label="Breadcrumb">
-        <Link href={'/agents/' + id}>{agent.name}</Link>
-      </nav>
-      <h1>Versions</h1>
-      <p>
-        {agent.pin
-          ? `Pinned to v${active.version} · Editing v${latest.version}`
-          : `Following latest · v${latest.version}`}
-      </p>
+      <PageHeading
+        title="Versions"
+        description={
+          agent.pin
+            ? `Pinned to v${active.version} · Editing v${latest.version}`
+            : `Following latest · v${latest.version}`
+        }
+        trail={[
+          { href: agentLinks.today(id), label: agent.name },
+          { href: agentLinks.settings(id), label: 'Settings' },
+        ]}
+      />
       {q.error && <p role="alert">{q.error}</p>}
       <VersionHistory versions={versions} active={active} latest={latest} path={path} q={q} />
       <section id="compare">

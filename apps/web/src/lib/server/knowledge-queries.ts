@@ -1,6 +1,6 @@
 import 'server-only';
 
-import { asc, count, desc, eq, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, sql } from 'drizzle-orm';
 
 import { getAdminEmail, requireAdmin } from '@/lib/auth';
 import { db, sqlClient } from '@/lib/db';
@@ -42,6 +42,15 @@ function documentsFor(scope: KnowledgeScope) {
 export async function listKnowledgeDocuments(agentId: string) {
   await requireAdmin();
   return documentsFor({ kind: 'agent', id: agentId });
+}
+
+/** Documents of the agent's own that could not be read. */
+export async function countFailedDocuments(agentId: string) {
+  await requireAdmin();
+  return db().$count(
+    knowledgeDocuments,
+    and(eq(knowledgeDocuments.agentId, agentId), eq(knowledgeDocuments.status, 'failed')),
+  );
 }
 
 export async function listKnowledgeLibraries() {

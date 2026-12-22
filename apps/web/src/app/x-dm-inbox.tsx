@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { reviewDm } from '@/actions/x-dm';
 import { WorkspaceForm } from '@/app/workspace-form';
 import { Textarea } from '@/components/ui/textarea';
+import { agentLinks } from '@/lib/agent-links';
 import { dmFooter } from '@/lib/runtime/x/dm/input';
 import type { getDmInbox } from '@/lib/server/x-dm';
 
@@ -22,20 +23,14 @@ export function DmInbox({
   messagesPage: number;
 }) {
   const href = (thread: string | undefined, p = page, m = 1) =>
-    '/agents/' +
-    agentId +
-    '?tab=x-dms&dmPage=' +
-    p +
-    '&dmMessagePage=' +
-    m +
-    (thread ? '&dmThread=' + thread : '');
+    agentLinks.dms(agentId, { thread, page: p, messagePage: m });
   return (
     <section className="dm-inbox space-y-4">
       <h2>X DMs{username ? ' · @' + username : ''}</h2>
       {!inbox.threads.length && (
         <p>
           No conversations on this page.{' '}
-          <Link href={'/agents/' + agentId + '?tab=x-channel'}>X account settings</Link>
+          <Link href={agentLinks.abilities(agentId, 'x')}>X account settings</Link>
         </p>
       )}
       <nav aria-label="DM conversations" className="dm-conversations">

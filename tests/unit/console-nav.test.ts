@@ -1,19 +1,42 @@
 import { expect, test } from 'bun:test';
 
 import {
-  currentConsoleNavFromPath,
+  consoleAgentId,
+  consolePlace,
+  listedAgents,
   PENDING_APPROVAL_COUNT_POLL_MS,
   resolvedPendingApprovalCount,
 } from '@/lib/runtime/console-nav';
 
-test('currentConsoleNavFromPath matches console sections and nested routes', () => {
-  expect(currentConsoleNavFromPath('/')).toBe('/');
-  expect(currentConsoleNavFromPath('/approvals')).toBe('/approvals');
-  expect(currentConsoleNavFromPath('/people/abc')).toBe('/people');
-  expect(currentConsoleNavFromPath('/knowledge/lib-1')).toBe('/knowledge');
-  expect(currentConsoleNavFromPath('/agents/abc')).toBe('/agents');
-  expect(currentConsoleNavFromPath('/agents-extra')).toBeUndefined();
-  expect(currentConsoleNavFromPath('/login')).toBeUndefined();
+test('every console address belongs to one place in the navigation', () => {
+  expect(consolePlace('/')).toBe('home');
+  expect(consolePlace('/approvals')).toBe('approvals');
+  expect(consolePlace('/people/abc')).toBe('people');
+  expect(consolePlace('/agents/abc/abilities')).toBe('agents');
+  expect(consolePlace('/knowledge/lib-1')).toBe('library');
+  expect(consolePlace('/skills')).toBe('library');
+  expect(consolePlace('/mcp')).toBe('library');
+  expect(consolePlace('/evaluations/one')).toBe('settings');
+  expect(consolePlace('/templates')).toBe('settings');
+  expect(consolePlace('/agents-extra')).toBeUndefined();
+  expect(consolePlace('/login')).toBeUndefined();
+});
+
+test('the navigation knows which agent is open', () => {
+  expect(consoleAgentId('/agents/abc')).toBe('abc');
+  expect(consoleAgentId('/agents/abc/activity/history')).toBe('abc');
+  expect(consoleAgentId('/agents')).toBeUndefined();
+  expect(consoleAgentId('/people/abc')).toBeUndefined();
+});
+
+test('a long list of agents stays short and always names the open one', () => {
+  const agents = Array.from({ length: 12 }, (_, index) => ({ id: String(index) }));
+  const ids = (openId?: string) => listedAgents(agents, openId).map(({ id }) => id);
+  expect(listedAgents(agents.slice(0, 8), undefined)).toHaveLength(8);
+  expect(ids()).toEqual(['0', '1', '2', '3', '4', '5', '6', '7']);
+  expect(ids('3')).toEqual(ids());
+  expect(ids('10')).toEqual(['0', '1', '2', '3', '4', '5', '6', '10']);
+  expect(ids('deleted')).toEqual(ids());
 });
 
 test('resolvedPendingApprovalCount prefers a live fetch for the current server seed', () => {

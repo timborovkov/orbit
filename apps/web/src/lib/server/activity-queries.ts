@@ -1,6 +1,7 @@
 import 'server-only';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 
+import { agentLinks } from '@/lib/agent-links';
 import { requireAdmin } from '@/lib/auth';
 import { db } from '@/lib/db';
 import {
@@ -20,7 +21,6 @@ import {
   sourceEvents,
 } from '@/lib/schema';
 import { actionLogEntry } from '@/lib/server/action-log-entry';
-import { originQuery } from '@/lib/session-display';
 
 export async function listActivityEventsForAgent(agentId: string, limit = 50) {
   await requireAdmin();
@@ -72,12 +72,12 @@ export async function listActivityEventsForAgent(agentId: string, limit = 50) {
       const fixture = delivery.provider && delivery.provider === activity?.fixtureProvider;
       const action = registered?.action.label ?? delivery.actionType;
       const label = email ? 'Email introduction' : fixture ? `Fixture ${action}` : action;
-      const origin = originQuery(delivery);
+      const origin = agentLinks.origin(agentId, delivery);
       const link =
         email && delivery.introductionId
           ? { label: 'View introduction', href: `/people/introductions/${delivery.introductionId}` }
           : origin
-            ? { label: 'See how it got here', href: `/agents/${agentId}${origin}` }
+            ? { label: 'See how it got here', href: origin }
             : null;
       const externalHref =
         activity && !fixture && delivery.status === 'sent'
@@ -150,7 +150,6 @@ async function selectActivityEvents(agentId: string, limit: number) {
     .orderBy(desc(agentActivityEvents.createdAt), desc(agentActivityEvents.id))
     .limit(limit);
 
-  const agentUrl = `/agents/${agentId}`;
   return rows.map((row) => {
     const isReply = row.kind === 'follow_up.reply_received';
     const isDraft = row.kind === 'follow_up.draft_ready';
@@ -171,7 +170,10 @@ async function selectActivityEvents(agentId: string, limit: number) {
           ? [
               {
                 label: 'View reply',
-                href: `${agentUrl}?tab=email&emailThread=${encodeURIComponent(row.conversationId)}&emailMessage=${row.replyEmailId}#message-${row.replyEmailId}`,
+                href: agentLinks.email(agentId, {
+                  thread: row.conversationId,
+                  message: row.replyEmailId,
+                }),
               },
             ]
           : []),
@@ -179,7 +181,7 @@ async function selectActivityEvents(agentId: string, limit: number) {
           ? [
               {
                 label: 'View continuation',
-                href: `${agentUrl}?run=${row.continuationRunId}`,
+                href: agentLinks.run(agentId, row.continuationRunId),
               },
             ]
           : []),
@@ -195,7 +197,7 @@ async function selectActivityEvents(agentId: string, limit: number) {
           ? [
               {
                 label: 'See how it got here',
-                href: `${agentUrl}?run=${row.originatingRunId}`,
+                href: agentLinks.run(agentId, row.originatingRunId),
               },
             ]
           : []),

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { agentLinks } from '@/lib/agent-links';
 import type { KnowledgeContentKind, KnowledgeDocumentStatus } from '@/lib/knowledge/types';
 
 export const knowledgeSourceSchema = z.object({
@@ -13,7 +14,7 @@ export const knowledgeSourceSchema = z.object({
 
 export function knowledgeSourceHref(agentId: string, documentId?: string) {
   if (!documentId || !z.uuid().safeParse(documentId).success) return undefined;
-  return `/agents/${encodeURIComponent(agentId)}/knowledge/sources/${documentId}`;
+  return agentLinks.document(agentId, documentId);
 }
 
 export interface KnowledgeLibraryAccess {

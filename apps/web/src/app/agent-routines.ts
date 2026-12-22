@@ -1,4 +1,5 @@
 import { type RoutineState, routineState } from '@/app/routine-summary';
+import { agentLinks } from '@/lib/agent-links';
 import { canAcceptBackgroundWork, type LifecycleState } from '@/lib/lifecycle';
 import { channelRoutines } from '@/lib/runtime/channels/registry';
 import type { AgentConfig } from '@/lib/runtime/config';
@@ -79,11 +80,7 @@ export function agentRoutines({
 
 /** Where the thing a routine still needs can be given. */
 export function problemHref(agentId: string, { routine }: AgentRoutine) {
-  return `/agents/${agentId}?tab=${routine.id === EMAIL_REPLY_ROUTINE ? 'email-channel' : 'x-channel'}`;
-}
-
-export function routineHref(agentId: string, id: string) {
-  return `/agents/${agentId}?tab=routines&routine=${id}`;
+  return agentLinks.abilities(agentId, routine.id === EMAIL_REPLY_ROUTINE ? 'email' : 'x');
 }
 
 /** What a routine does next: words, or a time that only the reader's clock can put in words. */

@@ -3,6 +3,8 @@ import Link from 'next/link';
 import { Bot, ChevronRight } from 'lucide-react';
 
 import { AgentAvatar } from '@/app/agent-avatar';
+import { EmptyState } from '@/components/empty-state';
+import { agentLinks } from '@/lib/agent-links';
 import { lifecycleLabels, type LifecycleState } from '@/lib/lifecycle';
 
 export type AgentSummary = {
@@ -29,14 +31,10 @@ export function AgentRoster({
 }) {
   if (!agents.length)
     return (
-      <div className="roster-empty">
-        <Bot size={26} aria-hidden="true" />
-        <h3>No agents yet</h3>
-        <p>
-          Create one and tell it what you want done. It practises first, so nothing goes out until
-          you say so.
-        </p>
-      </div>
+      <EmptyState icon={<Bot size={26} />} title="No agents yet">
+        Create one and tell it what you want done. It practises first, so nothing goes out until you
+        say so.
+      </EmptyState>
     );
   return (
     <ul className="agent-roster">
@@ -50,24 +48,24 @@ export function AgentRoster({
           />
           <div className="roster-copy">
             <h3>
-              <Link href={`/agents/${agent.id}`}>
+              <Link href={agentLinks.today(agent.id)}>
                 <bdi>{agent.name}</bdi>
               </Link>
             </h3>
             <p>{agent.mission}</p>
             <div className="roster-signals">
               {signals && agent.pendingApprovals > 0 && (
-                <Link href={`/agents/${agent.id}?tab=approvals`} data-tone="attention">
+                <Link href={agentLinks.today(agent.id, 'needs-you')} data-tone="attention">
                   {agent.pendingApprovals} waiting for you
                 </Link>
               )}
               {signals && agent.problem && (
-                <Link href={`/agents/${agent.id}?tab=log`} data-tone="danger">
+                <Link href={agentLinks.activity(agent.id)} data-tone="danger">
                   Ran into a problem
                 </Link>
               )}
               {signals && agent.recentFailures > 0 && (
-                <Link href={`/agents/${agent.id}?tab=history`} data-tone="danger">
+                <Link href={agentLinks.history(agent.id)} data-tone="danger">
                   {agent.recentFailures} failed in the last 24 hours
                 </Link>
               )}

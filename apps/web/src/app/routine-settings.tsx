@@ -8,12 +8,12 @@ import {
   TimeRange,
   TimeZoneField,
 } from '@/app/routine-fields';
-import { RoutineSetting } from '@/app/routine-setting';
 import type { RoutineState } from '@/app/routine-summary';
-import type { FormValues } from '@/app/routine-values';
+import { EditRow } from '@/components/edit-row';
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
+import type { FormValues } from '@/lib/form-values';
 import { rhythmText, waitText } from '@/lib/routine-plan';
 import type { channelRoutines } from '@/lib/runtime/channels/registry';
 import { type AgentConfig, type AgentLimits, defaultLimits } from '@/lib/runtime/config';
@@ -90,11 +90,11 @@ function hoursText(window: TimeWindow | undefined, timeZone: string | undefined,
 function QuietHoursRow({ config, values }: Pick<RoutineSettingsInput, 'config' | 'values'>) {
   const quiet = config.limits?.quietHours;
   return (
-    <RoutineSetting
+    <EditRow
       label="Quiet hours"
       value={hoursText(quiet, config.timeZone, 'None')}
       unset={!quiet}
-      hint="Nothing it writes is sent during these hours, on any channel. It goes out when they end."
+      description="Nothing it writes is sent during these hours, on any channel. It goes out when they end."
       values={values}
       owns={['quietStart', 'quietEnd', 'timeZone']}
       action={saveRoutine}
@@ -106,7 +106,7 @@ function QuietHoursRow({ config, values }: Pick<RoutineSettingsInput, 'config' |
         {...{ start: '', end: '', ...quiet }}
       />
       <TimeZoneField value={config.timeZone} />
-    </RoutineSetting>
+    </EditRow>
   );
 }
 
@@ -209,11 +209,11 @@ function PostRhythmRow({
 }) {
   const field = new Map(values);
   return (
-    <RoutineSetting
+    <EditRow
       label="How often"
       value={rhythmText(limits, policy)}
       unset={!policy && !limits.maxPostsPerDay}
-      hint="It aims for the number a week. The other two are limits it cannot pass."
+      description="It aims for the number a week. The other two are limits it cannot pass."
       values={values}
       owns={[
         'editorialEnabled',
@@ -261,7 +261,7 @@ function PostRhythmRow({
           placeholder="No limit"
         />
       </div>
-    </RoutineSetting>
+    </EditRow>
   );
 }
 
@@ -278,15 +278,15 @@ function PublishingRows({ agentId, state, config, connection, values }: RoutineS
   const facts = connection?.postPublicMaterial;
   return (
     <>
-      <RoutineSetting
+      <EditRow
         label="What to post about"
         value={guidance ? plainTextSnippet(guidance, 160) : 'Follows the brief'}
         unset={!guidance}
-        hint="What it should write, and in what style. Leave it empty to follow the brief."
+        description="What it should write, and in what style. Leave it empty to follow the brief."
         values={values}
         owns={['publishingInstructions']}
         action={saveRoutine}
-        wide
+        size="wide"
       >
         <LongText
           name="publishingInstructions"
@@ -294,9 +294,9 @@ function PublishingRows({ agentId, state, config, connection, values }: RoutineS
           value={guidance ?? ''}
           placeholder="Share one practical lesson per post. Plain words, no hashtags."
         />
-      </RoutineSetting>
+      </EditRow>
       <PostRhythmRow policy={policy} limits={limits} values={values} />
-      <RoutineSetting
+      <EditRow
         label="Best time to post"
         value={hoursText(policy?.preferred, config.timeZone, 'Any time of day')}
         unset={!policy?.preferred}
@@ -312,8 +312,8 @@ function PublishingRows({ agentId, state, config, connection, values }: RoutineS
           {...{ start: '', end: '', ...policy?.preferred }}
         />
         <TimeZoneField value={config.timeZone} />
-      </RoutineSetting>
-      <RoutineSetting
+      </EditRow>
+      <EditRow
         label="Topics and formats"
         value={topics.length ? topics.join(' · ') : 'Its own choice, short posts'}
         unset={!topics.length}
@@ -322,20 +322,20 @@ function PublishingRows({ agentId, state, config, connection, values }: RoutineS
         action={saveRoutine}
       >
         <TopicFields policy={policy} connection={connection} />
-      </RoutineSetting>
+      </EditRow>
       {connection && (
-        <RoutineSetting
+        <EditRow
           label="Facts it may share"
           value={facts ? plainTextSnippet(facts, 160) : 'None added'}
           unset={!facts}
-          hint="Posts may quote anything written here, so leave out what is not public."
+          description="Posts may quote anything written here, so leave out what is not public."
           values={[
             ['agentId', agentId],
             ['connectionId', connection.connectionId],
           ]}
           owns={['postPublicMaterial']}
           action={updateXPublicMaterial}
-          wide
+          size="wide"
         >
           <LongText
             name="postPublicMaterial"
@@ -344,7 +344,7 @@ function PublishingRows({ agentId, state, config, connection, values }: RoutineS
             maxLength={4000}
             placeholder="Launch dates, public numbers, product names…"
           />
-        </RoutineSetting>
+        </EditRow>
       )}
     </>
   );
@@ -353,21 +353,21 @@ function PublishingRows({ agentId, state, config, connection, values }: RoutineS
 function SearchRow({ config, values }: RoutineSettingsInput) {
   const queries = configuredXQueries(config);
   return (
-    <RoutineSetting
+    <EditRow
       label="What it searches for"
       value={list(
         queries.map(({ query }) => plainTextSnippet(query, 60)),
         'Its own choice',
       )}
       unset={!queries.length}
-      hint="It starts from these, and may search for other things too."
+      description="It starts from these, and may search for other things too."
       values={values}
       owns={['xSearchQuerySettings']}
       action={saveRoutine}
-      wide
+      size="wide"
     >
       <XSearchFields prefix="agent" initialQueries={queries} />
-    </RoutineSetting>
+    </EditRow>
   );
 }
 
@@ -380,10 +380,10 @@ function ReplyRows({ routine, state, config, connection, values }: RoutineSettin
   ].filter((text): text is string => Boolean(text));
   return (
     <>
-      <RoutineSetting
+      <EditRow
         label="How fast it answers"
         value={waitText(delay)}
-        hint="A short wait lets people finish. It applies to every channel the agent answers on."
+        description="A short wait lets people finish. It applies to every channel the agent answers on."
         values={values}
         owns={['responseDelaySeconds']}
         action={saveRoutine}
@@ -400,9 +400,9 @@ function ReplyRows({ routine, state, config, connection, values }: RoutineSettin
             label: waitText(seconds),
           }))}
         />
-      </RoutineSetting>
+      </EditRow>
       {routine.id === X_REPLY_ROUTINE && (
-        <RoutineSetting
+        <EditRow
           label="What else it looks at"
           value={list(looks, 'Only the text')}
           unset={!looks.length}
@@ -424,7 +424,7 @@ function ReplyRows({ routine, state, config, connection, values }: RoutineSettin
               lookup: {connection?.engagementAccess.retweeted_by ?? 'not checked yet'}.
             </p>
           )}
-        </RoutineSetting>
+        </EditRow>
       )}
     </>
   );
@@ -453,7 +453,7 @@ function FollowingRows({ state, values }: RoutineSettingsInput) {
           },
         ] as const
       ).map(({ key, permission, label, allow, placeholder }) => (
-        <RoutineSetting
+        <EditRow
           key={key}
           label={label}
           value={
@@ -465,7 +465,7 @@ function FollowingRows({ state, values }: RoutineSettingsInput) {
           values={values}
           owns={[key, permission]}
           action={saveRoutine}
-          wide
+          size="wide"
         >
           <input
             type="hidden"
@@ -478,7 +478,7 @@ function FollowingRows({ state, values }: RoutineSettingsInput) {
             </CheckField>
           </div>
           <LongText name={key} label={label} value={following[key]} placeholder={placeholder} />
-        </RoutineSetting>
+        </EditRow>
       ))}
       {(
         [
@@ -486,7 +486,7 @@ function FollowingRows({ state, values }: RoutineSettingsInput) {
           ['pins', 'Accounts to always keep'],
         ] as const
       ).map(([key, label]) => (
-        <RoutineSetting
+        <EditRow
           key={key}
           label={label}
           value={list(
@@ -505,9 +505,9 @@ function FollowingRows({ state, values }: RoutineSettingsInput) {
             placeholder="@handle"
             help="One account on each line."
           />
-        </RoutineSetting>
+        </EditRow>
       ))}
-      <RoutineSetting
+      <EditRow
         label="How many"
         value={`Trims back to ${following.target}, never more than ${following.cap}`}
         values={values}
@@ -535,7 +535,7 @@ function FollowingRows({ state, values }: RoutineSettingsInput) {
             </Field>
           ))}
         </div>
-      </RoutineSetting>
+      </EditRow>
     </>
   );
 }
@@ -544,7 +544,7 @@ function FollowingRows({ state, values }: RoutineSettingsInput) {
 export function RoutineSettings(input: RoutineSettingsInput) {
   const { id, trigger } = input.routine;
   return (
-    <div className="setting-rows">
+    <div className="group-surface">
       {id === X_PUBLISH_ROUTINE && <PublishingRows {...input} />}
       {id === X_DISCOVERY_ROUTINE && <SearchRow {...input} />}
       {id === followingRoutine && <FollowingRows {...input} />}

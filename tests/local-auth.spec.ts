@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import postgres from 'postgres';
 
 import { truncateWorkspaceFixtures } from './fixture-cleanup';
+import { openNewAgent } from './workspace-nav';
 
 const sql = postgres('postgres://orbit:orbit_dev@127.0.0.1:5432/orbit_test');
 test.beforeAll(async () => {
@@ -26,7 +27,7 @@ test('local bypass skips login and sessions while preserving admin actions and a
     page.getByRole('status').filter({ hasText: 'Authentication disabled' }),
   ).toContainText('Authentication disabled · Local development · local-admin@example.test');
   await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Create agent', exact: true }).click();
+  await openNewAgent(page);
   await page.getByLabel(/^Name/).fill('Local agent');
   await page.getByLabel(/^Mission/).fill('Exercise local development against PostgreSQL.');
   await page.getByRole('button', { name: 'Create agent', exact: true }).click();

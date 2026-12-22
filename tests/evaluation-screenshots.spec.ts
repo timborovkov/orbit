@@ -9,6 +9,7 @@ import { closeDb } from '@/lib/db';
 import { saveEvaluationCase, startEvaluationComparison } from '@/lib/runtime/evaluation';
 import { encryptCredential } from '@/lib/runtime/secrets';
 
+import { agentLinks } from '../apps/web/src/lib/agent-links';
 import { truncateWorkspaceFixtures } from './fixture-cleanup';
 import { capturePage } from './screenshot';
 import { chooseOption } from './workspace-nav';
@@ -137,7 +138,7 @@ for (const width of [1440, 390] as const) {
     await page.setViewportSize({ width, height: width === 1440 ? 900 : 844 });
     const { agent, v1, v2, run } = await seedComparisonFixture();
 
-    await page.goto(`/agents/${agent.id}?run=${run.id}`);
+    await page.goto(agentLinks.run(agent.id, run.id));
     await expect(
       page.getByRole('heading', { name: 'History', level: 2, exact: true }),
     ).toBeVisible();

@@ -5,6 +5,7 @@ import { redirect } from 'next/navigation';
 
 import { z } from 'zod';
 
+import { agentLinks } from '@/lib/agent-links';
 import { checkOrigin, requireAdmin } from '@/lib/auth';
 import { xUserAccessToken } from '@/lib/runtime/x/reply-input';
 import {
@@ -61,7 +62,7 @@ export async function authorizeXAccount(form: FormData) {
   const result = connection.success
     ? await startXOAuth(actor, agentId.data, connection.data).catch(() => null)
     : null;
-  redirect(result?.url?.href ?? `/agents/${agentId.data}?tab=x-channel&xConnection=failed`);
+  redirect(result?.url?.href ?? agentLinks.xConnection(agentId.data, 'failed'));
 }
 
 export async function updateXPublicMaterial(form: FormData) {

@@ -33,8 +33,8 @@ import { sessionCost, sessionStatusLabel } from '@/lib/session-display';
 
 function lifecycleBlockMessage(lifecycle: string) {
   return lifecycle === 'paused'
-    ? 'This agent is paused. Resume it on its Overview to try it out.'
-    : 'This agent is stopped. Restart it on its Overview to try it out.';
+    ? 'This agent is paused. Resume it from its status to try it out.'
+    : 'This agent is stopped. Change its status at the top to try it out.';
 }
 
 const examples = [

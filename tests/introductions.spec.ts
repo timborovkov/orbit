@@ -7,7 +7,8 @@ import postgres from 'postgres';
 
 import { DEMO_AGENTS, DEMO_CONFIGS, DEMO_RUNS, DEMO_SOURCE_EVENTS } from '@/lib/seed/ids';
 
-import { openAccessSection, openWorkspaceTab } from './workspace-nav';
+import { agentLinks } from '../apps/web/src/lib/agent-links';
+import { openAgentPlace } from './workspace-nav';
 
 const databaseUrl = 'postgres://orbit:orbit_dev@localhost:5432/orbit_test';
 
@@ -50,7 +51,7 @@ test('Scout setup, private opt-in and People linking continue the same proposal'
   await page.getByRole('button', { name: 'Add internal contact', exact: true }).last().click();
   await expect(page.getByText(email, { exact: true })).toBeVisible();
 
-  await page.goto(`/agents/${scout}?tab=access&access=consent`);
+  await page.goto(agentLinks.abilities(scout, 'people'));
   const settings = page.getByRole('region', { name: 'Who it introduces people to' });
   await settings.getByRole('combobox', { name: 'Person and confirmed email' }).click();
   await page.getByRole('option', { name: `Tim Browser Fixture · ${email}` }).click();
@@ -164,7 +165,7 @@ test('Scout setup, private opt-in and People linking continue the same proposal'
       await expect(party.getByText('Agreed', { exact: true })).toBeVisible();
     }
     await expect(page.getByText('Ready for review', { exact: true })).toBeVisible();
-    const accessUrl = `/agents/${scout}?tab=access&access=consent`;
+    const accessUrl = agentLinks.abilities(scout, 'people');
     await page.goto(accessUrl);
     const recipientLink = settings.getByRole('link', { name: 'Tim Browser Fixture' });
     const recipientPath = await recipientLink.getAttribute('href');
@@ -213,7 +214,7 @@ test('Scout setup, private opt-in and People linking continue the same proposal'
     await expect(page.getByText(/Dismissed by admin@example.com/)).toBeVisible();
     await expect(ada.getByText('Agreed', { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Record revocation' })).toHaveCount(0);
-    await page.getByRole('link', { name: 'Back to Introductions' }).click();
+    await page.getByRole('link', { name: 'Introductions', exact: true }).click();
     await expect(
       page.getByRole('link', { name: /Ada Founder and Tim Browser Fixture.*Dismissed/ }),
     ).toBeVisible();
@@ -309,15 +310,14 @@ test('Maya’s introduction waits for both people and revocation blocks an appro
   const rationale = page.getByRole('region', { name: 'Why this match' });
   await expect(rationale).toContainText('Proposed by Maya');
   await rationale.getByRole('link', { name: 'View run', exact: true }).click();
-  await openWorkspaceTab(page, 'Settings');
-  await openAccessSection(page, 'People and introductions');
+  await openAgentPlace(page, 'people');
   const grant = page.getByRole('switch', { name: 'Suggest introductions' });
   await grant.click();
   await expect(grant).not.toBeChecked();
   await expect(grant).toBeEnabled();
   await grant.click();
   await expect(grant).toBeChecked();
-  await page.goto(`/agents/${DEMO_AGENTS.maya}?tab=approvals`);
+  await page.goto(agentLinks.today(DEMO_AGENTS.maya, 'needs-you'));
   const proposalReview = page
     .getByRole('region', { name: 'Approvals' })
     .getByRole('listitem')

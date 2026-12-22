@@ -2,7 +2,7 @@
 
 import { useRef, useState, useTransition } from 'react';
 
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 
 import { Plus, X } from 'lucide-react';
 
@@ -20,6 +20,7 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/c
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/components/ui/toast';
+import { agentLinks } from '@/lib/agent-links';
 
 const empty = {
   name: '',
@@ -46,16 +47,25 @@ const previewFields = [
   ['Instructions', 'instructions'],
 ] as const;
 
+function setAddress(open: boolean) {
+  const url = new URL(window.location.href);
+  if (open) url.searchParams.set('new', '1');
+  else url.searchParams.delete('new');
+  window.history.replaceState(null, '', url);
+}
+
 export function CreateAgent({ templates }: { templates: Template[] }) {
   const router = useRouter();
   const { toast } = useToast();
-  const [open, setOpen] = useState(false);
+  // The address opens it, so "New agent" works from every page.
+  const open = useSearchParams().get('new') === '1';
   const nameInput = useRef<HTMLInputElement>(null);
   const missionInput = useRef<HTMLTextAreaElement>(null);
   const [form, setForm] = useState(empty);
   const [pending, startTransition] = useTransition();
   function close() {
-    setOpen(false);
+    setAddress(false);
+    setForm(empty);
   }
   const selectedTemplate = templates.find((item) => item.id === form.templateId);
   // Starting from nothing is the exception, so it comes last.
@@ -78,14 +88,14 @@ export function CreateAgent({ templates }: { templates: Template[] }) {
       open={open}
       onOpenChange={(nextOpen) => {
         if (pending) return;
-        if (nextOpen) setForm(empty);
-        setOpen(nextOpen);
+        if (nextOpen) setAddress(true);
+        else close();
       }}
     >
       <DialogTrigger asChild>
         <Button>
           <Plus size={16} aria-hidden="true" />
-          Create agent
+          New agent
         </Button>
       </DialogTrigger>
       <DialogContent
@@ -144,10 +154,8 @@ export function CreateAgent({ templates }: { templates: Template[] }) {
               try {
                 const result = await createAgent(data);
                 if (result.ok) {
-                  close();
-                  setForm(empty);
                   toast('Created');
-                  router.push(`/agents/${result.agentId}`);
+                  router.push(agentLinks.today(result.agentId));
                 } else {
                   setForm((previous) => ({
                     ...previous,

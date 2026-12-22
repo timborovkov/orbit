@@ -147,7 +147,7 @@ export async function sendAdminMessage(
     const [agent] = await tx.select().from(agents).where(eq(agents.id, agentId)).for('update');
     if (!agent) return { error: 'Agent unavailable.' };
     if (!canStartSession(agent.lifecycle))
-      return { error: 'Resume this agent on its Overview to continue chatting.' };
+      return { error: 'Resume this agent from its status menu to continue chatting.' };
     const [latest] = await tx
       .select({ id: configurations.id })
       .from(configurations)

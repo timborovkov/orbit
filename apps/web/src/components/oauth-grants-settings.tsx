@@ -6,7 +6,8 @@ import { PlugZap } from 'lucide-react';
 
 import { revokeOAuthGrantAction } from '@/actions/oauth';
 import { ConfirmDialog } from '@/components/confirm-dialog';
-import { LibraryEmpty, LibraryTable } from '@/components/library-table';
+import { EmptyState } from '@/components/empty-state';
+import { LibraryTable } from '@/components/library-table';
 import { Button } from '@/components/ui/button';
 import { formatShortTimestamp } from '@/lib/format';
 import type { Scope } from '@/lib/principal';
@@ -74,11 +75,9 @@ export function OAuthGrantsSettings({ items }: { items: OAuthGrantListItem[] }) 
       </div>
 
       {!items.length ? (
-        <LibraryEmpty
-          icon={<PlugZap />}
-          title="No connected clients"
-          description="Add Orbit’s MCP endpoint to an assistant. It sends you here to approve the connection."
-        />
+        <EmptyState icon={<PlugZap />} title="No connected clients">
+          Add Orbit’s MCP endpoint to an assistant. It sends you here to approve the connection.
+        </EmptyState>
       ) : (
         <>
           <LibraryTable columns={['Connection', 'Scope', 'Status']}>

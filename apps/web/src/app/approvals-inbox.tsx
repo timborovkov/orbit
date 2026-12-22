@@ -14,20 +14,15 @@ import { FollowingProposal } from '@/app/following-proposal';
 import { PublicationPreview } from '@/app/publication-preview';
 import { SendingOffNotice } from '@/app/sending-off-notice';
 import { TregWritePreview } from '@/app/treg-write-preview';
+import { EmptyState } from '@/components/empty-state';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { ChoiceSelect } from '@/components/ui/choice-select';
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from '@/components/ui/empty';
 import { Input } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
+import { agentLinks } from '@/lib/agent-links';
 import {
   approvalBlockReason,
   clarifyApprovalError,
@@ -38,9 +33,7 @@ import { approvalReviewLimit } from '@/lib/approvals/rules';
 import { formatAge, formatUtcTimestamp } from '@/lib/format';
 import { INTRODUCTION_REVIEW } from '@/lib/runtime/introductions/types';
 import { EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
-import { dmReviewHref } from '@/lib/runtime/x/dm/input';
 import { parsePublication, X_POST_ACTION } from '@/lib/runtime/x/publication-input';
-import { originQuery } from '@/lib/session-display';
 import type { TregWriteReview } from '@/lib/treg';
 import { cn } from '@/lib/utils';
 
@@ -115,7 +108,7 @@ function AgeWithTooltip({ value, renderedAt }: { value: Date | string; renderedA
 }
 
 function ProposalContext({ item }: { item: ApprovalItem }) {
-  const source = originQuery(item);
+  const source = agentLinks.origin(item.agentId, item);
   if (!source && !item.introductionId) return null;
   return (
     <div className="approvals-proposal-context">
@@ -130,7 +123,7 @@ function ProposalContext({ item }: { item: ApprovalItem }) {
           <span className="wrap-break-word">Subject {item.subject}</span>
         </>
       )}
-      {source && <Link href={`/agents/${item.agentId}${source}`}>See how it got here</Link>}
+      {source && <Link href={source}>See how it got here</Link>}
     </div>
   );
 }
@@ -268,7 +261,7 @@ function PendingCard({
         <div className="approvals-card-top">
           <div className="approvals-row-meta">
             <h3 className="approvals-request">
-              <Link href={`/agents/${item.agentId}`}>{item.agentName}</Link> wants to {request}
+              <Link href={agentLinks.today(item.agentId)}>{item.agentName}</Link> wants to {request}
             </h3>
             <AgeWithTooltip value={item.createdAt} renderedAt={renderedAt} />
           </div>
@@ -345,7 +338,7 @@ function HistoryCard({ item, renderedAt }: { item: ApprovalItem; renderedAt: str
       <div className="approvals-card-body">
         <div className="approvals-history-primary">
           <h3 className="approvals-request">
-            <Link href={`/agents/${item.agentId}`}>{item.agentName}</Link> wanted to{' '}
+            <Link href={agentLinks.today(item.agentId)}>{item.agentName}</Link> wanted to{' '}
             {requestFor(item)}
           </h3>
           {statusBadge(item.reviewNote === 'expired' ? 'expired' : item.status)}
@@ -498,7 +491,9 @@ function PendingList({
           if (item.actionType === 'x_dm.reply')
             return (
               <li key={item.id} className="approvals-card">
-                <Link href={dmReviewHref(item.agentId, item.dmThreadId, item.id)}>
+                <Link
+                  href={agentLinks.dms(item.agentId, { thread: item.dmThreadId, intent: item.id })}
+                >
                   {item.agentName} wants to answer a private message on X
                 </Link>
               </li>
@@ -775,17 +770,9 @@ export function ApprovalsInbox({
             onReview={runOne}
           />
         ) : (
-          <Empty className="border border-border py-10 md:py-12" data-testid="approvals-empty">
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <Inbox aria-hidden="true" />
-              </EmptyMedia>
-              <EmptyTitle>Nothing is waiting for you</EmptyTitle>
-              <EmptyDescription>
-                When an agent needs your yes before it acts, the request appears here.
-              </EmptyDescription>
-            </EmptyHeader>
-          </Empty>
+          <EmptyState icon={<Inbox size={24} />} title="Nothing is waiting for you">
+            When an agent needs your yes before it acts, the request appears here.
+          </EmptyState>
         )}
 
         {resolved.length > 0 ? <ResolvedList resolved={resolved} renderedAt={renderedAt} /> : null}

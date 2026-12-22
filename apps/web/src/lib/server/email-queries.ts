@@ -46,6 +46,17 @@ function receiveStatus(jobStatus: string | null, skipReason: string | null, deli
   return jobStatus === 'claimed' ? 'Retrieving message' : 'Queued';
 }
 
+/** The address people can write to, and whether this workspace can receive email at all. */
+export async function getMailbox(agentId: string) {
+  await requireAdmin();
+  const [mailbox] = await db()
+    .select({ enabled: emailMailboxes.enabled, address: emailMailboxes.address })
+    .from(emailMailboxes)
+    .where(eq(emailMailboxes.agentId, agentId));
+  return { mailbox: mailbox as typeof mailbox | undefined, configured: inboundEmailConfigured() };
+}
+export type MailboxView = Awaited<ReturnType<typeof getMailbox>>;
+
 export async function getEmailInbox(
   agentId: string,
   threadId: string | undefined,
@@ -67,12 +78,9 @@ export async function getEmailInbox(
     .orderBy(asc(emailMessages.threadId), desc(emailMessages.receivedAt), desc(emailMessages.id))
     .as('latest_email');
 
-  const [mailboxes, threadPage, selected, pendingReceive, pendingOutbound, focusedMessages] =
+  const [{ mailbox }, threadPage, selected, pendingReceive, pendingOutbound, focusedMessages] =
     await Promise.all([
-      store
-        .select({ enabled: emailMailboxes.enabled, address: emailMailboxes.address })
-        .from(emailMailboxes)
-        .where(eq(emailMailboxes.agentId, agentId)),
+      getMailbox(agentId),
       store
         .select()
         .from(latest)
@@ -222,8 +230,7 @@ export async function getEmailInbox(
   const outboundByIntent = new Map(outbounds.map((row) => [row.intentId, row]));
 
   return {
-    configured: inboundEmailConfigured(),
-    mailbox: mailboxes.at(0),
+    mailbox,
     pending: pending.length > 0,
     threads,
     selectedId,

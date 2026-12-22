@@ -6,7 +6,8 @@ import { KeyRound, Plus } from 'lucide-react';
 
 import { createApiTokenAction, revokeApiTokenAction } from '@/actions/api-tokens';
 import { ConfirmDialog } from '@/components/confirm-dialog';
-import { LibraryEmpty, LibraryTable } from '@/components/library-table';
+import { EmptyState } from '@/components/empty-state';
+import { LibraryTable } from '@/components/library-table';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -108,11 +109,9 @@ export function ApiTokensSettings({ items }: { items: ApiTokenListItem[] }) {
       </div>
 
       {!items.length ? (
-        <LibraryEmpty
-          icon={<KeyRound />}
-          title="No API tokens yet"
-          description="Create a token for a script or local client. Admin access is never the default."
-        />
+        <EmptyState icon={<KeyRound />} title="No API tokens yet">
+          Create a token for a script or local client. Admin access is never the default.
+        </EmptyState>
       ) : (
         <>
           <LibraryTable columns={['Token', 'Scope', 'Status']}>

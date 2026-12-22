@@ -1,10 +1,5 @@
 /** Shared pure helpers for workspace views (unit-tested). */
 
-/** Inactive Access panels stay mounted (`hidden`) so draft form state survives section switches. */
-export function accessSectionPanelHidden(activeId: string, sectionId: string) {
-  return activeId !== sectionId;
-}
-
 export interface PlaygroundVersionSelection {
   /** `currentConfigurationId` when the user last picked an override. */
   baseId: string;

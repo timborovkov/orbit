@@ -2,7 +2,7 @@
 
 To give an agent a fixed introduction recipient, add an internal contact in
 **People** or confirm an email on an existing record. In the agent’s
-**Settings → People and introductions → Who it introduces people to**, select the
+**Abilities → People → Who it introduces people to**, select the
 person and confirmed address. That assignment gives the agent permission to propose
 introductions to the selected person even with the introduction switch under **What it
 may do** off. Agents without an assignment use that switch for open-ended
@@ -57,7 +57,7 @@ one awaiting a founder email. Dismissal closes linking, consent, and approval,
 and blocks queued delivery. Orbit keeps the proposal and records the operator’s
 dismissal alongside any earlier decisions.
 
-The proposal and the agent’s **Activity → History** show the delivery
+The proposal and the agent’s **Activity → Older work** show the delivery
 outcome and the Resend message ID upon provider acceptance. Retries reuse the
 same provider idempotency key while Resend can still deduplicate the request.
 A blocked or failed send stays in history.

@@ -2,8 +2,8 @@ import Link from 'next/link';
 
 import { FlaskConical, GitCompareArrows } from 'lucide-react';
 
+import { EmptyState } from '@/components/empty-state';
 import { ExternalLink } from '@/components/external-link';
-import { LibraryEmpty } from '@/components/library-table';
 import { comparisonStatusLabel } from '@/lib/evaluation-status';
 import { formatUtcTimestamp } from '@/lib/format';
 
@@ -54,11 +54,9 @@ export function EvaluationLists({
           <p className="muted">Things the agent received, saved to compare versions on.</p>
         </div>
         {cases.length === 0 && (
-          <LibraryEmpty
-            icon={<FlaskConical />}
-            title="No cases yet"
-            description="Save a try or an inbound message from the agent’s pages."
-          />
+          <EmptyState icon={<FlaskConical />} title="No cases yet">
+            Save a try or an inbound message from the agent’s pages.
+          </EmptyState>
         )}
         {cases.length > 0 && (
           <>
@@ -135,11 +133,9 @@ export function EvaluationLists({
           <p className="muted">Two versions side by side on the same case.</p>
         </div>
         {comparisons.length === 0 && (
-          <LibraryEmpty
-            icon={<GitCompareArrows />}
-            title="No comparisons yet"
-            description="Start a comparison once you have a case and at least two configuration versions."
-          />
+          <EmptyState icon={<GitCompareArrows />} title="No comparisons yet">
+            Start a comparison once you have a case and at least two configuration versions.
+          </EmptyState>
         )}
         {comparisons.length > 0 && (
           <>
