@@ -24,11 +24,11 @@ Open http://localhost:3000.
 ```sh
 bun run validate
 bun run test:unit
-bun run test:simulation
+bun run test:integration
 bun run test:e2e
 ```
 
-Simulation and e2e need extra local setup; see [testing](docs/testing/README.md).
+Integration and e2e need extra local setup; see [testing](docs/testing/README.md).
 
 ## Docs
 
