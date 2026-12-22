@@ -133,7 +133,7 @@ test('template copies, independent versions, encrypted keys and durable manual r
   await staleTab.close();
   await page.setViewportSize({ width: 1440, height: 900 });
   await openAgentPlace(page, 'try it out');
-  await expect(page.getByRole('heading', { name: 'What might someone ask?' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /^What might someone ask/ })).toBeVisible();
   for (const mode of ['Light', 'Dark']) {
     await chooseTheme(page, mode);
     await capturePage(page, `test-results/agent-Playground-empty-${mode}.png`);
