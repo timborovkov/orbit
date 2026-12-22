@@ -28,17 +28,20 @@ export async function cancelWorkForLifecycle(
       return cancelWorkForLifecycle(agentId, next, tx);
     });
   }
-  // Capture and thread email even when its draft is cancelled.
-  await store
-    .update(emailMessages)
-    .set({ skipReason: `Agent is ${next}.`, waitingForCapacity: false })
-    .where(
-      and(
-        eq(emailMessages.agentId, agentId),
-        isNull(emailMessages.runId),
-        isNull(emailMessages.skipReason),
-      ),
-    );
+  // Email is still captured and threaded. A paused agent reads it after it resumes; a stopped one
+  // never does.
+  if (next === 'stopped')
+    await store
+      .update(emailMessages)
+      .set({ skipReason: 'Agent is stopped.' })
+      .where(
+        and(
+          eq(emailMessages.agentId, agentId),
+          isNull(emailMessages.runId),
+          isNull(emailMessages.sessionId),
+          isNull(emailMessages.skipReason),
+        ),
+      );
   const includeClaimed = next === 'stopped';
   const cancelledIds = await cancelPendingJobsForAgent(agentId, store, {
     includeClaimed,

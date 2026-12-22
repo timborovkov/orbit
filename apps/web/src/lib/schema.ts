@@ -342,8 +342,12 @@ export const browserSteps = pgTable(
     agentId: uuid('agent_id')
       .notNull()
       .references(() => agents.id, { onDelete: 'cascade' }),
+    /** The browser session. `agentSessionId` is the agent's own session that opened it. */
     sessionId: uuid('session_id').notNull(),
     runId: uuid('run_id'),
+    agentSessionId: uuid('agent_session_id').references((): AnyPgColumn => agentSessions.id, {
+      onDelete: 'set null',
+    }),
     intentId: uuid('intent_id'),
     site: text('site').notNull(),
     purpose: text('purpose').$type<BrowserPurpose>().notNull(),
@@ -570,6 +574,10 @@ export const emailMessages = pgTable(
     runId: uuid('run_id')
       .unique()
       .references(() => runs.id, { onDelete: 'set null' }),
+    /** The mission this message was handed to. */
+    sessionId: uuid('session_id').references((): AnyPgColumn => agentSessions.id, {
+      onDelete: 'set null',
+    }),
     threadId: uuid('thread_id').notNull(),
     messageId: text('message_id'),
     inReplyTo: text('in_reply_to').array().notNull().default([]),
@@ -578,7 +586,6 @@ export const emailMessages = pgTable(
     /** What the receiving server found for SPF, DKIM and DMARC; null when it did not say. */
     senderAuthentication: text('sender_authentication').$type<'pass' | 'fail'>(),
     skipReason: text('skip_reason'),
-    waitingForCapacity: boolean('waiting_for_capacity').notNull().default(false),
   },
   (table) => [
     unique().on(table.agentId, table.id),

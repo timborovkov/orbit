@@ -46,6 +46,7 @@ import { persistTregGrants } from '@/lib/server/research-mutations';
 import { persistConfigurationSection } from '@/lib/server/workspace-mutations';
 
 import { completeRun } from './completed-run';
+import { admitEmailRun } from './email-run';
 
 const databaseUrl =
   process.env.TEST_DATABASE_URL ??
@@ -173,20 +174,23 @@ async function receive(fixtures: Map<string, ResendFixture>, count: number) {
   try {
     const jobs = await claimJobs({ workerId, types: [EMAIL_RECEIVE_JOB], limit: count });
     expect(jobs).toHaveLength(count);
-    const results = [];
     for (const job of jobs) {
-      const result = await processEmailReceiveJob(job, workerId, signal, (emailId, abort) =>
+      await processEmailReceiveJob(job, workerId, signal, (emailId, abort) =>
         fetchReceivedEmail(emailId, 'fixture-resend-key', abort),
       );
-      if (result) await releaseClaim(job.id, workerId, undefined, result.deferUntil);
-      else await completeJob(job.id, workerId);
-      results.push(result);
+      await completeJob(job.id, workerId);
     }
-    return { calls: fetchMock.mock.calls.length, results };
+    return { calls: fetchMock.mock.calls.length };
   } finally {
     fetchMock.mockRestore();
   }
 }
+
+/** What the agent's inbox was given, oldest first. */
+const delivered = async (agentId: string) =>
+  await sql`SELECT e.source, e.type, e.key, e.body FROM session_inbox e
+    JOIN agent_sessions s ON s.id=e.session_id
+    WHERE s.agent_id=${agentId} AND s.kind='mission' ORDER BY e.created_at`;
 
 async function draft(call: ModelCall, count: number) {
   const jobs = await claimJobs({ workerId, types: [EMAIL_DRAFT_JOB], limit: count });
@@ -265,18 +269,11 @@ test('Resend From names make observed People eligible without changing their ema
   ]);
 });
 
-test('signed inbound mail isolates Sarah and a Live agent, threads replies, and stays draft-only', async () => {
+test('signed inbound mail reaches only the addressed agents, once each, and threads replies', async () => {
   const sarah = await createAgent('Sarah');
   const john = await createAgent('John', 'live');
   expect(sarah.address).not.toBe(john.address);
   expect(sarah.address).toEndWith('@inbound.example.test');
-  await sql`UPDATE agents SET approval_tools='["escalate"]'::jsonb WHERE id IN (${sarah.id}, ${john.id})`;
-  const [doc] = await sql`INSERT INTO knowledge_documents
-    (agent_id,filename,title,content_kind,mime_type,byte_size,object_key,status)
-    VALUES (${sarah.id},'billing.md','Billing','markdown','text/markdown',20,'fixture/billing.md','ready') RETURNING id`;
-  await sql`INSERT INTO knowledge_chunks(document_id,agent_id,chunk_index,content,content_hash,
-    source_filename,source_title,start_offset,end_offset)
-    VALUES (${doc!.id},${sarah.id},0,'Invoice billing help','fixture-hash','billing.md','Billing',0,20)`;
 
   const base = new Date();
   const first = delivery([sarah.address.toUpperCase(), sarah.address], base, [john.address]);
@@ -300,9 +297,6 @@ test('signed inbound mail isolates Sarah and a Live agent, threads replies, and 
   expect(
     await sql`SELECT 1 FROM jobs WHERE idempotency_key LIKE ${`%:${first.data.email_id}`}`,
   ).toHaveLength(2);
-  expect(
-    await persistConfigurationSection(admin, sarah.id, 1, 'brief', { name: 'Sarah Renamed' }),
-  ).toEqual({ version: 2 });
   await setEmailEnabled(admin, sarah.id, false);
   const disabled = delivery([sarah.address]);
   expect((await POST(request(disabled))).status).toBe(200);
@@ -313,7 +307,7 @@ test('signed inbound mail isolates Sarah and a Live agent, threads replies, and 
   const [mailbox] = await sql`SELECT address FROM email_mailboxes WHERE agent_id=${sarah.id}`;
   expect(mailbox!.address).toBe(sarah.address);
 
-  // Disable cancelled Sarah's pending draft. Resend still supplies the stored body for both recipients.
+  // Disabling skipped what Sarah had not read yet. Its body is still stored for both recipients.
   const fixtures = new Map<string, ResendFixture>([
     [
       first.data.email_id,
@@ -324,13 +318,12 @@ test('signed inbound mail isolates Sarah and a Live agent, threads replies, and 
     ],
   ]);
   expect((await receive(fixtures, 2)).calls).toBe(2);
-  await draft(model, 1);
   const [skipped] =
-    await sql`SELECT body, skip_reason, run_id FROM email_messages WHERE resend_email_id=${first.data.email_id} AND agent_id=${sarah.id}`;
+    await sql`SELECT body, skip_reason, session_id FROM email_messages WHERE resend_email_id=${first.data.email_id} AND agent_id=${sarah.id}`;
   expect(skipped).toMatchObject({
     body: 'Invoice',
     skip_reason: 'Agent email is disabled.',
-    run_id: null,
+    session_id: null,
   });
 
   const child = delivery([sarah.address], new Date(base.getTime() + 1000));
@@ -340,27 +333,6 @@ test('signed inbound mail isolates Sarah and a Live agent, threads replies, and 
     headers: { 'MESSAGE-ID': '<two@example.test>', 'IN-REPLY-TO': '<one@example.test>' },
   });
   await receive(fixtures, 1);
-  const [queued] =
-    await sql`SELECT run_id, configuration_id FROM email_messages WHERE resend_email_id=${child.data.email_id}`;
-  // The queued run keeps its receipt-time snapshot even if the admin saves another version.
-  expect(
-    await persistConfigurationSection(admin, sarah.id, 2, 'brief', { name: 'Sarah Current' }),
-  ).toEqual({ version: 3 });
-  // Email drafts are owned by email.draft — simulation.run must refuse them.
-  await expect(processSimulationJob({ runId: queued!.run_id }, () => model)).rejects.toThrow(
-    'email runs must use email.draft',
-  );
-  const [stillQueued] = await sql`SELECT status FROM simulation_runs WHERE id=${queued!.run_id}`;
-  expect(stillQueued!.status).toBe('queued');
-  const groundedModel: ModelCall = Object.assign(
-    async (input: Parameters<ModelCall>[0]) => {
-      expect(input.system).toContain('Sarah Renamed');
-      expect(input.input).toContain('previousMessages');
-      return model(input);
-    },
-    { quote: model.quote },
-  );
-  await draft(groundedModel, 1);
 
   const parent = delivery([sarah.address], new Date(base.getTime() + 2000));
   const lateChild = delivery([sarah.address], new Date(base.getTime() + 3000));
@@ -370,7 +342,6 @@ test('signed inbound mail isolates Sarah and a Live agent, threads replies, and 
     headers: { References: '<three@example.test>', 'Message-Id': '<four@example.test>' },
   });
   await receive(fixtures, 1);
-  await draft(model, 1);
   expect((await POST(request(parent))).status).toBe(200);
   fixtures.set(parent.data.email_id, {
     html: '<p>Invoice</p>',
@@ -378,9 +349,8 @@ test('signed inbound mail isolates Sarah and a Live agent, threads replies, and 
   });
   await receive(fixtures, 1);
 
-  const rows = await sql`SELECT m.agent_id,m.thread_id,m.resend_email_id,r.origin,r.status,r.result
-    FROM email_messages m LEFT JOIN simulation_runs r ON r.id=m.run_id
-    WHERE m.agent_id IN (${sarah.id}, ${john.id}) ORDER BY received_at`;
+  const rows = await sql`SELECT id,agent_id,thread_id,resend_email_id,run_id
+    FROM email_messages WHERE agent_id IN (${sarah.id}, ${john.id}) ORDER BY received_at`;
   expect(rows).toHaveLength(5);
   const sarahRows = rows.filter((row) => row.agent_id === sarah.id);
   expect(sarahRows[0]!.thread_id).toBe(sarahRows[1]!.thread_id);
@@ -388,85 +358,48 @@ test('signed inbound mail isolates Sarah and a Live agent, threads replies, and 
   expect(sarahRows[1]!.thread_id).not.toBe(sarahRows[2]!.thread_id);
   const live = rows.find((row) => row.agent_id === john.id)!;
   expect(live.thread_id).not.toBe(sarahRows[0]!.thread_id);
-  expect(draftAnswerFromResult(live.result)?.sources).toEqual([]);
   expect(sarahRows[2]!.resend_email_id).toBe(parent.data.email_id);
-  expect(sarahRows[2]!.status).toBeNull();
-  for (const row of [live, sarahRows[1]!, sarahRows[3]!]) {
-    expect(row).toMatchObject({ origin: 'email', status: 'completed' });
-    expect(row.result.actions).toEqual([]);
-    expect(draftAnswerFromResult(row.result)?.answer).toContain('under Billing');
-  }
-  expect(draftAnswerFromResult(sarahRows[1]!.result)?.sources[0]).toMatchObject({
-    sourceFilename: 'billing.md',
-  });
-  const intents = await sql`SELECT action_type, decision, review_status FROM action_intents
-      WHERE agent_id IN (${sarah.id}, ${john.id})
-        AND action_type NOT IN ('knowledge.search')`;
-  expect(intents.length).toBeGreaterThan(0);
-  expect(intents.every((row) => row.action_type === 'email.send')).toBe(true);
-  expect(intents.filter(({ review_status }) => review_status === 'pending')).toHaveLength(3);
+  expect(rows.every(({ run_id }) => run_id === null)).toBe(true);
+
+  // Sarah's skipped message never reached her. The late parent did, after its answer.
+  expect((await delivered(sarah.id)).map(({ key }) => key)).toEqual(
+    [sarahRows[1]!, sarahRows[3]!, sarahRows[2]!].map(({ id }) => `email:${id}`),
+  );
+  const events = await delivered(john.id);
+  expect(events).toHaveLength(1);
+  expect(events[0]).toMatchObject({ source: 'external', type: 'email.received' });
+  expect(events[0]!.body).toContain(`messageId: ${live.id}`);
+  expect(events[0]!.body).toContain(`threadId: ${live.thread_id}`);
   expect(
-    intents.every(({ decision, review_status }) =>
-      review_status === 'pending' ? decision === 'needs-approval' : decision === 'deny',
-    ),
-  ).toBe(true);
-  expect(
-    await sql`SELECT 1 FROM outbound_actions WHERE agent_id IN (${sarah.id}, ${john.id})`,
+    await sql`SELECT 1 FROM action_intents WHERE agent_id IN (${sarah.id}, ${john.id})`,
   ).toHaveLength(0);
-  const [usage] =
-    await sql`SELECT sum(requests) AS requests, sum(outbound_actions) AS outbound FROM usage_counters WHERE agent_id IN (${sarah.id}, ${john.id})`;
-  expect(Number(usage!.requests)).toBeGreaterThanOrEqual(8);
-  expect(Number(usage!.outbound)).toBe(0);
 });
 
-test('busy email waits without refetching, while pause, stop and quotas skip drafting', async () => {
+test('a paused agent’s mail waits in its inbox, and a stopped agent never gets any', async () => {
   const sarah = await createAgent('Sarah queue fixture');
-  const active = await enqueueSimulation({
-    actor: admin,
-    agentId: sarah.id,
-    configurationId: sarah.version,
-    input: 'Occupy the slot',
-  });
-  expect(active.runId).toBeDefined();
-  const event = delivery([sarah.address]);
-  expect((await POST(request(event))).status).toBe(200);
-  const fixtures = new Map<string, ResendFixture>([[event.data.email_id, { text: 'Invoice' }]]);
-  const first = await receive(fixtures, 1);
-  expect(first.calls).toBe(1);
-  expect(first.results[0]?.deferUntil.getTime()).toBeGreaterThan(Date.now());
-  const [deferred] =
-    await sql`SELECT j.attempts,m.waiting_for_capacity,m.run_id FROM email_messages m JOIN jobs j ON j.id=m.receive_job_id WHERE m.resend_email_id=${event.data.email_id}`;
-  expect(deferred).toMatchObject({ attempts: 0, waiting_for_capacity: true, run_id: null });
-  await sql`UPDATE simulation_runs SET status='completed' WHERE id=${active.runId!}`;
-  await sql`UPDATE jobs SET available_at=now() WHERE payload->>'agentId'=${sarah.id} AND type='email.receive'`;
-  expect((await receive(fixtures, 1)).calls).toBe(0);
-  await draft(model, 1);
-
   const paused = delivery([sarah.address]);
+  const earlier = delivery([sarah.address]);
+  expect((await POST(request(earlier))).status).toBe(200);
   await persistLifecycle(admin, sarah.id, 'paused');
   expect((await POST(request(paused))).status).toBe(200);
-  await persistLifecycle(admin, sarah.id, 'shadow');
-  fixtures.set(paused.data.email_id, { text: 'Arrived while paused' });
+  const fixtures = new Map<string, ResendFixture>([
+    [earlier.data.email_id, { text: 'Received just before the pause' }],
+    [paused.data.email_id, { text: 'Arrived while paused' }],
+  ]);
+  await receive(fixtures, 2);
+  expect(await delivered(sarah.id)).toHaveLength(2);
 
+  await persistLifecycle(admin, sarah.id, 'shadow');
   const stopped = delivery([sarah.address]);
   expect((await POST(request(stopped))).status).toBe(200);
   await persistLifecycle(admin, sarah.id, 'stopped');
-  await completeRun(sql, sarah.id);
   await persistLifecycle(admin, sarah.id, 'live');
-  fixtures.set(stopped.data.email_id, { text: 'Stopped before execution' });
-
-  const capped = delivery([sarah.address]);
-  await sql`UPDATE agents SET budgets=budgets || '{"dailyRequests":0}'::jsonb WHERE id=${sarah.id}`;
-  expect((await POST(request(capped))).status).toBe(200);
-  fixtures.set(capped.data.email_id, { text: 'Arrived at quota' });
-  await receive(fixtures, 3);
-  const rows = await sql`SELECT resend_email_id,skip_reason,run_id,body FROM email_messages
-    WHERE resend_email_id IN (${paused.data.email_id},${stopped.data.email_id},${capped.data.email_id})`;
-  const reasons = new Map(rows.map((row) => [row.resend_email_id, row.skip_reason]));
-  expect(reasons.get(paused.data.email_id)).toBe('Agent is paused.');
-  expect(reasons.get(stopped.data.email_id)).toBe('Agent is stopped.');
-  expect(reasons.get(capped.data.email_id)).toMatch(/request/i);
-  expect(rows.every((row) => row.run_id === null && row.body)).toBe(true);
+  fixtures.set(stopped.data.email_id, { text: 'Stopped before it was read' });
+  await receive(fixtures, 1);
+  const [row] = await sql`SELECT skip_reason,session_id,body FROM email_messages
+    WHERE resend_email_id=${stopped.data.email_id}`;
+  expect(row).toMatchObject({ skip_reason: 'Agent is stopped.', session_id: null });
+  expect(row!.body).toBeTruthy();
 });
 
 test('queue failure rolls back the entire webhook event and provider failure can retry', async () => {
@@ -507,8 +440,8 @@ test('queue failure rolls back the entire webhook event and provider failure can
     referenceIds: [],
   }));
   const [before] =
-    await sql`SELECT body,run_id FROM email_messages WHERE resend_email_id=${event.data.email_id}`;
-  expect(before).toMatchObject({ body: null, run_id: null });
+    await sql`SELECT body,session_id FROM email_messages WHERE resend_email_id=${event.data.email_id}`;
+  expect(before).toMatchObject({ body: null, session_id: null });
   await processEmailReceiveJob(retry!, workerId, signal, async () => ({
     body: 'successful retry',
     messageId: null,
@@ -516,10 +449,13 @@ test('queue failure rolls back the entire webhook event and provider failure can
     referenceIds: [],
   }));
   await completeJob(retry!.id, workerId);
-  await draft(model, 1);
-  const [after] = await sql`SELECT m.body,r.status FROM email_messages m
-    JOIN simulation_runs r ON r.id=m.run_id WHERE m.resend_email_id=${event.data.email_id}`;
-  expect(after).toMatchObject({ body: 'successful retry', status: 'completed' });
+  // The same job once more, as after a crash before it was acknowledged.
+  await processEmailReceiveJob(retry!, workerId, signal, () => {
+    throw new Error('A stored message is not fetched again');
+  });
+  const events = await delivered(sarah.id);
+  expect(events).toHaveLength(1);
+  expect(events[0]!.body).toContain('successful retry');
 });
 
 const ssoRequirement = 'Northstar requires SSO for its pilot.';
@@ -529,6 +465,7 @@ async function incomingMemorySource(address: string, body: string, date = new Da
   const event = delivery([address], date);
   expect((await POST(request(event))).status).toBe(200);
   await receive(new Map([[event.data.email_id, { text: body }]]), 1);
+  await admitEmailRun(sql, event.data.email_id);
   const [message] = await sql<{ id: string; run_id: string }[]>`
     SELECT id,run_id FROM email_messages WHERE resend_email_id=${event.data.email_id}
   `;
@@ -994,6 +931,7 @@ async function sarahCommitment(
     ]),
     1,
   );
+  await admitEmailRun(sql, first.data.email_id);
   const call: ModelCall = async (modelRequest) => {
     if (modelRequest.stage === 'main') {
       const exec = modelRequest.tools?.[tool]?.execute;
@@ -1065,7 +1003,7 @@ async function claimCommitmentTimer(jobId: string, worker: string) {
   return job;
 }
 
-test('Sarah’s persisted reply closes the wait once and becomes the next channel run’s evidence', async () => {
+test('Sarah’s persisted reply closes the wait once and reaches her inbox', async () => {
   const { sarah, parent, commitment } = await sarahCommitment();
   const other = await createAgent('Different agent');
   const unrelated = delivery([sarah.address]);
@@ -1079,7 +1017,6 @@ test('Sarah’s persisted reply closes the wait once and becomes the next channe
     ]),
     2,
   );
-  await draft(model, 2);
   expect((await sql`SELECT status FROM follow_ups WHERE id=${commitment.id}`)[0]?.status).toBe(
     'scheduled',
   );
@@ -1096,26 +1033,8 @@ test('Sarah’s persisted reply closes the wait once and becomes the next channe
   ]);
   expect(received.calls).toBe(1);
 
-  let evidenceSeen = false;
-  const continuation: ModelCall = async (modelRequest) => {
-    const input = JSON.parse(modelRequest.input);
-    expect(input.untrustedInput).toContain('I found the invoice. Thank you.');
-    expect(input.untrustedResolvedCommitments).toEqual([
-      {
-        subject: 'Check back about the invoice',
-        note: 'Ask if the customer still needs help.',
-      },
-    ]);
-    evidenceSeen = true;
-    return model(modelRequest);
-  };
-  continuation.quote = model.quote;
-  await draft(continuation, 1);
-  expect(evidenceSeen).toBe(true);
-
   const [row] = await sql`
-    SELECT f.status, f.outcome_kind, f.draft_run_id, f.continuation_run_id,
-      e.run_id AS email_run_id, e.thread_id, j.status AS timer_status
+    SELECT f.status, f.outcome_kind, f.draft_run_id, e.id AS email_id, e.thread_id, j.status AS timer_status
     FROM follow_ups f JOIN email_messages e ON e.id=f.reply_email_id
     JOIN jobs j ON j.id=f.job_id WHERE f.id=${commitment.id}
   `;
@@ -1126,8 +1045,7 @@ test('Sarah’s persisted reply closes the wait once and becomes the next channe
     draft_run_id: null,
     timer_status: 'cancelled',
   });
-  expect(row?.continuation_run_id).toBeTruthy();
-  expect(row?.continuation_run_id).toBe(row?.email_run_id);
+  expect((await delivered(sarah.id)).at(-1)?.key).toBe(`email:${row?.email_id}`);
   expect(
     await sql`
     SELECT 1 FROM agent_activity_events WHERE follow_up_id=${commitment.id} AND kind <> 'follow_up.scheduled'
@@ -1155,7 +1073,6 @@ test('a late ancestor and a redelivered Message-ID leave a newer wait open', asy
     ]),
     1,
   );
-  await draft(model, 1);
 
   const ancestor = replyDelivery(sarah.address, threadRoot, 'The reply that arrived out of order.');
   const ancestorMessageId = `<${ancestor.event.data.email_id}@example.test>`;
@@ -1165,9 +1082,6 @@ test('a late ancestor and a redelivered Message-ID leave a newer wait open', asy
   });
   expect((await POST(request(ancestor.event))).status).toBe(200);
   await receive(ancestor.fixtures, 1);
-  const [late] =
-    await sql`SELECT skip_reason FROM email_messages WHERE resend_email_id=${ancestor.event.data.email_id}`;
-  expect(late?.skip_reason).toContain('superseded');
   const [waiting] = await sql`
     SELECT f.status, f.conversation_id, ancestor.thread_id AS canonical_thread_id
     FROM follow_ups f JOIN email_messages ancestor ON ancestor.resend_email_id=${ancestor.event.data.email_id}
@@ -1180,14 +1094,12 @@ test('a late ancestor and a redelivered Message-ID leave a newer wait open', asy
   duplicate.fixtures.get(duplicate.event.data.email_id)!.headers['Message-ID'] = ancestorMessageId;
   expect((await POST(request(duplicate.event))).status).toBe(200);
   await receive(duplicate.fixtures, 1);
-  await draft(model, 1);
   const [afterDuplicate] = await sql`SELECT status FROM follow_ups WHERE id=${commitment.id}`;
   expect(afterDuplicate?.status).toBe('scheduled');
 
   const reply = replyDelivery(sarah.address, parent, 'A new answer in the merged thread.');
   expect((await POST(request(reply.event))).status).toBe(200);
   await receive(reply.fixtures, 1);
-  await draft(model, 1);
   const [resolved] = await sql`
     SELECT f.outcome_kind, e.resend_email_id
     FROM follow_ups f JOIN email_messages e ON e.id=f.reply_email_id WHERE f.id=${commitment.id}`;
@@ -1195,37 +1107,6 @@ test('a late ancestor and a redelivered Message-ID leave a newer wait open', asy
     outcome_kind: 'reply_received',
     resend_email_id: reply.event.data.email_id,
   });
-});
-
-test('a matching reply waits for budget to return and continues without refetching', async () => {
-  const { sarah, parent, commitment } = await sarahCommitment();
-  await sql`UPDATE agents SET budgets=budgets || '{"dailyRequests":0}'::jsonb WHERE id=${sarah.id}`;
-  const reply = replyDelivery(sarah.address, parent, 'The invoice has arrived.');
-  expect((await POST(request(reply.event))).status).toBe(200);
-  const first = await receive(reply.fixtures, 1);
-  expect(first.calls).toBe(1);
-  expect(first.results[0]?.deferUntil.getTime()).toBeGreaterThan(Date.now());
-  const [waiting] = await sql`
-    SELECT f.outcome_kind, f.continuation_run_id, e.waiting_for_capacity, e.skip_reason
-    FROM follow_ups f JOIN email_messages e ON e.id=f.reply_email_id WHERE f.id=${commitment.id}`;
-  expect(waiting).toMatchObject({
-    outcome_kind: 'reply_received',
-    continuation_run_id: null,
-    waiting_for_capacity: true,
-    skip_reason: null,
-  });
-
-  await sql`UPDATE agents SET budgets=${sql.json(budgetDefaults)} WHERE id=${sarah.id}`;
-  await sql`UPDATE jobs SET available_at=now() WHERE payload->>'agentId'=${sarah.id} AND type='email.receive' AND status='pending'`;
-  expect((await receive(reply.fixtures, 1)).calls).toBe(0);
-  await draft(model, 1);
-  const [continued] = await sql`
-    SELECT f.continuation_run_id, e.run_id, r.status
-    FROM follow_ups f JOIN email_messages e ON e.id=f.reply_email_id
-    JOIN simulation_runs r ON r.id=f.continuation_run_id WHERE f.id=${commitment.id}`;
-  expect(continued?.continuation_run_id).toBeTruthy();
-  expect(continued?.continuation_run_id).toBe(continued?.run_id);
-  expect(continued?.status).toBe('completed');
 });
 
 test('a deadline and an expired worker claim produce one Sarah follow-up approval', async () => {
@@ -1265,7 +1146,7 @@ test('a deadline and an expired worker claim produce one Sarah follow-up approva
   expect(pending?.draft_run_id).toBeTruthy();
   expect(pending?.reply_email_id).toBeNull();
   const jobs = await claimJobs({ workerId, types: [EMAIL_DRAFT_JOB], limit: 2 });
-  expect(jobs).toHaveLength(2);
+  expect(jobs).toHaveLength(1);
   const generate: ModelCall = async (modelRequest) => {
     const isFollowUp = modelRequest.input.includes('Check back about the invoice');
     if (modelRequest.stage === 'evaluator') expect(modelRequest.model).toBe('fixture/email-eval');
@@ -1418,85 +1299,6 @@ test('an unanswered Sarah conversation produces one draft awaiting administrator
   expect(await sql`SELECT 1 FROM outbound_actions WHERE agent_id=${sarah.id}`).toHaveLength(0);
 });
 
-test('ordinary inbound Email can opt into automatic delivery with the routine deadline', async () => {
-  const [controls] = await sql`SELECT paused FROM controls WHERE id=1`;
-  try {
-    await sql`UPDATE controls SET paused=false WHERE id=1`;
-    const live = await createAgent('Automatic Email', 'live');
-    await sql`UPDATE agent_configurations SET config=config || ${sql.json({
-      routines: { 'email.inbox': { enabled: true, mode: 'automatic', delaySeconds: 60 } },
-    })} WHERE agent_id=${live.id}`;
-    const event = delivery([live.address]);
-    expect((await POST(request(event))).status).toBe(200);
-    await receive(
-      new Map([
-        [
-          event.data.email_id,
-          {
-            html: '<p>Where are my invoices?</p>',
-            headers: { 'Message-ID': '<automatic@example.test>' },
-          },
-        ],
-      ]),
-      1,
-    );
-    await draft(model, 1);
-    const [outbound] = await sql`SELECT i.decision, i.review_status, j.available_at, j.priority,
-      r.eligible_at, r.received_at
-      FROM action_intents i JOIN outbound_actions o ON o.intent_id=i.id
-      JOIN jobs j ON j.id=o.job_id JOIN routine_responses r ON r.run_id=i.run_id
-      WHERE i.agent_id=${live.id} AND i.action_type='email.send'`;
-    expect(outbound).toMatchObject({ decision: 'allow', review_status: null, priority: 10 });
-    expect(outbound!.available_at).toEqual(outbound!.eligible_at);
-    expect(outbound!.eligible_at.getTime() - outbound!.received_at.getTime()).toBe(60_000);
-  } finally {
-    await sql`UPDATE controls SET paused=${controls!.paused} WHERE id=1`;
-  }
-});
-
-test('merging provisional Email siblings retires the older pending reply', async () => {
-  const agent = await createAgent('Email threads');
-  const start = Date.now() - 5000;
-
-  async function receiveMessage(offset: number, messageId: string, reference?: string) {
-    const event = delivery([agent.address], new Date(start + offset));
-    expect((await POST(request(event))).status).toBe(200);
-    await receive(
-      new Map([
-        [
-          event.data.email_id,
-          {
-            html: '<p>Where are my invoices?</p>',
-            headers: { 'Message-ID': messageId, ...(reference ? { References: reference } : {}) },
-          },
-        ],
-      ]),
-      1,
-    );
-  }
-
-  await receiveMessage(1000, '<older@example.test>', '<root@example.test>');
-  await draft(model, 1);
-  await receiveMessage(2000, '<newer@example.test>', '<root@example.test>');
-  await draft(model, 1);
-  expect(
-    await sql`SELECT 1 FROM action_intents WHERE agent_id=${agent.id} AND review_status='pending'`,
-  ).toHaveLength(2);
-
-  await receiveMessage(0, '<root@example.test>');
-  const rows = await sql`SELECT m.message_id, m.thread_id, r.eligible_at, i.review_status
-    FROM email_messages m JOIN routine_responses r ON r.source_id=m.id
-    LEFT JOIN action_intents i ON i.run_id=r.run_id AND i.action_type='email.send'
-    WHERE m.agent_id=${agent.id} ORDER BY m.received_at`;
-  expect(new Set(rows.map(({ thread_id }) => thread_id)).size).toBe(1);
-  expect(rows.map(({ message_id, review_status }) => ({ message_id, review_status }))).toEqual([
-    { message_id: 'root@example.test', review_status: null },
-    { message_id: 'older@example.test', review_status: 'rejected' },
-    { message_id: 'newer@example.test', review_status: 'pending' },
-  ]);
-  expect(rows[1]?.eligible_at).toEqual(rows[2]?.eligible_at);
-});
-
 test('knowing a message id does not let a stranger or a forged sender into a thread', async () => {
   const sarah = await createAgent('Sarah thread fixture', 'paused');
   const suffix = randomUUID();
@@ -1536,7 +1338,7 @@ test('knowing a message id does not let a stranger or a forged sender into a thr
   expect(of(root).sender_authentication).toBeNull();
 });
 
-test('an email that asks to stop puts its sender on the list, and no later mail is drafted', async () => {
+test('an email that asks to stop puts its sender on the list, and no later mail reaches the agent', async () => {
   const sarah = await createAgent('Sarah opt-out fixture');
   const from = `stop-${randomUUID()}@example.test`;
   const [first, second] = [delivery([sarah.address]), delivery([sarah.address])];
@@ -1553,13 +1355,14 @@ test('an email that asks to stop puts its sender on the list, and no later mail 
     const [entry] = await sql`SELECT source,agent_id FROM do_not_contact WHERE recipient=${from}`;
     expect(entry).toMatchObject({ source: 'opt-out', agent_id: sarah.id });
     const rows =
-      await sql`SELECT skip_reason,run_id FROM email_messages WHERE agent_id=${sarah.id}`;
+      await sql`SELECT skip_reason,session_id FROM email_messages WHERE agent_id=${sarah.id}`;
     expect(rows).toHaveLength(2);
     for (const row of rows)
       expect(row).toMatchObject({
         skip_reason: 'The sender is on the do-not-contact list.',
-        run_id: null,
+        session_id: null,
       });
+    expect(await delivered(sarah.id)).toHaveLength(0);
   } finally {
     await sql`DELETE FROM do_not_contact WHERE recipient=${from}`;
     await sql`DELETE FROM audit WHERE action LIKE ${`%${from}%`}`;

@@ -9,10 +9,6 @@ import { budgetDefaults } from '@/lib/budgets';
 import { db } from '@/lib/db';
 import { cancelWorkForLifecycle } from '@/lib/lifecycle-work';
 import { claimJobs, completeJob, enqueueJob } from '@/lib/queue/jobs';
-import {
-  proposeEmailReplyFromDraft,
-  recoverEmailReplyProposalIfNeeded,
-} from '@/lib/runtime/email/propose';
 import { processEmailReceiveJob } from '@/lib/runtime/email/receive';
 import {
   finalizeExhaustedOutboundJob,
@@ -23,7 +19,6 @@ import {
 import { EMAIL_RECEIVE_JOB } from '@/lib/runtime/email/settings';
 import { createStubEmailTransport } from '@/lib/runtime/email/transport';
 import { isRetryableInfrastructureError, retryableStore } from '@/lib/runtime/errors';
-import { processEmailDraftJob } from '@/lib/runtime/execute';
 import { EMAIL_SEND_JOB } from '@/lib/runtime/outbound/types';
 import { setEmailEnabled } from '@/lib/server/email-mutations';
 import { getEmailInbox } from '@/lib/server/email-queries';
@@ -203,16 +198,16 @@ test('approval sends exactly once; retries and duplicate jobs do not double-send
   expect(usage?.outbound_actions).toBe(1);
 });
 
-test('Shadow stays draft-only after approval', async () => {
+test('Shadow keeps a draft waiting and sends nothing', async () => {
   await releasePause();
   const agent = await createAgent('shadow');
   const seeded = await seedDraft(agent.id, agent.version);
   const result = await reviewProposedAction(admin, agent.id, seeded.intentId, 'approved');
-  expect(result).toMatchObject({ message: 'Proposal approved.' });
+  expect(result).toMatchObject({ error: expect.stringContaining('Switch the agent to Live') });
 
   const [intent] =
     await sql`SELECT decision, review_status FROM action_intents WHERE id=${seeded.intentId}`;
-  expect(intent).toMatchObject({ decision: 'suppressed', review_status: 'approved' });
+  expect(intent).toMatchObject({ decision: 'needs-approval', review_status: 'pending' });
   const outbound = await sql`SELECT id FROM outbound_actions WHERE intent_id=${seeded.intentId}`;
   expect(outbound).toHaveLength(0);
   const jobs =
@@ -313,74 +308,6 @@ test('edited approval body is what gets sent', async () => {
   const message = inbox.messages.find((row) => row.id === seeded.messageId);
   expect(message?.review?.draft).toBe(edited);
   expect(message?.sendOutcome?.status).toBe('sent');
-});
-
-test('completed email draft recovers a missing approval intent', async () => {
-  await releasePause();
-  const agent = await createAgent('live');
-  const threadId = randomUUID();
-  const messageId = randomUUID();
-  const runId = randomUUID();
-  const draft = 'Recovered proposal draft.';
-  const result = {
-    error: null,
-    actions: [],
-    steps: [
-      {
-        stage: 'main' as const,
-        model: 'fixture',
-        inputTokens: 1,
-        outputTokens: 1,
-        decision: {
-          relevant: true,
-          priority: 1,
-          reason: 'ok',
-          actions: [],
-          answer: draft,
-          citations: [],
-        },
-      },
-    ],
-  };
-  await sql`INSERT INTO email_threads(id,agent_id) VALUES(${threadId},${agent.id})`;
-  await sql`INSERT INTO simulation_runs(id,agent_id,configuration_id,input,actor,origin,status,result,expires_at,finished_at)
-    VALUES(${runId},${agent.id},${agent.version},'Help','fixture','email','completed',${sql.json(result)},now(),now())`;
-  await sql`INSERT INTO email_messages(
-    id,agent_id,resend_email_id,event,sender,subject,received_at,configuration_id,run_id,thread_id,body,message_id
-  ) VALUES(
-    ${messageId},${agent.id},${messageId},'{}'::jsonb,'Customer <customer@example.test>','Recover me',now(),${agent.version},${runId},${threadId},
-    'Need help','recover@example.test'
-  )`;
-
-  expect(
-    await sql`SELECT id FROM action_intents WHERE idempotency_key=${`email.send:${messageId}`}`,
-  ).toHaveLength(0);
-
-  // Simulate a worker retry that finds the run already completed without an intent.
-  await processEmailDraftJob({ runId }, undefined, signal);
-  const intents =
-    await sql`SELECT id, review_status, payload->>'draft' AS draft FROM action_intents WHERE idempotency_key=${`email.send:${messageId}`}`;
-  expect(intents).toHaveLength(1);
-  expect(intents[0]).toMatchObject({ review_status: 'pending', draft });
-
-  // Idempotent recovery paths stay stable.
-  expect(
-    await recoverEmailReplyProposalIfNeeded({
-      agentId: agent.id,
-      runId,
-      actor: admin,
-      result,
-    }),
-  ).toMatchObject({ intentId: intents[0]!.id });
-  expect(
-    await proposeEmailReplyFromDraft({ agentId: agent.id, runId, actor: admin, result }),
-  ).toMatchObject({
-    intentId: intents[0]!.id,
-  });
-
-  const inbox = await getEmailInbox(agent.id, threadId, 1, 1);
-  expect(inbox.messages[0]?.review?.status).toBe('pending');
-  expect(inbox.messages[0]?.review?.draft).toBe(draft);
 });
 
 test('dead-lettered email.send finalizes outbound as failed', async () => {

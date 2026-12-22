@@ -43,14 +43,6 @@ export const emailChannel: ChannelAdapter = {
       const { buildEmailDraftInput } = await import('@/lib/runtime/email/receive');
       return { input: await buildEmailDraftInput(tx, source), runId: source.runId };
     },
-    async complete(input) {
-      const { proposeEmailReplyFromDraft } = await import('@/lib/runtime/email/propose');
-      return proposeEmailReplyFromDraft(input);
-    },
-    async recover(input) {
-      const { recoverEmailReplyProposalIfNeeded } = await import('@/lib/runtime/email/propose');
-      return recoverEmailReplyProposalIfNeeded(input);
-    },
   },
   followUp: {
     actionType: EMAIL_SEND_ACTION,
@@ -98,9 +90,11 @@ export const emailChannel: ChannelAdapter = {
     },
     {
       type: EMAIL_SEND_ACTION,
+      label: 'Email replies',
       jobType: EMAIL_SEND_JOB,
       provider: 'resend',
-      alwaysRequiresApproval: true,
+      alwaysRequiresApproval: false,
+      reviewInShadow: true,
       usesProviderGrant: true,
       legacyReferences({ payload }) {
         return {

@@ -66,8 +66,8 @@ export interface OutboundProposal {
  *   the engine asks the gateway and queues the delivery in the same transaction. The outcome
  *   reaches the agent's inbox later.
  *
- * After a crash the engine repeats an unfinished call, except a `write` that had started: the
- * agent is told that its outcome is unknown.
+ * After a crash the engine repeats an unfinished call, except a `write` or a `once` read that had
+ * started: the agent is told that its outcome is unknown.
  */
 export type SessionTool<Input = unknown> = {
   name: string;
@@ -77,6 +77,8 @@ export type SessionTool<Input = unknown> = {
   | { effect: 'internal'; execute: (input: Input, run: ToolRun) => Promise<ToolOutcome> }
   | {
       effect: 'read' | 'write';
+      /** A lookup that can have side effects, such as browsing a site that lets the agent act. */
+      once?: boolean;
       action: (input: Input) => MaybePromise<ToolAction | Refusal>;
       execute: (input: Input, run: ToolRun) => Promise<ToolOutcome>;
     }
