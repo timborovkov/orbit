@@ -1,9 +1,10 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 
 import { saveApprovalTools } from '@/actions/policy';
 import { WorkspaceForm } from '@/app/workspace-form';
+import { ChoiceSelect } from '@/components/ui/choice-select';
 import {
   Field,
   FieldDescription,
@@ -19,25 +20,29 @@ import {
   InputGroupInput,
   InputGroupText,
 } from '@/components/ui/input-group';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { proposalTypes } from '@/lib/policy/scopes';
 
-const actionLabels = {
-  reply: 'Reply',
-  like: 'Like',
+const actionLabels: Record<string, string> = {
+  reply: 'Answer someone',
+  like: 'Like a post',
   repost: 'Repost',
-  follow: 'Follow',
-  bookmark: 'Bookmark',
-  introduce: 'Introduce',
-  escalate: 'Escalate',
-} as Record<string, string>;
+  follow: 'Follow an account',
+  bookmark: 'Bookmark a post',
+  introduce: 'Introduce two people',
+  escalate: 'Hand over to a person',
+  'x.reply': 'Reply on X',
+  'x.post': 'Post on X',
+  'x.follow': 'Follow on X',
+  'x.unfollow': 'Unfollow on X',
+  'email.send': 'Send an email reply',
+};
+
+/** What it sends comes first. The rest are steps it takes along the way. */
+const groups = [
+  { title: 'On its channels', includes: (type: string) => type.includes('.') },
+  { title: 'Everything else', includes: (type: string) => !type.includes('.') },
+];
 
 export function ApprovalToolsForm({
   agentId,
@@ -57,129 +62,118 @@ export function ApprovalToolsForm({
   channelActions: { type: string; label: string }[];
 }) {
   const tools = [
+    ...channelActions.map(({ type, label }) => ({ type, label: actionLabels[type] ?? label })),
     ...proposalTypes.map((type) => ({ type, label: actionLabels[type] })),
-    ...channelActions,
   ];
   const [checked, setChecked] = useState<Record<string, boolean>>(() => {
     const initial = new Set(approvalTools);
     return Object.fromEntries(tools.map(({ type }) => [type, initial.has(type)]));
   });
   const spendDollars = approvalSpendCents === null ? '' : String(approvalSpendCents / 100);
-  const onRejectRef = useRef<HTMLInputElement>(null);
 
   return (
     <WorkspaceForm
       action={saveApprovalTools}
-      label="Save approval requirements"
+      label="Save rules"
       saveState
-      saveHint="Saving these rules creates a new configuration version for this agent."
+      saveHint="Applies from the next action."
     >
       <input type="hidden" name="agentId" value={agentId} />
       <input type="hidden" name="configurationVersion" value={configurationVersion} />
-      <input
-        ref={onRejectRef}
-        type="hidden"
-        name="approvalOnReject"
-        defaultValue={approvalOnReject}
-      />
       {tools.map(({ type: tool }) =>
         checked[tool] ? (
           <input key={`hidden-${tool}`} type="hidden" name="tool" value={tool} />
         ) : null,
       )}
-      <FieldSet>
-        <FieldLegend variant="label">Actions requiring approval</FieldLegend>
-        <FieldDescription>
-          Turn on each action that an administrator must review before it can proceed.
-        </FieldDescription>
-        <FieldGroup className="approval-tool-list gap-0" data-slot="checkbox-group">
-          {tools.map(({ type: tool, label }) => {
-            const id = `approval-tool-${tool}`;
-            return (
-              <Field key={tool} orientation="horizontal" className="approval-tool-row">
-                <div className="approval-tool-copy">
-                  <FieldLabel htmlFor={id} className="font-medium">
-                    {label}
-                  </FieldLabel>
-                </div>
-                <Switch
-                  id={id}
-                  checked={checked[tool]}
-                  onCheckedChange={(value) => {
-                    setChecked((previous) => ({ ...previous, [tool]: value }));
-                  }}
-                  aria-label={label}
-                />
-              </Field>
-            );
-          })}
-        </FieldGroup>
-      </FieldSet>
+      {groups.map((group) => (
+        <FieldSet key={group.title}>
+          <FieldLegend variant="label">{group.title}</FieldLegend>
+          <FieldGroup className="approval-tool-list gap-0" data-slot="checkbox-group">
+            {tools
+              .filter(({ type }) => group.includes(type))
+              .map(({ type: tool, label }) => {
+                const id = `approval-tool-${tool}`;
+                return (
+                  <Field key={tool} orientation="horizontal" className="approval-tool-row">
+                    <div className="approval-tool-copy">
+                      <FieldLabel htmlFor={id} className="font-medium">
+                        {label}
+                      </FieldLabel>
+                    </div>
+                    <Switch
+                      id={id}
+                      checked={checked[tool]}
+                      onCheckedChange={(value) => {
+                        setChecked((previous) => ({ ...previous, [tool]: value }));
+                      }}
+                      aria-label={label}
+                    />
+                  </Field>
+                );
+              })}
+          </FieldGroup>
+        </FieldSet>
+      ))}
 
-      <h3 className="form-subheading">Spend and review timing</h3>
-      <FieldGroup className="gap-5 pt-2">
-        <Field>
-          <FieldLabel htmlFor="approval-spend">Spend threshold</FieldLabel>
-          <InputGroup className="approval-spend-field max-w-[240px]">
-            <InputGroupAddon align="inline-start" className="text-muted-foreground">
-              <InputGroupText aria-hidden="true">$</InputGroupText>
-            </InputGroupAddon>
-            <InputGroupInput
-              id="approval-spend"
-              aria-describedby="approval-spend-help"
-              max={1_000_000}
-              name="approvalSpendDollars"
+      <details className="form-disclosure">
+        <summary>Money, waiting time and what a no means</summary>
+        <div className="form-disclosure-body">
+          <Field>
+            <FieldLabel htmlFor="approval-spend">Ask me once it has spent, today</FieldLabel>
+            <InputGroup className="approval-spend-field max-w-[240px]">
+              <InputGroupAddon align="inline-start" className="text-muted-foreground">
+                <InputGroupText aria-hidden="true">$</InputGroupText>
+              </InputGroupAddon>
+              <InputGroupInput
+                id="approval-spend"
+                aria-describedby="approval-spend-help"
+                max={1_000_000}
+                name="approvalSpendDollars"
+                type="number"
+                inputMode="decimal"
+                min={0.01}
+                step={0.01}
+                defaultValue={spendDollars}
+                placeholder="Optional"
+                className="approval-spend-input border-0 bg-transparent shadow-none focus-visible:border-0 focus-visible:ring-0"
+              />
+            </InputGroup>
+            <FieldDescription id="approval-spend-help">
+              From then on, everything it sends needs your approval for the rest of the day.
+            </FieldDescription>
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="approval-expiry">Say no for me after (hours)</FieldLabel>
+            <Input
+              id="approval-expiry"
+              aria-describedby="approval-expiry-help"
+              name="approvalExpiresAfterHours"
               type="number"
-              inputMode="decimal"
-              min={0.01}
-              step={0.01}
-              defaultValue={spendDollars}
+              inputMode="numeric"
+              min={1}
+              max={720}
+              defaultValue={approvalExpiresAfterHours ?? undefined}
               placeholder="Optional"
-              className="approval-spend-input border-0 bg-transparent shadow-none focus-visible:border-0 focus-visible:ring-0"
+              className="max-w-[240px] m-0"
             />
-          </InputGroup>
-          <FieldDescription id="approval-spend-help">
-            When set, write actions need approval once today’s recorded spend reaches this amount.
-          </FieldDescription>
-        </Field>
-        <Field>
-          <FieldLabel htmlFor="approval-expiry">Auto-reject after (hours)</FieldLabel>
-          <Input
-            id="approval-expiry"
-            aria-describedby="approval-expiry-help"
-            name="approvalExpiresAfterHours"
-            type="number"
-            inputMode="numeric"
-            min={1}
-            max={720}
-            defaultValue={approvalExpiresAfterHours ?? undefined}
-            placeholder="Optional"
-            className="max-w-[240px] m-0"
-          />
-          <FieldDescription id="approval-expiry-help">
-            Leave blank to keep pending items until reviewed.
-          </FieldDescription>
-        </Field>
-        <Field>
-          <FieldLabel htmlFor="approval-on-reject">When a proposal is rejected</FieldLabel>
-          <Select
-            defaultValue={approvalOnReject}
-            onValueChange={(value) => {
-              if (onRejectRef.current && (value === 'continue' || value === 'end')) {
-                onRejectRef.current.value = value;
-              }
-            }}
-          >
-            <SelectTrigger id="approval-on-reject" className="w-full max-w-xl">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="continue">Continue the run with the decline recorded</SelectItem>
-              <SelectItem value="end">End the run</SelectItem>
-            </SelectContent>
-          </Select>
-        </Field>
-      </FieldGroup>
+            <FieldDescription id="approval-expiry-help">
+              Leave this empty to let requests wait for you.
+            </FieldDescription>
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="approval-on-reject">When I say no</FieldLabel>
+            <ChoiceSelect
+              id="approval-on-reject"
+              name="approvalOnReject"
+              defaultValue={approvalOnReject}
+              options={[
+                { value: 'continue', label: 'Carry on, knowing you said no' },
+                { value: 'end', label: 'Stop working on it' },
+              ]}
+            />
+          </Field>
+        </div>
+      </details>
     </WorkspaceForm>
   );
 }

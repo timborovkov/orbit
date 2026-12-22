@@ -5,9 +5,9 @@ import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 
 import { checkOrigin, requireAdmin } from '@/lib/auth';
-import { parseConfigForm } from '@/lib/config-form';
+import { parseConfigForm, parseConfigSection } from '@/lib/config-form';
 import {
-  persistConfiguration,
+  persistConfigurationSection,
   persistCredential,
   persistTemplate,
 } from '@/lib/server/workspace-mutations';
@@ -21,22 +21,30 @@ export async function fetchPendingApprovalCount(): Promise<number> {
   return getPendingApprovalCount();
 }
 
+const sectionSaved = {
+  brief: 'Brief saved.',
+  models: 'AI models saved.',
+};
+
 export async function saveConfiguration(form: FormData) {
   await checkOrigin();
   const actor = await requireAdmin();
-  const parsed = parseConfigForm(form);
-  if (!parsed.success)
-    return {
-      error: 'Check the name, text lengths and model settings.',
-    };
+  const section = z.enum(['brief', 'models']).parse(form.get('section'));
   const agentId = uuid.parse(form.get('agentId'));
   const version = z.coerce.number().int().positive().parse(form.get('version'));
-  const saved = await persistConfiguration(actor, agentId, version, parsed.data);
-  if (!saved) return { error: 'This configuration changed in another tab. Reload before saving.' };
-  if (saved !== true) return saved;
+  const parsed = parseConfigSection(section, form);
+  if (!parsed.success)
+    return {
+      error:
+        section === 'brief' ? 'Check the name and the text lengths.' : 'Check the model settings.',
+    };
+  const saved = await persistConfigurationSection(actor, agentId, version, section, parsed.data);
+  if ('error' in saved) return saved;
+  if ('changed' in saved)
+    return { error: 'These settings were changed in another tab. Reload before saving.' };
   revalidatePath('/');
   revalidatePath(`/agents/${agentId}`);
-  return { message: `Saved configuration v${version + 1}.` };
+  return { message: sectionSaved[section] };
 }
 export async function saveTemplate(form: FormData) {
   await checkOrigin();

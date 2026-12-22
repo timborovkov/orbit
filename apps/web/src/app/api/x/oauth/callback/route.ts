@@ -13,8 +13,7 @@ export async function GET(request: Request) {
   const result = admin && (await finishXOAuth(admin.actor, admin.binding, state, code));
   if (!result) return new NextResponse('Expired or invalid X authorization.', { status: 400 });
   const query = new URLSearchParams({
-    tab: 'access',
-    access: 'approvals',
+    tab: 'x-channel',
     xConnection: result.status,
   });
   const target = `/agents/${encodeURIComponent(result.agentId)}?${query}`.replaceAll('&', '&amp;');

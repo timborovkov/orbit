@@ -59,5 +59,5 @@ export async function saveAgentSkills(form: FormData) {
   const result = await persistAgentSkills(actor, agentId, skillIds);
   if ('error' in result) return result;
   revalidatePath(`/agents/${agentId}`);
-  return { message: `Attached ${result.count} skill${result.count === 1 ? '' : 's'}.` };
+  return { message: 'Skills saved.' };
 }

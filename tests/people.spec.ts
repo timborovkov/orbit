@@ -49,7 +49,7 @@ test('the email and X surfaces share a People record and unlink preserves both s
     await page.getByLabel(/^Email/).fill('admin@example.com');
     await page.getByLabel(/^Password/).fill('test-only-password-123456');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
     await page
       .getByRole('navigation', { name: 'Workspace' })
       .getByRole('link', { name: 'People', exact: true })

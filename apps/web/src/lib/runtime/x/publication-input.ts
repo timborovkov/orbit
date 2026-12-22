@@ -16,8 +16,6 @@ export const xOriginalPost = z
   .refine((text) => !/[＠@]/u.test(text));
 
 export const xPublishingSettings = z.object({
-  mentionsEnabled: z.boolean(),
-  postAutomatic: z.boolean(),
   postIntervalHours: z.number().int().min(X_PUBLICATION_MINIMUM_HOURS).max(168).nullable(),
   postPublicMaterial: z.string().trim().max(4000),
 });

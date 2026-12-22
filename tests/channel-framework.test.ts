@@ -201,7 +201,7 @@ test('a new channel uses shared intake, policy, dispatch, memory, People and rep
       'error',
     );
     expect(await reviewProposedAction(admin, owner.id, intent!.id, 'approved')).toMatchObject({
-      message: expect.stringContaining('queued'),
+      message: expect.stringContaining('goes out shortly'),
     });
     const resumeApprovedRun = async () => {
       const resumedJob = await claim(SIMULATION_JOB_TYPE, owner.id);

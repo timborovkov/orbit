@@ -38,7 +38,7 @@ export default async function ApprovalsPage({
       <div className="page-heading">
         <h1>Approvals</h1>
         <span className="runtime-status" aria-live="polite">
-          {pendingCount} pending
+          {pendingCount} waiting
         </span>
       </div>
 
@@ -49,14 +49,14 @@ export default async function ApprovalsPage({
       />
       {resolved.length > 0 && (
         <a className="person-source-link decision-history-link" href="#approval-history-title">
-          View decision history ({resolved.length})
+          Earlier decisions ({resolved.length})
         </a>
       )}
       {filterRunId && (
         <p className="muted">
-          Showing proposals for one run.{' '}
+          Showing requests from one piece of work.{' '}
           <Link href={filterAgentId ? `/approvals?agent=${filterAgentId}` : '/approvals'}>
-            Clear run filter
+            Show all
           </Link>
         </p>
       )}

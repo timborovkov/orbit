@@ -7,6 +7,8 @@ export type ApprovalPost = {
   thread?: XThreadContext;
   channel: string;
   author: string | null;
+  /** The author as a stored recipient. */
+  authorId?: string | null;
   href: string | null;
   text: string;
 };
@@ -19,10 +21,10 @@ export function ApprovalSourcePost({ post }: { post: ApprovalPost | null }) {
         {post.thread && <strong>Matched reply</strong>}
         {post.href ? (
           <ExternalLink href={post.href}>
-            {post.thread ? 'Open on' : 'View original post on'} {post.channel}
+            {post.thread ? 'Open on' : 'Their post on'} {post.channel}
           </ExternalLink>
         ) : (
-          <span>Original {post.channel} post</span>
+          <span>Their post on {post.channel}</span>
         )}
         {post.author && <span>{post.author}</span>}
       </div>

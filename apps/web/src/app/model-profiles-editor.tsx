@@ -472,7 +472,7 @@ export function ModelProfilesEditor({
           )}
         </summary>
         <p className="field-hint">
-          Drives the agent’s own browser for browser.task and browser.submit. It needs tool calling.
+          Drives the agent’s own browser. Pick a model that supports tool calling.
         </p>
         {browser ? (
           <>
@@ -537,7 +537,7 @@ export function ModelProfilesEditor({
       {modelStages.map((item) => renderRow({ stage: item }))}
       {renderBrowserRow()}
       <div className="model-override-heading">
-        <h3>Overrides</h3>
+        <h3>A different model for one channel</h3>
         {addable.length > 0 && (
           <Button
             ref={addButton}

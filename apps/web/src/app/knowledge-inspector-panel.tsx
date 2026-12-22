@@ -40,10 +40,8 @@ export function KnowledgeInspectorPanel({
       aria-labelledby="knowledge-inspector-title"
     >
       <div className="editor-section-heading">
-        <h2 id="knowledge-inspector-title">Inspector</h2>
-        <p className="muted">
-          Preview retrieval from this agent’s private documents and granted libraries.
-        </p>
+        <h2 id="knowledge-inspector-title">Check what it finds</h2>
+        <p className="muted">Ask a question and see which passages the agent would read.</p>
       </div>
 
       <form
@@ -54,7 +52,7 @@ export function KnowledgeInspectorPanel({
         }}
       >
         <label className="sr-only" htmlFor="knowledge-query">
-          Query
+          Question
         </label>
         <InputGroup className="knowledge-inspector-query">
           <InputGroupInput
@@ -76,7 +74,7 @@ export function KnowledgeInspectorPanel({
               disabled={pending || !query.trim()}
               aria-disabled={pending || !query.trim()}
             >
-              {pending ? 'Searching…' : 'Inspect'}
+              {pending ? 'Searching…' : 'Search'}
             </InputGroupButton>
           </InputGroupAddon>
         </InputGroup>
@@ -90,12 +88,7 @@ export function KnowledgeInspectorPanel({
         </Alert>
       ) : null}
 
-      {!inspection ? (
-        <div className="knowledge-inspector-empty">
-          <Search size={24} aria-hidden="true" />
-          <p>Enter a query to see ranked passages, vector/text scores and why they matched.</p>
-        </div>
-      ) : (
+      {!inspection ? null : (
         <div className="knowledge-results">
           <div className="knowledge-results-header">
             <h3>
@@ -104,15 +97,15 @@ export function KnowledgeInspectorPanel({
                 : 'No matching passages'}
             </h3>
             {inspection.embeddingMode === 'stub' && (
-              <Badge variant="secondary">Dev stub embeddings</Badge>
+              <Badge variant="secondary">Local test search</Badge>
             )}
           </div>
           {!inspection.hits.length ? (
             <div className="knowledge-inspector-empty">
               <Search size={24} aria-hidden="true" />
               <p>
-                No passages matched “{inspection.query}”. Try different wording or wait for ready
-                documents.
+                No passages matched “{inspection.query}”. Try different wording or wait until its
+                documents are ready.
               </p>
             </div>
           ) : (
@@ -124,15 +117,6 @@ export function KnowledgeInspectorPanel({
                       <strong>{hit.sourceTitle}</strong>
                       <span className="knowledge-hit-rank">#{index + 1}</span>
                     </div>
-                    <span className="knowledge-hit-score">{hit.rankScore.toFixed(3)}</span>
-                  </div>
-                  <div className="knowledge-hit-badges">
-                    {hit.vectorScore !== null && (
-                      <Badge variant="outline">Vector {hit.vectorScore.toFixed(3)}</Badge>
-                    )}
-                    {hit.textScore !== null && (
-                      <Badge variant="outline">Text {hit.textScore.toFixed(3)}</Badge>
-                    )}
                   </div>
                   <pre className="knowledge-hit-content">{hit.content}</pre>
                   <Collapsible className="knowledge-hit-details">
@@ -165,6 +149,14 @@ export function KnowledgeInspectorPanel({
                             <dd>{hit.page}</dd>
                           </div>
                         )}
+                        <div>
+                          <dt>Score</dt>
+                          <dd>
+                            {hit.rankScore.toFixed(3)} overall
+                            {hit.vectorScore !== null && ` · ${hit.vectorScore.toFixed(3)} meaning`}
+                            {hit.textScore !== null && ` · ${hit.textScore.toFixed(3)} wording`}
+                          </dd>
+                        </div>
                         <div>
                           <dt>Offsets</dt>
                           <dd>

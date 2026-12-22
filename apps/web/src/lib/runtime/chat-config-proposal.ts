@@ -43,7 +43,7 @@ export type ChatConfigReview = { status: 'applied'; version: number } | { status
 const labels = new Map<string, string>([
   ...configFields,
   ['mainModel', 'Main model'],
-  ['evaluatorModel', 'Incoming evaluator model'],
+  ['evaluatorModel', 'Screening model'],
   ['xSearchQuerySettings', 'X search queries'],
   ['xDiscoveryPaused', 'Pause X discovery'],
   ['xDiscoveryMaxPostsPerPoll', 'Maximum posts per poll'],

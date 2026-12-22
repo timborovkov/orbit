@@ -8,13 +8,13 @@ export const INTRODUCTION_DISMISSED_REASON = 'An administrator dismissed this in
 export const peopleGrants = [
   {
     type: PEOPLE_SEARCH,
-    label: 'People search',
-    description: 'Find display names for people this agent has interacted with.',
+    label: 'Look people up',
+    description: 'Find the names of people it has already been in touch with.',
   },
   {
     type: PEOPLE_INTRODUCE,
-    label: 'Introduction proposals',
-    description: 'Allow open-ended matchmaking when this agent has no assigned recipient.',
+    label: 'Suggest introductions',
+    description: 'Match any two people it knows, not only with the person chosen above.',
   },
 ] as const;
 

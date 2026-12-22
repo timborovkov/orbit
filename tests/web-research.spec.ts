@@ -59,32 +59,32 @@ test('edits independent grants, cancels a pending crawl and imports a cited page
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page).toHaveURL(/\/$/);
   await page.goto('/agents/' + agentId);
-  await openWorkspaceTab(page, 'Access');
+  await openWorkspaceTab(page, 'Settings');
   await openAccessSection(page, 'Web research');
-  for (const name of ['Search the web', 'Read a web page', 'Crawl a site']) {
+  for (const name of ['Search the web', 'Read a web page', 'Read a whole site']) {
     const grant = page.getByRole('switch', { name });
     await expect(grant).not.toBeChecked();
     await grant.click();
   }
   const fixtureKey = 'playwright-firecrawl-agent-override';
-  await page.getByLabel('Firecrawl agent API key', { exact: true }).fill(fixtureKey);
-  await page.getByLabel('Approved crawl sites or paths').fill(target);
-  await page.getByRole('button', { name: 'Save web research access' }).click();
+  await page.getByLabel('Firecrawl API key', { exact: true }).fill(fixtureKey);
+  await page.getByLabel('Sites it may read in full').fill(target);
+  await page.getByRole('button', { name: 'Save web research' }).click();
   await expect(page.getByText('Web research access saved.')).toBeVisible();
   const [agent] = await sql`SELECT enabled_tools FROM agents WHERE id = ${agentId}`;
   expect(agent.enabled_tools).toEqual(['web.search', 'web.read', 'web.crawl']);
 
-  await expect(page.getByLabel('Firecrawl agent API key', { exact: true })).toHaveValue(fixtureKey);
-  await page.getByRole('button', { name: 'Save agent key', exact: true }).click();
+  await expect(page.getByLabel('Firecrawl API key', { exact: true })).toHaveValue(fixtureKey);
+  await page.getByRole('button', { name: 'Save key', exact: true }).click();
   await expect(page.getByText('Agent key saved.', { exact: true })).toBeVisible();
-  await expect(page.getByLabel('Firecrawl agent API key', { exact: true })).toHaveValue('');
+  await expect(page.getByLabel('Firecrawl API key', { exact: true })).toHaveValue('');
   await expect(page.locator('body')).not.toContainText(fixtureKey);
-  await page.getByRole('button', { name: 'Remove agent key', exact: true }).click();
+  await page.getByRole('button', { name: 'Remove key', exact: true }).click();
   await expect(page.getByText('Agent key removed.', { exact: true })).toBeVisible();
 
   await page.setViewportSize({ width: 390, height: 900 });
   await openAccessSection(page, 'Web research');
-  await expect(page.getByLabel('Approved crawl sites or paths')).toHaveValue(target);
+  await expect(page.getByLabel('Sites it may read in full')).toHaveValue(target);
   await openWorkspaceTab(page, 'History');
   const runSummary = page.locator('#run-' + runId + ' > summary');
   const nextPage = page.getByRole('navigation', { name: 'Run pages' }).getByRole('button', {

@@ -85,7 +85,7 @@ export function StartingTools({
           </label>
         ))}
       </div>
-      <h3 className="my-3">Flow exceptions</h3>
+      <h3 className="my-3">Blocked tools</h3>
       <ExceptionEditor
         labels={options}
         tools={effective.enabledTools}
@@ -107,7 +107,7 @@ export function StartingTools({
               })
             }
           />
-          Inherit {startingTools[rule.tool] ?? rule.tool} exception · {describeException(rule)}
+          Inherit {startingTools[rule.tool] ?? rule.tool} block · {describeException(rule)}
         </label>
       ))}
     </WorkspaceForm>

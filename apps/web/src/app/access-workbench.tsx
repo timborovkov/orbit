@@ -2,18 +2,18 @@
 
 import type { ReactNode } from 'react';
 
-import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
-
-import { saveCommitmentGrant, saveFeedGrant } from '@/actions/policy';
+import { saveCommitmentGrant } from '@/actions/policy';
+import { saveConfiguration } from '@/actions/workspace';
 import { AccessPanel } from '@/app/access-panel';
-import { AgentSettingsNav } from '@/app/agent-settings-nav';
-import { accessSections as sections } from '@/app/agent-settings-sections';
+import { AgentSettingsNav, useSettingsSection } from '@/app/agent-settings-nav';
+import { settingsSections as sections } from '@/app/agent-settings-sections';
 import { BudgetSettings, type BudgetUsageView } from '@/app/budget-settings';
 import { LifecycleControls } from '@/app/lifecycle-controls';
+import { type ModelEditorOptions, ModelProfilesEditor } from '@/app/model-profiles-editor';
 import { ConsentSettings, ReviewSettings } from '@/app/policy-settings';
 import { ResearchAccess } from '@/app/research-access';
 import { McpPicker, type McpPickerConnection, SkillPicker } from '@/app/resource-pickers';
+import { SettingSwitch } from '@/app/setting-switch';
 import { ToolExceptions } from '@/app/tool-exceptions';
 import { TregAccess } from '@/app/treg-access';
 import { WorkspaceForm } from '@/app/workspace-form';
@@ -22,14 +22,20 @@ import type { LifecycleState } from '@/lib/lifecycle';
 import { mcpToolId } from '@/lib/mcp-allowlist';
 import type { ConsentScope } from '@/lib/policy/scopes';
 import { commitmentGrants, type CommitmentTool } from '@/lib/runtime/follow-ups/types';
+import type { ModelProfiles } from '@/lib/runtime/model-profiles';
 import type { OpenRouterKeySource } from '@/lib/runtime/openrouter-key';
 import { accessSectionPanelHidden } from '@/lib/runtime/playground-ui';
 import type { getIntroductionRecipientSettings } from '@/lib/server/introduction-recipient-queries';
 import type { getAgentWorkspace } from '@/lib/server/workspace-queries';
-import type { getXReplyConnection } from '@/lib/server/x-reply-connection';
 import { startingTools } from '@/lib/starting-tools';
 
 type Workspace = NonNullable<Awaited<ReturnType<typeof getAgentWorkspace>>>;
+
+const commitmentCopy: Record<CommitmentTool, string> = {
+  'commitments.schedule_follow_up':
+    'Sets itself a reminder, for example to check in again next week.',
+  'commitments.wait_for_reply': 'Watches for an answer and picks the conversation up again.',
+};
 
 export function AccessWorkbench({
   agentId,
@@ -43,7 +49,9 @@ export function AccessWorkbench({
   approvalOnReject,
   approvalSpendCents,
   channelActions,
-  xAccount,
+  models,
+  modelOptions,
+  configurationId,
   enabledTools,
   enabledCommitmentTools,
   consentRequiredTools,
@@ -74,7 +82,9 @@ export function AccessWorkbench({
   approvalExpiresAfterHours: number | null;
   approvalOnReject: 'continue' | 'end';
   approvalSpendCents: number | null;
-  xAccount: Awaited<ReturnType<typeof getXReplyConnection>>;
+  models: ModelProfiles;
+  modelOptions: ModelEditorOptions;
+  configurationId: string;
   enabledTools: string[];
   enabledCommitmentTools: CommitmentTool[];
   channelActions: Parameters<typeof ReviewSettings>[0]['channelActions'];
@@ -97,8 +107,7 @@ export function AccessWorkbench({
   research: Omit<Parameters<typeof ResearchAccess>[0], 'agentId'>;
 }) {
   const attachedSkills = new Set(skillIds);
-  const requestedSection = useSearchParams().get('access');
-  const active = sections.find((section) => section.id === requestedSection)?.id ?? 'lifecycle';
+  const active = useSettingsSection();
 
   const commitmentToolSet = new Set(enabledCommitmentTools);
   const panels: Record<(typeof sections)[number]['id'], ReactNode> = {
@@ -116,34 +125,29 @@ export function AccessWorkbench({
         approvalOnReject={approvalOnReject}
         approvalSpendCents={approvalSpendCents}
         channelActions={channelActions}
-        xAccount={xAccount}
       />
     ),
     commitments: (
       <section className="access-workbench space-y-4" aria-labelledby="commitment-permissions">
         <div className="editor-section-heading">
-          <h2 id="commitment-permissions">Commitment permissions</h2>
+          <h2 id="commitment-permissions">Follow-ups</h2>
           <p className="muted">
-            Create commitments in the current conversation. Drafts go to Approvals.
+            Let {agentName} come back to a conversation later by itself. What it wants to send then
+            waits in Approvals.
           </p>
         </div>
-        {commitmentGrants.map(({ type, label }) => {
-          const enabled = commitmentToolSet.has(type);
-          return (
-            <WorkspaceForm
+        <div className="setting-list">
+          {commitmentGrants.map(({ type, label }) => (
+            <SettingSwitch
               key={type}
               action={saveCommitmentGrant}
-              label={`${enabled ? 'Disable' : 'Enable'} ${label.toLowerCase()}`}
-            >
-              <input type="hidden" name="agentId" value={agentId} />
-              <input type="hidden" name="type" value={type} />
-              <input type="hidden" name="enabled" value={String(!enabled)} />
-              <p>
-                {label} · {enabled ? 'Enabled' : 'Disabled'}
-              </p>
-            </WorkspaceForm>
-          );
-        })}
+              fields={{ agentId, type }}
+              enabled={commitmentToolSet.has(type)}
+              title={label}
+              description={commitmentCopy[type]}
+            />
+          ))}
+        </div>
       </section>
     ),
     consent: (
@@ -164,17 +168,11 @@ export function AccessWorkbench({
         selections={mcpSelections}
       />
     ),
-    feeds: active === 'feeds' && (
-      <FeedAccess
-        agentId={agentId}
-        xAccount={xAccount}
-        feedEnabled={enabledTools.includes('social.feed')}
-      />
-    ),
     research: <ResearchAccess key={agentId} agentId={agentId} {...research} />,
     availability: (
       <ToolExceptions
         labels={{
+          'email.send': 'Reply to email',
           ...startingTools,
           ...Object.fromEntries(tregGrants.map((g) => [g.id, g.title + ' · ' + g.effect])),
         }}
@@ -211,13 +209,36 @@ export function AccessWorkbench({
         keySource={tregKeySource}
       />
     ),
-    openrouter: (
-      <AccessPanel
-        agentId={agentId}
-        agentName={agentName}
-        hasAgentCredential={hasAgentCredential}
-        keySource={keySource}
-      />
+    models: (
+      <>
+        <AccessPanel
+          agentId={agentId}
+          agentName={agentName}
+          hasAgentCredential={hasAgentCredential}
+          keySource={keySource}
+        />
+        <section className="access-workbench" aria-labelledby="models-heading">
+          <div className="editor-section-heading">
+            <h3 id="models-heading">Which model it uses</h3>
+            <p className="muted">
+              One model decides what is worth answering and another writes. The defaults suit most
+              agents.
+            </p>
+          </div>
+          <WorkspaceForm
+            revision={configurationId}
+            action={saveConfiguration}
+            label="Save models"
+            configurationDraft
+            saveState
+          >
+            <input type="hidden" name="agentId" value={agentId} />
+            <input type="hidden" name="version" value={configurationVersion} />
+            <input type="hidden" name="section" value="models" />
+            <ModelProfilesEditor initial={models} options={modelOptions} />
+          </WorkspaceForm>
+        </section>
+      </>
     ),
   };
 
@@ -236,45 +257,5 @@ export function AccessWorkbench({
         ))}
       </div>
     </div>
-  );
-}
-
-function FeedAccess({
-  agentId,
-  xAccount,
-  feedEnabled,
-}: {
-  agentId: string;
-  xAccount: Awaited<ReturnType<typeof getXReplyConnection>>;
-  feedEnabled: boolean;
-}) {
-  return (
-    <section className="access-workbench space-y-4" aria-labelledby="social-feeds-heading">
-      <div className="editor-section-heading">
-        <h2 id="social-feeds-heading">Social feeds</h2>
-        <p className="muted">Let this agent read posts from its connected X home timeline.</p>
-      </div>
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <span>
-          {xAccount.connection
-            ? `@${xAccount.connection.username} · ${xAccount.connectionHealth}`
-            : 'No X account connected.'}
-        </span>
-        <Link
-          className="person-source-link"
-          href={`/agents/${agentId}?tab=access&access=approvals#x-account`}
-        >
-          Manage X account
-        </Link>
-      </div>
-      <WorkspaceForm
-        action={saveFeedGrant}
-        label={feedEnabled ? 'Disable feed access' : 'Enable feed access'}
-      >
-        <input type="hidden" name="agentId" value={agentId} />
-        <input type="hidden" name="enabled" value={String(!feedEnabled)} />
-        <p>Feed access · {feedEnabled ? 'Enabled' : 'Disabled'}</p>
-      </WorkspaceForm>
-    </section>
   );
 }

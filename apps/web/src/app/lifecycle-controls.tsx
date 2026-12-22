@@ -10,6 +10,13 @@ import {
 } from '@/lib/lifecycle';
 import { cn } from '@/lib/utils';
 
+const modeActions: Record<LifecycleState, string> = {
+  shadow: 'Switch to practice',
+  live: 'Go live',
+  paused: 'Pause',
+  stopped: 'Stop',
+};
+
 export function LifecycleControls({
   agentId,
   lifecycle,
@@ -20,13 +27,13 @@ export function LifecycleControls({
   return (
     <section id="lifecycle" className="access-workbench">
       <div className="editor-section-heading">
-        <h2>Lifecycle</h2>
+        <h2>On, off and practice</h2>
         <p className="muted">
-          Setting a mode applies it immediately. In Live mode, the agent can send through its
-          permitted channels. The current version must complete a run before it can go live.
+          A change applies straight away. The current brief needs one finished try before the agent
+          can go live.
         </p>
       </div>
-      <ul className="lifecycle-cards" role="list" aria-label="Agent lifecycle">
+      <ul className="lifecycle-cards" role="list" aria-label="Modes">
         {lifecycleStates.map((state) => {
           const selected = lifecycle === state;
           return (
@@ -39,7 +46,11 @@ export function LifecycleControls({
                 <p className="muted">{lifecycleDescriptions[state]}</p>
               </div>
               {!selected && (
-                <WorkspaceForm action={setAgentLifecycle} label={`Set ${lifecycleLabels[state]}`}>
+                <WorkspaceForm
+                  action={setAgentLifecycle}
+                  label={modeActions[state]}
+                  variant="outline"
+                >
                   <input type="hidden" name="agentId" value={agentId} />
                   <input type="hidden" name="lifecycle" value={state} />
                 </WorkspaceForm>

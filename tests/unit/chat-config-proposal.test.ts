@@ -25,7 +25,7 @@ test('review shows canonical replacement values and preserves every unrelated st
   expect(review?.diff).toEqual([
     {
       field: 'instructions',
-      label: 'Operating instructions',
+      label: 'Instructions',
       before: ' Ask first. ',
       after: 'Ask both people first.',
     },

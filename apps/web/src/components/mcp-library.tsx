@@ -76,7 +76,7 @@ export function McpLibrary({ items, agents }: { items: McpListItem[]; agents: Ag
   return (
     <>
       <LibraryPageHeading
-        title="MCP connections"
+        title="Connected tools"
         description="Connect tool servers and choose which tools each agent can use."
         action={
           <Button
@@ -107,7 +107,7 @@ export function McpLibrary({ items, agents }: { items: McpListItem[]; agents: Ag
       {!items.length ? (
         <LibraryEmpty
           icon={<Plug />}
-          title="No MCP connections yet"
+          title="Nothing connected yet"
           description="Register a server, then grant an agent access to its tools."
         />
       ) : !visible.length ? (

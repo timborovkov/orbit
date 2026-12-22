@@ -1,68 +1,10 @@
 import Link from 'next/link';
 
 import { ExternalLink } from '@/components/external-link';
-import { Field, FieldLabel } from '@/components/ui/field';
-import { Input } from '@/components/ui/input';
-import { Textarea } from '@/components/ui/textarea';
 import type { RoutineSetting } from '@/lib/runtime/routines/settings';
 import { followingSettings } from '@/lib/runtime/x/following/settings';
 import { followingList } from '@/lib/server/following';
 
-export function FollowingFields({ settings }: { settings: RoutineSetting }) {
-  const s = settings.following ?? followingSettings.parse({});
-  return (
-    <>
-      {(
-        [
-          ['strategy', 'Following strategy'],
-          ['cleanup', 'Cleanup instructions'],
-        ] as const
-      ).map(([key, label]) => (
-        <Field key={key}>
-          <FieldLabel htmlFor={'following-' + key}>{label}</FieldLabel>
-          <Textarea id={'following-' + key} name={key} defaultValue={s[key]} maxLength={12000} />
-        </Field>
-      ))}
-      <div className="grid gap-4 sm:grid-cols-2">
-        {(
-          [
-            ['consider', 'Handles to consider'],
-            ['pins', 'Pinned handles'],
-          ] as const
-        ).map(([key, label]) => (
-          <Field key={key}>
-            <FieldLabel htmlFor={'following-' + key}>{label}</FieldLabel>
-            <Textarea
-              id={'following-' + key}
-              name={key}
-              defaultValue={s[key].join('\n')}
-              placeholder="@handle"
-            />
-          </Field>
-        ))}
-        {(
-          [
-            ['target', 'Cleanup target'],
-            ['cap', 'Hard cap'],
-          ] as const
-        ).map(([key, label]) => (
-          <Field key={key}>
-            <FieldLabel htmlFor={'following-' + key}>{label}</FieldLabel>
-            <Input
-              type="number"
-              id={'following-' + key}
-              name={key}
-              min={1}
-              max={100000}
-              required
-              defaultValue={s[key]}
-            />
-          </Field>
-        ))}
-      </div>
-    </>
-  );
-}
 export async function FollowingList({
   agentId,
   page,
@@ -85,20 +27,18 @@ export async function FollowingList({
           {summary.synced_at
             ? summary.count + ' accounts'
             : settings.enabled
-              ? 'Awaiting sync'
-              : 'Following routine disabled'}
+              ? 'The first check has not run yet.'
+              : 'Off'}
         </p>
       </div>
       <p>
-        Cleanup target {target} · Hard cap {cap}
+        Trims back to {target} · never more than {cap}
       </p>
-      {summary.protected_count > target && (
-        <p>Protected accounts alone exceed the cleanup target.</p>
-      )}
+      {summary.protected_count > target && <p>Protected accounts alone are more than that.</p>}
       <Link
         scroll={false}
         className="person-source-link"
-        href={`/agents/${agentId}?tab=routines#following-strategy`}
+        href={`/agents/${agentId}?tab=routines&routine=x.following`}
       >
         Following settings
       </Link>

@@ -4,8 +4,6 @@ import { expect, type Page, test } from '@playwright/test';
 
 import { DEMO_AGENTS } from '@/lib/seed/ids';
 
-import { openConfigurationSection } from './workspace-nav';
-
 test.use({ video: 'on' });
 
 async function expectComposerAtBottom(page: Page) {
@@ -35,13 +33,13 @@ test('an administrator can review a proposal and approve its exact change on mob
   await page.getByLabel(/^Email/).fill(email);
   await page.getByLabel(/^Password/).fill('test-only-password-123456');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
 
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto(`/agents/${DEMO_AGENTS.john}`);
-  await page.getByRole('link', { name: 'Admin chat' }).click();
+  await page.getByRole('link', { name: 'Chat with John' }).click();
   const proposal = page.getByRole('article', { name: 'Proposed configuration change' });
-  await expect(proposal.getByRole('heading', { name: 'Engagement criteria' })).toBeVisible();
+  await expect(proposal.getByRole('heading', { name: 'Who to respond to' })).toBeVisible();
   const proposedText = await proposal.locator('dd').last().innerText();
   await proposal.scrollIntoViewIfNeeded();
   await expectComposerAtBottom(page);
@@ -59,10 +57,7 @@ test('an administrator can review a proposal and approve its exact change on mob
   await expect(proposal.getByRole('button')).toHaveCount(0);
   await proposal.screenshot({ path: testInfo.outputPath('saved-receipt.png') });
 
-  await page.getByRole('link', { name: 'Edit configuration' }).click();
+  await page.getByRole('link', { name: 'Edit brief' }).click();
   await expect(page.getByRole('textbox', { name: 'Name', exact: true })).toBeEditable();
-  await openConfigurationSection(page, 'Behaviour');
-  await expect(page.getByRole('textbox', { name: /^Engagement criteria/ })).toHaveValue(
-    proposedText,
-  );
+  await expect(page.getByRole('textbox', { name: /^Who to respond to/ })).toHaveValue(proposedText);
 });

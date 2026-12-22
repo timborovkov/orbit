@@ -3,7 +3,7 @@ import 'server-only';
 import { and, eq, sql } from 'drizzle-orm';
 
 import { approvalReviewLimit } from '@/lib/approvals/rules';
-import { db } from '@/lib/db';
+import { db, type Tx } from '@/lib/db';
 import { recipientConsentFailure } from '@/lib/policy/consent';
 import { evaluateCandidate, loadPolicyContext } from '@/lib/policy/gateway';
 import type { ConsentScope } from '@/lib/policy/scopes';
@@ -133,22 +133,38 @@ async function persistAgentToolGrant(
   message: string,
 ) {
   return db().transaction(async (tx) => {
-    const agent = await lockApprovalAgent(tx, agentId);
-    if (!agent) return { error: 'Agent not found.' };
-    const tools = new Set(agent.enabledTools);
-    if (enabled === tools.has(type)) return { message };
+    const found = await applyToolGrants(tx, actor, agentId, { [type]: enabled });
+    return found ? { message } : { error: 'Agent not found.' };
+  });
+}
+
+/** Allow or stop allowing tools inside the caller's transaction, recording only real changes. */
+export async function applyToolGrants(
+  tx: Tx,
+  actor: string,
+  agentId: string,
+  grants: Record<string, boolean>,
+) {
+  const agent = await lockApprovalAgent(tx, agentId);
+  if (!agent) return false;
+  const tools = new Set(agent.enabledTools);
+  const changes = Object.entries(grants).filter(([type, enabled]) => enabled !== tools.has(type));
+  if (!changes.length) return true;
+  for (const [type, enabled] of changes) {
     if (enabled) tools.add(type);
     else tools.delete(type);
-    await tx
-      .update(agents)
-      .set({ enabledTools: [...tools] })
-      .where(eq(agents.id, agentId));
-    await tx.insert(audit).values({
+  }
+  await tx
+    .update(agents)
+    .set({ enabledTools: [...tools] })
+    .where(eq(agents.id, agentId));
+  await tx.insert(audit).values(
+    changes.map(([type, enabled]) => ({
       actor,
       action: `${enabled ? 'Enabled' : 'Disabled'} ${type} for ${agent.name}`,
-    });
-    return { message };
-  });
+    })),
+  );
+  return true;
 }
 
 export async function reviewProposedAction(
@@ -340,11 +356,11 @@ export async function reviewProposedAction(
       outcome: {
         message: approved
           ? approvalDecision === 'allow'
-            ? 'Proposal approved and queued for send.'
+            ? 'Approved. It goes out shortly.'
             : 'Proposal approved.'
           : settled === 'ended'
-            ? 'Proposal rejected; run ended.'
-            : 'Proposal rejected.',
+            ? 'Rejected, and the run ended.'
+            : 'Rejected.',
       },
       runId: intent.runId,
       decision: reviewStatus,
@@ -385,7 +401,7 @@ export async function reviewProposedActionsBulk(
   return {
     message: failed
       ? `${succeeded} succeeded, ${failed} failed. ${outcomes.find((row) => !row.ok)?.message ?? ''}`
-      : `${succeeded} proposal${succeeded === 1 ? '' : 's'} ${reviewStatus}.`,
+      : `${succeeded} request${succeeded === 1 ? '' : 's'} ${reviewStatus}.`,
     outcomes,
   };
 }

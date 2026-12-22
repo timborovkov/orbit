@@ -7,7 +7,9 @@ import { capturePage } from './screenshot';
 import {
   chooseOption,
   openAccessSection,
-  openConfigurationSection,
+  openChannel,
+  openRoutine,
+  openSetting,
   openWorkspaceTab,
 } from './workspace-nav';
 
@@ -32,18 +34,17 @@ test('template copies, independent versions, encrypted keys and durable manual r
     ['Sarah', 'Customer Support'],
   ]) {
     await page.getByRole('button', { name: 'Create agent', exact: true }).click();
-    await page.getByLabel('Template', { exact: true }).click();
-    await page.getByRole('option', { name: template, exact: true }).click();
+    await page.getByRole('radio', { name: template, exact: true }).check();
     await page.getByLabel(/^Name/).fill(name);
     await expect(page.getByLabel(/^Mission/)).not.toHaveValue('');
-    await page.getByRole('button', { name: 'Create shadow agent' }).click();
+    await page.getByRole('button', { name: 'Create agent', exact: true }).click();
     await expect(page.getByRole('dialog')).not.toBeVisible();
     await page.waitForURL(/\/agents\//);
     await page.goto('/');
   }
   await page.getByRole('link', { name: 'John', exact: true }).click();
   await expect(page).toHaveURL(/\/agents\//);
-  await openWorkspaceTab(page, 'Configuration');
+  await openWorkspaceTab(page, 'Brief');
   const staleTab = await page.context().newPage();
 
   await staleTab.goto(page.url());
@@ -53,56 +54,59 @@ test('template copies, independent versions, encrypted keys and durable manual r
   await page.getByRole('tab', { name: 'Preview', exact: true }).click();
   await formatting.click();
   await expect(page.getByLabel('Mission', { exact: true })).toBeEditable();
-  // Browser setup sits with the other settings; Activity only watches the browser.
-  await openConfigurationSection(page, 'Browser');
+  // Browser setup sits with the other channels; Activity only watches the browser.
+  await openChannel(page, 'Browser');
   await expect(page).toHaveURL(/tab=browser-settings/);
   await page.getByRole('link', { name: 'Watch it work in Activity' }).click();
   await expect(page.getByRole('heading', { name: 'Live view' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Sites', exact: true })).toBeHidden();
-  await page.getByRole('link', { name: 'Turn it on in Settings' }).click();
-  const browsing = page.locator('.browser-setting', { hasText: 'Browsing' });
-  await browsing.getByRole('button', { name: 'Turn on', exact: true }).click();
-  await expect(browsing.getByRole('button', { name: 'Turn off', exact: true })).toBeVisible();
-  await browsing.getByRole('button', { name: 'Turn off', exact: true }).click();
-  await expect(browsing.getByRole('button', { name: 'Turn on', exact: true })).toBeVisible();
-  await openConfigurationSection(page, 'Discovery');
-  const polling = page.getByRole('switch', { name: 'X discovery polling' });
-  const savedPolling = await polling.isChecked();
-  await polling.click();
+  await page.getByRole('link', { name: 'Turn it on in Channels' }).click();
+  const browsing = page.getByRole('switch', { name: 'Use a browser' });
+  await browsing.click();
+  await expect(browsing).toBeChecked();
+  await expect(browsing).toBeEnabled();
+  await browsing.click();
+  await expect(browsing).not.toBeChecked();
+  const discovery = await openRoutine(page, 'Find conversations to join');
+  const pace = await openSetting(discovery, 'How often');
+  const cap = pace.getByLabel('Posts to read each time, at most');
+  await cap.fill('51');
+  await pace.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(cap).toBeFocused();
+  await pace.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(pace).toBeHidden();
+  // Working alone is confirmed first, and backing out changes nothing.
+  await discovery.getByRole('radio', { name: 'By itself' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click();
+  await expect(discovery.getByRole('radio', { name: 'By itself' })).not.toBeChecked();
+  await openWorkspaceTab(page, 'Brief');
+  const personality = page.getByLabel('Personality', { exact: true });
+  const savedPersonality = await personality.inputValue();
+  await personality.fill('Not kept.');
   const discard = page.getByRole('button', { name: 'Discard changes', exact: true });
   await discard.click();
   await page.getByRole('button', { name: 'Keep editing' }).click();
   await expect(discard).toBeFocused();
-  await expect(polling).toBeChecked({ checked: !savedPolling });
+  await expect(personality).toHaveValue('Not kept.');
   await discard.click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Discard changes' }).click();
-  await expect(polling).toBeChecked({ checked: savedPolling });
-  await expect(page.getByRole('button', { name: 'Save configuration' })).toBeFocused();
-  const limits = page.getByText('Polling limits', { exact: true });
-  await limits.click();
-  const cap = page.getByLabel('Posts per poll');
-  const originalCap = await cap.inputValue();
-  await cap.fill('51');
-  await limits.click();
-  await openConfigurationSection(page, 'Identity');
-  await page.getByRole('button', { name: 'Save configuration' }).click();
-  await expect(cap).toBeFocused();
-  await cap.fill(originalCap);
-  await openConfigurationSection(page, 'Identity');
+  await expect(personality).toHaveValue(savedPersonality);
+  await expect(page.getByRole('button', { name: 'Save brief', exact: true })).toBeFocused();
+  await openWorkspaceTab(page, 'Brief');
   await expect(page.getByLabel('Role', { exact: true })).toHaveValue('Sales representative');
   await page
     .getByLabel('Personality', { exact: true })
     .fill('Direct, energetic, and always concise.');
-  await openWorkspaceTab(page, 'Playground');
-  await openWorkspaceTab(page, 'Configuration');
+  await openWorkspaceTab(page, 'Try it out');
+  await openWorkspaceTab(page, 'Brief');
   await expect(page.getByLabel('Personality', { exact: true })).toHaveValue(
     'Direct, energetic, and always concise.',
   );
-  await page.getByRole('button', { name: 'Save configuration', exact: true }).click();
+  await page.getByRole('button', { name: 'Save brief', exact: true }).click();
   await expect(page.getByText('Version 2', { exact: true })).toBeVisible();
   await staleTab.getByLabel('Personality', { exact: true }).fill('Unsaved stale edit');
-  await staleTab.getByRole('button', { name: 'Save configuration', exact: true }).click();
-  await expect(staleTab.locator('#configuration').getByRole('alert')).toContainText(
+  await staleTab.getByRole('button', { name: 'Save brief', exact: true }).click();
+  await expect(staleTab.locator('.agent-brief').getByRole('alert')).toContainText(
     'changed in another tab',
   );
   await expect(staleTab.getByLabel('Personality', { exact: true })).toHaveValue(
@@ -110,55 +114,54 @@ test('template copies, independent versions, encrypted keys and durable manual r
   );
   await staleTab.close();
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.getByRole('tab', { name: 'Memory', exact: true }).focus();
+  await page.getByRole('tab', { name: 'Knowledge', exact: true }).focus();
   await page.keyboard.press('ArrowRight');
-  await expect(page.getByRole('tab', { name: 'Playground', exact: true })).toHaveAttribute(
+  await expect(page.getByRole('tab', { name: 'Settings', exact: true })).toHaveAttribute(
     'aria-selected',
     'true',
   );
-  await expect(page.getByText('No messages yet')).toBeVisible();
+  await openWorkspaceTab(page, 'Try it out');
+  await expect(page.getByRole('heading', { name: 'What might someone ask?' })).toBeVisible();
   for (const mode of ['Light', 'Dark']) {
     await page.getByRole('radio', { name: mode, exact: true }).check();
     await capturePage(page, `test-results/agent-Playground-empty-${mode}.png`);
   }
   await page.getByRole('radio', { name: 'Light', exact: true }).check();
-  await openWorkspaceTab(page, 'Access');
-  await openAccessSection(page, 'Treg');
+  await openWorkspaceTab(page, 'Settings');
+  await openAccessSection(page, 'Company and people data');
   await page.getByRole('switch', { name: 'Search for people' }).click();
-  await page.getByRole('button', { name: 'Save Treg access' }).click();
-  await expect(page.getByText('Treg access saved.')).toBeVisible();
+  await page.getByRole('button', { name: 'Save lookups' }).click();
+  await expect(page.getByText('Lookups saved.')).toBeVisible();
   await capturePage(page, 'test-results/treg-grants-desktop.png');
-  await openAccessSection(page, 'Tool availability');
+  await openAccessSection(page, 'Blocked tools');
   await chooseOption(page.getByLabel('Tool', { exact: true }), 'treg.people.search');
-  await chooseOption(page.getByLabel('Flow', { exact: true }), 'introductions');
-  await page.getByRole('button', { name: 'Add exception' }).click();
-  await page.getByRole('button', { name: 'Save exceptions' }).click();
-  await expect(page.getByText('Tool exceptions saved.')).toBeVisible();
+  await chooseOption(page.getByLabel('While doing', { exact: true }), 'introductions');
+  await page.getByRole('button', { name: 'Block it there' }).click();
+  await page.getByRole('button', { name: 'Save blocked tools' }).click();
+  await expect(page.getByText('Blocked tools saved.')).toBeVisible();
   await page.reload();
-  const removeException = page.getByRole('button', { name: /Remove treg.people.search/ });
+  const removeException = page.getByRole('button', { name: /^Unblock Search for people/ });
   await expect(removeException).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await capturePage(page, 'test-results/tool-exceptions-mobile.png');
   await removeException.click();
-  await page.getByRole('button', { name: 'Save exceptions' }).click();
-  await expect(page.getByText('Tool exceptions saved.')).toBeVisible();
+  await page.getByRole('button', { name: 'Save blocked tools' }).click();
+  await expect(page.getByText('Blocked tools saved.')).toBeVisible();
   await page.setViewportSize({ width: 1440, height: 900 });
-  await openAccessSection(page, 'OpenRouter');
-  await expect(page.getByRole('heading', { name: 'No key available', exact: true })).toBeVisible();
-  await expect(page.getByText('Not connected', { exact: true })).toBeVisible();
+  await openAccessSection(page, 'AI model');
+  await expect(page.getByRole('heading', { name: 'Not connected', exact: true })).toBeVisible();
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 1000 });
     await capturePage(page, `test-results/access-none-Light-${width}.png`);
   }
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.getByLabel('Agent API key', { exact: true }).fill('test-only-secret-never-use');
-  await page.getByRole('button', { name: 'Save agent key', exact: true }).click();
-  await expect(page.getByText('Credential saved encrypted.', { exact: true })).toBeVisible();
-  await expect(page.getByLabel('Agent API key', { exact: true })).toHaveValue('');
+  await page.getByLabel('OpenRouter API key', { exact: true }).fill('test-only-secret-never-use');
+  await page.getByRole('button', { name: 'Save key', exact: true }).click();
+  await expect(page.getByText('Key saved.', { exact: true })).toBeVisible();
+  await expect(page.getByLabel('OpenRouter API key', { exact: true })).toHaveValue('');
   await expect(
-    page.getByRole('heading', { name: "Using this agent's key", exact: true }),
+    page.getByRole('heading', { name: 'Connected with its own key', exact: true }),
   ).toBeVisible();
-  await expect(page.getByText('Agent key', { exact: true })).toBeVisible();
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 1000 });
     await capturePage(page, `test-results/access-agent-Light-${width}.png`);
@@ -167,28 +170,29 @@ test('template copies, independent versions, encrypted keys and durable manual r
   const [john] =
     await sql`SELECT a.id,c.encrypted_key FROM agents a JOIN agent_credentials c ON c.agent_id=a.id WHERE a.name='John'`;
   expect(john.encrypted_key).not.toContain('test-only-secret');
-  await page.getByRole('button', { name: 'Remove agent key', exact: true }).click();
-  await expect(page.getByText('Credential removed.', { exact: true })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'No key available', exact: true })).toBeVisible();
-  await openWorkspaceTab(page, 'Playground');
+  await page.getByRole('button', { name: 'Remove key', exact: true }).click();
+  await expect(page.getByText('Key removed.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Not connected', exact: true })).toBeVisible();
+  await openWorkspaceTab(page, 'Try it out');
   const input = 'Can you help me with product setup and choosing a plan?';
   const version2 = (
     await sql`SELECT id FROM agent_configurations WHERE agent_id=${john.id} AND version=2`
   )[0].id;
-  const versionPicker = page.getByRole('combobox', { name: 'Configuration version', exact: true });
+  const versionPicker = page.getByRole('combobox', { name: 'Which brief to try', exact: true });
+  await page.locator('.playground-options > summary').click();
   await expect(versionPicker).toContainText('Version 2 · John');
   expect(version2).toBeTruthy();
   await versionPicker.click();
   await page.getByRole('option', { name: 'Version 1 · John', exact: true }).click();
-  await openWorkspaceTab(page, 'Playground');
-  await page.getByLabel(/^Post or question/).fill(input);
+  await openWorkspaceTab(page, 'Try it out');
+  await page.getByLabel(/^Message or post/).fill(input);
   await page.getByRole('button', { name: 'Submit', exact: true }).click();
   await expect(
     page
       .locator('.playground-conversation')
       .getByText('No OpenRouter credential available.', { exact: false }),
   ).toBeVisible({ timeout: 15000 });
-  await expect(page.getByText('Simulation queued. Watching for results…')).toBeHidden();
+  await expect(page.getByText('Working on it. This can take a minute…')).toBeHidden();
   await expect(versionPicker).toContainText('Version 1 · John');
   const transcript = page.locator('#simulation').getByRole('log');
   await page.setViewportSize({ width: 1080, height: 1600 });
@@ -197,12 +201,12 @@ test('template copies, independent versions, encrypted keys and durable manual r
   await expect
     .poll(() => transcript.evaluate((element) => element.clientHeight))
     .toBe(originalHeight + 320);
-  await expect(page.getByLabel(/^Post or question/)).toBeInViewport({ ratio: 1 });
+  await expect(page.getByLabel(/^Message or post/)).toBeInViewport({ ratio: 1 });
   await capturePage(page, 'test-results/agent-Playground-portrait.png');
   await page.setViewportSize({ width: 1440, height: 900 });
   await openWorkspaceTab(page, /^History/);
   const runSummary = page.locator('#history .run-detail > summary').filter({ hasText: input });
-  await expect(runSummary.getByText('failed', { exact: true })).toBeVisible({ timeout: 30000 });
+  await expect(runSummary.getByText('Failed', { exact: true })).toBeVisible({ timeout: 30000 });
   await runSummary.click();
   await expect(
     page.locator('#history').getByText('No OpenRouter credential available.', { exact: false }),
@@ -213,12 +217,12 @@ test('template copies, independent versions, encrypted keys and durable manual r
   await expect(
     page.locator('#history .run-content').getByText(input, { exact: true }),
   ).toBeVisible();
-  await openWorkspaceTab(page, 'Configuration');
-  await openConfigurationSection(page, 'Models');
-  const models = page.locator('[data-config-section="models"]');
+  await openWorkspaceTab(page, 'Settings');
+  await openAccessSection(page, 'AI model');
+  const models = page.getByRole('region', { name: 'Which model it uses', exact: true });
   const evaluator = models
     .locator('details.model-profile-row')
-    .filter({ has: page.getByText('Incoming evaluator', { exact: true }) });
+    .filter({ has: page.getByText('Screening', { exact: true }) });
   const main = models
     .locator('details.model-profile-row')
     .filter({ has: page.getByText('Main', { exact: true }) });
@@ -249,22 +253,22 @@ test('template copies, independent versions, encrypted keys and durable manual r
   await expect(emailMain.locator(':scope > summary')).toBeFocused();
   await emailMain.getByLabel('Total output cap (tokens)').fill('8000');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  expect(
-    (await new AxeBuilder({ page }).include('[data-config-section="models"]').analyze()).violations,
-  ).toEqual([]);
-  await openConfigurationSection(page, 'Identity');
-  await openConfigurationSection(page, 'Models');
+  expect((await new AxeBuilder({ page }).include('.model-editor').analyze()).violations).toEqual(
+    [],
+  );
+  await openAccessSection(page, 'Spending limits');
+  await openAccessSection(page, 'AI model');
   await expect(emailMain.getByLabel('Total output cap (tokens)')).toHaveValue('8000');
-  await page.getByRole('button', { name: 'Save configuration', exact: true }).click();
+  await page.getByRole('button', { name: 'Save models', exact: true }).click();
   await expect(page.getByText('Version 3', { exact: true })).toBeVisible();
   await page.reload();
   await expect(emailMain.locator(':scope > summary')).toContainText('8,000 tokens');
   await emailMain.locator(':scope > summary').click();
   await emailMain.getByRole('button', { name: /^Remove override/ }).click();
   await expect(models.locator('details.model-profile-row')).toHaveCount(3);
-  await page.getByRole('button', { name: 'Save configuration', exact: true }).click();
+  await page.getByRole('button', { name: 'Save models', exact: true }).click();
   await expect(page.getByText('Version 4', { exact: true })).toBeVisible();
-  await openConfigurationSection(page, 'Identity');
+  await openWorkspaceTab(page, 'Brief');
   for (const mode of ['Light', 'Dark']) {
     await page.getByRole('radio', { name: mode, exact: true }).check();
     for (const width of [1440, 1024, 768, 390, 320]) {
@@ -281,15 +285,14 @@ test('template copies, independent versions, encrypted keys and durable manual r
       ).toEqual([]);
       if ([1440, 390].includes(width)) {
         await capturePage(page, `test-results/agent-${mode}-${width}.png`);
-        for (const section of ['Behaviour', 'Models']) {
-          await openConfigurationSection(page, section);
-          await capturePage(page, `test-results/agent-${section}-${mode}-${width}.png`);
+        for (const channel of ['Email', 'X', 'Browser'] as const) {
+          await openChannel(page, channel);
+          await capturePage(page, `test-results/agent-${channel}-${mode}-${width}.png`);
         }
-        await openConfigurationSection(page, 'Identity');
-        for (const tab of ['Playground', 'History', 'Access']) {
-          await openWorkspaceTab(page, new RegExp('^' + tab));
-          if (tab === 'Access') {
-            await openAccessSection(page, 'OpenRouter');
+        for (const tab of ['Routines', 'Try it out', 'History', 'Settings']) {
+          await openWorkspaceTab(page, tab);
+          if (tab === 'Settings') {
+            await openAccessSection(page, 'AI model');
           }
           expect(
             await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
@@ -303,21 +306,19 @@ test('template copies, independent versions, encrypted keys and durable manual r
           ).toEqual([]);
           await capturePage(page, `test-results/agent-${tab}-${mode}-${width}.png`);
         }
-        await openWorkspaceTab(page, 'Configuration');
+        await openWorkspaceTab(page, 'Brief');
       }
     }
   }
-  await page
-    .getByRole('navigation', { name: 'Breadcrumb' })
-    .getByRole('link', { name: 'Agents', exact: true })
-    .click();
+  await page.goto('/agents');
   await page.getByRole('link', { name: 'Sarah', exact: true }).click();
+  await openWorkspaceTab(page, 'Brief');
   await expect(page.getByLabel('Role', { exact: true })).toHaveValue('Customer support specialist');
   await expect(page.getByLabel('Personality', { exact: true })).toHaveValue(
     'Patient, empathetic and precise.',
   );
-  await openWorkspaceTab(page, 'Playground');
-  await page.getByLabel(/^Post or question/).fill(input);
+  await openWorkspaceTab(page, 'Try it out');
+  await page.getByLabel(/^Message or post/).fill(input);
   await page.getByRole('button', { name: 'Submit', exact: true }).click();
   await expect(
     page
@@ -340,10 +341,7 @@ test('template copies, independent versions, encrypted keys and durable manual r
       return rows.length === 2 && rows.every((r) => r.input === input && r.status === 'failed');
     })
     .toBe(true);
-  await page
-    .getByRole('navigation', { name: 'Breadcrumb' })
-    .getByRole('link', { name: 'Agents', exact: true })
-    .click();
+  await page.goto('/agents');
   await page.getByRole('button', { name: 'Workspace navigation' }).click();
   await page.getByRole('menuitem', { name: 'Templates', exact: true }).click();
   const support = page

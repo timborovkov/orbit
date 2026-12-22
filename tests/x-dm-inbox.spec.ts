@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import postgres from 'postgres';
 
-import { chooseOption } from './workspace-nav';
+import { chooseMode, chooseOption, openRoutine } from './workspace-nav';
 
 const sql = postgres(
   process.env.TEST_DATABASE_URL ?? 'postgres://orbit:orbit_dev@localhost:5432/orbit_test',
@@ -63,7 +63,7 @@ test('X DM model calls are visible in History with a link to the thread', async 
   await page.getByLabel(/^Email/).fill(actor);
   await page.getByLabel(/^Password/).fill('test-only-password-123456');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/agents/' + id + '?run=' + message, { waitUntil: 'domcontentloaded' });
   const dmRun = page.locator(`#run-${message}[data-channel="x_dm"]`);
@@ -81,18 +81,18 @@ test('X DM model calls are visible in History with a link to the thread', async 
 
 test('authenticated account settings and mobile private thread review', async ({ page }) => {
   test.setTimeout(90000);
-  const settings = '/agents/' + id + '?tab=access&access=approvals';
+  const settings = '/agents/' + id + '?tab=x-channel';
   await page.goto(settings);
   await expect(page).toHaveURL(/login/);
   await page.getByLabel(/^Email/).fill(actor);
   await page.getByLabel(/^Password/).fill('test-only-password-123456');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
   await page.goto(settings);
-  await page.getByLabel('Enable DM inbox').check();
-  await chooseOption(page.getByLabel('DM replies', { exact: true }), 'approval');
-  await page.getByRole('button', { name: 'Save DM settings' }).click();
-  await expect(page.getByText('Reconnect with X to grant DM access')).toBeVisible();
+  const messages = await openRoutine(page, 'Answer direct messages');
+  await chooseMode(messages, 'Ask me first');
+  await expect(messages.getByText('Reconnect X to allow direct messages.')).toBeVisible();
+  await messages.getByRole('link', { name: 'Fix it' }).click();
   await page.route('https://x.com/i/oauth2/authorize**', async (route) => {
     const params = new URL(route.request().url()).searchParams;
     expect(params.get('scope')?.split(' ')).toEqual(
@@ -113,14 +113,16 @@ test('authenticated account settings and mobile private thread review', async ({
   await expect(page).toHaveURL(/xConnection=connected/);
   // The synthetic inbound event belongs to the newly enabled reply interval.
   await sql`UPDATE x_dm_messages SET occurred_at=now() WHERE id=${message}`;
-  await expect(page.getByText('DM access ready')).toBeVisible();
+  await openRoutine(page, 'Answer direct messages');
+  await expect(messages.getByRole('radio', { name: 'Ask me first' })).toBeChecked();
+  await expect(messages.getByText('Reconnect X to allow direct messages.')).toHaveCount(0);
   await sql`INSERT INTO x_dm_messages(thread_id,agent_id,account_id,connection_id,event_id,sender_id,occurred_at,body,status)
     SELECT ${thread},${id},'610001',${connection},n::text,'610001',now()+interval '1 minute','Later synthetic message','History'
     FROM generate_series(200,250) n`;
   await page.goto('/approvals');
   await expect(page.getByText('Private browser fixture question')).toHaveCount(0);
   await page
-    .getByRole('link', { name: 'Review private X DM reply for DM browser fixture' })
+    .getByRole('link', { name: 'DM browser fixture wants to answer a private message on X' })
     .click();
   await expect(page.getByRole('heading', { name: 'X DMs · @fixture_inbox' })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });

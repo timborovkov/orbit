@@ -42,14 +42,14 @@ test('private agent pictures survive RustFS restart, preserve edits and support 
       })
       .click();
     await page.getByLabel(/^Name/).fill(name);
-    await page.getByRole('button', { name: 'Create shadow agent' }).click();
+    await page.getByRole('button', { name: 'Create agent', exact: true }).click();
     await expect(page.getByRole('dialog')).not.toBeVisible();
     await page.waitForURL(/\/agents\//);
     await page.goto('/');
   }
   await page.getByRole('link', { name: 'John', exact: true }).click();
   await expect(page).toHaveURL(/\/agents\//);
-  await openWorkspaceTab(page, 'Configuration');
+  await openWorkspaceTab(page, 'Brief');
   await expect(page.getByRole('button', { name: 'Upload picture' })).toBeEnabled();
   await page
     .getByLabel('Personality', { exact: true })
@@ -136,7 +136,7 @@ test('private agent pictures survive RustFS restart, preserve edits and support 
   await page.goto('/');
   await expect(page.getByRole('img', { name: 'John profile picture' })).toBeVisible();
   await page.getByRole('link', { name: 'John', exact: true }).click();
-  await openWorkspaceTab(page, 'Configuration');
+  await openWorkspaceTab(page, 'Brief');
   await page.getByRole('button', { name: 'Remove picture' }).click();
   await expect(page.getByText('Picture removed.', { exact: true })).toBeVisible();
   expect((await page.request.get(picturePath)).status()).toBe(404);
