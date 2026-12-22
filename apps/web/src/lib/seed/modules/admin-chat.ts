@@ -1,7 +1,7 @@
 import { configurationProposals } from '@/lib/schema';
 import { demoTime } from '@/lib/seed/clock';
 import { seedConversation } from '@/lib/seed/conversation';
-import { DEMO_AGENTS, DEMO_CONFIGS, DEMO_RUNS } from '@/lib/seed/ids';
+import { DEMO_AGENTS, DEMO_CONFIGS } from '@/lib/seed/ids';
 import type { SeedModule } from '@/lib/seed/types';
 
 const sessionId = '00000000-0000-4000-a200-0000000000ac';
@@ -30,7 +30,7 @@ export const adminChatModule: SeedModule = {
         key: 'orbit-demo:question',
         source: 'administrator',
         type: 'message',
-        body: `Why was the demo request in run ${DEMO_RUNS.johnSucceeded} relevant?`,
+        body: 'Why was the demo request about control centres relevant?',
       },
       'The team said they were evaluating agent control centres and asked for a demo that week. Those were concrete signs of buying intent. To focus on these requests, I suggest giving explicit demo requests priority under Who to respond to.',
     );

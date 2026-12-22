@@ -135,7 +135,9 @@ function LogEvent({ event, administrator }: { event: SessionLogEvent; administra
     <Message from="user">
       <MessageContent>
         <p className="flex flex-wrap items-baseline gap-x-2">
-          <strong>{event.source === 'administrator' ? administrator : 'From outside'}</strong>
+          <strong>
+            {event.source === 'administrator' ? administrator : (event.from ?? 'From outside')}
+          </strong>
           <span className="muted text-xs">
             {event.type !== 'message' && event.type !== 'test.event' && `${words(event.type)} · `}
             <Moment at={event.at} />
