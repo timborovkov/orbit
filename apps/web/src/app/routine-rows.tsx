@@ -6,10 +6,14 @@ import { ArrowRight } from 'lucide-react';
 
 import { saveRoutine } from '@/actions/routines';
 import { type AbilityChoice, type AbilityOption, AbilityRow } from '@/app/ability-row';
-import { type AgentRoutine, type AgentRoutinesInput, problemHref } from '@/app/agent-routines';
+import {
+  type AgentRoutine,
+  type AgentRoutinesInput,
+  problemHref,
+  type RoutineNext,
+} from '@/app/agent-routines';
 import { Moment } from '@/app/moment';
 import { AskRoutine, ChangeScheduleTime } from '@/app/routine-actions';
-import { RoutineLine } from '@/app/routine-links';
 import { RareRoutineSettings, RoutineSettings } from '@/app/routine-settings';
 import { routineValues } from '@/app/routine-values';
 import { ScheduleDialog } from '@/app/schedule-dialog';
@@ -258,6 +262,16 @@ function NextPosts({
         )}
       </div>
     </div>
+  );
+}
+
+/** The answer to “what happens next?” in one line. */
+function RoutineLine({ line }: { line: RoutineNext }) {
+  if (typeof line === 'string') return line;
+  return (
+    <>
+      Reminded <Moment at={line.at} as="sentence" />
+    </>
   );
 }
 

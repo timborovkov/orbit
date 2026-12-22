@@ -27,7 +27,9 @@ async function signIn(page: Page) {
 async function createAgent(page: Page, name: string) {
   await openNewAgent(page);
   await page.getByLabel(/^Name/).fill(name);
-  await page.getByLabel(/^Mission/).fill('Operate within budgets and lifecycle controls.');
+  await page
+    .getByLabel('What should it do?')
+    .fill('Operate within budgets and lifecycle controls.');
   await page.getByRole('button', { name: 'Create agent', exact: true }).click();
   await expect(page.getByRole('dialog')).not.toBeVisible();
   await page.waitForURL(/\/agents\//);
@@ -192,11 +194,22 @@ test('administrators control independent spend caps, consent and proposal review
 
   await page.reload();
   await openAgentPlace(page, 'needs you');
-  const proposals = page.getByRole('list', { name: 'Requests, waiting ones first' });
-  const toApprove = proposals.getByRole('listitem').filter({ hasText: 'First fixture' });
+  const needsYou = page.getByRole('region', { name: 'Needs you' });
+  const toApprove = needsYou.getByRole('article').filter({ hasText: 'First fixture' });
   await toApprove.getByRole('button', { name: 'Approve', exact: true }).click();
-  await expect(toApprove.getByText('Approved', { exact: true })).toBeVisible();
-  const toReject = proposals.getByRole('listitem').filter({ hasText: 'Second fixture' });
+  await expect(toApprove).toHaveCount(0);
+  const toReject = needsYou.getByRole('article').filter({ hasText: 'Second fixture' });
   await toReject.getByRole('button', { name: 'Reject', exact: true }).click();
-  await expect(toReject.getByText('Rejected', { exact: true })).toBeVisible();
+  await expect(toReject).toHaveCount(0);
+  expect(
+    await sql`SELECT idempotency_key AS key, review_status AS status FROM action_intents ORDER BY key`,
+  ).toEqual([
+    { key: 'accept-fixture', status: 'approved' },
+    { key: 'reject-fixture', status: 'rejected' },
+  ]);
+  await page.goto('/approvals');
+  await page.getByRole('radio', { name: 'Decided' }).click();
+  const decided = page.getByRole('list', { name: 'Decisions' }).getByRole('listitem');
+  await expect(decided.filter({ hasText: 'Approved' })).toHaveCount(1);
+  await expect(decided.filter({ hasText: 'Rejected' })).toHaveCount(1);
 });

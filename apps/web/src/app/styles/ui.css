@@ -1324,49 +1324,13 @@ input[type='checkbox']:not([aria-hidden='true']):disabled {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-.routine-links,
 .decisions {
   margin: 0;
   padding: 0;
   list-style: none;
 }
-.routine-dot {
-  width: 8px;
-  height: 8px;
-  margin-top: 7px;
-  border: 1.5px solid var(--control-border);
-  border-radius: 50%;
-}
-[data-tone='on'] .routine-dot {
-  border-color: var(--workspace-accent);
-  background: var(--workspace-accent);
-}
-[data-tone='problem'] .routine-dot {
-  border-color: var(--danger);
-  background: var(--danger);
-}
-.routine-links a > span:nth-child(2) {
-  display: grid;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.routine-links strong {
-  font-size: 0.875rem;
-  font-weight: 500;
-  line-height: 1.5;
-}
-.routine-links small {
-  color: var(--muted);
-  font-size: 0.8125rem;
-  line-height: 1.45;
-}
 [data-tone='problem'] small {
   color: var(--danger);
-}
-@media (hover: hover) and (pointer: fine) {
-  .routine-links a:hover {
-    background: var(--subtle);
-  }
 }
 .setting-dialog[data-slot='dialog-content'] {
   max-height: calc(100dvh - 3rem);
@@ -1445,16 +1409,3 @@ input[type='checkbox']:not([aria-hidden='true']):disabled {
 }
 
 /* Routines and plans as links from other pages. */
-.routine-links li + li {
-  border-top: 1px solid var(--border);
-}
-.routine-links a {
-  display: grid;
-  grid-template-columns: 8px minmax(0, 1fr) auto;
-  gap: 12px;
-  padding: 10px 20px;
-}
-.routine-links svg {
-  align-self: center;
-  color: var(--muted);
-}

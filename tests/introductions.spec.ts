@@ -301,9 +301,7 @@ test('Maya’s introduction waits for both people and revocation blocks an appro
   ).toEqual([]);
 
   await page.getByRole('link', { name: 'View in Approvals' }).click();
-  const draft = page
-    .locator('li.approvals-card')
-    .filter({ hasText: 'Hello Alex Chen and Priya Patel' });
+  const draft = page.getByRole('article').filter({ hasText: 'Hello Alex Chen and Priya Patel' });
   await expect(
     draft.getByRole('heading', { name: 'Maya wants to introduce Alex Chen and Priya Patel' }),
   ).toBeVisible();
@@ -312,8 +310,15 @@ test('Maya’s introduction waits for both people and revocation blocks an appro
   await expect(draft.getByRole('link', originalPost)).toHaveAttribute('target', '_blank');
   await expect(draft.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
   await draft.getByRole('button', { name: 'Approve', exact: true }).click();
-  await expect(draft.getByText('Approved', { exact: true })).toBeVisible();
-  await draft.getByRole('link', { name: 'What each person agreed to' }).click();
+  await expect(draft).toHaveCount(0);
+  await page.getByRole('radio', { name: 'Decided' }).click();
+  const decided = page
+    .getByRole('list', { name: 'Decisions' })
+    .getByRole('listitem')
+    .filter({ hasText: 'Maya wanted to introduce Alex Chen and Priya Patel' });
+  await expect(decided.getByText('Approved', { exact: true })).toBeVisible();
+  await decided.locator('summary').first().click();
+  await decided.getByRole('link', { name: 'What each person agreed to' }).click();
   await expect(page.getByText('Approved draft', { exact: true })).toBeVisible();
 
   await alex.getByLabel('Evidence reference').fill('Alex withdrew permission after approval.');
@@ -333,15 +338,11 @@ test('Maya’s introduction waits for both people and revocation blocks an appro
   await expect(grant).toBeEnabled();
   await grant.click();
   await expect(grant).toBeChecked();
-  await page.goto(agentLinks.today(DEMO_AGENTS.maya, 'needs-you'));
-  const proposalReview = page
-    .getByRole('region', { name: 'Approvals' })
-    .getByRole('listitem')
-    .filter({ has: page.getByRole('link', { name: 'What each person agreed to' }) });
-  await expect(proposalReview.getByRole('link', originalPost)).toHaveAttribute(
-    'href',
-    originalPostHref,
-  );
+  // What was decided keeps showing what it rested on.
+  await page.goto(`/approvals?agent=${DEMO_AGENTS.maya}`);
+  await page.getByRole('radio', { name: 'Decided' }).click();
+  await decided.locator('summary').first().click();
+  await expect(decided.getByRole('link', originalPost)).toHaveAttribute('href', originalPostHref);
 });
 
 test('the same visible addresses, subject and body appear in consent and read-only approval', async ({
@@ -397,8 +398,8 @@ test('the same visible addresses, subject and body appear in consent and read-on
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.getByRole('link', { name: 'View in Approvals' }).click();
-  const draft = page.locator('li.approvals-card').filter({ hasText: to });
-  await expect(draft.getByText(subject, { exact: true })).toBeVisible();
+  const draft = page.getByRole('article').filter({ hasText: addresses.join(', ') });
+  await expect(draft.getByText(subject.replace('Subject ', ''), { exact: true })).toBeVisible();
   expect(await draft.locator('blockquote').textContent()).toBe(body);
   await expect(draft.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
   await expect(draft.getByRole('button', { name: 'Approve', exact: true })).toBeDisabled();

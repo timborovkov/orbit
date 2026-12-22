@@ -130,7 +130,7 @@ export const getConversationViews = cache(async function getConversationViews(id
 });
 
 /** The version the agent works with, when that is not simply its newest one. */
-export const getRunningVersion = cache(async function getRunningVersion(id: string) {
+async function getRunningVersion(id: string) {
   const pinned = (await getAgent(id))?.agent.pinnedConfigurationId;
   if (!pinned) return;
   const [running] = await db()
@@ -138,7 +138,7 @@ export const getRunningVersion = cache(async function getRunningVersion(id: stri
     .from(configurations)
     .where(eq(configurations.id, pinned));
   return running?.version;
-});
+}
 
 /** What the header and the tabs of every page of an agent show. */
 export async function getAgentHeader(id: string) {

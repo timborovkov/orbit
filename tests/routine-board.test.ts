@@ -214,13 +214,13 @@ test('an approval shows the post it answers and the log entry it came from', asy
     expect((await listAgentReviews(other)).at(0)?.sourcePost?.author).toBe('@asker');
 
     const listed = async () => (await getAgentDirectory()).team.find(({ id }) => id === other);
-    expect(await listed()).toMatchObject({ problem: null, lastWorkedAt: null });
+    expect(await listed()).toMatchObject({ problem: null, work: { status: 'sleeping' } });
     await sql`INSERT INTO session_entries(session_id,seq,kind,message)
       VALUES(${mission},12,'assistant','{"role":"assistant","content":"Done."}')`;
     await sql`UPDATE agent_sessions SET last_error='The model did not answer.', status='awake' WHERE id=${mission}`;
     expect(await listed()).toMatchObject({
       problem: 'The model did not answer.',
-      lastWorkedAt: expect.any(Date),
+      work: { status: 'awake' },
     });
     expect((await getAgentUsage(other)).usage.activeRuns).toBe(1);
   } finally {

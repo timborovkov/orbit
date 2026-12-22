@@ -30,12 +30,26 @@ export default async function AdminChatPage({
   const now = new Date().toISOString();
   const enabled = canStartSession(chat.lifecycle);
   return (
-    <main className="workspace-main admin-chat-main space-y-5" id="main" tabIndex={-1}>
+    <main className="workspace-main conversation-page" id="main" tabIndex={-1}>
       <PageHeading
         title={`Chat with ${chat.name}`}
-        description="Ask about decisions or settings. Replies count towards its spending limits."
         trail={[{ href: agentLinks.today(id), label: chat.name }]}
       />
+      {(chat.older || older) && (
+        <nav aria-label="Conversation pages" className="conversation-pages">
+          {chat.older && (
+            <Link
+              href={agentLinks.chat(id, {
+                session: chat.older.sessionId,
+                before: chat.older.before,
+              })}
+            >
+              Older messages
+            </Link>
+          )}
+          {older && <Link href={agentLinks.chat(id)}>Latest messages</Link>}
+        </nav>
+      )}
       <Clock now={now}>
         <AdminConversation
           key={`${id}-${older?.sessionId ?? ''}-${older?.before ?? ''}-${runId ?? ''}`}
@@ -51,28 +65,8 @@ export default async function AdminChatPage({
       </Clock>
       {!older && !enabled && (
         <p className="run-notice">
-          This agent is {chat.lifecycle}. Resume it from its status to continue chatting.
+          {chat.name} is {chat.lifecycle}. Resume it from its status to go on talking.
         </p>
-      )}
-      {(chat.older || older) && (
-        <nav aria-label="Conversation pages" className="flex gap-4">
-          {chat.older && (
-            <Link
-              className="person-source-link"
-              href={agentLinks.chat(id, {
-                session: chat.older.sessionId,
-                before: chat.older.before,
-              })}
-            >
-              Older messages
-            </Link>
-          )}
-          {older && (
-            <Link className="person-source-link" href={agentLinks.chat(id)}>
-              Latest messages
-            </Link>
-          )}
-        </nav>
       )}
     </main>
   );

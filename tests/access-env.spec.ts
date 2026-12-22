@@ -34,7 +34,7 @@ test('Access tab shows environment default and agent override without revealing 
   await openNewAgent(page);
   await page.getByRole('radio', { name: 'Something else', exact: true }).check();
   await page.getByLabel(/^Name/).fill('Env Default Agent');
-  await page.getByLabel(/^Mission/).fill('Use the server OpenRouter key by default.');
+  await page.getByLabel('What should it do?').fill('Use the server OpenRouter key by default.');
   await page.getByRole('button', { name: 'Create agent', exact: true }).click();
   await expect(page.getByRole('dialog')).not.toBeVisible();
   await expect(page).toHaveURL(/\/agents\//);
