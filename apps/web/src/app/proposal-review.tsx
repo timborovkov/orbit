@@ -35,7 +35,7 @@ export function ProposalReview({
             : `${waiting} ${waiting === 1 ? 'request is' : 'requests are'} waiting for your yes or no.`}
         </p>
         <nav className="history-shortcuts" aria-label="Related approvals">
-          <Link href={agentLinks.abilities(agentId, 'approvals')}>Choose what it asks about</Link>
+          <Link href={agentLinks.abilities(agentId)}>Choose what it asks about</Link>
           <Link href={`/approvals?agent=${agentId}`}>Decide several at once</Link>
         </nav>
       </div>

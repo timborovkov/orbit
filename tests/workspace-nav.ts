@@ -17,7 +17,6 @@ const places = {
   x: (id: string) => agentLinks.abilities(id, 'x'),
   email: (id: string) => agentLinks.abilities(id, 'email'),
   browser: (id: string) => agentLinks.abilities(id, 'browser'),
-  'approval rules': (id: string) => agentLinks.abilities(id, 'approvals'),
   research: (id: string) => agentLinks.abilities(id, 'research'),
   people: (id: string) => agentLinks.abilities(id, 'people'),
   'connected tools': (id: string) => agentLinks.abilities(id, 'tools'),

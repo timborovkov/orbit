@@ -297,7 +297,7 @@ test('records a lost provider job and confirms provider cancellation after grant
   const cancelProvider = mockProvider(requests, 'cancel');
   await use(scope, cancelProvider, ['web_crawl', { url: 'https://1.1.1.1/docs' }]);
   await work('cancel-worker', cancelProvider);
-  await persistWebResearchAccess(actor, scope.agentId, [], [], { queries: [], sources: [] });
+  await persistWebResearchAccess(actor, scope.agentId, { tools: { [WEB_CRAWL]: false } });
   await work('cancel-worker', cancelProvider);
   await work('cancel-worker', cancelProvider);
   expect(requests).toEqual([

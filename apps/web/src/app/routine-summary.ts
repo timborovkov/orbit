@@ -124,6 +124,7 @@ export function routineState(
     summary,
     problem: choice === 'off' ? undefined : missing(routine.id, choice !== 'read', xAccount),
     held,
+    byHand,
   };
 }
 export type RoutineState = ReturnType<typeof routineState>;

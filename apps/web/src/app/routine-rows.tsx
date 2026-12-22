@@ -1,26 +1,25 @@
+import type { ReactNode } from 'react';
+
 import Link from 'next/link';
 
 import { ArrowRight } from 'lucide-react';
 
-import { saveChannelGrant, saveFeedGrant } from '@/actions/policy';
+import { saveRoutine } from '@/actions/routines';
+import { type AbilityChoice, type AbilityOption, AbilityRow } from '@/app/ability-row';
 import { type AgentRoutine, type AgentRoutinesInput, problemHref } from '@/app/agent-routines';
 import { Moment } from '@/app/moment';
-import { type PostSlot, PostWeek } from '@/app/post-week';
 import { AskRoutine, ChangeScheduleTime } from '@/app/routine-actions';
-import { RoutineBrowser, type RoutineEntry } from '@/app/routine-browser';
 import { RoutineLine } from '@/app/routine-links';
-import { type ModeOption, RoutineMode } from '@/app/routine-mode';
-import { RoutineSettings } from '@/app/routine-settings';
+import { RareRoutineSettings, RoutineSettings } from '@/app/routine-settings';
 import { routineValues } from '@/app/routine-values';
 import { ScheduleDialog } from '@/app/schedule-dialog';
-import { SettingSwitch } from '@/app/setting-switch';
 import { ExternalLink } from '@/components/external-link';
 import { agentLinks } from '@/lib/agent-links';
+import type { FormValues } from '@/lib/form-values';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
-import { laterTimes, type Outcome, outcomeLabels } from '@/lib/routine-plan';
+import { type Outcome, outcomeLabels } from '@/lib/routine-plan';
 import { agentTimeZone } from '@/lib/runtime/agent-clock';
 import type { channelRoutines } from '@/lib/runtime/channels/registry';
-import { EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
 import {
   EMAIL_REPLY_ROUTINE,
   X_DISCOVERY_ROUTINE,
@@ -38,47 +37,39 @@ import { plainTextSnippet } from '@/lib/text/plain-snippet';
 type XAccount = Awaited<ReturnType<typeof getXReplyConnection>>;
 type Routine = ReturnType<typeof channelRoutines>[number];
 
-interface PendingDraft {
+export interface PendingDraft {
   id: string;
   actionType: string;
   draft: string | null;
   createdAt: Date;
 }
 
-interface WorkbenchInput extends AgentRoutinesInput {
+export interface RoutineRowsInput extends AgentRoutinesInput {
   agentId: string;
   agentName: string;
   version: number;
   drafts: PendingDraft[];
 }
 
-function modeOptions(routine: Routine, mailbox: boolean): ModeOption[] {
-  const off = { value: 'off', label: 'Off', hint: 'It leaves this alone.' } as const;
-  if (routine.id === EMAIL_REPLY_ROUTINE && !mailbox) return [off];
-  if (routine.id === followingRoutine)
-    return [off, { value: 'ask', label: 'Ask me first', hint: 'You approve every change.' }];
-  const thing = routine.publication ? 'post' : 'reply';
+function modeOptions(
+  { routine, state: { byHand } }: AgentRoutine,
+  mailbox: boolean,
+): AbilityOption[] {
+  const off = { value: 'off', label: 'Off' };
+  const ask = { value: 'ask', label: 'Ask me first' };
+  if (routine.id === followingRoutine) return [off, ask];
+  // Its address decides whether it gets mail at all.
+  if (routine.id === EMAIL_REPLY_ROUTINE && !mailbox) return [];
   return [
-    // Its address decides whether it gets mail at all.
     ...(routine.id === EMAIL_REPLY_ROUTINE ? [] : [off]),
-    ...(routine.trigger === 'inbound'
-      ? [
-          {
-            value: 'read' as const,
-            label: 'Only read',
-            hint: 'It keeps the messages in Inbox and never answers.',
-          },
-        ]
-      : []),
-    {
-      value: 'ask',
-      label: 'Ask me first',
-      hint: `It writes each ${thing} and waits for your yes.`,
-    },
+    ...(routine.trigger === 'inbound' ? [{ value: 'read', label: 'Only read' }] : []),
+    ask,
     {
       value: 'auto',
       label: 'By itself',
-      hint: `It ${routine.publication ? 'publishes' : 'replies'} without asking once the agent is live.`,
+      // Nothing it writes leaves while the administrator posts the replies.
+      disabled: byHand,
+      confirm: `It ${routine.publication ? 'publishes' : 'replies'} without asking once the agent is live.`,
     },
   ];
 }
@@ -108,16 +99,16 @@ const steps: Record<string, Step[]> = {
 
 function WeekFlow({ routineId, week }: { routineId: string; week: RoutineWeek }) {
   return (
-    <section className="routine-section" aria-label="The last 7 days">
+    <section className="ability-section" aria-label="The last 7 days">
       <h3>The last 7 days</h3>
-      <ol className="routine-flow">
+      <dl className="week-counts">
         {steps[routineId]?.map(([count, name]) => (
-          <li key={count}>
-            <strong>{week[count]}</strong>
-            <span>{name}</span>
-          </li>
+          <div key={count}>
+            <dt>{name}</dt>
+            <dd>{week[count]}</dd>
+          </div>
         ))}
-      </ol>
+      </dl>
       {week.filtered > 0 && <p className="muted">{week.filtered} never reached it.</p>}
     </section>
   );
@@ -200,111 +191,73 @@ function WaitingDrafts({ agentId, drafts }: { agentId: string; drafts: WaitingDr
   );
 }
 
-function postSlots(
-  agentId: string,
-  board: RoutineBoard,
-  schedules: Schedule[],
-  timeZone: string,
-  now: Date,
-): PostSlot[] {
-  const until = new Date(now.getTime() + 5 * 86_400_000);
-  const slot = (at: Date, state: PostSlot['state'], id: string, href?: string) => ({
-    id,
-    at: at.toISOString(),
-    state,
-    href,
-  });
-  return [
-    ...board.published
-      .toReversed()
-      .flatMap(({ id, sentAt, runId }) =>
-        sentAt
-          ? [slot(sentAt, 'sent', id, runId ? agentLinks.run(agentId, runId) : undefined)]
-          : [],
-      ),
-    ...schedules.flatMap(({ id, nextAt, cadence }) => [
-      slot(nextAt, 'planned', id),
-      ...laterTimes(nextAt, cadence, timeZone, until).map((at) =>
-        slot(at, 'likely', `${id}:${at.toISOString()}`),
-      ),
-    ]),
-  ];
-}
-
 function NextPosts({
   agentId,
   agentName,
   entry: { state, schedules },
-  board,
   timeZone,
-  now,
 }: {
   agentId: string;
   agentName: string;
   entry: AgentRoutine;
-  board: RoutineBoard;
   timeZone: string;
-  now: Date;
 }) {
   const next = schedules.at(0);
   return (
-    <>
-      <div className="routine-next">
-        <div>
-          <p className="routine-next-time">
-            {next ? (
-              <>
-                <Moment at={next.nextAt.toISOString()} />{' '}
-                <span className="muted">
-                  <Moment at={next.nextAt.toISOString()} as="due" />
-                </span>
-              </>
-            ) : (
-              'When it sees a good moment'
-            )}
-          </p>
-          <p className="muted">
-            {next
-              ? `It is reminded to post then, and ${state.choice === 'ask' || state.held ? 'asks for your yes' : 'publishes by itself'}. It skips the time if it has nothing worth saying.`
-              : 'It chooses its own times. Add a reminder if you want posts at a fixed time.'}{' '}
-            {next && (
-              <Link className="person-source-link" href={agentLinks.today(agentId, 'reminders')}>
-                Change the schedule
-              </Link>
-            )}
-          </p>
-        </div>
-        <div className="routine-next-actions">
-          {!state.problem && (
-            <AskRoutine
-              agentId={agentId}
-              label="Ask for a post now"
-              text="Please write a post for X now, if you have something worth saying."
-            />
+    <div className="routine-next">
+      <div>
+        <p className="routine-next-time">
+          {next ? (
+            <>
+              <Moment at={next.nextAt.toISOString()} />{' '}
+              <span className="muted">
+                <Moment at={next.nextAt.toISOString()} as="due" />
+              </span>
+            </>
+          ) : (
+            'When it sees a good moment'
           )}
-          {!next && (
-            <ScheduleDialog
-              agentId={agentId}
-              agentName={agentName}
-              timeZone={timeZone}
-              routineId={X_PUBLISH_ROUTINE}
-              text="Write a post for X if you have something worth saying."
-            >
-              Add a reminder
-            </ScheduleDialog>
+        </p>
+        <p className="muted">
+          {next
+            ? `It is reminded to post then, and ${state.choice === 'ask' || state.held ? 'asks for your yes' : 'publishes by itself'}. It skips the time if it has nothing worth saying.`
+            : 'It chooses its own times. Add a reminder if you want posts at a fixed time.'}{' '}
+          {next && (
+            <Link className="person-source-link" href={agentLinks.today(agentId, 'reminders')}>
+              Change the schedule
+            </Link>
           )}
-          {next?.owner === 'administrator' && (
-            <ChangeScheduleTime
-              key={next.nextAt.toISOString()}
-              agentId={agentId}
-              scheduleId={next.id}
-              at={next.nextAt.toISOString()}
-            />
-          )}
-        </div>
+        </p>
       </div>
-      <PostWeek slots={postSlots(agentId, board, schedules, timeZone, now)} />
-    </>
+      <div className="routine-next-actions">
+        {!state.problem && (
+          <AskRoutine
+            agentId={agentId}
+            label="Ask for a post now"
+            text="Please write a post for X now, if you have something worth saying."
+          />
+        )}
+        {!next && (
+          <ScheduleDialog
+            agentId={agentId}
+            agentName={agentName}
+            timeZone={timeZone}
+            routineId={X_PUBLISH_ROUTINE}
+            text="Write a post for X if you have something worth saying."
+          >
+            Add a reminder
+          </ScheduleDialog>
+        )}
+        {next?.owner === 'administrator' && (
+          <ChangeScheduleTime
+            key={next.nextAt.toISOString()}
+            agentId={agentId}
+            scheduleId={next.id}
+            at={next.nextAt.toISOString()}
+          />
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -411,14 +364,14 @@ function ProblemNote({ agentId, entry }: { agentId: string; entry: AgentRoutine 
   const { routine, state } = entry;
   if (state.held)
     return (
-      <p className="routine-note">
+      <p className="ability-note">
         It still asks first, because every {routine.publication ? 'post' : 'reply'} in this
         workspace needs a yes. <Link href="/settings">Change it in Settings</Link>.
       </p>
     );
   if (!state.problem) return null;
   return (
-    <div className="routine-note" data-tone="problem">
+    <div className="ability-note" data-problem>
       <p>{state.problem}.</p>
       <Link className="text-action" href={problemHref(agentId, entry)}>
         Fix it <ArrowRight size={14} aria-hidden="true" />
@@ -432,7 +385,7 @@ const number = new Intl.NumberFormat('en');
 function Published({ agentId, board }: { agentId: string; board: RoutineBoard }) {
   if (!board.published.length) return null;
   return (
-    <section className="routine-section" aria-label="Published posts">
+    <section className="ability-section" aria-label="Published posts">
       <h3>Published</h3>
       <ul className="published-posts" role="list">
         {board.published.slice(0, 6).map((post) => {
@@ -508,18 +461,16 @@ function NextSection({
   entry,
   input: { agentId, agentName, lifecycle, config, xAccount, board, emailAddress },
   drafts,
-  now,
 }: {
   entry: AgentRoutine;
-  input: WorkbenchInput;
+  input: RoutineRowsInput;
   drafts: WaitingDraft[];
-  now: Date;
 }) {
   const { routine, state } = entry;
   const on = state.choice !== 'off';
   const delayed = on ? board.delayed.filter((reply) => reply.routine === routine.id) : [];
   return (
-    <section className="routine-section" aria-label="Next">
+    <section className="ability-section" aria-label="Next">
       <h3>Next</h3>
       {on && !canAcceptBackgroundWork(lifecycle) && (
         <p className="muted">
@@ -536,9 +487,7 @@ function NextSection({
             agentId={agentId}
             agentName={agentName}
             entry={entry}
-            board={board}
             timeZone={agentTimeZone(config)}
-            now={now}
           />
         ) : (
           <NextWork
@@ -559,27 +508,19 @@ function NextSection({
   );
 }
 
-function RoutineDetail({
+function RoutinePanel({
   entry,
   input,
-  now,
+  values,
+  drafts,
 }: {
   entry: AgentRoutine;
-  input: WorkbenchInput;
-  now: Date;
+  input: RoutineRowsInput;
+  values: FormValues;
+  drafts: WaitingDraft[];
 }) {
-  const { agentId, config, version, xAccount, board } = input;
+  const { agentId, config, xAccount, board } = input;
   const { routine, state } = entry;
-  const { connection } = xAccount;
-  const enabledTools = new Set(input.enabledTools);
-  const values = routineValues({
-    agentId,
-    version,
-    routine,
-    state,
-    config,
-    enabledTools,
-  });
   const on = state.choice !== 'off';
   const publishing = routine.id === X_PUBLISH_ROUTINE;
   const week = board.weeks.get(routine.id);
@@ -587,178 +528,109 @@ function RoutineDetail({
   const decided = week?.recent.filter(
     ({ outcome }) => outcome !== 'review' && !(publishing && outcome === 'sent'),
   );
-  const drafts = routineDrafts(routine, input.drafts, week);
-  const heading = `routine-${routine.id}-heading`;
+  const settings = { agentId, routine, state, config, connection: xAccount.connection, values };
   return (
-    <article className="routine-detail" aria-labelledby={heading}>
-      <header>
-        <h2 id={heading}>{state.title}</h2>
-        <p className="muted">{state.description}</p>
-        <RoutineMode
-          title={state.title}
-          choice={state.choice}
-          options={modeOptions(routine, input.emailAddress !== undefined)}
-          values={values}
-        />
-        <ProblemNote agentId={agentId} entry={entry} />
-      </header>
-      {(on || drafts.length > 0) && (
-        <NextSection entry={entry} input={input} drafts={drafts} now={now} />
-      )}
-      <section className="routine-section" aria-label="How it works">
+    <>
+      <ProblemNote agentId={agentId} entry={entry} />
+      {(on || drafts.length > 0) && <NextSection entry={entry} input={input} drafts={drafts} />}
+      <section className="ability-section" aria-label="How it works">
         <h3>How it works</h3>
-        <RoutineSettings
-          agentId={agentId}
-          routine={routine}
-          state={state}
-          config={config}
-          connection={connection}
-          values={values}
-        />
+        <RoutineSettings {...settings} />
+        <RareRoutineSettings {...settings} />
         {routine.id === followingRoutine && (
           <Link className="person-source-link" href={agentLinks.following(agentId)}>
             See who it follows
           </Link>
         )}
       </section>
-      {week ? (
-        <>
-          <WeekFlow routineId={routine.id} week={week} />
-          {Boolean(decided?.length) && (
-            <section className="routine-section" aria-label="What it decided">
-              <h3>{publishing ? 'Posts it did not publish' : 'What it decided'}</h3>
-              <ul className="decisions" role="list">
-                {decided?.map((item) => (
-                  <Decision
-                    key={item.id}
-                    agentId={agentId}
-                    item={item}
-                    readOnly={state.choice === 'read'}
-                  />
-                ))}
-              </ul>
-            </section>
-          )}
-        </>
+      {week && <WeekFlow routineId={routine.id} week={week} />}
+      {decided?.length ? (
+        <section className="ability-section" aria-label="What it decided">
+          <h3>{publishing ? 'Posts it did not publish' : 'What it decided'}</h3>
+          <ul className="decisions" role="list">
+            {decided.map((item) => (
+              <Decision
+                key={item.id}
+                agentId={agentId}
+                item={item}
+                readOnly={state.choice === 'read'}
+              />
+            ))}
+          </ul>
+        </section>
       ) : (
-        on && (
-          <section className="routine-section" aria-label="What it decided">
-            <h3>What it decided</h3>
-            <p className="muted">
-              Nothing in the last 7 days. What it reads and why it answers or not shows here.
-            </p>
-          </section>
-        )
+        on && !week && <p className="muted">Nothing in the last 7 days.</p>
       )}
       {publishing && <Published agentId={agentId} board={board} />}
-    </article>
+    </>
   );
 }
 
-function TimelineDetail({
-  agentId,
-  on,
-  connected,
-}: {
-  agentId: string;
-  on: boolean;
-  connected: boolean;
-}) {
-  return (
-    <article className="routine-detail" aria-labelledby="routine-timeline-heading">
-      <header>
-        <h2 id="routine-timeline-heading">Read the home timeline</h2>
-        <p className="muted">
-          It may scroll the account’s own feed, so it knows what people are talking about.
-        </p>
-      </header>
-      <div className="setting-list">
-        <SettingSwitch
-          action={saveFeedGrant}
-          fields={{ agentId, type: 'social.feed' }}
-          enabled={on}
-          title="Read its home timeline"
-          description={on && !connected ? 'Needs an X account.' : 'It looks when it wants to.'}
-        />
-      </div>
-    </article>
-  );
+const sentName: Record<string, [one: string, many: string]> = {
+  [X_PUBLISH_ROUTINE]: ['post', 'posts'],
+  [followingRoutine]: ['change', 'changes'],
+};
+
+/** The one thing worth knowing about a routine without opening it. */
+function rowLine(
+  { routine, state, line }: AgentRoutine,
+  lifecycle: AgentRoutinesInput['lifecycle'],
+  waiting: number,
+  sent = 0,
+): ReactNode {
+  if (state.choice === 'off') return undefined;
+  if (state.problem) return state.problem;
+  if (waiting) return `${waiting} waiting for your yes`;
+  if (state.held) return 'Asks first, as this workspace requires';
+  if (!canAcceptBackgroundWork(lifecycle)) return <RoutineLine line={line} />;
+  if (state.byHand) return 'You post the replies';
+  if (sent) {
+    const [one, many] = sentName[routine.id] ?? ['reply', 'replies'];
+    return `${sent} ${sent === 1 ? one : many} this week`;
+  }
+  return <RoutineLine line={line} />;
 }
 
-function IntroductionsDetail({ agentId, on }: { agentId: string; on: boolean }) {
-  return (
-    <article className="routine-detail" aria-labelledby="routine-introductions-heading">
-      <header>
-        <h2 id="routine-introductions-heading">Introduce people</h2>
-        <p className="muted">
-          It connects two people by email when both agreed and it makes sense for them.
-        </p>
-      </header>
-      <div className="setting-list">
-        <SettingSwitch
-          action={saveChannelGrant}
-          fields={{ agentId, type: EMAIL_INTRODUCTION_ACTION }}
-          enabled={on}
-          title="Introduce people by email"
-          description={
-            <>
-              Once both people agreed. You approve each email.{' '}
-              <Link className="person-source-link" href={agentLinks.abilities(agentId, 'people')}>
-                Who it may introduce
-              </Link>
-            </>
-          }
-        />
-      </div>
-    </article>
-  );
-}
-
-/** What the agent does on its own: when, how it went, and every setting of it. */
-export function RoutineWorkbench({
+/** The kinds of work the agent does on its own, one row each. */
+export function RoutineRows({
   routines,
-  renderedAt,
   ...input
-}: WorkbenchInput & { routines: AgentRoutine[]; renderedAt: string }) {
-  const { agentId, xAccount } = input;
-  const now = new Date(renderedAt);
-  const tools = new Set(input.enabledTools);
-  const reading = tools.has('social.feed');
-  const introducing = tools.has(EMAIL_INTRODUCTION_ACTION);
-  const entries: RoutineEntry[] = routines.map((entry) => ({
-    id: entry.routine.id,
-    group: entry.routine.id === EMAIL_REPLY_ROUTINE ? 'Email' : 'X',
-    title: entry.state.title,
-    line: <RoutineLine line={entry.line} />,
-    tone: entry.tone,
-    content: <RoutineDetail entry={entry} input={input} now={now} />,
-  }));
-  const timeline: RoutineEntry = {
-    id: 'timeline',
-    group: 'X',
-    title: 'Read the home timeline',
-    line: !reading ? 'Off' : xAccount.connection ? 'When it wants to' : 'Needs an X account',
-    tone: !reading ? 'off' : xAccount.connection ? 'on' : 'problem',
-    content: (
-      <TimelineDetail agentId={agentId} on={reading} connected={Boolean(xAccount.connection)} />
-    ),
-  };
-  const introductions: RoutineEntry = {
-    id: 'introductions',
-    group: 'Email',
-    title: 'Introduce people',
-    line: introducing ? 'You approve each one' : 'Off',
-    tone: introducing ? 'on' : 'off',
-    content: <IntroductionsDetail agentId={agentId} on={introducing} />,
-  };
-  return (
-    <RoutineBrowser
-      entries={[
-        ...entries.filter(({ group }) => group === 'X'),
-        timeline,
-        ...entries.filter(({ group }) => group === 'Email'),
-        introductions,
-      ]}
-    />
-  );
+}: RoutineRowsInput & { routines: AgentRoutine[] }) {
+  const enabledTools = new Set(input.enabledTools);
+  return routines.map((entry) => {
+    const { routine, state } = entry;
+    const week = input.board.weeks.get(routine.id);
+    const drafts = routineDrafts(routine, input.drafts, week);
+    const values = routineValues({
+      agentId: input.agentId,
+      version: input.version,
+      routine,
+      state,
+      config: input.config,
+      enabledTools,
+    });
+    const options = modeOptions(entry, input.emailAddress !== undefined);
+    const choice: AbilityChoice | undefined = options.length
+      ? {
+          value: state.choice,
+          options,
+          name: 'choice',
+          values: [...values, ['chosen', 'on']],
+          action: saveRoutine,
+        }
+      : undefined;
+    return (
+      <AbilityRow
+        key={routine.id}
+        id={routine.id}
+        title={state.title}
+        description={state.description}
+        line={rowLine(entry, input.lifecycle, drafts.length, week?.sent)}
+        problem={Boolean(state.problem)}
+        choice={choice}
+      >
+        <RoutinePanel entry={entry} input={input} values={values} drafts={drafts} />
+      </AbilityRow>
+    );
+  });
 }

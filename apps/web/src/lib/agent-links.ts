@@ -17,8 +17,7 @@ const later = (number?: number) => (number && number > 1 ? number : null);
 const page = (id: string, name: string) => `/agents/${encodeURIComponent(id)}/${name}`;
 
 /** The groups on Abilities, which are also the anchors of its sections. */
-export type AbilityGroup =
-  'x' | 'email' | 'browser' | 'approvals' | 'research' | 'people' | 'tools' | 'lookups';
+export type AbilityGroup = 'x' | 'email' | 'browser' | 'research' | 'people' | 'tools' | 'lookups';
 
 /** The entry of an agent's activity log, as the anchor of its row. */
 export const logEntryId = (seq: number) => `log-${seq}`;
@@ -90,6 +89,7 @@ export const agentLinks = {
   document: (id: string, documentId: string) => page(id, `knowledge/sources/${documentId}`),
 
   abilities: (id: string, group?: AbilityGroup) => link(page(id, 'abilities'), {}, group),
+  /** One ability with its panel open, by its routine or another panel of the page. */
   ability: (id: string, routine: string) => link(page(id, 'abilities'), { routine }),
   /** Where the administrator returns after signing in at X. */
   xConnection: (id: string, xConnection: 'connected' | 'cancelled' | 'failed') =>

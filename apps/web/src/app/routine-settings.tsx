@@ -1,6 +1,7 @@
 import { saveRoutine } from '@/actions/routines';
 import { updateXPublicMaterial } from '@/actions/x-reply';
 import { XSearchFields } from '@/app/discovery-fields';
+import { MoreOptions } from '@/app/more-options';
 import {
   CheckField,
   NumberField,
@@ -265,7 +266,7 @@ function PostRhythmRow({
   );
 }
 
-function PublishingRows({ agentId, state, config, connection, values }: RoutineSettingsInput) {
+function PublishingRows({ state, config, connection, values }: RoutineSettingsInput) {
   const { settings } = state;
   const policy = settings.editorialPolicy;
   const limits = config.limits ?? defaultLimits;
@@ -275,7 +276,6 @@ function PublishingRows({ agentId, state, config, connection, values }: RoutineS
     policy?.providerTrends && 'Follows trends',
   ].filter(Boolean);
   const guidance = settings.publishingInstructions;
-  const facts = connection?.postPublicMaterial;
   return (
     <>
       <EditRow
@@ -297,6 +297,25 @@ function PublishingRows({ agentId, state, config, connection, values }: RoutineS
       </EditRow>
       <PostRhythmRow policy={policy} limits={limits} values={values} />
       <EditRow
+        label="Topics and formats"
+        value={topics.length ? topics.join(' · ') : 'Its own choice, short posts'}
+        unset={!topics.length}
+        values={values}
+        owns={['editorialEnabled', 'topics', 'formatMix', 'formats', 'providerTrends']}
+        action={saveRoutine}
+      >
+        <TopicFields policy={policy} connection={connection} />
+      </EditRow>
+    </>
+  );
+}
+
+function RarePublishingRows({ agentId, state, config, connection, values }: RoutineSettingsInput) {
+  const policy = state.settings.editorialPolicy;
+  const facts = connection?.postPublicMaterial;
+  return (
+    <>
+      <EditRow
         label="Best time to post"
         value={hoursText(policy?.preferred, config.timeZone, 'Any time of day')}
         unset={!policy?.preferred}
@@ -312,16 +331,6 @@ function PublishingRows({ agentId, state, config, connection, values }: RoutineS
           {...{ start: '', end: '', ...policy?.preferred }}
         />
         <TimeZoneField value={config.timeZone} />
-      </EditRow>
-      <EditRow
-        label="Topics and formats"
-        value={topics.length ? topics.join(' · ') : 'Its own choice, short posts'}
-        unset={!topics.length}
-        values={values}
-        owns={['editorialEnabled', 'topics', 'formatMix', 'formats', 'providerTrends']}
-        action={saveRoutine}
-      >
-        <TopicFields policy={policy} connection={connection} />
       </EditRow>
       {connection && (
         <EditRow
@@ -371,62 +380,62 @@ function SearchRow({ config, values }: RoutineSettingsInput) {
   );
 }
 
-function ReplyRows({ routine, state, config, connection, values }: RoutineSettingsInput) {
-  const { settings } = state;
+function DelayRow({ config, values }: RoutineSettingsInput) {
   const delay = (config.limits ?? defaultLimits).responseDelaySeconds;
+  return (
+    <EditRow
+      label="How fast it answers"
+      value={waitText(delay)}
+      description="A short wait lets people finish. It applies to every channel the agent answers on."
+      values={values}
+      owns={['responseDelaySeconds']}
+      action={saveRoutine}
+    >
+      <PresetField
+        name="responseDelaySeconds"
+        label="Answer"
+        unit="Seconds to wait"
+        value={delay}
+        min={0}
+        max={86400}
+        presets={[0, 60, 300, 900, 3600].map((seconds) => ({
+          value: String(seconds),
+          label: waitText(seconds),
+        }))}
+      />
+    </EditRow>
+  );
+}
+
+function LooksRow({ state: { settings }, connection, values }: RoutineSettingsInput) {
   const looks = [
     settings.inspectPublicMedia && 'Images and links',
     settings.monitorEngagement && 'Quotes and reposts',
   ].filter((text): text is string => Boolean(text));
   return (
-    <>
-      <EditRow
-        label="How fast it answers"
-        value={waitText(delay)}
-        description="A short wait lets people finish. It applies to every channel the agent answers on."
-        values={values}
-        owns={['responseDelaySeconds']}
-        action={saveRoutine}
-      >
-        <PresetField
-          name="responseDelaySeconds"
-          label="Answer"
-          unit="Seconds to wait"
-          value={delay}
-          min={0}
-          max={86400}
-          presets={[0, 60, 300, 900, 3600].map((seconds) => ({
-            value: String(seconds),
-            label: waitText(seconds),
-          }))}
-        />
-      </EditRow>
-      {routine.id === X_REPLY_ROUTINE && (
-        <EditRow
-          label="What else it looks at"
-          value={list(looks, 'Only the text')}
-          unset={!looks.length}
-          values={values}
-          owns={['inspectPublicMedia', 'monitorEngagement']}
-          action={saveRoutine}
-        >
-          <div className="check-list">
-            <CheckField name="inspectPublicMedia" checked={settings.inspectPublicMedia}>
-              Look at images and links in posts before replying
-            </CheckField>
-            <CheckField name="monitorEngagement" checked={settings.monitorEngagement}>
-              Notice when its recent posts are quoted or reposted
-            </CheckField>
-          </div>
-          {settings.monitorEngagement && (
-            <p className="muted">
-              Quote lookup: {connection?.engagementAccess.quote_tweets ?? 'not checked yet'}. Repost
-              lookup: {connection?.engagementAccess.retweeted_by ?? 'not checked yet'}.
-            </p>
-          )}
-        </EditRow>
+    <EditRow
+      label="What else it looks at"
+      value={list(looks, 'Only the text')}
+      unset={!looks.length}
+      values={values}
+      owns={['inspectPublicMedia', 'monitorEngagement']}
+      action={saveRoutine}
+    >
+      <div className="check-list">
+        <CheckField name="inspectPublicMedia" checked={settings.inspectPublicMedia}>
+          Look at images and links in posts before replying
+        </CheckField>
+        <CheckField name="monitorEngagement" checked={settings.monitorEngagement}>
+          Notice when its recent posts are quoted or reposted
+        </CheckField>
+      </div>
+      {settings.monitorEngagement && (
+        <p className="muted">
+          Quote lookup: {connection?.engagementAccess.quote_tweets ?? 'not checked yet'}. Repost
+          lookup: {connection?.engagementAccess.retweeted_by ?? 'not checked yet'}.
+        </p>
       )}
-    </>
+    </EditRow>
   );
 }
 
@@ -480,33 +489,6 @@ function FollowingRows({ state, values }: RoutineSettingsInput) {
           <LongText name={key} label={label} value={following[key]} placeholder={placeholder} />
         </EditRow>
       ))}
-      {(
-        [
-          ['consider', 'Accounts to look at first'],
-          ['pins', 'Accounts to always keep'],
-        ] as const
-      ).map(([key, label]) => (
-        <EditRow
-          key={key}
-          label={label}
-          value={list(
-            following[key].map((handle) => `@${handle}`),
-            'None',
-          )}
-          unset={!following[key].length}
-          values={values}
-          owns={[key]}
-          action={saveRoutine}
-        >
-          <LongText
-            name={key}
-            label={label}
-            value={following[key].join('\n')}
-            placeholder="@handle"
-            help="One account on each line."
-          />
-        </EditRow>
-      ))}
       <EditRow
         label="How many"
         value={`Trims back to ${following.target}, never more than ${following.cap}`}
@@ -540,7 +522,42 @@ function FollowingRows({ state, values }: RoutineSettingsInput) {
   );
 }
 
-/** What an administrator can change about a routine, one line each. */
+function FollowingListRows({ state, values }: RoutineSettingsInput) {
+  const following = state.settings.following ?? followingSettings.parse({});
+  return (
+    <>
+      {(
+        [
+          ['consider', 'Accounts to look at first'],
+          ['pins', 'Accounts to always keep'],
+        ] as const
+      ).map(([key, label]) => (
+        <EditRow
+          key={key}
+          label={label}
+          value={list(
+            following[key].map((handle) => `@${handle}`),
+            'None',
+          )}
+          unset={!following[key].length}
+          values={values}
+          owns={[key]}
+          action={saveRoutine}
+        >
+          <LongText
+            name={key}
+            label={label}
+            value={following[key].join('\n')}
+            placeholder="@handle"
+            help="One account on each line."
+          />
+        </EditRow>
+      ))}
+    </>
+  );
+}
+
+/** What an administrator changes about a routine now and then, one line each. */
 export function RoutineSettings(input: RoutineSettingsInput) {
   const { id, trigger } = input.routine;
   return (
@@ -548,8 +565,25 @@ export function RoutineSettings(input: RoutineSettingsInput) {
       {id === X_PUBLISH_ROUTINE && <PublishingRows {...input} />}
       {id === X_DISCOVERY_ROUTINE && <SearchRow {...input} />}
       {id === followingRoutine && <FollowingRows {...input} />}
-      {trigger === 'inbound' && <ReplyRows {...input} />}
-      {id !== followingRoutine && <QuietHoursRow config={input.config} values={input.values} />}
+      {trigger === 'inbound' && <DelayRow {...input} />}
     </div>
+  );
+}
+
+/** What is rarely changed after the first day. */
+export function RareRoutineSettings(input: RoutineSettingsInput) {
+  const { id } = input.routine;
+  return (
+    <MoreOptions>
+      <div className="group-surface">
+        {id === X_PUBLISH_ROUTINE && <RarePublishingRows {...input} />}
+        {id === X_REPLY_ROUTINE && <LooksRow {...input} />}
+        {id === followingRoutine ? (
+          <FollowingListRows {...input} />
+        ) : (
+          <QuietHoursRow config={input.config} values={input.values} />
+        )}
+      </div>
+    </MoreOptions>
   );
 }

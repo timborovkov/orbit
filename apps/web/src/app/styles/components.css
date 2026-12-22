@@ -97,9 +97,6 @@
   border-radius: 10px;
   background: var(--surface);
 }
-.group-surface > * + * {
-  border-top: 1px solid var(--border);
-}
 
 /* Setting row */
 .setting-row {
@@ -115,6 +112,10 @@
   font-size: 0.875rem;
   line-height: 1.5;
   text-align: start;
+}
+/* After the row, whose button reset would remove it. */
+.group-surface > * + * {
+  border-top: 1px solid var(--border);
 }
 .setting-row-icon {
   display: grid;

@@ -8,6 +8,7 @@ import { checkOrigin, requireAdmin } from '@/lib/auth';
 import { consentScope, recipientId } from '@/lib/policy/scopes';
 import { channelGrantOptions } from '@/lib/runtime/channels/registry';
 import { X_REPLY_ACTION, xRecipientId } from '@/lib/runtime/x/reply-input';
+import { persistActionMode } from '@/lib/server/action-mode';
 import { persistApprovalTools } from '@/lib/server/lifecycle-mutations';
 import {
   persistBrowserTaskGrant,
@@ -73,6 +74,22 @@ export async function saveApprovalTools(form: FormData) {
     approvalExpiresAfterHours,
     approvalSpendCents,
   });
+  revalidatePath(`/agents/${agentId}`);
+  revalidatePath('/approvals');
+  return result;
+}
+
+/** How much the agent may do of one action that is not part of a routine. */
+export async function saveActionMode(form: FormData) {
+  await checkOrigin();
+  const actor = await requireAdmin();
+  const mode = z.enum(['off', 'ask', 'auto']);
+  const parsed = z
+    .object({ agentId: z.uuid(), type: z.string().max(80), choice: mode, was: mode })
+    .safeParse(Object.fromEntries(form));
+  if (!parsed.success) return { error: 'Choose what the agent may do.' };
+  const { agentId, ...change } = parsed.data;
+  const result = await persistActionMode(actor, agentId, change);
   revalidatePath(`/agents/${agentId}`);
   revalidatePath('/approvals');
   return result;

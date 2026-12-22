@@ -96,10 +96,10 @@ export async function removeBrowserAccountAction(form: FormData) {
 const siteForm = z.object({
   agentId: z.uuid(),
   domain: z.string().trim().min(1).max(2048),
-  homeUrl: z.string().trim().max(2048),
-  loginUrl: z.string().trim().max(2048),
-  writeMode: z.enum(browserWriteModes),
-  writesPerHour: z.coerce.number().int().min(1).max(120),
+  homeUrl: z.string().trim().max(2048).optional(),
+  loginUrl: z.string().trim().max(2048).optional(),
+  writeMode: z.enum(browserWriteModes).optional(),
+  writesPerHour: z.coerce.number().int().min(1).max(120).optional(),
 });
 
 export async function saveBrowserSiteAction(form: FormData) {
@@ -108,10 +108,10 @@ export async function saveBrowserSiteAction(form: FormData) {
   const parsed = siteForm.safeParse({
     agentId: form.get('agentId'),
     domain: form.get('domain') ?? '',
-    homeUrl: form.get('homeUrl') ?? '',
-    loginUrl: form.get('loginUrl') ?? '',
-    writeMode: form.get('writeMode'),
-    writesPerHour: form.get('writesPerHour') ?? 10,
+    homeUrl: form.get('homeUrl') ?? undefined,
+    loginUrl: form.get('loginUrl') ?? undefined,
+    writeMode: form.get('writeMode') ?? undefined,
+    writesPerHour: form.get('writesPerHour') ?? undefined,
   });
   if (!parsed.success)
     return {
@@ -121,8 +121,7 @@ export async function saveBrowserSiteAction(form: FormData) {
     };
   const result = await saveBrowserSite(actor, {
     ...parsed.data,
-    homeUrl: parsed.data.homeUrl || undefined,
-    loginUrl: parsed.data.loginUrl || undefined,
+    add: form.get('add') === 'on',
   });
   if (!('error' in result)) revalidatePath(`/agents/${parsed.data.agentId}`);
   return result;

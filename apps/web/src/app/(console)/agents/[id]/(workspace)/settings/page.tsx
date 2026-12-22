@@ -61,7 +61,7 @@ export default async function AgentSettingsPage({ params }: { params: Promise<{ 
         <SettingRow
           label="Approval rules"
           value="What it asks you about first"
-          href={agentLinks.abilities(id, 'approvals')}
+          href={agentLinks.abilities(id)}
         />
         <SettingRow label="Memory" value="What it remembers" href={agentLinks.memory(id)} />
         <SettingRow

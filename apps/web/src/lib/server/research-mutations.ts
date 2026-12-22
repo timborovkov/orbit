@@ -28,6 +28,8 @@ async function lockAgent(tx: Tx, agentId: string) {
       id: agents.id,
       enabledTools: agents.enabledTools,
       revision: agents.toolAccessRevision,
+      scopes: agents.webCrawlScopes,
+      seeds: agents.webResearchSeeds,
     })
     .from(agents)
     .where(eq(agents.id, agentId))
@@ -35,16 +37,28 @@ async function lockAgent(tx: Tx, agentId: string) {
   return agent;
 }
 
+/** Changes only the parts it is given, so one control never writes back what another one shows. */
 export async function persistWebResearchAccess(
   actor: string,
   agentId: string,
-  tools: WebTool[],
-  scopes: string[],
-  seeds: WebResearchSeeds,
+  change: {
+    tools?: Partial<Record<WebTool, boolean>>;
+    scopes?: string[];
+    seeds?: Partial<WebResearchSeeds>;
+  },
 ) {
   return db().transaction(async (tx) => {
     const agent = await lockAgent(tx, agentId);
     if (!agent) return { error: 'Agent not found.' };
+    const wanted = { ...change.tools };
+    const tools = [
+      ...agent.enabledTools.filter((tool) => isWebTool(tool) && wanted[tool] !== false),
+      ...(Object.keys(wanted) as WebTool[]).filter(
+        (tool) => wanted[tool] && !agent.enabledTools.includes(tool),
+      ),
+    ];
+    const scopes = change.scopes ?? agent.scopes;
+    const seeds = { ...agent.seeds, ...change.seeds };
     await tx
       .update(agents)
       .set({
