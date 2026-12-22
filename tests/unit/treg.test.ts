@@ -2,13 +2,6 @@ import { expect, test } from 'bun:test';
 
 import { callTreg } from '@/lib/runtime/treg/client';
 import { environmentTregKey } from '@/lib/runtime/treg/settings';
-import {
-  channelLabels,
-  emptyToolDefaults,
-  flowLabels,
-  matchingException,
-  resolveStartingAccess,
-} from '@/lib/tool-access';
 import { isTregOperation } from '@/lib/treg';
 
 test('dispatches only the bound Treg lookup with the resolved key and filters provider output', async () => {
@@ -61,37 +54,4 @@ test('rejects unknown capabilities, invalid keys and oversized or malformed prov
       ),
     ).rejects.toThrow();
   }
-});
-
-test('a grant inherits every stage, channel and flow while template overrides affect only matching exceptions', () => {
-  const people = 'treg.people.search',
-    web = 'web.read';
-  const rule = { tool: people, flow: 'introductions' as const };
-  const inherited = resolveStartingAccess(
-    { ...emptyToolDefaults, grant: [people, web], exceptions: [rule] },
-    { ...emptyToolDefaults, remove: [web] },
-  );
-  expect(inherited.enabledTools).toEqual([people]);
-  for (const stage of ['evaluator', 'main'] as const) {
-    for (const channel of Object.keys(channelLabels)) {
-      for (const flow of Object.keys(flowLabels) as (keyof typeof flowLabels)[]) {
-        expect(
-          Boolean(matchingException(inherited.toolExceptions, people, { stage, channel, flow })),
-        ).toBe(flow === 'introductions');
-      }
-    }
-  }
-  expect(
-    matchingException(inherited.toolExceptions, people, {
-      replay: true,
-      flow: 'follow_up',
-      introductionWork: true,
-    }),
-  ).toEqual(rule);
-  expect(
-    resolveStartingAccess(
-      { ...emptyToolDefaults, exceptions: [rule] },
-      { ...emptyToolDefaults, removeExceptions: [rule] },
-    ).toolExceptions,
-  ).toEqual([]);
 });

@@ -6,7 +6,6 @@ import { reportFailure } from '@/lib/observability/errors';
 import {
   applyOpenRouterCostToSpan,
   generationCostAttributes,
-  langfuseBlockedStatus,
   langfuseMetadataAttributes,
   openRouterCostUsd,
 } from '@/lib/observability/langfuse-attributes';
@@ -19,19 +18,14 @@ import {
   sanitizeError,
 } from '@/lib/observability/redact';
 import {
-  createRunTelemetry,
   ensureTelemetryContext,
   flushTelemetry,
   getTestSpans,
   installTestTelemetry,
   parentSpanViaActiveContext,
-  recordLangfuseScore,
   resetTestTelemetry,
+  traceModelCall,
 } from '@/lib/observability/telemetry';
-import {
-  PaidStepUnpersistedError,
-  UnrecoverablePaidStepFinalizationError,
-} from '@/lib/runtime/errors';
 import { parseWorkerEnv } from '@/lib/worker-env';
 
 const production = {
@@ -42,10 +36,11 @@ const production = {
   ORBIT_ADMIN_PASSWORD: 'test-only-password-123456',
 };
 
-const runId = 'b5357382-f3e5-45af-bbd2-0557ae15c534';
+const sessionId = 'b5357382-f3e5-45af-bbd2-0557ae15c534';
 const agentId = '59ba5d9b-ad62-4324-8669-8bc33edf3a6d';
 const configurationId = '5eef28f6-3f4e-4242-9218-e68345374052';
 const jobId = '0c6d2e1a-4b5f-4c8d-9e0a-1b2c3d4e5f60';
+const session = { id: sessionId, agentId, configurationId, kind: 'mission' };
 const observabilityKeys = [
   'SENTRY_DSN',
   'NEXT_PUBLIC_SENTRY_DSN',
@@ -172,18 +167,17 @@ describe('redaction', () => {
     expect(
       safeOrbitTags({
         agent_id: agentId,
-        run_id: runId,
+        session_id: sessionId,
+        session_kind: 'mission',
         stage: 'evaluator',
-        tool: 'reply',
         draft: 'please follow me',
         input: 'untrusted inbound post',
         OPENROUTER_API_KEY: 'sk-or-secret',
       }),
     ).toEqual({
       'orbit.agent_id': agentId,
-      'orbit.run_id': runId,
-      'orbit.stage': 'evaluator',
-      'orbit.tool': 'reply',
+      'orbit.session_id': sessionId,
+      'orbit.session_kind': 'mission',
     });
   });
 
@@ -191,7 +185,7 @@ describe('redaction', () => {
     const event = redactSentryEvent({
       message: 'Bearer secret-token failed',
       user: { email: 'admin@example.com' },
-      tags: { 'orbit.run_id': runId, draft: 'PRIVATE_DRAFT', 'orbit.stage': 'main' },
+      tags: { 'orbit.session_id': sessionId, draft: 'PRIVATE_DRAFT' },
       request: {
         data: { prompt: 'PRIVATE_PROMPT' },
         cookies: { session: 'abc' },
@@ -204,8 +198,7 @@ describe('redaction', () => {
     expect(event.request?.cookies).toBeUndefined();
     expect(event.request?.headers?.authorization).toBeUndefined();
     expect(event.tags as Record<string, unknown>).toEqual({
-      'orbit.run_id': runId,
-      'orbit.stage': 'main',
+      'orbit.session_id': sessionId,
     });
     expect(JSON.stringify(event)).not.toMatch(
       /PRIVATE_|sk-or-secret|secret-token|admin@example.com/,
@@ -310,32 +303,13 @@ describe('disabled observability', () => {
       originalFetch,
     );
     try {
-      const telemetry = createRunTelemetry({
-        runId,
-        agentId,
-        configurationId,
-        version: 1,
-        jobId,
-        lifecycle: 'shadow',
+      let recording: unknown;
+      await traceModelCall(session, 'test/model', async (telemetry) => {
+        recording = telemetry;
+        return { costMicros: 1 };
       });
-      await telemetry.callModel(
-        async () => ({
-          decision: { relevant: true, reason: 'PRIVATE_RESULT', priority: 1, actions: [] },
-          inputTokens: 2,
-          outputTokens: 1,
-        }),
-        {
-          model: 'test/model',
-          timeZone: 'UTC',
-          system: 'PRIVATE_SYSTEM_PROMPT',
-          input: 'PRIVATE_SCENARIO',
-          signal: AbortSignal.timeout(2000),
-          stage: 'evaluator',
-        },
-      );
-      telemetry.recordScore({ name: 'quality', value: 0.5 });
-      await telemetry.finish(false);
-      reportFailure('worker.queue', { runId, agentId, jobId });
+      expect(recording).toEqual({ isEnabled: false });
+      reportFailure('worker.queue', { sessionId, agentId, jobId });
       await flushTelemetry();
       expect(calls).toEqual([]);
       expect(getTestSpans()).toEqual([]);
@@ -345,216 +319,42 @@ describe('disabled observability', () => {
   });
 });
 
-describe('run spans', () => {
-  test('emits correlated run, model, policy and budget spans without private payloads', async () => {
+describe('session spans', () => {
+  test('a model call is traced with its session and cost, never with what was written', async () => {
     installTestTelemetry();
-    const telemetry = createRunTelemetry({
-      runId,
-      agentId,
-      configurationId,
-      version: 3,
-      jobId,
-      lifecycle: 'shadow',
+    process.env.LANGFUSE_CAPTURE_CONTENT = 'true';
+    await traceModelCall(session, 'test/model', async (telemetry) => {
+      expect(telemetry).toMatchObject({ recordInputs: false, recordOutputs: false });
+      return { inputTokens: 10, outputTokens: 5, costMicros: 2500 };
     });
-    await telemetry.callModel(
-      async () => ({
-        decision: { relevant: true, reason: 'PRIVATE_RESULT', priority: 0.4, actions: [] },
-        inputTokens: 10,
-        outputTokens: 5,
-        costMicros: 2500,
-      }),
-      {
-        model: 'test/model',
-        timeZone: 'UTC',
-        system: 'PRIVATE_SYSTEM_PROMPT',
-        input: 'PRIVATE_SCENARIO',
-        signal: AbortSignal.timeout(2000),
-        stage: 'evaluator',
-      },
-    );
-    await telemetry.withSpan(
-      'orbit.policy',
-      {
-        tool: 'reply',
-        stage: 'main',
-        policy_decision: 'suppressed',
-        run_id: runId,
-        agent_id: agentId,
-      },
-      async () => 'ok',
-    );
-    await telemetry.withSpan(
-      'orbit.tool',
-      {
-        tool: 'reply',
-        stage: 'main',
-        policy_decision: 'suppressed',
-        run_id: runId,
-        agent_id: agentId,
-      },
-      async () => 'ok',
-    );
-    await telemetry.withSpan(
-      'orbit.budget',
-      { stage: 'evaluator', budget_violation: 'daily-requests', run_id: runId },
-      async () => 'ok',
-    );
-    recordLangfuseScore({ name: 'quality', value: 0.9 });
-    await telemetry.finish(false);
     await flushTelemetry();
-
     const spans = getTestSpans();
-    const serialized = JSON.stringify(
-      spans.map((span) => ({
-        name: span.name,
-        attributes: span.attributes,
-      })),
-    );
-    expect(serialized).toContain('orbit.run');
-    expect(serialized).toContain('orbit.evaluator');
-    expect(serialized).toContain('orbit.policy');
-    expect(serialized).toContain('orbit.tool');
-    expect(serialized).toContain('orbit.budget');
-    expect(serialized).toContain(runId);
-    expect(serialized).toContain(agentId);
-    expect(serialized).toContain(jobId);
-    expect(serialized).toContain('test/model');
-    expect(serialized).toContain('0.0025');
-    expect(serialized).not.toContain('langfuse.observation.usage_details');
-    expect(serialized).not.toMatch(/PRIVATE_|sk-or-|Bearer /);
-    const evaluator = spans.find((span) => span.name === 'orbit.evaluator');
-    expect(evaluator?.attributes['langfuse.observation.type']).toBe('span');
-    expect(evaluator?.attributes['langfuse.observation.cost_details']).toBeUndefined();
-    expect(evaluator?.attributes['gen_ai.usage.cost']).toBeUndefined();
-    expect(evaluator?.attributes['langfuse.observation.metadata.orbit.run_id']).toBe(
-      JSON.stringify(runId),
-    );
-    expect(evaluator?.attributes['langfuse.observation.metadata.orbit.cost_usd']).toBe(
-      JSON.stringify(0.0025),
-    );
-    const root = spans.find((span) => span.name === 'orbit.run');
-    expect(root?.attributes['langfuse.trace.metadata.orbit.run_id']).toBe(JSON.stringify(runId));
-    expect(root?.attributes['langfuse.observation.metadata.orbit.agent_id']).toBe(
-      JSON.stringify(agentId),
-    );
-    const rootId = root?.spanContext().spanId;
-    expect(rootId).toBeDefined();
-    for (const name of ['orbit.evaluator', 'orbit.policy', 'orbit.tool', 'orbit.budget']) {
-      const child = spans.find((span) => span.name === name);
-      expect(child?.parentSpanContext?.spanId).toBe(rootId);
-      expect(child?.attributes['langfuse.observation.metadata.orbit.run_id']).toBe(
-        JSON.stringify(runId),
-      );
-    }
-    expect(
-      spans.find((span) => span.name === 'orbit.policy')?.attributes[
-        'langfuse.observation.status_message'
-      ],
-    ).toBe('policy:suppressed');
-    expect(
-      spans.find((span) => span.name === 'orbit.tool')?.attributes['langfuse.observation.level'],
-    ).toBe('WARNING');
-    const budget = spans.find((span) => span.name === 'orbit.budget');
-    expect(budget?.attributes['langfuse.observation.level']).toBe('ERROR');
-    expect(budget?.attributes['langfuse.observation.status_message']).toBe('budget:daily-requests');
+    const root = spans.find((span) => span.name === 'orbit.session');
+    expect(root?.attributes).toMatchObject({
+      'langfuse.session.id': sessionId,
+      'langfuse.user.id': agentId,
+      'langfuse.observation.model.name': 'test/model',
+      'orbit.cost_usd': 0.0025,
+      'orbit.input_tokens': 10,
+      'orbit.output_tokens': 5,
+    });
+    expect(JSON.stringify(root?.attributes)).toContain('mission');
+    expect(JSON.stringify(root?.attributes)).toContain(configurationId);
   });
 
-  test('records paid-step burn and force-dead-letter as Langfuse error outcomes', async () => {
+  test('a failed call is marked, without its error text, and is not made again', async () => {
     installTestTelemetry();
-    const telemetry = createRunTelemetry({
-      runId,
-      agentId,
-      configurationId,
-      version: 3,
-      jobId,
-      lifecycle: 'shadow',
-    });
-    await telemetry.withSpan(
-      'orbit.runtime',
-      {
-        stage: 'main',
-        run_id: runId,
-        agent_id: agentId,
-        outcome: 'paid-step-burn',
-      },
-      () => undefined,
-    );
-    await telemetry.withSpan(
-      'orbit.runtime',
-      {
-        stage: 'main',
-        run_id: runId,
-        agent_id: agentId,
-        outcome: 'force-dead-letter',
-      },
-      () => undefined,
-    );
+    let calls = 0;
     await expect(
-      telemetry.withSpan(
-        'orbit.runtime',
-        { stage: 'evaluator', run_id: runId, agent_id: agentId },
-        async () => {
-          throw new PaidStepUnpersistedError('evaluator');
-        },
-      ),
-    ).rejects.toBeInstanceOf(PaidStepUnpersistedError);
-    await expect(
-      telemetry.withSpan(
-        'orbit.runtime',
-        { stage: 'main', run_id: runId, agent_id: agentId },
-        async () => {
-          throw new UnrecoverablePaidStepFinalizationError();
-        },
-      ),
-    ).rejects.toBeInstanceOf(UnrecoverablePaidStepFinalizationError);
-    await telemetry.finish(true, 'paid-step-burn');
-    await flushTelemetry();
-
-    const spans = getTestSpans();
-    const attributed = spans.filter(
-      (span) =>
-        span.name === 'orbit.runtime' && span.attributes['orbit.outcome'] === 'paid-step-burn',
-    );
-    const forceDead = spans.filter(
-      (span) =>
-        span.name === 'orbit.runtime' && span.attributes['orbit.outcome'] === 'force-dead-letter',
-    );
-    expect(attributed.length).toBeGreaterThanOrEqual(1);
-    expect(forceDead.length).toBeGreaterThanOrEqual(1);
-    expect(attributed[0]?.attributes['langfuse.observation.status_message']).toBe('paid-step-burn');
-    expect(attributed[0]?.attributes['langfuse.observation.level']).toBe('ERROR');
-    expect(attributed[0]?.attributes['langfuse.observation.metadata.orbit.outcome']).toBe(
-      JSON.stringify('paid-step-burn'),
-    );
-    expect(forceDead[0]?.attributes['langfuse.observation.status_message']).toBe(
-      'force-dead-letter',
-    );
-    const thrownBurn = spans.find(
-      (span) =>
-        span.name === 'orbit.runtime' &&
-        span.attributes['langfuse.observation.status_message'] === 'paid-step-burn' &&
-        span.attributes['orbit.outcome'] === undefined,
-    );
-    expect(thrownBurn?.attributes['langfuse.observation.metadata.orbit.outcome']).toBe(
-      JSON.stringify('paid-step-burn'),
-    );
-    const thrownDead = spans.find(
-      (span) =>
-        span.name === 'orbit.runtime' &&
-        span.attributes['langfuse.observation.status_message'] === 'force-dead-letter' &&
-        span.attributes['orbit.outcome'] === undefined,
-    );
-    expect(thrownDead).toBeDefined();
-    const root = spans.find((span) => span.name === 'orbit.run');
-    expect(root?.attributes['langfuse.observation.status_message']).toBe('paid-step-burn');
-    expect(langfuseBlockedStatus({ outcome: 'paid-step-burn' })).toEqual({
-      level: 'ERROR',
-      message: 'paid-step-burn',
-    });
-    expect(langfuseBlockedStatus({ outcome: 'force-dead-letter' })).toEqual({
-      level: 'ERROR',
-      message: 'force-dead-letter',
-    });
+      traceModelCall(session, 'test/model', async () => {
+        calls += 1;
+        throw new Error('PRIVATE provider failure');
+      }),
+    ).rejects.toThrow('PRIVATE provider failure');
+    expect(calls).toBe(1);
+    const [span] = getTestSpans();
+    expect(span.attributes['langfuse.observation.level']).toBe('ERROR');
+    expect(JSON.stringify([span.attributes, span.status, span.events])).not.toContain('PRIVATE');
   });
 
   test('maps OpenRouter cost onto Langfuse generation attributes', () => {
@@ -580,38 +380,9 @@ describe('run spans', () => {
       'gen_ai.usage.cost': 0.0025,
       'langfuse.observation.cost_details': JSON.stringify({ total: 0.0025 }),
     });
-    expect(langfuseMetadataAttributes({ 'orbit.run_id': runId, 'orbit.stage': 'main' })).toEqual({
-      'langfuse.observation.metadata.orbit.run_id': JSON.stringify(runId),
-      'langfuse.observation.metadata.orbit.stage': JSON.stringify('main'),
+    expect(langfuseMetadataAttributes({ 'orbit.session_id': sessionId })).toEqual({
+      'langfuse.observation.metadata.orbit.session_id': JSON.stringify(sessionId),
     });
-  });
-
-  test('does not re-run a failed model call when Langfuse wrapping fails', async () => {
-    installTestTelemetry();
-    const telemetry = createRunTelemetry({
-      runId,
-      agentId,
-      configurationId,
-      version: 1,
-    });
-    let calls = 0;
-    await expect(
-      telemetry.callModel(
-        async () => {
-          calls += 1;
-          throw new Error('provider failed');
-        },
-        {
-          model: 'test/model',
-          timeZone: 'UTC',
-          system: 'PRIVATE_SYSTEM_PROMPT',
-          input: 'PRIVATE_SCENARIO',
-          signal: AbortSignal.timeout(2000),
-          stage: 'evaluator',
-        },
-      ),
-    ).rejects.toThrow('provider failed');
-    expect(calls).toBe(1);
   });
 
   test('installs async context when Langfuse is enabled without Sentry', async () => {

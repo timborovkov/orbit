@@ -124,9 +124,6 @@ test('administrator review is opt-in for introductions and escalations', () => {
     const configured = { ...base, approvalTools: [type] };
     expect(evaluateActionForTest(base, action).decision).toBe('suppressed');
     expect(evaluateActionForTest(configured, action).decision).toBe('needs-approval');
-    expect(evaluateActionForTest(configured, { ...action, preliminary: true }).decision).toBe(
-      'suppressed',
-    );
   }
 });
 
@@ -146,14 +143,6 @@ test('configured approval tools return needs-approval', () => {
   expect(result.decision).toBe('needs-approval');
 });
 
-test('preliminary evaluator proposals skip needs-approval', () => {
-  const result = evaluateActionForTest(
-    { ...base, approvalTools: ['reply'] },
-    { type: 'reply', idempotencyKey: 'k12', preliminary: true },
-  );
-  expect(result.decision).toBe('suppressed');
-});
-
 test('spend threshold can require approval', () => {
   const result = evaluateActionForTest(
     {
@@ -165,7 +154,6 @@ test('spend threshold can require approval', () => {
         requests: 1,
         outboundActions: 0,
         month: { spendMicros: BigInt(0), requests: 0, outboundActions: 0 },
-        activeRuns: 0,
       },
     },
     { type: 'reply', idempotencyKey: 'k13' },

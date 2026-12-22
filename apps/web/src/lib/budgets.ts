@@ -173,25 +173,3 @@ export class BudgetError extends Error {
 export function isBudgetError(error: unknown): error is BudgetError {
   return error instanceof BudgetError;
 }
-
-const trustedBudgetMessages = new Set<string>([
-  ...(
-    [
-      'unknown-price',
-      'daily-spend',
-      'monthly-spend',
-      'daily-spend-reservation',
-      'monthly-spend-reservation',
-      'daily-requests',
-      'monthly-requests',
-      'daily-outbound',
-      'monthly-outbound',
-    ] as const satisfies readonly BudgetViolation[]
-  ).map((kind) => budgetViolationMessage(kind)),
-  new BudgetError('cancelled').message,
-]);
-
-/** Exact allowlist of messages we may surface from internal budget/cancel paths. */
-export function isTrustedBudgetMessage(message: string): boolean {
-  return trustedBudgetMessages.has(message);
-}
