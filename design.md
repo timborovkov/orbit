@@ -517,14 +517,11 @@ try uses a little of the AI budget.
 
 ### What it did and History
 
-A request or a sent item links to the step in the log that led to it, and that step is
-highlighted. A step with a tool is a card with its state. What came from outside shows its
-author and text, with raw input and output only inside the card.
-
 **What it did** is the log of the agent’s one ongoing session, oldest first, opening at
-the newest page. Separate three voices: what arrived from outside, labelled **From
-outside**; what Orbit reported, muted; and what the agent said and did. A step is a
-disclosure with **Asked for** and **Result**. A proposed action stays open, with
+the newest page. Separate three voices: what arrived from outside, shown as its author
+and text; what Orbit reported, muted; and what the agent said and did. A step is a card
+with its state that opens to **Asked for** and **Result**. A request or a sent item links to
+the step that led to it, highlighted. A proposed action stays open, with
 the exact text and its state, because it is what an administrator checks. Render
 everything as plain text. Use this same form in the chat, tries and evaluations.
 
