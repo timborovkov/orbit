@@ -3675,13 +3675,6 @@ p.routine-note a {
   }
 }
 @media (width <= 600px) {
-  .setting-dialog .discovery-filter-rule {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .setting-dialog .discovery-filter-rule > button {
-    grid-column: 1;
-    justify-self: end;
-  }
   .routine-mode > fieldset {
     display: flex;
   }

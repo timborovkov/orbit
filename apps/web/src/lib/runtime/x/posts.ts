@@ -3,13 +3,18 @@ import { and, desc, eq, gte, inArray, sql } from 'drizzle-orm';
 import { db } from '@/lib/db';
 import { lockApprovalAgent } from '@/lib/runtime/approval-work';
 import { persistChannelEvent } from '@/lib/runtime/channels/ingest';
+import {
+  lockPeople,
+  observedClaimedHandle,
+  reconcilePeople,
+  xEmailClaim,
+} from '@/lib/runtime/people/identity';
 import { mapXPage, searchRecentXPosts, setXPostFields, X_USER_FIELDS } from '@/lib/runtime/x/live';
 import { getXUserToken } from '@/lib/runtime/x/oauth';
 import { xReplyRestriction } from '@/lib/runtime/x/own-replies';
 import { xReader } from '@/lib/runtime/x/reads';
 import { legacyXReplyKey, X_REPLY_ACTION, xReplyKey } from '@/lib/runtime/x/reply-input';
 import { resolveXBearerToken } from '@/lib/runtime/x/settings';
-import { compareSnowflake } from '@/lib/runtime/x/snowflake';
 import { fetchXThreadContext, readXThreadContext } from '@/lib/runtime/x/thread-context';
 import { X_PROVIDER, type XAuthorPayload, type XSearchPost } from '@/lib/runtime/x/types';
 import type { xReplyCredentials } from '@/lib/schema';
@@ -60,9 +65,10 @@ export async function rememberXPosts(reader: XPostReader, posts: XSearchPost[], 
   if (reader.simulated || !posts.length) return;
   await db().transaction(async (tx) => {
     if (!(await lockApprovalAgent(tx, reader.agentId))) return;
+    const recorded: (typeof sourceEvents.$inferSelect)[] = [];
     for (const post of posts) {
       if (!post.authorId) continue;
-      await persistChannelEvent(tx, {
+      const source = await persistChannelEvent(tx, {
         agentId: reader.agentId,
         provider: X_PROVIDER,
         providerEventId: post.id,
@@ -70,6 +76,7 @@ export async function rememberXPosts(reader: XPostReader, posts: XSearchPost[], 
         authorId: post.authorId,
         authorUsername: post.authorUsername,
         authorName: post.authorName,
+        personClaim: post.authorUsername ? xEmailClaim(post.text) : null,
         providerCreatedAt: post.createdAt ? new Date(post.createdAt) : undefined,
         text: post.text.slice(0, 16000),
         payload: {
@@ -82,7 +89,17 @@ export async function rememberXPosts(reader: XPostReader, posts: XSearchPost[], 
           ...(query ? { discoveryQueries: [query] } : {}),
         },
       });
+      if (source?.personIdentityId) recorded.push(source);
     }
+    if (!recorded.length) return;
+    // A post can name its author's email address, or an email can name this X account.
+    await lockPeople(tx);
+    const handles = recorded.flatMap((source) => source.authorUsername?.toLowerCase() ?? []);
+    if (
+      recorded.some(({ personClaim }) => personClaim) ||
+      (await observedClaimedHandle(tx, handles))
+    )
+      await reconcilePeople(tx);
   });
 }
 

@@ -151,7 +151,7 @@ export async function ingestChannelEvent(input: z.input<typeof eventInput>) {
   });
 }
 
-export async function enqueueChannelEvent(
+async function enqueueChannelEvent(
   tx: Tx,
   input: z.input<typeof eventInput>,
   configurationId: string,

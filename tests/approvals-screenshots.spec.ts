@@ -143,9 +143,7 @@ async function openAccessApprovals(page: Page) {
   await expect(page.getByTestId('approval-settings')).toBeVisible();
 }
 
-test('Discovery keeps preview results with the tested query and reveals invalid polling limits', async ({
-  page,
-}) => {
+test('The searches suggested to an agent can be narrowed and saved', async ({ page }) => {
   const originalDatabaseUrl = process.env.DATABASE_URL;
   process.env.DATABASE_URL = databaseUrl;
   try {
@@ -167,22 +165,12 @@ test('Discovery keeps preview results with the tested query and reveals invalid 
   await second.getByRole('textbox').fill('work-history');
   await second.locator('summary').click();
   await second.getByLabel('Newer than (hours)').fill('0.25');
-  await second.getByRole('button', { name: 'Try it' }).click();
-  await expect(second.getByText('Filtered', { exact: true })).toBeVisible();
-  await expect(second.getByRole('link', { name: /Open on X/ })).toHaveAttribute('target', '_blank');
-  await expect(
-    source.getByRole('group', { name: 'Search 1', exact: true }).getByRole('listitem'),
-  ).toHaveCount(0);
-  await second.screenshot({ path: artifactPath('x-discovery-inline-results.png') });
-  await second.getByRole('textbox').fill('delivery');
-  await expect(second.getByRole('heading', { name: 'Test results' })).toBeHidden();
-
-  await source.getByRole('button', { name: 'Cancel', exact: true }).click();
-  const pace = await openSetting(discovery, 'How often');
-  const cap = pace.getByLabel('Posts to read each time, at most');
-  await cap.fill('51');
-  await pace.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(cap).toBeFocused();
+  await expect(second.locator('summary')).toContainText('from the last 0.25 hours');
+  await second.screenshot({ path: artifactPath('x-discovery-search.png') });
+  await source.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(source).toBeHidden();
+  await openSetting(discovery, 'What it searches for');
+  await expect(source.getByLabel('Newer than (hours)').nth(1)).toHaveValue('0.25');
 });
 
 test('John reviews a discovered X reply and sees its fixture delivery in History', async ({

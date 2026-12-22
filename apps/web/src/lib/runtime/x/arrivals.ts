@@ -19,7 +19,7 @@ const eventTypes: Record<ArrivalKind, string> = {
 };
 
 /** What the agent needs to understand and answer a post, with the id its tools take. */
-export function describeXPost(source: SourceEvent) {
+function describeXPost(source: SourceEvent) {
   const { payload } = source;
   return {
     postId: source.providerEventId,

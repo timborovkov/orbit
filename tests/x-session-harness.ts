@@ -127,12 +127,12 @@ export async function seed({
 }
 export type Agent = Awaited<ReturnType<typeof seed>>;
 
-export const missionOf = async (agent: Agent) => {
+const missionOf = async (agent: Agent) => {
   const id = await db().transaction((tx) => ensureMission(tx, agent.id));
   if (!id) throw new Error('The agent has no configuration.');
   return id;
 };
-export const plain = <T extends object>(rows: Iterable<T>) => [...rows].map((row) => ({ ...row }));
+const plain = <T extends object>(rows: Iterable<T>) => [...rows].map((row) => ({ ...row }));
 export const inbox = async (agent: Agent) =>
   plain(
     await sql<{ key: string; type: string; source: string; body: string }[]>`

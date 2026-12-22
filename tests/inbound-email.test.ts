@@ -33,8 +33,6 @@ import { processMemoryEmbedding } from '@/lib/runtime/memory/store';
 import { MEMORY_CAPTURE } from '@/lib/runtime/memory/types';
 import { enqueueSimulation } from '@/lib/runtime/run-admission';
 import { draftAnswerFromResult, type ModelCall } from '@/lib/runtime/simulation';
-import { createFixtureXSearchAdapter } from '@/lib/runtime/x/fixture';
-import { processDiscoveryPoll } from '@/lib/runtime/x/poll';
 import { setEmailEnabled } from '@/lib/server/email-mutations';
 import { cancelFollowUp } from '@/lib/server/follow-up-mutations';
 import { persistPeopleGrant } from '@/lib/server/introduction-mutations';
@@ -739,24 +737,13 @@ test('inbound memory commits once across a finalization retry and recalls only i
   );
 
   const asked = 'Does the Northstar pilot require SSO?';
-  await sql`UPDATE agent_configurations SET config = config || '{"xSearchQuery":"*"}'::jsonb
-    WHERE id=${sarah.version}`;
-  const adapter = createFixtureXSearchAdapter([
-    {
-      id: '32001',
-      text: asked,
-      createdAt: new Date().toISOString(),
-      lang: 'en',
-      raw: { lang: 'en' },
-    },
-  ]);
-  expect(
-    await processDiscoveryPoll({ payload: { agentId: sarah.id } }, signal, {
-      adapter,
-      evaluate: true,
-    }),
-  ).toMatchObject({ evaluated: 1 });
-  const [discovery] = await sql`SELECT run_id FROM source_events WHERE agent_id=${sarah.id}`;
+  const [discovery] = await sql`INSERT INTO simulation_runs
+    (agent_id, configuration_id, origin, channel, status, input, actor, expires_at, result)
+    VALUES (${sarah.id}, ${sarah.version}, 'discovery', 'x', 'queued', ${asked}, ${admin},
+      now() + interval '1 hour', '{"steps":[],"actions":[],"error":null}'::jsonb)
+    RETURNING id AS run_id`;
+  await sql`INSERT INTO source_events (agent_id, provider, provider_event_id, payload, text, provider_created_at, run_id)
+    VALUES (${sarah.id}, 'x', '32001', '{"lang":"en"}'::jsonb, ${asked}, now(), ${discovery!.run_id})`;
   await processSimulationJob({ runId: discovery!.run_id }, () =>
     memoryInference([], (request) => {
       const input = JSON.parse(request.input);

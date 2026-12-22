@@ -1,4 +1,4 @@
-export interface ObservedPost {
+interface ObservedPost {
   id: string;
   text: string;
   authorId?: string;
