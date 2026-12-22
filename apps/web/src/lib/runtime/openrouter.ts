@@ -391,7 +391,12 @@ export function openRouterInference(apiKey: string, fetchImpl?: typeof fetch): M
         const category =
           (status && categories[status]) ||
           (status && status >= 500 ? 'upstream service failure' : 'provider request failed');
-        const message = `OpenRouter ${request.stage ?? 'model'}: ${category}${status ? ` (HTTP ${status})` : ''}.`;
+        // The pinned slug comes from our own quote, so naming it exposes no provider text.
+        const details = [
+          status && `HTTP ${status}`,
+          quote && upstreamProvider(quote.endpoint),
+        ].filter(Boolean);
+        const message = `OpenRouter ${request.stage ?? 'model'}: ${category}${details.length ? ` (${details.join(', ')})` : ''}.`;
         if (status && attemptedCalls === completedCalls + 1 && !streamedOutput) {
           if (status === 429)
             throw new RateLimitedInference(

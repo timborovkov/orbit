@@ -54,7 +54,7 @@ export function lazyModelCall(agentId: string, inference: (key: string) => Model
   return call;
 }
 
-/** Refusals one run may collect before it fails, so a request nobody accepts cannot try them all. */
+/** Refusals one stage may collect before it fails, so a request nobody accepts cannot try them all. */
 const maxRejectedProviders = 3;
 
 /**
@@ -128,7 +128,8 @@ export function createModelGate(state: PreparedRun) {
     if (rejectedProviders.size >= maxRejectedProviders) return false;
     const next = await quoteRequest(request);
     if (!next || rejectedProviders.has(upstreamProvider(next.endpoint))) return false;
-    if (request.signal.aborted) throw new BudgetError('cancelled');
+    // The caller still has to release the unbilled reservation.
+    if (request.signal.aborted) return false;
     if (
       !(await retryableStore(() => clearRejectedDispatchIfOwned(run.id, executionToken, stage)))
     ) {
@@ -293,6 +294,8 @@ export function createModelGate(state: PreparedRun) {
             throw new BudgetError('cancelled');
           }
           progress = partial;
+          // Stages can use different models and schemas, so a refusal says nothing about the next one.
+          rejectedProviders.clear();
           await reserve(request, await quoteRequest(request));
           await assertOwned(run.id, executionToken);
           if (request.signal.aborted) throw new BudgetError('cancelled');

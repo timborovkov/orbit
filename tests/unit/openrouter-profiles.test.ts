@@ -1,5 +1,7 @@
 import { expect, test } from 'bun:test';
 
+import { z } from 'zod';
+
 import { ProviderInferenceError } from '@/lib/runtime/errors';
 import { reasoningEfforts, type ResolvedModelProfile } from '@/lib/runtime/model-profiles';
 import { openRouterInference, RejectedInference, settleRejection } from '@/lib/runtime/openrouter';
@@ -329,4 +331,43 @@ test('the admin chat schema never pairs a pattern with length bounds, which Rela
     return value;
   });
   expect(patterns).toBeGreaterThan(0);
+});
+
+test('a refusal after a streamed tool round bills only that round', async () => {
+  const toolRound = {
+    choices: [
+      {
+        index: 0,
+        delta: {
+          role: 'assistant',
+          tool_calls: [
+            {
+              index: 0,
+              id: 'tool',
+              type: 'function',
+              function: { name: 'lookup', arguments: '{}' },
+            },
+          ],
+        },
+        finish_reason: 'tool_calls',
+      },
+    ],
+    usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2, cost: 0.003 },
+  };
+  let requests = 0;
+  const call = openRouterInference('fixture', (async (_input: RequestInfo | URL) =>
+    sse(requests++ ? refusal : toolRound)) as typeof fetch);
+  const settlements: number[][] = [];
+  await expect(
+    call({
+      ...adminRequest,
+      tools: { lookup: { inputSchema: z.object({}), execute: async () => 'result' } },
+      maxToolSteps: 3,
+    }).catch((cause) =>
+      settleRejection(cause, async (micros, calls) => {
+        settlements.push([micros, calls]);
+      }),
+    ),
+  ).rejects.toThrow('request rejected (HTTP 400)');
+  expect(settlements).toEqual([[3000, 1]]);
 });

@@ -524,7 +524,9 @@ test('admin chat moves a refused stream to another provider under one reservatio
     const [run] = await sql`SELECT status,result FROM simulation_runs WHERE id=${turn!.id}`;
     expect(run!.status).toBe(answered ? 'completed' : 'failed');
     expect(run!.result.error).toBe(
-      answered ? null : 'OpenRouter main: request rejected (HTTP 400).',
+      answered
+        ? null
+        : `OpenRouter main: request rejected (HTTP 400, ${tried.at(-1)!.split('/')[0]}).`,
     );
     if (answered) {
       expect(run!.result.steps[0].decision.answer).toBe('Reply ready.');
@@ -536,4 +538,59 @@ test('admin chat moves a refused stream to another provider under one reservatio
       await sql`SELECT requests,spend_micros FROM usage_counters WHERE agent_id=${agentId} AND period='day'`;
     expect(usage).toMatchObject({ requests: answered ? 1 : 0, spend_micros: spend });
   }
+});
+
+test('a provider that refused the evaluator is still used for the main stage', async () => {
+  const agentId = randomUUID();
+  ids.push(agentId);
+  await sql`INSERT INTO agents(id,name,mission,budgets,enabled_tools) VALUES (${agentId},'Advisor','Help',${sql.json({ ...uncapped, dailySpendCents: 500 })},'[]')`;
+  const [version] =
+    await sql`INSERT INTO agent_configurations(agent_id,version,config,actor) SELECT ${agentId},1,config || '{"name":"Advisor"}'::jsonb,'test' FROM templates WHERE id='support' RETURNING id`;
+  await sql`INSERT INTO agent_credentials VALUES (${agentId},${encryptCredential(agentId, 'private-test-key')})`;
+  const [turn] =
+    await sql`INSERT INTO simulation_runs(agent_id,configuration_id,input,origin,result,actor,expires_at) VALUES
+    (${agentId},${version!.id},'Can you help?','playground',${sql.json({ steps: [], actions: [], error: null })},'test',now()+interval '5 minutes') RETURNING id`;
+  const pinned: string[] = [];
+  const transport = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith('/endpoints'))
+      return Response.json({
+        data: {
+          endpoints: ['0.000001', '0.000002'].map((price, index) => ({
+            tag: index ? 'dear' : 'cheap',
+            context_length: 100_000,
+            max_completion_tokens: 10_000,
+            supported_parameters: ['max_tokens', 'structured_outputs', 'tools'],
+            pricing: { prompt: price, completion: price },
+          })),
+        },
+      });
+    pinned.push(JSON.parse(String(init?.body)).provider.only[0]);
+    if (pinned.length === 1)
+      return Response.json({ error: { code: 400, message: 'refused' } }, { status: 400 });
+    const decision = {
+      relevant: true,
+      priority: 1,
+      reason: 'Relevant',
+      actions: [{ type: 'reply', reason: 'Asked', draft: null }],
+    };
+    return Response.json({
+      id: 'fixture',
+      model: 'fixture',
+      choices: [
+        {
+          index: 0,
+          finish_reason: 'stop',
+          message: { role: 'assistant', content: JSON.stringify(decision) },
+        },
+      ],
+      usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15, cost: 0.0005 },
+    });
+  }) as typeof fetch;
+  await processSimulationJob({ runId: turn!.id }, (key) => openRouterInference(key, transport));
+  expect(pinned).toEqual(['cheap', 'dear', 'cheap']);
+  const [run] = await sql`SELECT status,result FROM simulation_runs WHERE id=${turn!.id}`;
+  expect(run).toMatchObject({ status: 'completed', result: { error: null } });
+  const [usage] =
+    await sql`SELECT requests,spend_micros FROM usage_counters WHERE agent_id=${agentId} AND period='day'`;
+  expect(usage).toMatchObject({ requests: 2, spend_micros: '1000' });
 });
