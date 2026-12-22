@@ -4,6 +4,7 @@
       "entry": ["site/main.js", "site/analytics.js", "tests/fixtures/worker-browser.ts"]
     },
     "apps/web": {
+      "ignoreBinaries": ["Xvfb"],
       "entry": [
         "public/theme.js",
         "src/components/ui/**/*.{ts,tsx}",

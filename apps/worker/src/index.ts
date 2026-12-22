@@ -246,10 +246,15 @@ const worker = startJobWorker({
  */
 function serveLiveView(port: number) {
   try {
-    return Bun.serve({ port, hostname: '::', fetch: handleBrowserLiveRequest });
+    return Bun.serve({ port, hostname: '::', idleTimeout: 60, fetch: handleBrowserLiveRequest });
   } catch (error) {
     if ((error as { code?: string }).code !== 'EAFNOSUPPORT') throw error;
-    return Bun.serve({ port, hostname: '0.0.0.0', fetch: handleBrowserLiveRequest });
+    return Bun.serve({
+      port,
+      hostname: '0.0.0.0',
+      idleTimeout: 60,
+      fetch: handleBrowserLiveRequest,
+    });
   }
 }
 
@@ -260,11 +265,14 @@ const live =
 
 const shutdown = async (signal: string) => {
   console.info(`Orbit worker received ${signal}; draining in-flight jobs`);
+  // Stop claiming jobs now; the ones in flight drain while the browsers are saved.
+  const drained = worker.stop();
   // The platform may kill the worker before a long browser job drains, so save log-ins first.
   await saveOpenSessions();
   await stopAllTakeovers().catch(() => undefined);
-  await live?.stop();
-  await worker.stop();
+  // Open live views would otherwise hold the drain until they expire.
+  await live?.stop(true);
+  await drained;
   await closeBrowser();
   await closeDb();
   await shutdownTelemetry();
@@ -277,7 +285,7 @@ await new Promise<void>((resolve) => {
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
     process.on(signal, () => {
       // A second signal cuts the drain short. Exit explicitly: the signal's default action would
-      // skip the exit hooks that kill Chromium.
+      // skip the exit hooks that kill Chromium and Xvfb.
       if (stopping) process.exit(1);
       stopping = true;
       void shutdown(signal).finally(() => {

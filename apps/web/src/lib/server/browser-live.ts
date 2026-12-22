@@ -6,8 +6,8 @@ import { browserLiveToken } from '@/lib/runtime/browser/live-token';
 /** Call the worker's private live-view endpoint for one agent. Null when it is not configured. */
 export async function workerBrowserLive(
   agentId: string,
-  path: 'status' | 'frame' | 'takeover' | 'takeover/input',
-  init: { method?: string; body?: unknown } = {},
+  path: 'stream' | 'takeover' | 'takeover/input',
+  init: { method?: string; body?: unknown; signal?: AbortSignal } = {},
 ) {
   const base = env().WORKER_INTERNAL_URL;
   if (!base) return null;
@@ -20,6 +20,6 @@ export async function workerBrowserLive(
     },
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
     cache: 'no-store',
-    signal: AbortSignal.timeout(path === 'takeover' ? 30_000 : 10_000),
+    signal: init.signal ?? AbortSignal.timeout(path === 'takeover' ? 30_000 : 10_000),
   });
 }
