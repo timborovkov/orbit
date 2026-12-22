@@ -1,5 +1,4 @@
 import { and, eq, inArray, sql } from 'drizzle-orm';
-import { alias } from 'drizzle-orm/pg-core';
 
 import { notifyApprovalPending } from '@/lib/approvals/notify';
 import { actionNeedsApproval, mergeApprovalTools } from '@/lib/approvals/rules';
@@ -36,6 +35,7 @@ import { postLimitRefusal } from '@/lib/runtime/outbound/limits';
 import { crawlAllowed, publicPageUrl } from '@/lib/runtime/research/urls';
 import { routineActionPolicy } from '@/lib/runtime/routines/responses';
 import { countCompetingActiveRuns } from '@/lib/runtime/run-lanes';
+import { inEvaluation } from '@/lib/runtime/sessions/types';
 import { modelToolStage } from '@/lib/runtime/tool-context';
 import {
   actionIntents,
@@ -98,7 +98,7 @@ export interface PolicyContext {
   agentId: string;
   runId?: string | null;
   /** The session doing the work. A context belongs to a run or a session, never both. */
-  session?: Pick<typeof agentSessions.$inferSelect, 'id' | 'kind' | 'simulated'>;
+  session?: Pick<typeof agentSessions.$inferSelect, 'id' | 'kind' | 'simulated' | 'memorySnapshot'>;
   /** Derived from the run origin; replay always suppresses external writes. */
   executionContext: ExecutionContext;
   runOrigin?: typeof runs.$inferSelect.origin;
@@ -168,8 +168,6 @@ export async function loadPolicyContext(
           .where(and(eq(runs.id, runId), eq(runs.agentId, agentId)))
       ).at(0)
     : undefined;
-  // A task delegated by an evaluation is part of it.
-  const parent = alias(agentSessions, 'parent');
   const session = options.sessionId
     ? (
         await store
@@ -177,19 +175,16 @@ export async function loadPolicyContext(
             id: agentSessions.id,
             kind: agentSessions.kind,
             simulated: agentSessions.simulated,
-            parentKind: parent.kind,
+            memorySnapshot: agentSessions.memorySnapshot,
           })
           .from(agentSessions)
-          .leftJoin(parent, eq(parent.id, agentSessions.parentId))
           .where(and(eq(agentSessions.id, options.sessionId), eq(agentSessions.agentId, agentId)))
       ).at(0)
     : undefined;
   if (options.sessionId && !session) return null;
   const approval = options.currentApproval ? agent : (runRow?.settings ?? agent);
   const executionContext =
-    session?.kind === 'evaluation' || session?.parentKind === 'evaluation'
-      ? 'replay'
-      : executionContextForOrigin(runRow?.origin);
+    session && inEvaluation(session) ? 'replay' : executionContextForOrigin(runRow?.origin);
   const global = (await store.select().from(controls).where(eq(controls.id, 1))).at(0);
   const today = new Date().toISOString().slice(0, 10);
   const monthStart = `${today.slice(0, 7)}-01`;
@@ -438,7 +433,7 @@ export function evaluateCandidate(
     return { decision: 'allow', reasons: ['The conversation commitment is permitted.'] };
   }
 
-  // Internal memory operations are tied to a persisted, owned run. Capture does
+  // Internal memory operations are tied to a persisted, owned run or session. Capture does
   // not dispatch outbound actions or change any configuration or permissions.
   if (
     action.type === MEMORY_CAPTURE ||
@@ -450,11 +445,12 @@ export function evaluateCandidate(
     }
     if (
       action.type === MEMORY_CAPTURE &&
-      (ctx.executionContext === 'replay' || !memoryCaptureOrigin(ctx.runOrigin))
+      (ctx.executionContext === 'replay' || (!ctx.session && !memoryCaptureOrigin(ctx.runOrigin)))
     ) {
       return { decision: 'deny', reasons: ['This run can read memory only.'] };
     }
-    if (action.type === MEMORY_CAPTURE && !ctx.hasMemoryEvidence) {
+    // A session's own work is the source of what it concludes. A test never gets this far.
+    if (action.type === MEMORY_CAPTURE && !ctx.session && !ctx.hasMemoryEvidence) {
       return { decision: 'deny', reasons: ['Memory capture requires a persisted source.'] };
     }
     return { decision: 'allow', reasons: ['Agent memory operation permitted.'] };

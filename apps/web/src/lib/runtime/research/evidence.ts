@@ -7,7 +7,9 @@ import { webCitations } from '@/lib/schema';
 
 interface EvidenceOwner {
   agentId: string;
-  runId: string;
+  /** Exactly one of these did the reading. */
+  runId?: string | null;
+  sessionId?: string | null;
   intentId: string;
   tool: WebTool;
   crawlId?: string;
@@ -43,7 +45,7 @@ export async function saveWebCitations(
     .onConflictDoNothing({ target: [webCitations.intentId, webCitations.url] });
 }
 
-export async function webCitationsForTool(owner: EvidenceOwner) {
+export async function webCitationsForTool(owner: Pick<EvidenceOwner, 'agentId' | 'intentId'>) {
   return db()
     .select({
       citationId: webCitations.id,
@@ -54,12 +56,6 @@ export async function webCitationsForTool(owner: EvidenceOwner) {
       content: webCitations.content,
     })
     .from(webCitations)
-    .where(
-      and(
-        eq(webCitations.agentId, owner.agentId),
-        eq(webCitations.runId, owner.runId),
-        eq(webCitations.intentId, owner.intentId),
-      ),
-    )
+    .where(and(eq(webCitations.agentId, owner.agentId), eq(webCitations.intentId, owner.intentId)))
     .orderBy(asc(webCitations.rank));
 }

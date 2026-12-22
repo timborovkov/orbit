@@ -117,7 +117,6 @@ export async function selectAgentMemoryEvidence(
         eq(memoryEvidence.sourceId, agentMemoryEvidenceVersions.sourceId),
         eq(memoryEvidence.sourceKind, agentMemoryEvidenceVersions.sourceKind),
         eq(memoryEvidence.agentId, agentMemoryEvidenceVersions.agentId),
-        eq(memoryEvidence.runId, agentMemoryEvidenceVersions.runId),
       ),
     )
     .leftJoin(
@@ -147,7 +146,7 @@ export async function selectAgentMemoryEvidence(
   const { channel, eventProviderId, replyProvider, replyProviderId, ...evidence } = row;
   return {
     ...evidence,
-    channelLabel: channelLabel(channel),
+    channelLabel: channel === 'session' ? 'Own work' : channelLabel(channel),
     externalSourceHref: channelItemHref(
       channel,
       eventProviderId ?? (replyProvider === 'x-fixture' ? null : replyProviderId),

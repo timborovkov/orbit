@@ -24,7 +24,7 @@ export type PeopleGrant = z.infer<typeof peopleGrant>;
 export const introductionDecision = z.enum(['agreed', 'declined', 'revoked']);
 export type IntroductionDecision = z.infer<typeof introductionDecision>;
 
-const blurb = z
+export const introductionBlurb = z
   .string()
   .trim()
   .min(1)
@@ -34,14 +34,14 @@ const blurb = z
     'Use one line of match context without contact details.',
   );
 
-const partyInput = z.object({ personId: z.uuid(), blurb });
-const rationale = z.string().trim().min(1).max(500);
+const partyInput = z.object({ personId: z.uuid(), blurb: introductionBlurb });
+export const introductionRationale = z.string().trim().min(1).max(500);
 
 export const introductionInput = z
   .object({
     first: partyInput,
     second: partyInput,
-    rationale,
+    rationale: introductionRationale,
   })
   .refine(({ first, second }) => first.personId !== second.personId, {
     message: 'Choose two distinct people.',
@@ -49,9 +49,9 @@ export const introductionInput = z
 
 export const assignedIntroductionInput = z.strictObject({
   personId: z.uuid().optional(),
-  personBlurb: blurb,
-  recipientBlurb: blurb,
-  rationale,
+  personBlurb: introductionBlurb,
+  recipientBlurb: introductionBlurb,
+  rationale: introductionRationale,
 });
 
 export const internalPersonName = z

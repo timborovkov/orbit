@@ -106,6 +106,7 @@ export async function createSession(
     | 'actor'
     | 'parentId'
     | 'parentCall'
+    | 'memorySnapshot'
   >,
 ) {
   const [session] = await tx
@@ -185,6 +186,19 @@ export async function postToMission(tx: Tx, agentId: string, event: SessionEvent
   return mission ? await postEvent(tx, mission, event) : ('ended' as const);
 }
 
+/**
+ * Tell a session what became of something it started. A delegated task can end before that, and
+ * then its parent hears of it.
+ */
+export async function reportToSession(tx: Tx, sessionId: string, event: SessionEvent) {
+  if ((await postEvent(tx, sessionId, event)) !== 'ended') return;
+  const [session] = await tx
+    .select({ parentId: agentSessions.parentId })
+    .from(agentSessions)
+    .where(eq(agentSessions.id, sessionId));
+  if (session?.parentId) await postEvent(tx, session.parentId, event);
+}
+
 /** Tell whichever session proposed an action what became of it. */
 export async function reportAction(
   tx: Tx,
@@ -192,19 +206,12 @@ export async function reportAction(
   outcome: { type: string; text: string },
 ) {
   if (!intent.sessionId) return;
-  const event = {
+  await reportToSession(tx, intent.sessionId, {
     key: `${outcome.type}:${intent.id}`,
-    source: 'orbit' as const,
+    source: 'orbit',
     type: outcome.type,
     body: `${intent.actionType}, action ${intent.id}. ${outcome.text}`,
-  };
-  if ((await postEvent(tx, intent.sessionId, event)) !== 'ended') return;
-  // A delegated task can finish before its action is delivered.
-  const [session] = await tx
-    .select({ parentId: agentSessions.parentId })
-    .from(agentSessions)
-    .where(eq(agentSessions.id, intent.sessionId));
-  if (session?.parentId) await postEvent(tx, session.parentId, event);
+  });
 }
 
 /** Take the session for this job, or nothing when the job is outdated or the agent is not active. */
