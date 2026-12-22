@@ -2,13 +2,14 @@
 
 To give an agent a fixed introduction recipient, add an internal contact in
 **People** or confirm an email on an existing record. In the agent’s
-**Access → Consent → Introduction recipient**, select the person and confirmed
-address. That assignment gives the agent permission to propose introductions
-to the selected person even with **Introduction proposals** off. Agents without
-an assignment use that grant for open-ended matchmaking. **People search** is
-an independent grant for finding profiles from the agent’s observations.
+**Settings → People and introductions → Who it introduces people to**, select the
+person and confirmed address. That assignment gives the agent permission to propose
+introductions to the selected person even with the introduction switch under **What it
+may do** off. Agents without an assignment use that switch for open-ended
+matchmaking. Looking people up is an independent switch, limited to the agent’s own
+observations.
 
-For email delivery, grant **Email introductions** under **Access → Approvals → Channel permissions**
+For email delivery, turn on **Introduce people by email** under **Routines → Introduce people**
 and enable the agent’s email mailbox. Email delivery requires a configured
 worker Resend key and a mailbox on the configured sending domain when one is set.
 
@@ -31,7 +32,7 @@ consent after they review the exact email.
 
 Open **People → Introductions** and show both participants the exact subject,
 body and two visible To addresses. Each person will see the other’s address.
-For the assigned person, Orbit uses the confirmed address selected in Access.
+For the assigned person, Orbit uses the confirmed address selected in Settings.
 Other participants each need one distinct eligible email identity backed by
 inbound evidence the proposing agent can access.
 
@@ -56,7 +57,7 @@ one awaiting a founder email. Dismissal closes linking, consent, and approval,
 and blocks queued delivery. Orbit keeps the proposal and records the operator’s
 dismissal alongside any earlier decisions.
 
-The proposal and the agent’s **History → Activity** show the delivery
+The proposal and the agent’s **Activity → History** show the delivery
 outcome and the Resend message ID upon provider acceptance. Retries reuse the
 same provider idempotency key while Resend can still deduplicate the request.
 A blocked or failed send stays in history.

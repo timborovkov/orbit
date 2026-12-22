@@ -12,7 +12,7 @@ Set these variables on the web service:
 | `OPENROUTER_API_KEY`   | Optional. Default OpenRouter key for agents without a per-agent override.          |
 | `ORBIT_ENCRYPTION_KEY` | Optional until you save per-agent keys. Random 64-character hex master key.        |
 
-Set `OPENROUTER_API_KEY` when you want a deployment-wide OpenRouter default; agents may still store an encrypted override under **Access**. Set `ORBIT_ENCRYPTION_KEY` before saving those per-agent credentials. The environment default works without an encryption key because it is never written to PostgreSQL. Deploy the web and worker together so both pick up the same schema; migrations apply automatically. No channel credentials are needed for manual simulation. OAuth and magic links are deferred. Password sessions expire after eight hours; see [Access recovery and key rotation](#access-recovery-and-key-rotation) for lockouts and rotation. `MCP_PRIVATE_HOSTS` (web and worker, comma separated) is needed only for MCP servers on private addresses; others must be public.
+Set `OPENROUTER_API_KEY` when you want a deployment-wide OpenRouter default; agents may still store an encrypted override under **Settings → AI model**. Set `ORBIT_ENCRYPTION_KEY` before saving those per-agent credentials. The environment default works without an encryption key because it is never written to PostgreSQL. Deploy the web and worker together so both pick up the same schema; migrations apply automatically. No channel credentials are needed to try an agent out. OAuth and magic links are deferred. Password sessions expire after eight hours; see [Access recovery and key rotation](#access-recovery-and-key-rotation) for lockouts and rotation. `MCP_PRIVATE_HOSTS` (web and worker, comma separated) is needed only for MCP servers on private addresses; others must be public.
 
 Service settings (sources, Dockerfiles, pre-deploy commands, replicas and volumes) live in [`.railway/railway.ts`](../.railway/railway.ts). Railway never reads it during a deploy: change a setting there, then run `railway config plan` and `railway config apply` with the Railway CLI. The file declares every service and volume because an apply deletes the ones it leaves out. Variables stay in the Railway dashboard.
 
@@ -35,6 +35,36 @@ The web image includes the self-hosted fonts, favicon and brand assets. `/health
 The Dockerfiles use the base image's trust store for dependency installation.
 
 Production web builds use webpack. The web image installs locked production dependencies in its runtime stage so server instrumentation is available when the standalone server starts.
+
+## Deploying the move to sessions
+
+The release that replaces runs with sessions (migrations from `0066`) converts
+stored settings and drops columns. Ship all of it at once, and never let code from
+before it run against the new schema.
+
+1. Back up PostgreSQL. This backup is the only way back.
+2. Pause every agent that should not start by itself. Practice and Live agents with a
+   mission and a model key start their mission soon after the deploy, and that costs
+   model budget. Paused agents stay paused and nothing starts for them.
+3. Stop the running web and worker services. The first new service to deploy migrates
+   the database, while the other would keep running old code until it is replaced.
+4. Deploy web and worker from the same commit.
+
+Unfinished tries are marked as stopped and unfinished comparisons as failed. Start them
+again if you still need them. Before resuming an agent, check:
+
+- **Routines**: each routine kept how much it may do. What did not go out by itself
+  before now asks first.
+- **Schedules**: publishing timers and open follow-ups became reminders.
+- **Settings → Ask me first**: a tool that was blocked only for some kinds of work now
+  waits for approval, because one session does all of it.
+- **Settings → Spending limits**: the mission spends whenever it is awake, not only when
+  something arrives.
+
+To roll back, stop both services, restore the backup and deploy the earlier commit.
+Redeploying the earlier commit alone leaves it with a schema it cannot use. Anything
+sent or received after the backup is then missing from Orbit, so check the providers
+before you resume an agent.
 
 ## RustFS object storage
 
@@ -110,19 +140,17 @@ the resulting image.
 See [architecture.md](../architecture.md) §12 and the Phase 2 observability
 decision for tracing behaviour, redaction and evaluations.
 
-## X discovery and agent accounts
+## X
 
-Set the server-only `X_BEARER_TOKEN` on both Railway services for live X search.
-The web service uses it for **Test query**, and the worker uses it for scheduled
-discovery polling. Both services can reference the same Railway shared variable.
-For a local Compose deployment, set it in the root `.env`.
+Set the server-only `X_BEARER_TOKEN` on the worker, which runs every X search. For a
+local Compose deployment, set it in the root `.env`.
 
 For agent accounts, configure the same `ORBIT_ENCRYPTION_KEY` on web and
 worker. Set `X_OAUTH_CLIENT_ID` and `X_OAUTH_CLIENT_SECRET` on both services
 for OAuth connection and refresh. Compose reads them from the root `.env`.
 Use the web service's public `APP_URL` when registering the callback URI.
-See [X agent accounts](x-agent-accounts.md) for setup and
-[X replies](x-discovery-replies.md) for authorization and fixture checks.
+See [X agent accounts](x-agent-accounts.md) for setup and for what X allows an
+account to reply to.
 
 ## Access recovery and key rotation
 
@@ -166,11 +194,9 @@ Sites see every agent behind the worker's outbound IP. A Railway static outbound
 IP keeps that address stable, which avoids repeated sign-in checks; Orbit adds
 no per-agent proxies.
 
-## Email (inbound and approved outbound replies)
+## Email
 
-Inbound and outbound email schema lives in `apps/web/drizzle/0014_inbound_email.sql`
-and `apps/web/drizzle/0015_outbound_email.sql`; Railway applies pending migrations on
-deploy and startup. Deploy the worker with `RESEND_API_KEY` for the Resend Receiving API
+Deploy the worker with `RESEND_API_KEY` for the Resend Receiving API
 and outbound sends, then deploy the web service with `RESEND_INBOUND_DOMAIN` and
 `RESEND_WEBHOOK_SECRET`. All of these variables are optional for deployments
 without email. The API key belongs on the worker only.
@@ -181,22 +207,17 @@ agent mailbox address as the sender for replies and introductions. If you set
 `RESEND_SENDING_DOMAIN` on the worker, it must match the domain of the mailboxes
 that send. Create a webhook for `email.received` at
 `https://<app-host>/api/webhooks/resend` and use that webhook’s signing secret.
-Turn on delivery after the worker and web service are ready (migrations already ran
-on deploy/start). Store credentials as runtime secrets. Old mailbox addresses keep
+Turn on delivery after the worker and web service are ready. Store credentials as runtime secrets. Old mailbox addresses keep
 their original domain if the environment value changes. Keep receiving and sending
 configured for those addresses while they are in use.
 
-Enable email for Sarah in Orbit and send a message and a reply to the displayed
-address. Check the Email tab for a single thread, local drafts, citations when
-knowledge supports the response, and terminal run statuses. Outbound replies require
-Live lifecycle, released global pause, administrator approval, and an enabled mailbox;
-Shadow stays draft-only. Enable other agents after the smoke test passes. Fixture
-tests stub Resend retrieval, inference, and sending. Staged smoke tests can verify
-real delivery when keys are present.
+Enable email for one agent first and set its email routine to **Ask me first**. Send a
+message and a reply to the displayed address, and check that **Inbox → Email** shows a
+single thread with an answer to approve. Turn on other agents afterwards. The tests stub
+Resend, so only such a check proves real delivery.
 
-For rollback, disable webhook delivery first. Drain pending email drafts and
-`email.send` jobs or pause the email-enabled agents. Keep the additive migrations
-and the stored mail. Older worker builds ignore unknown job types.
+To stop email in an incident, disable webhook delivery in Resend first, then pause the
+agents that use it.
 
 ## Firecrawl web research
 
@@ -205,8 +226,8 @@ For Firecrawl Local or another custom endpoint, set it to the same trusted
 HTTP(S) origin on web and worker. `http://127.0.0.1:3002` works when Firecrawl
 Local listens in the worker’s network namespace.
 
-In **Access → Web research**, independently enable search, page reads or
-crawls. Firecrawl Cloud requires an API key. An encrypted key saved in Access
+In **Settings → Web research**, independently enable search, page reads or
+crawls. Firecrawl Cloud requires an API key. An encrypted key saved there
 takes precedence over the optional `FIRECRAWL_API_KEY` deployment default. If
 you set a deployment key, use the same value on web and worker. Compose reads
 both optional variables from the root `.env`.
@@ -222,8 +243,8 @@ Search forwards to Firecrawl Cloud. Set `FIRECRAWL_CLOUD=off` on the Local
 process for local-only operation. This also disables the Cloud fallback for
 blocked reads, and Orbit reports search as unavailable. [Firecrawl Local documentation](https://docs.firecrawl.dev/quickstarts/firecrawl-local#what-runs-where)
 
-Check **History → Activity** for progress, cited pages and cancellation. Orbit
+Check **Activity → History** for progress, cited pages and cancellation. Orbit
 resumes saved jobs after a worker restart. When Firecrawl Local loses an
-in-memory job, Activity records the failure for an operator to review. Import
-eligible saved pages from Activity into a selected shared Knowledge library.
+in-memory job, History records the failure for an operator to review. Import
+eligible saved pages from there into a selected shared Knowledge library.
 Shared indexing uses the workspace OpenRouter key and private object storage.

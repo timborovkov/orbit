@@ -40,16 +40,19 @@ Validation includes `bun fmt --check`, `bun check`, `bun lint --max-warnings 0`,
 
 Heavy suites (production PRs/pushes, or manual workflow dispatch): Docker image
 builds and smoke (`Full validation`), migrated `orbit_test` PostgreSQL suites
-(`test:queue`, `test:simulation`, worker integration), and Playwright
+(`test:integration`, `test:browser`, `test:knowledge`), and Playwright
 (`Playwright E2E`). Prefer GitHub for those unless iterating locally.
 
 ```sh
 bun run test:queue          # SKIP LOCKED, leases, retries, worker drain against orbit_test
-bun run test:simulation     # durable simulation persistence
-bun run test:integration    # queue + worker/web enqueue path + simulation persistence
+bun run test:integration    # sessions, connectors, policy, delivery and the worker
 ```
 
-Queue and integration suites need a migrated `orbit_test` database. The integration suite also needs [RustFS and the test bucket](testing/README.md#local-commands). Start the worker locally with `bun run --filter @orbit/worker dev` after migrations; it shares `apps/web/src/lib` modules through `@/*`.
+These suites need a migrated `orbit_test` database that you can throw away: they change
+workspace-wide settings and delete rows. Unset real provider keys first. Bun loads
+`.env` for tests too, and only the Sentry and Langfuse variables are cleared, so a key
+such as `OPENROUTER_API_KEY`, `RESEND_API_KEY` or `X_BEARER_TOKEN` can reach the real
+service. The integration suite also needs [RustFS and the test bucket](testing/README.md#local-commands). Start the worker locally with `bun run --filter @orbit/worker dev` after migrations; it shares `apps/web/src/lib` modules through `@/*`.
 
 Browser tests use a **disposable `orbit_test` database and truncate its foundation tables**. They do not use the development `orbit` database:
 
@@ -62,6 +65,6 @@ bunx playwright install chromium
 bun run test:e2e
 ```
 
-The production-build suite starts the web server and Bun worker together (`scripts/playwright-stack.ts`) so queued simulations complete. It checks password login, session revocation, throttling, PostgreSQL persistence, controls, themes and accessibility at five viewport widths. A separate OpenRouter environment-default suite starts the built app with `OPENROUTER_API_KEY` and checks Access tab source states. The development suite checks cookie-free local bypass and audit identity. Screenshots and failure evidence are written to ignored `test-results/`. Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to use an existing Chromium installation.
+The production-build suite starts the web server and Bun worker together (`scripts/playwright-stack.ts`) so queued work completes. It checks password login, session revocation, throttling, PostgreSQL persistence, controls, themes and accessibility at five viewport widths. A separate OpenRouter environment-default suite starts the built app with `OPENROUTER_API_KEY` and checks where Settings says the key comes from. The development suite checks cookie-free local bypass and audit identity. Screenshots and failure evidence are written to ignored `test-results/`. Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to use an existing Chromium installation.
 
 The profile-picture browser test uses the local Compose RustFS instance, stopping and starting it to verify storage failure handling and durable images. It requires the local-only storage credentials in `.env.example`; it never uses a remote bucket. Do not run PostgreSQL-mutating suites concurrently.
