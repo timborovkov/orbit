@@ -13,7 +13,7 @@ import { configSchema } from '@/lib/runtime/config';
 import { commitmentTools } from '@/lib/runtime/follow-ups/tools';
 import { hasSearchableMemory } from '@/lib/runtime/memory/recall';
 import { type ModelCallRecord, resolveModelProfile } from '@/lib/runtime/model-profiles';
-import { openRouterInference, settleRateLimit } from '@/lib/runtime/openrouter';
+import { openRouterInference, settleRejection } from '@/lib/runtime/openrouter';
 import { resolveOpenRouterApiKey } from '@/lib/runtime/openrouter-key';
 import { enqueueOutbound } from '@/lib/runtime/outbound/dispatch';
 import { prepareRunTools } from '@/lib/runtime/resources';
@@ -295,7 +295,7 @@ export async function processDmEvaluation(
     };
     const response = await checkpointDmResponse(
       async (request) => {
-        const reply = await call(request).catch((error: unknown) => settleRateLimit(error, settle));
+        const reply = await call(request).catch((error: unknown) => settleRejection(error, settle));
         if (!callRecords.length) await recordCall(0);
         return reply;
       },
