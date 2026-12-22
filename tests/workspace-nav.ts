@@ -3,7 +3,7 @@ import { expect, type Locator, type Page } from '@playwright/test';
 // Views that share an area only render their tab while that area is open.
 const areaViews: Record<string, string[]> = {
   Inbox: ['Approvals', 'X Reply Review', 'Email', 'X DMs', 'Follow-ups'],
-  Activity: ['History', 'Following'],
+  Activity: ['History', 'Following', 'Browser'],
 };
 // Settings has no row of views: each opens through its entry in the Settings list.
 const settingsViews: Record<string, { tab: string; entry: string }> = {

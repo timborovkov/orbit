@@ -4,7 +4,7 @@ import { useEffect, useId, useRef } from 'react';
 
 import { useSearchParams } from 'next/navigation';
 
-import { CalendarSync } from 'lucide-react';
+import { AppWindow, CalendarSync } from 'lucide-react';
 
 import { accessSections, configurationSections } from '@/app/agent-settings-sections';
 import {
@@ -44,6 +44,13 @@ const groups = [
     entries: [
       { key: 'routines:', tab: 'routines', section: '', title: 'Routines', icon: CalendarSync },
       configuration('discovery'),
+      {
+        key: 'browser-settings:',
+        tab: 'browser-settings',
+        section: '',
+        title: 'Browser',
+        icon: AppWindow,
+      },
     ],
   },
   ...['Operation', 'Permissions', 'Tools and connections'].map((title) => ({
@@ -77,8 +84,8 @@ export function AgentSettingsNav() {
   const search = useSearchParams();
   const tab = search.get('tab');
   const requested =
-    tab === 'routines'
-      ? 'routines:'
+    tab === 'routines' || tab === 'browser-settings'
+      ? `${tab}:`
       : tab === 'access'
         ? `access:${search.get('access')}`
         : `configure:${search.get('config')}`;

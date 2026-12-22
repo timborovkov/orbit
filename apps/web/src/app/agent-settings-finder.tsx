@@ -47,6 +47,14 @@ const destinations = [
     terms:
       'Email replies X discovery publishing sending mode delay schedule interval direct messages following strategy pinned handles cleanup target hard cap',
   },
+  {
+    title: 'Browser',
+    context: 'Setup',
+    tab: 'browser-settings',
+    section: '',
+    terms:
+      'browsing sites accounts Reddit X log-in sign-in password authenticator open web read-only ask first full control',
+  },
   ...[
     ['playground', 'Playground', 'Setup', 'test a prompt simulate draft'],
     ['knowledge', 'Knowledge', 'Resources', 'documents upload libraries search'],
@@ -55,12 +63,7 @@ const destinations = [
     ['email', 'Email', 'Operations', 'inbox threads replies'],
     ['follow-ups', 'Follow-ups', 'Operations', 'reminders commitments due'],
     ['following', 'Following', 'Operations', 'X followers follow back relationships'],
-    [
-      'browser',
-      'Browser',
-      'Operations',
-      'browser accounts Reddit X sign-in password authenticator live view takeover screenshots',
-    ],
+    ['browser', 'Browser', 'Operations', 'live view takeover screenshots steps human check'],
     ['history', 'History', 'Operations', 'run logs replay failures'],
     ['approvals', 'Approvals', 'Operations', 'review pending proposals'],
   ].map(([tab, title, context, terms]) => ({ tab, title, context, terms, section: '' })),

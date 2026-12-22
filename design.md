@@ -318,10 +318,10 @@ restore it. Keep panels mounted while switching to preserve drafts.
 
 Settings has no second row. One section list sits beside every settings
 editor and names what the administrator wants to change, not which editor
-saves it: Agent holds Identity, Behaviour and Models. Channels holds Routines
-and Discovery. Operation, Permissions and Tools and connections hold the
+saves it: Agent holds Identity, Behaviour and Models. Channels holds Routines,
+Discovery and Browser. Operation, Permissions and Tools and connections hold the
 Access sections. At 900px and below the list becomes one labelled Select with
-the same groups. Configuration, Routines and Access keep their own save
+the same groups. Configuration, Routines, Browser and Access keep their own save
 actions and URLs, so existing links still open the right section.
 
 ### Routines
@@ -547,9 +547,15 @@ send-outcome rendering, and the mobile layout in both themes at 1440px and 390px
 
 ### Browser
 
-The Browser view under Activity follows the Routines pattern in a 54rem column.
-A notice at the top names any site waiting for a human check and links to Live
-view. An Access panel holds two rows, Browsing and Read the open web, each with
+Setup and watching are separate views that link to each other. Browser under
+Channels in Settings decides which sites the agent may use and what it may
+change there. Browser under Activity holds Live view and Recent steps, and says
+when browsing is off with a link to turn it on. Both use a 54rem column and
+show a notice naming any site waiting for a human check, which is passed in
+Live view. Activity also names sites the agent could not sign in to and links to
+their log-ins.
+
+The settings follow the Routines pattern. An Access panel holds two rows, Browsing and Read the open web, each with
 an On/Off state label and one outline Turn on/Turn off button.
 
 Sites lists one collapsible card per site: X and Reddit first, then added
@@ -567,8 +573,7 @@ stored, never its value.
 Live view shows the latest frame while a session runs. Take over opens an
 administrator session on that site; the frame becomes a click target and
 typing, keys, scroll and Hand back sit below it. Hand back resets the account
-status so the next run re-checks the login. Live view and Recent steps are
-panels below Sites. Recent steps shows one row per step: the time in mono, the
+status so the next run re-checks the login. Recent steps shows one row per step: the time in mono, the
 action with its site and purpose, then links to the page, the screenshot while
 it is retained, and the run.
 

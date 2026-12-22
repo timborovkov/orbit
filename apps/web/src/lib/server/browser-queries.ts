@@ -1,16 +1,21 @@
 import 'server-only';
 
+import { cache } from 'react';
+
 import { and, desc, eq } from 'drizzle-orm';
 
 import { requireAdmin } from '@/lib/auth';
-import { browserSiteIds, browserSites } from '@/lib/browser/sites';
+import { browserSiteIds, browserSites, isBrowserSite } from '@/lib/browser/sites';
 import { db } from '@/lib/db';
 import { env } from '@/lib/env';
 import { agentBrowserSites, agents, browserAccounts, browserSteps } from '@/lib/schema';
 import { getObject, storageConfigured } from '@/lib/storage/objects';
 
-/** Accounts without secrets, recent steps, and whether live view can reach the worker. */
-export async function getBrowserWorkspace(agentId: string) {
+/**
+ * Accounts without secrets, recent steps, and whether live view can reach the worker.
+ * Cached per request: the Browser settings and activity views both render on the agent page.
+ */
+export const getBrowserWorkspace = cache(async (agentId: string) => {
   await requireAdmin();
   const [accounts, steps, [agent], added] = await Promise.all([
     db()
@@ -67,6 +72,7 @@ export async function getBrowserWorkspace(agentId: string) {
       hasPassword: Boolean(account.hasPassword),
       hasTotp: Boolean(account.hasTotp),
     };
+  const siteLabel = (site: string) => (isBrowserSite(site) ? browserSites[site].label : site);
   return {
     browsingEnabled: Boolean(agent?.enabledTools.includes('browser.task')),
     sites: browserSiteIds.map((site) => {
@@ -82,12 +88,20 @@ export async function getBrowserWorkspace(agentId: string) {
       ...site,
       account: withSecrets(accounts.find((entry) => entry.site === site.domain)),
     })),
+    /** Sites whose log-in stopped at a check only an administrator can pass. */
+    waiting: accounts
+      .filter((account) => account.status === 'challenge')
+      .map((account) => siteLabel(account.site)),
+    /** Sites the agent could not sign in to, usually because of a wrong or missing log-in. */
+    signInFailed: accounts
+      .filter((account) => account.status === 'needs_login' || account.status === 'failed')
+      .map((account) => siteLabel(account.site)),
     openWeb: Boolean(agent?.openWeb),
     steps: steps.map((step) => ({ ...step, hasScreenshot: Boolean(step.hasScreenshot) })),
     liveConfigured: Boolean(env().WORKER_INTERNAL_URL && env().ORBIT_ENCRYPTION_KEY),
     storageReady: storageConfigured(),
   };
-}
+});
 
 /** A step's screenshot for an authenticated route handler. */
 export async function browserStepScreenshot(agentId: string, stepId: string) {

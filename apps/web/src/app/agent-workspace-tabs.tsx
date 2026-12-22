@@ -85,6 +85,7 @@ export function AgentWorkspaceTabs({
   recentFailures,
   replyReview,
   browser,
+  browserSettings,
   emailPage,
   today,
   focusRunId,
@@ -131,6 +132,7 @@ export function AgentWorkspaceTabs({
   recentFailures: number;
   replyReview: React.ReactNode;
   browser: React.ReactNode;
+  browserSettings: React.ReactNode;
   emailPage: number;
   today: string;
   focusRunId?: string;
@@ -276,6 +278,7 @@ export function AgentWorkspaceTabs({
           Boolean(inbox.mailbox?.enabled),
           approvalSettings.approvalTools,
         ),
+        browserSettingsTab(browserSettings),
         {
           id: 'access',
           area: 'Settings',
@@ -453,6 +456,21 @@ function routinesTab(
             approvalTools={approvalTools}
           />
         </div>
+      </div>
+    ),
+  };
+}
+
+function browserSettingsTab(content: React.ReactNode) {
+  return {
+    id: 'browser-settings',
+    area: 'Settings',
+    ownNavigation: true,
+    label: 'Browser settings',
+    content: (
+      <div className="access-editor">
+        <AgentSettingsNav />
+        <div className="access-fields-body">{content}</div>
       </div>
     ),
   };

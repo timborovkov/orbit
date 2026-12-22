@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { AgentOnboarding } from '@/app/agent-onboarding';
 import { AgentWorkspaceHeader } from '@/app/agent-workspace-header';
 import { AgentWorkspaceTabs } from '@/app/agent-workspace-tabs';
+import { BrowserSettings } from '@/app/browser-settings';
 import { BrowserTab } from '@/app/browser-tab';
 import { DraftPendingNotice } from '@/app/draft-pending-notice';
 import { LoadingStatus } from '@/app/loading-status';
@@ -269,6 +270,11 @@ export default async function AgentWorkspace({
             browser={
               <Suspense fallback={<LoadingStatus>Loading browser…</LoadingStatus>}>
                 <BrowserTab agentId={id} />
+              </Suspense>
+            }
+            browserSettings={
+              <Suspense fallback={<LoadingStatus>Loading browser settings…</LoadingStatus>}>
+                <BrowserSettings agentId={id} />
               </Suspense>
             }
             inbox={inbox}

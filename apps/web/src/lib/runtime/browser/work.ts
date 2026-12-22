@@ -135,7 +135,7 @@ export async function performBrowserWork(options: {
       status: 'unavailable',
       summary:
         options.site === OPEN_WEB
-          ? 'This agent may not read the open web. An administrator can allow it in the Browser tab.'
+          ? 'This agent may not read the open web. An administrator can allow it under Browser in Settings.'
           : `${options.site} is not one of this agent’s sites.`,
     };
   // Built-in sites need the agent's own account; added sites log in only when one is stored.
