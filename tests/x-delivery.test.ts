@@ -21,7 +21,12 @@ import { getXUserToken } from '@/lib/runtime/x/oauth';
 import { processXOwnReplies } from '@/lib/runtime/x/own-replies';
 import { X_POST_ACTION } from '@/lib/runtime/x/publication-input';
 import { xReplySecretSubject } from '@/lib/runtime/x/reply';
-import { legacyXReplyKey, X_REPLY_ACTION, xReplyKey } from '@/lib/runtime/x/reply-input';
+import {
+  legacyXReplyKey,
+  X_ENGAGE_GRANT,
+  X_REPLY_ACTION,
+  xReplyKey,
+} from '@/lib/runtime/x/reply-input';
 import { X_MENTIONS_JOB, X_OWN_REPLIES_JOB } from '@/lib/runtime/x/types';
 import { persistGlobalPause } from '@/lib/server/controls-mutations';
 import {
@@ -338,7 +343,10 @@ test('a reply queued under the older key still goes out and is not written again
 });
 
 test('one reply per post belongs to the account that wrote it', async () => {
-  const { agent, author, postId, intent } = await proposed({ approve: [X_REPLY_ACTION] });
+  const { agent, author, postId, intent } = await proposed({
+    approve: [X_REPLY_ACTION],
+    tools: [X_REPLY_ACTION, X_ENGAGE_GRANT],
+  });
   await reviewProposedAction(admin, agent.id, intent.id, 'approved');
   const stale = await claimOutbound(agent);
   const identify = xApi.answer;
@@ -360,6 +368,7 @@ test('one reply per post belongs to the account that wrote it', async () => {
   const [{ enabled_tools: afterSwitch }] =
     await sql`SELECT enabled_tools FROM agents WHERE id=${agent.id}`;
   expect(afterSwitch).not.toContain(X_REPLY_ACTION);
+  expect(afterSwitch).not.toContain(X_ENGAGE_GRANT);
   await sql`UPDATE agents SET enabled_tools=enabled_tools || ${sql.json([X_REPLY_ACTION])} WHERE id=${agent.id}`;
   await sql`UPDATE agent_configurations SET config=jsonb_set(config,'{routines,x.public-replies,enabled}','true')
     WHERE agent_id=${agent.id}`;
