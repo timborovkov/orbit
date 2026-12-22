@@ -187,6 +187,7 @@ test('private login, persisted workspace, keyboard dialog, themes and screenshot
         });
     }
   }
+  await page.setViewportSize({ width: 320, height: 480 });
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
   expect((await page.getByRole('banner').boundingBox())?.y).toBe(0);

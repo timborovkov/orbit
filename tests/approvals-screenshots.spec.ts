@@ -134,6 +134,14 @@ async function originOf(page: Page, card: Locator) {
   return href;
 }
 
+async function goLive(page: Page) {
+  const status = page.getByRole('button', { name: /^Status:/ });
+  await status.click();
+  await page.getByRole('menuitemradio', { name: /^Live/ }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Go live', exact: true }).click();
+  await expect(status).toHaveAccessibleName(/Live/);
+}
+
 async function selectSeveral(page: Page) {
   await page.getByRole('button', { name: 'More for this list' }).click();
   await page.getByRole('menuitem', { name: 'Decide several at once' }).click();
@@ -229,8 +237,7 @@ test('John reviews a discovered X reply and sees its fixture delivery in History
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(agentUrl);
     await openAgentPlace(page, 'settings');
-    await page.getByRole('button', { name: 'Go live', exact: true }).click();
-    await expect(page.locator('#lifecycle .lifecycle-card.is-selected h3')).toHaveText('Live');
+    await goLive(page);
     const replies = await openRoutine(page, 'Reply to mentions and comments');
     await expect(replies.getByRole('radio', { name: 'Off', exact: true })).toBeVisible();
     await openAgentPlace(page, 'x');
@@ -539,8 +546,7 @@ test('two X accounts expose isolated settings and a practice preview', async ({ 
     expect(shadowDelivery).toBeUndefined();
     await completeTry(sql, DEMO_AGENTS.john);
     await page.goto(agentLinks.settings(DEMO_AGENTS.john));
-    await page.getByRole('button', { name: 'Go live', exact: true }).click();
-    await expect(page.locator('#lifecycle .lifecycle-card.is-selected h3')).toHaveText('Live');
+    await goLive(page);
     await sql`UPDATE controls SET paused=false WHERE id=1`;
     await page.goto(inbox);
     await proposal.getByRole('button', { name: 'Approve', exact: true }).click();

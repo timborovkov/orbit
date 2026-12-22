@@ -47,7 +47,7 @@ function CreateFields({ templates }: { templates: Template[] }) {
           name="name"
           required
           maxLength={80}
-          pattern=".*\\S.*"
+          pattern=".*\S.*"
           title="A name with at least one letter"
           autoComplete="off"
           placeholder="Sarah"
