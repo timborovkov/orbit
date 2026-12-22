@@ -230,7 +230,7 @@ test('the email and X surfaces share a People record and unlink preserves both s
     await expect(page.locator(`#run-${run.id} > summary`)).toContainText('Fixture X evaluation');
     await page.goto(emailUrl);
     await expect(senderLink.first()).toHaveAttribute('href', `${emailPerson}?agent=${agent}`);
-    await expect(page.getByRole('heading', { name: 'People fixture email' })).toBeVisible();
+    await expect(page.getByText('People fixture email', { exact: true })).toBeVisible();
   } finally {
     await sql`delete from evaluation_cases where agent_id = ${agent}`;
     await sql`delete from source_events where agent_id = ${agent}`;
