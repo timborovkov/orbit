@@ -108,7 +108,7 @@ async function stopTakeover(agentId: string) {
   await session.close(true);
   const account = await loadBrowserAccount(agentId, session.site.key);
   if (account)
-    await setBrowserAccountStatus(account.id, 'unknown', 'Handed back by an administrator.');
+    await setBrowserAccountStatus(account, 'unknown', 'Handed back by an administrator.');
 }
 
 export async function stopAllTakeovers() {

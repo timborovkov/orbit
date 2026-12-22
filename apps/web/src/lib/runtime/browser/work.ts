@@ -153,6 +153,13 @@ export async function performBrowserWork(options: {
       status: 'challenge',
       summary: `${site.label} asked for a check only an administrator can complete. It is waiting in the Browser tab.`,
     };
+  // Typing a password the site did not accept again on every run can lock the account.
+  const held = {
+    ...empty,
+    status: 'needs_login' as const,
+    summary: `Orbit stopped logging in to ${site.label}, because the last log-in with the stored password failed. An administrator can save the password again under Channels, or sign in from the Browser tab.`,
+  };
+  if (account?.status === 'rejected') return held;
   const { profile, apiKey } = await modelFor(agentId);
   const quote = await openRouterInference(apiKey, options.fetchImpl).quote?.(
     profile.modelId,
@@ -191,6 +198,8 @@ export async function performBrowserWork(options: {
     await session.record(site.home ? 'open home' : 'start');
     save = true;
     if (account && !looksLoggedIn(site, page, account)) {
+      // Another visit may have failed to log in while this one waited for the browser.
+      if ((await loadBrowserAccount(agentId, site.key))?.status === 'rejected') return held;
       const opened = session;
       const login = await opened.duringLogin(() =>
         runBrowserAgent({
@@ -215,7 +224,11 @@ export async function performBrowserWork(options: {
           login.status === 'done'
             ? `${site.label} still shows its home page signed out.`
             : login.summary;
-        await setBrowserAccountStatus(account.id, challenged ? 'challenge' : 'needs_login', reason);
+        await setBrowserAccountStatus(
+          account,
+          challenged ? 'challenge' : login.passwordFailed ? 'rejected' : 'needs_login',
+          reason,
+        );
         return {
           ...empty,
           status: challenged ? 'challenge' : 'needs_login',
@@ -227,7 +240,7 @@ export async function performBrowserWork(options: {
       // Save right after a successful log-in so a later failure does not lose it.
       await session.saveProfile();
     }
-    if (account) await setBrowserAccountStatus(account.id, 'active', null);
+    if (account) await setBrowserAccountStatus(account, 'active', null);
     const result = await runBrowserAgent({
       session,
       mode: options.mode,
@@ -242,7 +255,7 @@ export async function performBrowserWork(options: {
       fetchImpl: options.fetchImpl,
     });
     if (result.status === 'challenge' && account)
-      await setBrowserAccountStatus(account.id, 'challenge', result.summary);
+      await setBrowserAccountStatus(account, 'challenge', result.summary);
     await recordSeenPosts(agentId, site.key, result.posts, options.runId ?? null);
     const ready = result.readyRef;
     if (options.mode === 'submit' && ready === undefined && result.status === 'done')
@@ -270,7 +283,7 @@ export async function performBrowserWork(options: {
       return { ...empty, status: 'busy', summary: error.message };
     // Settings then names the refusal; the next successful visit clears it.
     if (account && error instanceof BrowserPageError && error.refused)
-      await setBrowserAccountStatus(account.id, 'failed', error.message);
+      await setBrowserAccountStatus(account, 'failed', error.message);
     if (error instanceof BrowserSessionError || error instanceof BudgetError)
       return { ...empty, status: 'failed', summary: error.message };
     if (!signal.aborted && isPageError(error))

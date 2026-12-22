@@ -57,7 +57,11 @@ export async function saveBrowserAccount(actor: string, input: BrowserAccountInp
       .for('update');
     if (!current && !input.password) return { error: 'Enter the account password.' };
     const id = current?.id ?? randomUUID();
-    const changedLogin = !current || current.username !== input.username || Boolean(input.password);
+    const changedLogin =
+      !current ||
+      current.username !== input.username ||
+      Boolean(input.password || input.totpSecret) ||
+      (input.removeTotp && Boolean(current.encryptedTotpSecret));
     const values = {
       username: input.username,
       handle: input.handle,

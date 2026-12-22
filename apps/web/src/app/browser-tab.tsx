@@ -20,6 +20,7 @@ export async function BrowserTab({ agentId }: { agentId: string }) {
     steps,
     waiting,
     signInFailed,
+    signInPaused,
     refusals,
     liveConfigured,
     storageReady,
@@ -72,6 +73,13 @@ export async function BrowserTab({ agentId }: { agentId: string }) {
         <p className="browser-notice" role="status">
           The agent could not sign in to {signInFailed.join(' and ')}.{' '}
           <Link href={settingsHref}>Check the log-in in Channels</Link>.
+        </p>
+      )}
+      {signInPaused.length > 0 && (
+        <p className="browser-notice" role="status">
+          Signing in to {signInPaused.join(' and ')} did not work, so the agent has stopped trying.{' '}
+          <Link href={settingsHref}>Enter the password again</Link>, or take over in Live view and
+          sign in yourself.
         </p>
       )}
       {refusals.map((refusal) => (
