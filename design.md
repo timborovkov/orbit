@@ -552,7 +552,8 @@ Channels in Settings decides which sites the agent may use and what it may
 change there. Browser under Activity holds Live view and Recent steps, and says
 when browsing is off with a link to turn it on. Both use a 54rem column and
 show a notice naming any site waiting for a human check, which is passed in
-Live view.
+Live view. Activity also names sites the agent could not sign in to and links to
+their log-ins.
 
 The settings follow the Routines pattern. An Access panel holds two rows, Browsing and Read the open web, each with
 an On/Off state label and one outline Turn on/Turn off button.

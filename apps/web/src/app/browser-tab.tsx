@@ -14,8 +14,16 @@ const purposeLabels: Record<string, string> = {
 
 /** What the agent's browser is doing and did. Its sites are set up in BrowserSettings. */
 export async function BrowserTab({ agentId }: { agentId: string }) {
-  const { sites, addedSites, steps, waiting, liveConfigured, storageReady, browsingEnabled } =
-    await getBrowserWorkspace(agentId);
+  const {
+    sites,
+    addedSites,
+    steps,
+    waiting,
+    signInFailed,
+    liveConfigured,
+    storageReady,
+    browsingEnabled,
+  } = await getBrowserWorkspace(agentId);
   const settingsHref = `/agents/${agentId}?tab=browser-settings`;
   // An added site can be taken over without an account, so an administrator can sign in by hand.
   const liveSites = [
@@ -56,6 +64,13 @@ export async function BrowserTab({ agentId }: { agentId: string }) {
         <p className="browser-notice" role="status">
           {waiting.join(' and ')} {waiting.length > 1 ? 'are' : 'is'} waiting for a human check.
           Take over in Live view to finish signing in.
+        </p>
+      )}
+
+      {signInFailed.length > 0 && (
+        <p className="browser-notice" role="status">
+          The agent could not sign in to {signInFailed.join(' and ')}.{' '}
+          <Link href={settingsHref}>Check the log-in in Settings</Link>.
         </p>
       )}
 

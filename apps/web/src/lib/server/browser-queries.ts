@@ -92,6 +92,10 @@ export const getBrowserWorkspace = cache(async (agentId: string) => {
     waiting: accounts
       .filter((account) => account.status === 'challenge')
       .map((account) => siteLabel(account.site)),
+    /** Sites the agent could not sign in to, usually because of a wrong or missing log-in. */
+    signInFailed: accounts
+      .filter((account) => account.status === 'needs_login' || account.status === 'failed')
+      .map((account) => siteLabel(account.site)),
     openWeb: Boolean(agent?.openWeb),
     steps: steps.map((step) => ({ ...step, hasScreenshot: Boolean(step.hasScreenshot) })),
     liveConfigured: Boolean(env().WORKER_INTERNAL_URL && env().ORBIT_ENCRYPTION_KEY),
