@@ -358,6 +358,14 @@ describe('session spans', () => {
     };
     expect(await recorded('false')).toEqual([]);
     expect(await recorded('true')).toEqual(['playground', 'evaluation']);
+    await traceModelCall(
+      { ...session, kind: 'evaluation', privateContent: true },
+      'test/model',
+      async (telemetry) => {
+        expect(telemetry).toMatchObject({ recordInputs: false, recordOutputs: false });
+        return {};
+      },
+    );
   });
 
   test('a failed call is marked, without its error text, and is not made again', async () => {

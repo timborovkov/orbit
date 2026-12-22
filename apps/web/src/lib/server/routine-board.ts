@@ -46,6 +46,9 @@ async function routineWeeks(agentId: string, since: Date) {
     ]),
   ];
   const from = since.toISOString();
+  // Tries and evaluations record what they would have done, which is not the agent's work.
+  const real = sql`NOT EXISTS (
+    SELECT 1 FROM agent_sessions s WHERE s.id = i.session_id AND s.simulated)`;
   const query = sql`
     WITH mission AS (
       SELECT id FROM agent_sessions WHERE agent_id = ${agentId} AND kind = 'mission'
@@ -86,7 +89,7 @@ async function routineWeeks(agentId: string, since: Date) {
         false, false
       FROM action_intents i
       WHERE i.agent_id = ${agentId} AND i.session_id IS NOT NULL AND i.created_at > ${from}
-        AND i.action_type IN ('x.post', 'x.follow', 'x.unfollow')
+        AND i.action_type IN ('x.post', 'x.follow', 'x.unfollow') AND ${real}
     ), acted AS (
       SELECT i.id, i.run_id, i.review_status, i.created_at, i.session_id IS NOT NULL AS in_session,
         i.payload->>'reason' AS reason, i.payload->>'postId' AS post_id,
@@ -95,7 +98,7 @@ async function routineWeeks(agentId: string, since: Date) {
           CASE i.action_type WHEN 'x.follow' THEN 'Follow @' WHEN 'x.unfollow' THEN 'Unfollow @' END
             || (i.payload->>'username')) AS draft
       FROM action_intents i LEFT JOIN outbound_actions o ON o.intent_id = i.id
-      WHERE i.agent_id = ${agentId} AND i.created_at > ${from}
+      WHERE i.agent_id = ${agentId} AND i.created_at > ${from} AND ${real}
         AND i.action_type IN (${sql.join(
           actions.map((action) => sql`${action}`),
           sql`, `,

@@ -8,6 +8,11 @@ import './shim-server-only';
 
 import { closeDb } from '@/lib/db';
 import {
+  getTestSpans,
+  installTestTelemetry,
+  resetTestTelemetry,
+} from '@/lib/observability/telemetry';
+import {
   continueEvaluation,
   reconcileEvaluations,
   saveEvaluationCase,
@@ -358,4 +363,33 @@ test('a case comes from this agent only, and an inactive agent starts no compari
   expect(await begin(owner, other.versionIds[0])).toHaveProperty('error');
   await persistLifecycle(actor, owner.id, 'paused');
   expect(await begin(owner)).toHaveProperty('error');
+});
+
+test('traces leave out what somebody wrote in private, also when a version is tried on it', async () => {
+  const agent = await seed();
+  const [thread] =
+    await sql`INSERT INTO email_threads(agent_id, provisional) VALUES (${agent.id}, false) RETURNING id`;
+  const [message] =
+    await sql`INSERT INTO email_messages(agent_id, resend_email_id, event, sender, subject, received_at, thread_id, body)
+    VALUES (${agent.id}, ${randomUUID()}, '{}', 'visitor@example.test', 'Hello', now(), ${thread.id}, 'My private question') RETURNING id`;
+  const variables = ['LANGFUSE_PUBLIC_KEY', 'LANGFUSE_SECRET_KEY', 'LANGFUSE_CAPTURE_CONTENT'];
+  const previous = variables.map((name) => process.env[name]);
+  installTestTelemetry();
+  for (const name of variables) process.env[name] = 'true';
+  const traced = async (source: Parameters<typeof compare>[1]) => {
+    await compare(agent, source);
+    const requests = await work(agent.id, () => ({ text: 'An answer.' }));
+    expect(requests).toHaveLength(2);
+    return JSON.stringify(getTestSpans().map(({ attributes }) => attributes));
+  };
+  try {
+    expect(await traced({ emailMessageId: message.id })).not.toContain('My private question');
+    expect(await traced({ text: 'A made-up question' })).toContain('A made-up question');
+  } finally {
+    await resetTestTelemetry();
+    variables.forEach((name, index) => {
+      if (previous[index] === undefined) delete process.env[name];
+      else process.env[name] = previous[index];
+    });
+  }
 });

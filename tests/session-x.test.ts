@@ -796,6 +796,22 @@ test('a direct message reaches the inbox and its answer keeps to the reply mode'
   expect((await call(agent, 'x_dm_reply', { messageId, text: 'Twice?' })).result).not.toMatchObject(
     { status: 'queued' },
   );
+  const state = () =>
+    runAsPrincipal(
+      { actor: admin, scope: 'operate', credentialId: 'session-x' },
+      async () =>
+        (await listConversations(agent.id)).items.find(({ kind }) => kind === 'dm')?.state,
+    );
+  expect(await state()).toBe('answered');
+  // They write again. The answer to their first message does not answer this one.
+  xApi.answer = () => ({
+    ...page,
+    data: [
+      { ...page.data[0], id: newId(), created_at: new Date().toISOString(), text: 'And one more.' },
+    ],
+  });
+  await processDmPoll(await check(agent, DM_POLL), signal);
+  expect(await state()).toBe('open');
 });
 
 test('the agent follows with a reason, within the limit, and only unfollows its own', async () => {

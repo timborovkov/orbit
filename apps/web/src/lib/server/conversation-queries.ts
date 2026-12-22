@@ -54,11 +54,11 @@ export async function listConversations(agentId: string, page = 1) {
       ORDER BY m.thread_id, (i.review_status = 'pending') IS TRUE DESC, m.received_at DESC,
         i.created_at DESC
     ), dms AS (
-      SELECT DISTINCT ON (m.thread_id) m.thread_id, m.body, m.sender_id = m.account_id AS own
+      SELECT DISTINCT ON (m.thread_id) m.thread_id, m.id, m.body, m.sender_id = m.account_id AS own
       FROM x_dm_messages m WHERE m.agent_id = ${agentId}
       ORDER BY m.thread_id, m.occurred_at DESC, m.event_id::numeric DESC
     ), dm_answers AS (
-      SELECT DISTINCT ON (m.thread_id) m.thread_id, m.draft, m.occurred_at, ${answerState} AS state
+      SELECT DISTINCT ON (m.thread_id) m.thread_id, m.id AS message_id, ${answerState} AS state
       FROM x_dm_messages m JOIN action_intents i ON i.id = m.intent_id
       LEFT JOIN outbound_actions o ON o.intent_id = i.id
       WHERE m.agent_id = ${agentId}
@@ -85,7 +85,7 @@ export async function listConversations(agentId: string, page = 1) {
       SELECT 'dm', t.id::text, coalesce('@' || t.peer_handle, 'X account ' || t.peer_id), NULL,
         dms.body, dms.own IS TRUE,
         CASE WHEN a.state = 'waiting' THEN 'waiting' WHEN t.opted_out_event_id IS NOT NULL THEN 'stopped'
-          WHEN dms.own THEN 'answered' ELSE coalesce(a.state, 'open') END,
+          WHEN dms.own THEN 'answered' WHEN a.message_id = dms.id THEN a.state ELSE 'open' END,
         t.last_message_at
       FROM x_dm_threads t
       JOIN x_reply_credentials c ON c.agent_id = t.agent_id AND c.user_id = t.account_id

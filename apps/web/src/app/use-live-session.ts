@@ -2,10 +2,14 @@ import { useCallback, useEffect, useState } from 'react';
 
 import type { SessionView } from '@/lib/server/session-queries';
 
+/** Whether a task it delegated is still under way. One that waits to try again is asleep. */
+export const hasOpenTask = ({ tasks }: SessionView) =>
+  tasks.some(({ status }) => status === 'awake' || status === 'sleeping');
+
 /** How soon to look again: at once while the agent writes, rarely while it waits for a time. */
-function pollAfter(session: SessionView) {
+export function pollAfter(session: SessionView) {
   if (session.status === 'awake' || session.waiting.length) return 500;
-  if (session.wakeAt || session.tasks.some(({ status }) => status === 'awake')) return 3000;
+  if (session.wakeAt || hasOpenTask(session)) return 3000;
   return null;
 }
 

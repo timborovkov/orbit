@@ -64,21 +64,23 @@ export function reasoningParameter({ reasoning }: ResolvedModelProfile) {
   return undefined;
 }
 
-export async function quoteOpenRouter(
+interface QuoteOptions {
+  requireTools?: boolean;
+  /** An upper bound on this request's input, when known. Otherwise the full context is priced. */
+  maxInputTokens?: number;
+  imageCount?: number;
+}
+
+/** What each provider that can take this request would charge at most. */
+async function quotes(
   profile: ResolvedModelProfile,
   signal: AbortSignal,
-  options: {
-    throttledProviders?: string[];
-    requireTools?: boolean;
-    /** An upper bound on this request's input, when known. Otherwise the full context is priced. */
-    maxInputTokens?: number;
-    imageCount?: number;
-  } = {},
-  fetchImpl = fetch,
-): Promise<InferenceQuote | undefined> {
+  options: QuoteOptions,
+  fetchImpl: typeof fetch,
+): Promise<InferenceQuote[]> {
   const model = profile.modelId;
   // A dynamic alias cannot be quoted against another model's endpoints.
-  if (!/^[\w.-]+\/[\w.-]+(?::[\w.-]+)?$/.test(model)) return;
+  if (!/^[\w.-]+\/[\w.-]+(?::[\w.-]+)?$/.test(model)) return [];
   const required = ['tool_choice', 'max_tokens', ...explicitParameters(profile)];
   if (options.requireTools) required.push('tools');
   const images = options.imageCount ?? 0;
@@ -91,10 +93,10 @@ export async function quoteOpenRouter(
       signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
       cache: 'no-store',
     });
-    if (!response.ok) return;
+    if (!response.ok) return [];
     const { data } = modelEndpoints.parse(await response.json());
-    if (data.id !== model && (data.id !== undefined || model.includes(':'))) return;
-    const quotes = data.endpoints.flatMap((entry) => {
+    if (data.id !== model && (data.id !== undefined || model.includes(':'))) return [];
+    return data.endpoints.flatMap((entry) => {
       const result = endpoint.safeParse(entry);
       if (!result.success) return [];
       const { tag, context_length, max_completion_tokens, pricing, supported_parameters } =
@@ -144,15 +146,36 @@ export async function quoteOpenRouter(
         },
       ];
     });
-    return quotes.sort(
-      (a, b) =>
-        (options.throttledProviders?.indexOf(upstreamProvider(a.endpoint)) ?? -1) -
-          (options.throttledProviders?.indexOf(upstreamProvider(b.endpoint)) ?? -1) ||
-        a.upperBoundMicros - b.upperBoundMicros,
-    )[0];
   } catch {
-    return undefined;
+    return [];
   }
+}
+
+export async function quoteOpenRouter(
+  profile: ResolvedModelProfile,
+  signal: AbortSignal,
+  options: QuoteOptions & { throttledProviders?: string[] } = {},
+  fetchImpl = fetch,
+): Promise<InferenceQuote | undefined> {
+  return (await quotes(profile, signal, options, fetchImpl)).sort(
+    (a, b) =>
+      (options.throttledProviders?.indexOf(upstreamProvider(a.endpoint)) ?? -1) -
+        (options.throttledProviders?.indexOf(upstreamProvider(b.endpoint)) ?? -1) ||
+      a.upperBoundMicros - b.upperBoundMicros,
+  )[0];
+}
+
+/** The longest context a provider offers when OpenRouter chooses the provider itself. */
+export async function openRouterContextLength(
+  profile: ResolvedModelProfile,
+  signal: AbortSignal,
+  options: QuoteOptions,
+  fetchImpl = fetch,
+): Promise<number | undefined> {
+  const lengths = (await quotes(profile, signal, options, fetchImpl)).map(
+    ({ contextLength }) => contextLength,
+  );
+  return lengths.length ? Math.max(...lengths) : undefined;
 }
 
 /** Statuses that refuse a request before any model runs. 503 means that no provider took it. */

@@ -99,7 +99,9 @@ type Body = {
 /** Answers OpenRouter requests from a script and keeps what the engine sent. */
 function scripted(
   replies: (Reply | ((body: Body) => Reply | Promise<Reply>))[],
-  endpoints = [{ tag: 'fixture', price: 0.000003 }],
+  endpoints: { tag: string; price: number; context?: number }[] = [
+    { tag: 'fixture', price: 0.000003 },
+  ],
 ) {
   const requests: Body[] = [];
   const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -109,9 +111,9 @@ function scripted(
       return Response.json({
         data: {
           id: quoted[1],
-          endpoints: endpoints.map(({ tag, price }) => ({
+          endpoints: endpoints.map(({ tag, price, context = 200_000 }) => ({
             tag,
-            context_length: 200_000,
+            context_length: context,
             supported_parameters: ['tools', 'tool_choice', 'max_tokens'],
             pricing: { prompt: String(price), completion: String(price * 5) },
           })),
@@ -680,6 +682,33 @@ test('a long log is summarised, stays searchable and keeps calls with their resu
   // The first message kept word for word is a step, not the results of a dropped one.
   expect(after[2]).toMatchObject({ role: 'assistant' });
   expect(JSON.stringify(model.requests[pages + 2].messages)).toContain('Find the marmalade recipe');
+});
+
+test('a small model gets its log summarised in time, with or without a spend limit', async () => {
+  const bulk = sessionTool({
+    name: 'bulk',
+    description: 'Bulk',
+    input: z.object({ page: z.number() }),
+    effect: 'internal',
+    execute: ({ page }) => Promise.resolve({ result: { page, text: 'lorem '.repeat(3300) } }),
+  });
+  for (const budgets of [{}, { dailySpendCents: 100 }]) {
+    const agent = await seed({ budgets });
+    const sessionId = await start(agent);
+    const model = scripted(
+      [
+        ...Array.from({ length: 4 }, (_, page): Reply => ({ calls: [['bulk', { page }]] })),
+        { text: 'Read the first pages.' },
+        { text: 'Done.' },
+      ],
+      [{ tag: 'fixture', price: 0.0000003, context: 32_000 }],
+    );
+    await turn(sessionId, { ...model, loadTools: only(bulk), turnSteps: 30 });
+    expect(await read(sessionId)).toMatchObject({
+      status: 'sleeping',
+      summary: 'Read the first pages.',
+    });
+  }
 });
 
 test('a step repeated without any change stops the session', async () => {

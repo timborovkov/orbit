@@ -10,7 +10,7 @@ import { Moment } from '@/app/moment';
 import { SaveCaseForm } from '@/app/save-evaluation-case-form';
 import { SessionProgress } from '@/app/session-live';
 import { SessionLog, SessionWork } from '@/app/session-log';
-import { postMessage, useLiveSession } from '@/app/use-live-session';
+import { hasOpenTask, postMessage, useLiveSession } from '@/app/use-live-session';
 import { VersionPicker } from '@/app/version-picker';
 import {
   Conversation,
@@ -131,7 +131,11 @@ export function PlaygroundChat({
 
   async function startOver() {
     // A try that nobody follows must not go on working, or wake up later, at a cost.
-    if (session && !ended && (session.status === 'awake' || session.wakeAt)) {
+    if (
+      session &&
+      !ended &&
+      (session.status === 'awake' || session.wakeAt || hasOpenTask(session))
+    ) {
       const stopped = await fetch(`/api/agents/${agentId}/sessions/${session.id}`, {
         method: 'DELETE',
       }).catch(() => null);

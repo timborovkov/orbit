@@ -174,9 +174,10 @@ export async function resetTestTelemetry() {
   }
 }
 
-async function aiSdkTelemetry(kind: string): Promise<TelemetryOptions> {
+async function aiSdkTelemetry(kind: string, privateContent = false): Promise<TelemetryOptions> {
   // Real work, private chats and what they delegate hold private correspondence.
   const content =
+    !privateContent &&
     ['playground', 'evaluation'].includes(kind) &&
     observability().langfuse?.captureContent === true;
   const options = {
@@ -213,7 +214,14 @@ async function aiSdkTelemetry(kind: string): Promise<TelemetryOptions> {
 export async function traceModelCall<
   T extends { inputTokens?: number; outputTokens?: number; costMicros?: number },
 >(
-  session: { agentId: string; id: string; kind: string; configurationId: string },
+  session: {
+    agentId: string;
+    id: string;
+    kind: string;
+    configurationId: string;
+    /** It holds somebody's private message, which is never recorded. */
+    privateContent?: boolean;
+  },
   modelId: string,
   call: (telemetry: TelemetryOptions) => Promise<T>,
 ): Promise<T> {
@@ -246,7 +254,7 @@ export async function traceModelCall<
   );
   const start = performance.now();
   try {
-    const telemetry = await aiSdkTelemetry(session.kind);
+    const telemetry = await aiSdkTelemetry(session.kind, session.privateContent);
     const result = await context.with(trace.setSpan(ROOT_CONTEXT, span), () => call(telemetry));
     const usage = {
       'orbit.duration_ms': Math.round(performance.now() - start),

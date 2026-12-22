@@ -8,7 +8,7 @@ import {
   tool,
   type ToolSet,
 } from 'ai';
-import { eq } from 'drizzle-orm';
+import { eq, or } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { hasSpendCap, parseBudgets } from '@/lib/budgets';
@@ -18,6 +18,7 @@ import { ProviderInferenceError } from '@/lib/runtime/errors';
 import type { ResolvedModelProfile } from '@/lib/runtime/model-profiles';
 import {
   costMicrosFromSteps,
+  openRouterContextLength,
   quoteOpenRouter,
   reasoningParameter,
   refusedUnbilled,
@@ -28,7 +29,7 @@ import { inputTokenBound } from '@/lib/runtime/sessions/context';
 import type { RequestedCall } from '@/lib/runtime/sessions/store';
 import type { Session, SessionTool } from '@/lib/runtime/sessions/types';
 import { traceModelCall } from '@/lib/runtime/telemetry';
-import { agents, credentials } from '@/lib/schema';
+import { agents, credentials, evaluationCases, evaluationComparisons } from '@/lib/schema';
 
 const CALL_TIMEOUT_MS = 180_000;
 const MAX_PROVIDERS = 3;
@@ -40,6 +41,22 @@ export interface ModelStep {
   calls: RequestedCall[];
   text: string;
   costMicros: number;
+}
+
+/** Whether an evaluation replays a message that somebody sent the agent in private. */
+async function replaysPrivateMessage(sessionId: string) {
+  const [row] = await db()
+    .select({ kind: evaluationCases.sourceKind, channel: evaluationCases.sourceChannel })
+    .from(evaluationComparisons)
+    .innerJoin(evaluationCases, eq(evaluationCases.id, evaluationComparisons.caseId))
+    .where(
+      or(
+        eq(evaluationComparisons.leftSessionId, sessionId),
+        eq(evaluationComparisons.rightSessionId, sessionId),
+      ),
+    );
+  // Posts on X are public. A session without its case may hold anything.
+  return !row || (row.kind !== 'playground' && row.channel !== 'x');
 }
 
 /**
@@ -94,17 +111,25 @@ export async function callSessionModel(options: {
       (typeof content === 'string' ? 0 : content.filter(({ type }) => type === 'file').length),
     0,
   );
+  const quoted = { requireTools: hasTools, maxInputTokens, imageCount };
+  const privateContent = session.kind === 'evaluation' && (await replaysPrivateMessage(session.id));
   const rejected = new Set<string>();
   for (;;) {
-    const quote = hasSpendCap(parseBudgets(agent.budgets))
+    const capped = hasSpendCap(parseBudgets(agent.budgets));
+    const quote = capped
       ? await quoteOpenRouter(
           profile,
           options.signal,
-          { throttledProviders: [...rejected], requireTools: hasTools, maxInputTokens, imageCount },
+          { ...quoted, throttledProviders: [...rejected] },
           options.fetchImpl,
         )
       : undefined;
-    if (options.onContextLength?.(quote?.contextLength)) return;
+    if (options.onContextLength) {
+      const contextLength = capped
+        ? quote?.contextLength
+        : await openRouterContextLength(profile, options.signal, quoted, options.fetchImpl);
+      if (options.onContextLength(contextLength)) return;
+    }
     const settle = await reserveRequestQuota(agentId, quote?.upperBoundMicros, {
       sessionId: session.id,
       token: options.token,
@@ -138,7 +163,7 @@ export async function callSessionModel(options: {
       };
       const { onPreview } = options;
       const { response, costMicros: billed } = await traceModelCall(
-        session,
+        { ...session, privateContent },
         profile.modelId,
         async (telemetry) => {
           const response = onPreview

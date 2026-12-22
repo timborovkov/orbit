@@ -176,6 +176,30 @@ test('what the mission read and decided counts for the routine it belongs to', a
   });
 });
 
+test('what a try or an evaluation would have done is not the agent’s week', async () => {
+  const counts = async () => {
+    const { weeks } = await getRoutineBoard(agentId, new Date());
+    return ['x.publication', 'x.public-replies'].map((id) => {
+      const week = weeks.get(id);
+      return [week?.found, week?.chosen];
+    });
+  };
+  const post = randomUUID();
+  await sql`INSERT INTO source_events(agent_id,provider,provider_event_id,payload,text,author_username,ingested_at)
+    VALUES(${agentId},'x',${post},'{"kind":"mention"}','Tried out on','visitor',now())`;
+  const before = await counts();
+  const [session] =
+    await sql`INSERT INTO agent_sessions(agent_id,configuration_id,kind,simulated,status,objective,actor)
+    VALUES(${agentId},${configurationId},'playground',true,'sleeping','Fixture',${actor}) RETURNING id`;
+  for (const [type, payload] of [
+    ['x.post', { draft: 'A test post.' }],
+    ['x.reply', { postId: post, draft: 'A test answer.' }],
+  ] as const)
+    await sql`INSERT INTO action_intents(agent_id,session_id,action_type,payload,recipients,idempotency_key,decision)
+      VALUES(${agentId},${session!.id},${type},${sql.json(payload)},'[]',${randomUUID()},'suppressed')`;
+  expect(await counts()).toEqual(before);
+});
+
 test('an approval shows the post it answers and the log entry it came from', async () => {
   const other = randomUUID();
   await sql`INSERT INTO agents(id,name,mission,lifecycle,budgets)
