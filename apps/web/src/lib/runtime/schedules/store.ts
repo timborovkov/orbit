@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray, isNotNull, lte, sql } from 'drizzle-orm';
 
 import { db, type Tx } from '@/lib/db';
+import { inOrder } from '@/lib/in-order';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
 import { lockApprovalAgent } from '@/lib/runtime/approval-work';
 import { type Cadence, nextOccurrence, type ScheduleOwner } from '@/lib/runtime/schedules/cadence';
@@ -104,12 +105,13 @@ export async function moveSchedules(tx: Tx, agentId: string, timeZone: string) {
     .from(agentSchedules)
     .where(and(eq(agentSchedules.agentId, agentId), isNotNull(agentSchedules.cadence)));
   const now = new Date();
-  for (const { id, cadence, nextAt } of rows)
+  await inOrder(rows, async ({ id, cadence, nextAt }) => {
     if (cadence && cadence.every !== 'hours' && nextAt > now)
       await tx
         .update(agentSchedules)
         .set({ nextAt: nextOccurrence(cadence, now, timeZone), updatedAt: now })
         .where(eq(agentSchedules.id, id));
+  });
 }
 
 function reminder({ owner, text, nextAt }: Schedule, now: Date) {

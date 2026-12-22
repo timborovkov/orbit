@@ -14,6 +14,7 @@ import type {
   SessionLogSource,
   SessionView,
 } from '@/lib/server/session-queries';
+import { logEntryId, sessionStatusLabel } from '@/lib/session-display';
 
 const plain = 'whitespace-pre-wrap wrap-anywhere';
 
@@ -21,11 +22,6 @@ const words = (name: string) => {
   const text = name.replaceAll(/[._:-]+/g, ' ').trim();
   return text.charAt(0).toUpperCase() + text.slice(1);
 };
-
-const entryId = (seq: number) => `log-${seq}`;
-
-/** Opens the page of an agent's log that holds this entry, with what came right after it. */
-export const logEntryQuery = (seq: number) => `?tab=log&logBefore=${seq + 8}#${entryId(seq)}`;
 
 /** What happened in a session, oldest first. Every text in it is shown as plain text. */
 export function SessionLog({
@@ -56,7 +52,7 @@ export function SessionLog({
           />
         );
         return linked ? (
-          <div key={entry.seq} id={entryId(entry.seq)} className="mission-log-entry">
+          <div key={entry.seq} id={logEntryId(entry.seq)} className="mission-log-entry">
             {content}
           </div>
         ) : (
@@ -292,18 +288,4 @@ function WorkText({ label, text }: { label: string; text: string }) {
       {text ? <p className={plain}>{text}</p> : <p className="muted">Nothing written yet.</p>}
     </section>
   );
-}
-
-const statusLabels: Record<SessionView['status'], string> = {
-  awake: 'Working on it',
-  sleeping: 'Waiting',
-  ended: 'Ended',
-  failed: 'Failed',
-};
-export const sessionStatusLabel = (status: SessionView['status']) => statusLabels[status];
-
-/** AI spending in dollars. One try can cost a fraction of a cent. */
-export function sessionCost(spendMicros: number) {
-  const dollars = spendMicros / 1_000_000;
-  return `$${dollars.toFixed(dollars > 0 && dollars < 0.01 ? 4 : 2)}`;
 }

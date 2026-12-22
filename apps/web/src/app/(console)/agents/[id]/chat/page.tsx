@@ -26,6 +26,7 @@ export default async function AdminChatPage({
   const chat = await getAdminChat(id, older);
   if (!chat) notFound();
   const base = `/agents/${id}`;
+  const now = new Date().toISOString();
   const enabled = canEnqueueSimulation(chat.lifecycle);
   return (
     <main className="workspace-main admin-chat-main space-y-5" id="main" tabIndex={-1}>
@@ -57,7 +58,7 @@ export default async function AdminChatPage({
           </Link>
         </div>
       </header>
-      <Clock now={new Date().toISOString()}>
+      <Clock now={now}>
         <AdminConversation
           key={`${id}-${older?.sessionId ?? ''}-${older?.before ?? ''}-${runId ?? ''}`}
           agentId={id}

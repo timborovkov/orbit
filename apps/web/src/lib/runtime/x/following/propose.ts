@@ -54,23 +54,27 @@ export async function proposeFollowing(
   { username, reason, postId }: { username: string; reason: string; postId?: string },
   signal: AbortSignal,
 ): Promise<OutboundProposal | { error: string }> {
-  const settings = await currentFollowing(tx, agentId);
-  const credential = await getXUserToken(tx, agentId);
+  const [settings, credential] = await Promise.all([
+    currentFollowing(tx, agentId),
+    getXUserToken(tx, agentId),
+  ]);
   if (!credential.token || !credential.connection.oauthScopes.includes('follows.write'))
     return { error: 'An administrator must connect X with access to following.' };
   const { userId: accountId, connectionId } = credential.connection;
-  const [listed] = await tx.execute<{
-    target_id: string;
-    managed: boolean;
-    pinned: boolean;
-    relationship_revision: string | null;
-  }>(
-    sql`select *,followed_at::text as relationship_revision from x_following where agent_id=${agentId} and account_id=${accountId} and lower(username)=${username}`,
-  );
-  const [{ total, synced }] = await tx.execute<{ total: number; synced: boolean }>(
-    sql`select (select count(*)::int from x_following where agent_id=${agentId} and account_id=${accountId}) as total,
+  const [[listed], [{ total, synced }]] = await Promise.all([
+    tx.execute<{
+      target_id: string;
+      managed: boolean;
+      pinned: boolean;
+      relationship_revision: string | null;
+    }>(
+      sql`select *,followed_at::text as relationship_revision from x_following where agent_id=${agentId} and account_id=${accountId} and lower(username)=${username}`,
+    ),
+    tx.execute<{ total: number; synced: boolean }>(
+      sql`select (select count(*)::int from x_following where agent_id=${agentId} and account_id=${accountId}) as total,
       exists(select 1 from x_following_sync where agent_id=${agentId} and account_id=${accountId} and synced_at is not null) as synced`,
-  );
+    ),
+  ]);
   if (!synced) return { error: 'Orbit has not read your following list yet. Try again later.' };
   let targetId = listed?.target_id;
   if (type === 'x.follow') {

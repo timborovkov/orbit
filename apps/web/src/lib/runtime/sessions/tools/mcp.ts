@@ -74,9 +74,13 @@ async function approvedTools(
   const pins = new Map(allowlist?.map((tool) => [tool.name, tool.fingerprint]));
   const approved = new Map<string, Tool>();
   const unpinned: Record<string, string> = {};
-  for (const [name, tool] of Object.entries(await listRemoteTools(client, signal))) {
-    if (!pins.has(name)) continue;
-    const fingerprint = await mcpToolFingerprint(tool);
+  const listed = Object.entries(await listRemoteTools(client, signal));
+  const found = await Promise.all(
+    listed
+      .filter(([name]) => pins.has(name))
+      .map(async ([name, tool]) => ({ name, tool, fingerprint: await mcpToolFingerprint(tool) })),
+  );
+  for (const { name, tool, fingerprint } of found) {
     const pinned = pins.get(name);
     if (pinned && pinned !== fingerprint) continue;
     if (!pinned) unpinned[name] = fingerprint;

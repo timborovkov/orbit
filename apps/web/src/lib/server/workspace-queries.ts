@@ -35,6 +35,7 @@ import {
   usageCounters,
   webCrawls,
 } from '@/lib/schema';
+import { actionLogEntry } from '@/lib/server/action-log-entry';
 import { liveBlocker } from '@/lib/server/lifecycle-mutations';
 import { startingToolLibrary } from '@/lib/server/starting-tools';
 import { assignedCatalog, recentTregActivity } from '@/lib/server/treg-catalog';
@@ -72,13 +73,6 @@ const approvalPostJoin = eq(
     ORDER BY e.ingested_at DESC LIMIT 1
   )`,
 );
-
-/** The entry in the agent's log that asked for this, itself or through a delegated task. */
-const approvalLogEntry = sql<number | null>`(
-  SELECT split_part(CASE s.kind WHEN 'mission' THEN ${actionIntents.callKey} ELSE s.parent_call END, ':', 3)::int
-  FROM agent_sessions s LEFT JOIN agent_sessions parent ON parent.id = s.parent_id
-  WHERE s.id = ${actionIntents.sessionId} AND 'mission' IN (s.kind, parent.kind)
-)`;
 
 function describeApprovalPost(
   post: {
@@ -301,7 +295,7 @@ export async function getApprovalsInbox(filterAgentId?: string, filterRunId?: st
         agentName: agents.name,
         agentLifecycle: agents.lifecycle,
         runId: approvalRunId,
-        logEntry: approvalLogEntry,
+        logEntry: actionLogEntry,
         introductionId: introductionProposals.id,
         assignedIntroduction: sql<boolean>`${introductionProposals.secondDisclosure}->>'sourceKind' = 'assignment'`,
         payload: actionIntents.payload,

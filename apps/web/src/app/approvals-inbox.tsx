@@ -13,7 +13,6 @@ import { type ApprovalPost, ApprovalSourcePost } from '@/app/approval-source-pos
 import { FollowingProposal } from '@/app/following-proposal';
 import { PublicationPreview } from '@/app/publication-preview';
 import { SendingOffNotice } from '@/app/sending-off-notice';
-import { logEntryQuery } from '@/app/session-log';
 import { TregWritePreview } from '@/app/treg-write-preview';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -41,6 +40,7 @@ import { INTRODUCTION_REVIEW } from '@/lib/runtime/introductions/types';
 import { EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
 import { dmReviewHref } from '@/lib/runtime/x/dm/input';
 import { parsePublication, X_POST_ACTION } from '@/lib/runtime/x/publication-input';
+import { logEntryQuery } from '@/lib/session-display';
 import type { TregWriteReview } from '@/lib/treg';
 import { cn } from '@/lib/utils';
 

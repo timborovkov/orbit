@@ -16,13 +16,15 @@ const THREAD_CHARS = 14_000;
 
 /** Received messages, newest first, without the log-in codes sites mail for the agent's browser. */
 async function messages(tx: Tx, agentId: string, where: SQL | undefined, limit: number) {
-  const isLoginMail = await loginMail(tx, agentId);
-  const rows = await tx
-    .select()
-    .from(emailMessages)
-    .where(and(eq(emailMessages.agentId, agentId), isNotNull(emailMessages.body), where))
-    .orderBy(desc(emailMessages.receivedAt), desc(emailMessages.id))
-    .limit(limit);
+  const [isLoginMail, rows] = await Promise.all([
+    loginMail(tx, agentId),
+    tx
+      .select()
+      .from(emailMessages)
+      .where(and(eq(emailMessages.agentId, agentId), isNotNull(emailMessages.body), where))
+      .orderBy(desc(emailMessages.receivedAt), desc(emailMessages.id))
+      .limit(limit),
+  ]);
   return rows.filter((row) => !isLoginMail(row));
 }
 

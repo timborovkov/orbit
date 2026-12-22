@@ -198,23 +198,22 @@ export async function proposeXReply(
     return { error: 'Read this post with x_read_post before you reply to it.' };
   }
   if (target.authorId === target.userId) return { error: 'This is your own post.' };
-  const [reviewed] = await tx
-    .select({ status: xReplyReviewOutcomes.status })
-    .from(xReplyReviews)
-    .leftJoin(xReplyReviewOutcomes, eq(xReplyReviewOutcomes.reviewId, xReplyReviews.id))
-    .where(
-      and(
-        eq(xReplyReviews.agentId, agentId),
-        eq(xReplyReviews.postId, postId),
-        or(isNull(xReplyReviewOutcomes.status), eq(xReplyReviewOutcomes.status, 'posted')),
-      ),
-    )
-    .orderBy(sql`${xReplyReviewOutcomes.status} nulls last`)
-    .limit(1);
-  const [agent] = await tx
-    .select({ manual: agents.manualXReplyReview })
-    .from(agents)
-    .where(eq(agents.id, agentId));
+  const [[reviewed], [agent]] = await Promise.all([
+    tx
+      .select({ status: xReplyReviewOutcomes.status })
+      .from(xReplyReviews)
+      .leftJoin(xReplyReviewOutcomes, eq(xReplyReviewOutcomes.reviewId, xReplyReviews.id))
+      .where(
+        and(
+          eq(xReplyReviews.agentId, agentId),
+          eq(xReplyReviews.postId, postId),
+          or(isNull(xReplyReviewOutcomes.status), eq(xReplyReviewOutcomes.status, 'posted')),
+        ),
+      )
+      .orderBy(sql`${xReplyReviewOutcomes.status} nulls last`)
+      .limit(1),
+    tx.select({ manual: agents.manualXReplyReview }).from(agents).where(eq(agents.id, agentId)),
+  ]);
   if (reviewed?.status === 'posted')
     return { error: 'An administrator already posted your reply to this post.' };
   if (await browserReplyExists(tx, agentId, postId))

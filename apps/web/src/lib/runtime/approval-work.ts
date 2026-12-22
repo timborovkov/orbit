@@ -2,6 +2,7 @@ import { and, eq, inArray, isNotNull, lte, sql } from 'drizzle-orm';
 
 import { parseBudgets } from '@/lib/budgets';
 import { db, type Tx } from '@/lib/db';
+import { inOrder } from '@/lib/in-order';
 import { enqueueJob } from '@/lib/queue/jobs';
 import { channelForRun } from '@/lib/runtime/channels/registry';
 import { reportAction } from '@/lib/runtime/sessions/store';
@@ -62,8 +63,8 @@ export async function recordApprovalReviews(
       ),
     )
     .returning();
-  for (const intent of reviewed)
-    await reportAction(tx, intent, {
+  await inOrder(reviewed, (intent) =>
+    reportAction(tx, intent, {
       type: approved ? 'action.approved' : 'action.rejected',
       text: [
         review.reason,
@@ -74,7 +75,8 @@ export async function recordApprovalReviews(
       ]
         .filter(Boolean)
         .join(' '),
-    });
+    }),
+  );
   await tx.insert(policyDecisions).values(
     intents.map(({ id, agentId, runId, actionType }) => ({
       intentId: id,

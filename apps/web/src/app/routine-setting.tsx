@@ -62,7 +62,10 @@ export function RoutineSetting({
           setError(result.error);
           return;
         }
-        change(false);
+        // It closes together with the page showing the new value, so reopening never shows the old one.
+        startTransition(() => {
+          change(false);
+        });
         toast(`${label}: saved`);
       } catch {
         setError('Unable to save. Check your connection and try again.');

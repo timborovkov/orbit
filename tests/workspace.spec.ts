@@ -68,9 +68,10 @@ test('template copies, independent versions, encrypted keys and durable manual r
   await browsing.click();
   await expect(browsing).not.toBeChecked();
   const discovery = await openRoutine(page, 'Find conversations to join');
-  const pace = await openSetting(discovery, 'How often');
-  const cap = pace.getByLabel('Posts to read each time, at most');
-  await cap.fill('51');
+  const pace = await openSetting(discovery, 'How fast it answers');
+  await chooseOption(pace.getByRole('combobox'), 'custom');
+  const cap = pace.getByLabel('Seconds to wait');
+  await cap.fill('86401');
   await pace.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(cap).toBeFocused();
   await pace.getByRole('button', { name: 'Cancel', exact: true }).click();
@@ -331,9 +332,13 @@ test('template copies, independent versions, encrypted keys and durable manual r
   ]);
   await expect
     .poll(async () => {
-      const rows =
-        await sql`SELECT r.input,r.status,c.version FROM simulation_runs r JOIN agent_configurations c ON c.id=r.configuration_id`;
-      return rows.length === 2 && rows.every((r) => r.input === input && r.status === 'failed');
+      const rows = await sql`SELECT i.body,s.status,c.version FROM agent_sessions s
+        JOIN session_inbox i ON i.session_id=s.id
+        JOIN agent_configurations c ON c.id=s.configuration_id WHERE s.kind='playground'`;
+      return (
+        rows.length === 2 &&
+        rows.every((r) => r.body === input && r.status === 'failed' && r.version === 1)
+      );
     })
     .toBe(true);
   await page.goto('/agents');

@@ -1,6 +1,7 @@
 import { and, desc, eq, isNotNull, ne, sql } from 'drizzle-orm';
 
 import type { Tx } from '@/lib/db';
+import { inOrder } from '@/lib/in-order';
 import { extractEmailAddress } from '@/lib/runtime/email/headers';
 import { EMAIL_ACTOR } from '@/lib/runtime/email/settings';
 import { PEOPLE_INTRODUCE, PEOPLE_SEARCH } from '@/lib/runtime/introductions/types';
@@ -84,9 +85,10 @@ export async function withdrawOutdatedReplies(tx: Tx, agentName: string, message
         eq(emailMessages.threadId, message.threadId),
       ),
     );
-  const outdated = [];
-  for (const row of pending)
-    if (await outdatedReply(tx, row.intent, row.message)) outdated.push(row.intent);
+  const checked = await inOrder(pending, async ({ intent, message: answered }) =>
+    (await outdatedReply(tx, intent, answered)) ? [intent] : [],
+  );
+  const outdated = checked.flat();
   if (!outdated.length) return;
   const { recordApprovalReviews } = await import('@/lib/runtime/approval-work');
   await recordApprovalReviews(tx, outdated, {

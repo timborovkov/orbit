@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { and, eq, isNull, or, sql } from 'drizzle-orm';
 
 import type { Tx } from '@/lib/db';
+import { inOrder } from '@/lib/in-order';
 import {
   enqueueMemoryEmbedding,
   identityKey,
@@ -23,12 +24,13 @@ const changeableByAgent = or(
 
 /** A message or post the agent received, held so that its text cannot change before the commit. */
 async function lockSource(tx: Tx, agentId: string, id: string) {
-  for (const table of [emailMessages, sourceEvents])
-    await tx
+  await inOrder([emailMessages, sourceEvents], (table) =>
+    tx
       .select({ id: table.id })
       .from(table)
       .where(and(eq(table.id, id), eq(table.agentId, agentId)))
-      .for('share');
+      .for('share'),
+  );
   const [evidence] = await tx
     .select()
     .from(messageEvidence)

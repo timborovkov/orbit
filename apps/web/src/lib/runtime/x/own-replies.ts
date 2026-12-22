@@ -2,6 +2,7 @@ import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { db } from '@/lib/db';
+import { inOrder } from '@/lib/in-order';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
 import type { JobRecord } from '@/lib/queue/types';
 import { arrivalWindowMs, recordXArrival } from '@/lib/runtime/x/arrivals';
@@ -125,7 +126,8 @@ export async function processXOwnReplies(
     }
     const texts = new Map(roots.map(({ id, text }) => [id, text]));
     const known = new Map(result.posts.map((post) => [post.id, post]));
-    for (const post of [...result.posts].sort((a, b) => compareSnowflake(a.id, b.id))) {
+    const oldestFirst = [...result.posts].sort((a, b) => compareSnowflake(a.id, b.id));
+    await inOrder(oldestFirst, async (post) => {
       const root = post.conversationId;
       const author = post.authorId;
       const earlier = root ? texts.get(root) : undefined;
@@ -141,10 +143,10 @@ export async function processXOwnReplies(
         !Number.isFinite(occurredAt.getTime()) ||
         !post.text.trim()
       )
-        continue;
+        return;
       const references = refs.safeParse(post.raw.referenced_tweets).data ?? [];
       const parent = references.find(({ type }) => type === 'replied_to')?.id;
-      if (!parent) continue;
+      if (!parent) return;
       const parentPost = known.get(parent);
       await recordXArrival(
         tx,
@@ -188,7 +190,7 @@ export async function processXOwnReplies(
         },
         true,
       );
-    }
+    });
     const highWater = current.ownRepliesHighWaterId ?? result.posts.at(0)?.id;
     const oldest = result.posts.at(-1)?.id;
     const more =

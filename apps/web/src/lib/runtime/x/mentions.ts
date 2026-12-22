@@ -2,6 +2,7 @@ import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { db } from '@/lib/db';
+import { inOrder } from '@/lib/in-order';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
 import type { JobRecord } from '@/lib/queue/types';
 import { arrivalWindowMs, deliverWaitingXArrivals, recordXArrival } from '@/lib/runtime/x/arrivals';
@@ -198,7 +199,8 @@ export async function processXMentions(job: JobRecord, signal: AbortSignal, fetc
     const confirmedTexts = new Map(confirmed.map(({ id, text }) => [id, text]));
     let highest = current.mentionsHighWaterId ?? current.mentionsSinceId;
     // The oldest first, so that the agent reads a conversation in order.
-    for (const post of [...page.data].sort((a, b) => compareSnowflake(a.id, b.id))) {
+    const oldestFirst = [...page.data].sort((a, b) => compareSnowflake(a.id, b.id));
+    await inOrder(oldestFirst, async (post) => {
       if (!highest || compareSnowflake(post.id, highest) > 0) highest = post.id;
       const author = page.includes?.users.find(({ id }) => id === post.author_id);
       if (
@@ -211,7 +213,7 @@ export async function processXMentions(job: JobRecord, signal: AbortSignal, fetc
           post.in_reply_to_user_id === current.userId
         )
       )
-        continue;
+        return;
       const replyTo = post.referenced_tweets?.find(({ type }) => type === 'replied_to')?.id;
       const parent = mentionParent(page, post, confirmedTexts, current.username, replyTo);
       const quote = quotedOriginalContext(
@@ -250,7 +252,7 @@ export async function processXMentions(job: JobRecord, signal: AbortSignal, fetc
         },
         post.in_reply_to_user_id === current.userId,
       );
-    }
+    });
     const recentPage =
       page.data.length > 0 &&
       page.data.every((post) => Date.now() - Date.parse(post.created_at) <= arrivalWindowMs);

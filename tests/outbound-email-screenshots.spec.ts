@@ -76,7 +76,7 @@ async function seedLiveAgentWithDraft() {
   const [template] = await sql`SELECT config FROM templates WHERE id='support'`;
   const config = { ...template!.config, name: 'Outbound Screens' };
   await sql`INSERT INTO agents(id,name,mission,lifecycle,budgets,enabled_tools)
-    VALUES(${agentId},'Outbound Screens',${config.mission},'live',${sql.json(budgetDefaults)},'[]'::jsonb)`;
+    VALUES(${agentId},'Outbound Screens',${config.mission},'live',${sql.json(budgetDefaults)},'["email.send"]'::jsonb)`;
   const [version] = await sql`INSERT INTO agent_configurations(agent_id,version,config,actor)
     VALUES(${agentId},1,${sql.json(config)},${admin}) RETURNING id`;
   await sql`INSERT INTO email_mailboxes(agent_id,address,enabled)

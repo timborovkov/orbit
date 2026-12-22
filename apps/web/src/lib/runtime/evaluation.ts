@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray, isNotNull, isNull, like, ne, or, sql } from 'drizzle-orm';
 
 import { db, type Tx } from '@/lib/db';
+import { inOrder } from '@/lib/in-order';
 import { canEnqueueSimulation } from '@/lib/lifecycle';
 import { redactValue } from '@/lib/observability/redact';
 import { channelAdapter, channelForRun } from '@/lib/runtime/channels/registry';
@@ -278,8 +279,7 @@ export async function startEvaluationComparison(input: {
       events.map(({ body }) => body).join('\n'),
       evaluationCase.sourceKind === 'playground',
     );
-    const sides = [];
-    for (const configurationId of versions) {
+    const sides = await inOrder(versions, async (configurationId) => {
       const sessionId = await createSession(tx, {
         agentId,
         configurationId,
@@ -290,8 +290,8 @@ export async function startEvaluationComparison(input: {
         memorySnapshot,
       });
       await postCaseEvent(tx, sessionId, events, 0);
-      sides.push(sessionId);
-    }
+      return sessionId;
+    });
     const [comparison] = await tx
       .insert(evaluationComparisons)
       .values({
@@ -368,11 +368,14 @@ async function advanceComparison(comparisonId: string) {
       .from(evaluationCases)
       .where(eq(evaluationCases.id, comparison.caseId));
     const sides = [comparison.leftSessionId, comparison.rightSessionId];
-    const states = [];
-    for (const side of sides) states.push(await advanceSide(tx, side, events));
+    const states = await inOrder(sides, (side) => advanceSide(tx, side, events));
     const failed = states.find((state) => typeof state === 'object');
     if (!failed && states.includes(false)) return;
-    if (failed) for (const side of sides) if (side) await endSession(tx, side);
+    if (failed)
+      await inOrder(
+        sides.filter((side) => side !== null),
+        (side) => endSession(tx, side),
+      );
     await tx
       .update(evaluationComparisons)
       .set({

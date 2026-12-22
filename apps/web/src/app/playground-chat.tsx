@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { useRouter } from 'next/navigation';
 
@@ -9,8 +9,9 @@ import { Eraser, FlaskConical, ShieldCheck } from 'lucide-react';
 import { Moment } from '@/app/moment';
 import { PlaygroundComposer } from '@/app/playground-composer';
 import { SaveCaseForm } from '@/app/save-evaluation-case-form';
-import { postMessage, SessionProgress, useLiveSession } from '@/app/session-live';
-import { sessionCost, SessionLog, sessionStatusLabel, SessionWork } from '@/app/session-log';
+import { SessionProgress } from '@/app/session-live';
+import { SessionLog, SessionWork } from '@/app/session-log';
+import { postMessage, useLiveSession } from '@/app/use-live-session';
 import { VersionPicker } from '@/app/version-picker';
 import {
   Conversation,
@@ -28,6 +29,7 @@ import {
   type PlaygroundVersionSelection,
 } from '@/lib/runtime/playground-ui';
 import type { SessionView, TrySummary } from '@/lib/server/session-queries';
+import { sessionCost, sessionStatusLabel } from '@/lib/session-display';
 
 function lifecycleBlockMessage(lifecycle: string) {
   return lifecycle === 'paused'
@@ -72,7 +74,8 @@ export function PlaygroundChat({
   const [from, setFrom] = useState<'external' | 'administrator'>('external');
   const [sender, setSender] = useState('');
   const [draft, setDraft] = useState('');
-  const [messageId, setMessageId] = useState(() => crypto.randomUUID());
+  // Kept until a message arrived, so that sending it again cannot deliver it twice.
+  const messageId = useRef<string>(undefined);
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
   const ended = session?.status === 'ended';
@@ -83,22 +86,28 @@ export function PlaygroundChat({
     setError('');
     setSending(true);
     const name = sender.trim();
-    const sent = await postMessage(`/api/agents/${agentId}/chat`, {
-      id: messageId,
-      from,
-      text: from === 'external' && name ? `From ${name}:\n${text}` : text,
-      ...(session ? { sessionId: session.id } : { configurationId: configurationId.split(':')[0] }),
-    });
-    if ('error' in sent) {
-      setDraft(text);
-      setError(sent.error);
-    } else {
-      setDraft('');
-      setMessageId(crypto.randomUUID());
-      await show(sent.sessionId);
-      if (!session) router.refresh();
+    messageId.current ??= crypto.randomUUID();
+    try {
+      const sent = await postMessage(`/api/agents/${agentId}/chat`, {
+        id: messageId.current,
+        from,
+        text: from === 'external' && name ? `From ${name}:\n${text}` : text,
+        ...(session
+          ? { sessionId: session.id }
+          : { configurationId: configurationId.split(':')[0] }),
+      });
+      if ('error' in sent) {
+        setDraft(text);
+        setError(sent.error);
+      } else {
+        setDraft('');
+        messageId.current = undefined;
+        await show(sent.sessionId);
+        if (!session) router.refresh();
+      }
+    } finally {
+      setSending(false);
     }
-    setSending(false);
   }
 
   async function show(sessionId: string) {
@@ -122,7 +131,7 @@ export function PlaygroundChat({
     close();
     setDraft('');
     setError('');
-    setMessageId(crypto.randomUUID());
+    messageId.current = undefined;
     router.refresh();
   }
 

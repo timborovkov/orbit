@@ -1,6 +1,7 @@
 import { and, asc, eq, gte, inArray, sql } from 'drizzle-orm';
 
 import type { Tx } from '@/lib/db';
+import { inOrder } from '@/lib/in-order';
 import { persistChannelEvent } from '@/lib/runtime/channels/ingest';
 import { postToMission } from '@/lib/runtime/sessions/store';
 import { X_ARRIVAL_KINDS, X_PROVIDER } from '@/lib/runtime/x/types';
@@ -80,5 +81,5 @@ export async function deliverWaitingXArrivals(tx: Tx, agentId: string, accountId
     )
     .orderBy(asc(sourceEvents.providerCreatedAt))
     .limit(50);
-  for (const source of waiting) await deliverXArrival(tx, source);
+  await inOrder(waiting, (source) => deliverXArrival(tx, source));
 }

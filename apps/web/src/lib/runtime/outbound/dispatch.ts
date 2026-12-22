@@ -1,6 +1,7 @@
 import { and, eq, inArray, isNotNull } from 'drizzle-orm';
 
 import { db, type Tx } from '@/lib/db';
+import { inOrder } from '@/lib/in-order';
 import { enqueueJob } from '@/lib/queue/jobs';
 import { channelAction } from '@/lib/runtime/channels/registry';
 import type { ActionIntent } from '@/lib/runtime/channels/types';
@@ -183,8 +184,8 @@ export async function reportOutcomes(store: Tx, outboundIds: string[]) {
     .from(outboundActions)
     .innerJoin(actionIntents, eq(actionIntents.id, outboundActions.intentId))
     .where(and(inArray(outboundActions.id, outboundIds), isNotNull(actionIntents.sessionId)));
-  for (const { intent, outbound } of rows)
-    await reportAction(
+  await inOrder(rows, ({ intent, outbound }) =>
+    reportAction(
       store,
       intent,
       outbound.status === 'sent'
@@ -193,7 +194,8 @@ export async function reportOutcomes(store: Tx, outboundIds: string[]) {
             text: `Delivered.${outbound.providerMessageId ? ` Provider ID: ${outbound.providerMessageId}.` : ''}`,
           }
         : { type: 'action.not_sent', text: `Not delivered. ${outbound.reason ?? ''}` },
-    );
+    ),
+  );
 }
 
 export async function loadOutboundForDispatch(outboundId: string, store = db()) {

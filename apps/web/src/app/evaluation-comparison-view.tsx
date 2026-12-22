@@ -1,12 +1,13 @@
 import Link from 'next/link';
 
-import { comparisonStatusLabel } from '@/app/evaluation-lists';
 import { PendingRunRefresh } from '@/app/pending-run-refresh';
 import { RunContent } from '@/app/run-content';
-import { sessionCost, SessionLog, sessionStatusLabel, SessionWork } from '@/app/session-log';
+import { SessionLog, SessionWork } from '@/app/session-log';
 import { ExternalLink } from '@/components/external-link';
+import { comparisonStatusLabel } from '@/lib/evaluation-status';
 import { formatUtcTimestamp } from '@/lib/format';
 import type { getEvaluationComparison } from '@/lib/server/evaluation-queries';
+import { sessionCost, sessionStatusLabel } from '@/lib/session-display';
 
 type Detail = NonNullable<Awaited<ReturnType<typeof getEvaluationComparison>>>;
 
@@ -92,11 +93,9 @@ export function EvaluationComparisonView({ detail }: { detail: Detail }) {
       </div>
       <section className="evaluation-shared-input" aria-label="Shared case input">
         <h2>Shared input</h2>
-        {detail.comparison.caseEvents.map((event, index) => (
-          <p key={index} className="preserve-text">
-            {event.body}
-          </p>
-        ))}
+        <p className="preserve-text">
+          {detail.comparison.caseEvents.map(({ body }) => body).join('\n\n')}
+        </p>
         {detail.externalSourceHref && (
           <ExternalLink className="person-source-link" href={detail.externalSourceHref}>
             View original on {sourceLabel}
