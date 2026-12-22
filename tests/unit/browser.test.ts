@@ -307,6 +307,10 @@ test('X counts as signed in by its markers, or by its session cookie without a l
   // An expired cookie stays in the browser while X shows a log-in or an empty page.
   for (const label of ['Log in', 'Continue with phone', ''])
     expect(looksLoggedIn(x, page(label, true))).toBe(false);
+  // Nor does a step of a log-in, a locked account or a human check.
+  for (const path of ['i/flow/login', 'i/jf/onboarding/web?mode=login', 'account/access'])
+    expect(looksLoggedIn(x, { ...page('Next', true), url: `https://x.com/${path}` })).toBe(false);
+  expect(looksLoggedIn(x, { ...page('Authenticate', true), challenge: true })).toBe(false);
 });
 
 test('X’s action labels publish with or without a count', () => {

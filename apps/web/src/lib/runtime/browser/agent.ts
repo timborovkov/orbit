@@ -112,9 +112,15 @@ export function looksLoggedIn(
     );
     if (marked) return true;
     // Pages without those markers count when X has set its session cookie. An expired cookie
-    // stays in the browser, so a page that still offers a log-in, or shows nothing, does not.
+    // stays in the browser, so a page that offers a log-in, is a step of one, asks for a human
+    // check or shows nothing does not count.
+    const path = URL.parse(observation.url)?.pathname ?? '';
     return Boolean(
-      observation.hasSession && observation.elements.length > 0 && !offersLogin(observation),
+      observation.hasSession &&
+      !observation.challenge &&
+      observation.elements.length > 0 &&
+      !/^\/(?:i\/(?:flow|jf)|login|logout|account)(?:\/|$)/.test(path) &&
+      !offersLogin(observation),
     );
   }
   return (
@@ -165,6 +171,7 @@ export async function runBrowserAgent(options: {
   const loginStarted = new Date(Date.now() - 60_000);
   let finished: Omit<BrowserAgentResult, 'posts' | 'costMicros' | 'providerCalls'> | undefined;
   let readyRef: number | undefined;
+  let passwordEntries = 0;
 
   // A model may call several tools in one turn and the SDK runs them together. Actions on one
   // page run in order, so a submit never races the typing and each change is logged with its step.
@@ -324,8 +331,15 @@ export async function runBrowserAgent(options: {
         inOrder(async () => {
           let value: string | null = null;
           if (secret === 'username') value = account.username;
-          else if (secret === 'password') value = accountPassword(account);
-          else if (secret === 'authenticator_code') {
+          else if (secret === 'password') {
+            // One more than needed, for a page that reset its form; never enough to lock an account.
+            if (++passwordEntries > 2)
+              return {
+                error:
+                  'The password was already entered twice. Call finish with status failed and say what the site reported.',
+              };
+            value = accountPassword(account);
+          } else if (secret === 'authenticator_code') {
             const key = accountTotpSecret(account);
             value = key ? totpCode(key) : null;
             if (!value) return { error: 'No authenticator is stored for this account.' };

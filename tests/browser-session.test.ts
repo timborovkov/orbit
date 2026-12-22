@@ -23,12 +23,14 @@ import {
   useTestBrowserNetwork,
 } from '@/lib/runtime/browser/session';
 import {
+  browserSecretSubject,
   loadBrowserAccount,
   loadBrowserProfile,
   resolveBrowserSite,
   saveBrowserProfile,
 } from '@/lib/runtime/browser/store';
 import { performBrowserWork } from '@/lib/runtime/browser/work';
+import { encryptSecret } from '@/lib/runtime/secrets';
 import { removeBrowserAccount } from '@/lib/server/browser-mutations';
 
 // Real Chromium, the real session guards and real PostgreSQL. X and Reddit are local HTTPS
@@ -114,6 +116,7 @@ const forumPage = (title: string) => `<!doctype html><title>${title}</title>
 
 const pages: Record<string, Record<string, string>> = {
   'example.com': {
+    '/rejects': '<!doctype html><input type="password" aria-label="Password">',
     '/': forumPage('Forum'),
     '/u/other_agent': forumPage('Another agent'),
     '/thread/2': forumPage('Another thread'),
@@ -196,7 +199,7 @@ const pages: Record<string, Record<string, string>> = {
       '<div class="body"></div>',
       '<div lang="en" dir="auto">Opened post <a href="https://t.co/a">link</a></div>',
     ),
-    '/alice/status/2135014448427565210/quote-only': newerOpened,
+    '/Alice/status/2135014448427565210/quote-only': newerOpened,
     '/alice': profilePage('alice', '11'),
     '/bob': profilePage('bob', '22'),
     // The inbox lists @alice, but its open conversation is with bob.
@@ -1264,10 +1267,10 @@ test('posts on X pages without test ids are read, and their Like is still refuse
     expect(received.filter(({ method }) => method !== 'GET')).toEqual([]);
     expect(page.hasSession).toBe(false);
     for (const [path, text] of [
-      ['', 'Opened post link'],
-      ['/quote-only', ''],
+      ['alice/status/2135014448427565210', 'Opened post link'],
+      ['Alice/status/2135014448427565210/quote-only', ''],
     ]) {
-      await session.goto('https://x.com/alice/status/2135014448427565210' + path);
+      await session.goto('https://x.com/' + path);
       const { posts } = await session.observe();
       expect(posts.map((post) => [post.authorName, post.id, post.text])).toEqual([
         ['Name of alice', '2135014448427565210', text],
@@ -1321,6 +1324,45 @@ test('an emailed log-in code is typed before the next action in the same turn', 
       ]),
     });
     expect(writes('/verify-post').map((request) => request.body)).toEqual(['code=482913']);
+  } finally {
+    await session.close(false);
+  }
+}, 30_000);
+
+test('log-in stops typing a password the site keeps rejecting', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'read');
+  const id = randomUUID();
+  await sql`insert into browser_accounts (id, agent_id, site, username, handle, encrypted_password)
+    values (${id}, ${agentId}, 'example.com', 'fixture-forum', 'fixture_forum',
+      ${encryptSecret(browserSecretSubject.password(id), 'rejected')})`;
+  const site = (await resolveBrowserSite(agentId, 'example.com'))!;
+  const session = await BrowserSession.open({
+    agentId,
+    site,
+    purpose: 'login',
+    holder: `test:${randomUUID()}`,
+    signal: new AbortController().signal,
+    waitMs: 2000,
+  });
+  try {
+    await session.goto('https://example.com/rejects');
+    const ref = await control(session, 'Password');
+    const attempt = [{ name: 'type_secret', input: { ref, secret: 'password' } }];
+    await runBrowserAgent({
+      session,
+      mode: 'login',
+      goal: 'Log in.',
+      apiKey: 'test',
+      profile: { modelId: 'test/model', maxOutputTokens: 1000 },
+      maxSteps: 4,
+      signal: new AbortController().signal,
+      account: await loadBrowserAccount(agentId, 'example.com'),
+      fetchImpl: scriptedModel([attempt, attempt, attempt, attempt]),
+    });
+    const [{ typed }] = await sql`select count(*)::int as typed from browser_steps
+      where session_id = ${session.sessionId} and action = 'type secret'`;
+    expect(typed).toBe(2);
   } finally {
     await session.close(false);
   }

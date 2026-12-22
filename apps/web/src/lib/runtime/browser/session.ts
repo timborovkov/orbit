@@ -270,7 +270,7 @@ const observeScript = () => {
   // which is found by the page's own address.
   const onX = /(?:^|\.)(?:x|twitter)\.com$/.test(location.hostname);
   const statusPath = /^\/([A-Za-z0-9_]{1,15})\/status\/(\d+)/;
-  const opened = location.pathname.match(statusPath)?.[0];
+  const opened = location.pathname.match(statusPath)?.[2];
   for (const article of onX
     ? Array.from(document.querySelectorAll<HTMLElement>('article')).slice(0, 20)
     : []) {
@@ -279,8 +279,14 @@ const observeScript = () => {
     const own = Array.from(article.querySelectorAll('a[id$="-time"]')).find(
       (link) => link.closest('article') === article,
     );
-    const main = opened && !own ? article.querySelector(`a[href="${opened}"]`) : null;
-    const stamp = time?.closest('a') ?? own ?? main;
+    // By id alone: the address may spell the handle differently from the page's links.
+    const main =
+      opened && !own
+        ? Array.from(article.querySelectorAll('a')).find(
+            (link) => link.getAttribute('href')?.match(statusPath)?.[2] === opened,
+          )
+        : undefined;
+    const stamp = time?.closest('a') ?? own ?? main ?? null;
     const match = (stamp?.getAttribute('href') ?? '').match(statusPath);
     if (!match) continue;
     let name: Element | null | undefined;
