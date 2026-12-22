@@ -1,13 +1,16 @@
 import { expect, test } from 'bun:test';
 
 import { parseConfigForm } from '@/lib/config-form';
-import { defaultDiscoveryFilters } from '@/lib/runtime/x/discovery-filters';
-import { createLiveXSearchAdapter } from '@/lib/runtime/x/live';
-import { configuredXQueries, xQueryRequest } from '@/lib/runtime/x/search-query';
+import { configSchema } from '@/lib/runtime/config';
+import { searchRecentXPosts, type XRecentSearch } from '@/lib/runtime/x/live';
+import { configuredXQueries } from '@/lib/runtime/x/search-query';
+import { optionalXBearerToken } from '@/lib/runtime/x/settings';
+import { compareSnowflake } from '@/lib/runtime/x/snowflake';
 import { fetchXThreadContext } from '@/lib/runtime/x/thread-context';
 
 const now = new Date('2026-11-28T12:00:00Z');
 const snowflakeAt = (time: number) => String(BigInt(time - 1288834974657) << BigInt(22));
+const hoursAgo = (hours: number) => new Date(now.getTime() - hours * 3_600_000).toISOString();
 const recentId = snowflakeAt(now.getTime() - 30 * 60_000);
 const reply = {
   id: '105',
@@ -17,30 +20,43 @@ const reply = {
   raw: { referenced_tweets: [{ id: '104', type: 'replied_to' }] },
 };
 
-test('legacy agent and template queries inherit age and both post types; editing round-trips filter rules', () => {
+const posting = {
+  name: 'John',
+  role: 'Sales',
+  personality: 'Warm',
+  mission: 'Find customers',
+  instructions: 'Be helpful',
+  engagementCriteria: 'Buying intent',
+  mainModel: 'test/main',
+  evaluatorModel: 'test/eval',
+};
+
+test('stored search settings of any age still read as suggested searches', () => {
+  const empty = configSchema.parse(posting);
+  expect(empty).toMatchObject({ xSearchQuery: '', xSearchQueries: [], xDiscoveryPaused: false });
+  const legacy = configSchema.parse({ ...posting, xSearchQuery: 'founder SaaS' });
+  expect(legacy.xSearchQueries).toEqual(['founder SaaS']);
+  const filtered = configSchema.parse({
+    ...posting,
+    xSearchQueries: ['audit'],
+    xDiscoveryMaxPostsPerPoll: 10,
+    xDiscoveryFilters: { version: 1, maxPostAgeHours: 2, rules: [] },
+  });
+  expect(configuredXQueries(filtered)).toEqual([{ query: 'audit', postType: 'both' }]);
+  expect(filtered).not.toHaveProperty('xDiscoveryFilters');
+});
+
+test('editing searches keeps their age and post type', () => {
   const form = new FormData();
-  for (const [key, value] of Object.entries({
-    name: 'Agent',
-    role: '',
-    personality: '',
-    mission: '',
-    instructions: '',
-    engagementCriteria: '',
-    mainModel: 'fixture',
-    evaluatorModel: 'fixture',
-  }))
+  for (const [key, value] of Object.entries({ ...posting, mainModel: 'fixture' }))
     form.set(key, value);
   form.append('xSearchQuery', 'work history');
   form.append('xSearchQuery', 'audit');
-  const filters = { ...defaultDiscoveryFilters(), maxPostAgeHours: 4 };
-  form.set('xDiscoveryFilters', JSON.stringify(filters));
-  const config = parseConfigForm(form).data!;
-  const queries = configuredXQueries(config);
+  const queries = configuredXQueries(parseConfigForm(form).data!);
   expect(queries).toEqual([
     { query: 'work history', postType: 'both' },
     { query: 'audit', postType: 'both' },
   ]);
-  expect(xQueryRequest(queries[0], filters, now).startTime).toBe('2026-11-28T08:00:00.000Z');
   form.set(
     'xSearchQuerySettings',
     JSON.stringify([queries[0], { ...queries[1], maxAgeHours: 0.5, postType: 'reply' }]),
@@ -48,62 +64,82 @@ test('legacy agent and template queries inherit age and both post types; editing
   expect(parseConfigForm(form).data).toMatchObject({
     xSearchQuery: 'work history',
     xSearchQueries: ['work history', 'audit'],
-    xDiscoveryFilters: filters,
     xSearchQuerySettings: [queries[0], { query: 'audit', postType: 'reply', maxAgeHours: 0.5 }],
   });
 });
 
-test('X pushes query type and either age or cursor on every page', async () => {
-  const urls: URL[] = [];
-  const adapter = createLiveXSearchAdapter('fixture', (async (
-    input: RequestInfo | URL,
-    init?: RequestInit,
-  ) => {
-    expect(new Headers(init?.headers).get('authorization')).toBe('Bearer fixture');
-    const url = new URL(String(input));
-    urls.push(url);
-    return Response.json({
-      meta: url.searchParams.has('pagination_token') ? {} : { next_token: 'more' },
-    });
-  }) as unknown as typeof fetch);
-  const q = { query: 'audit OR history', postType: 'reply' as const, maxAgeHours: 1 };
-  await adapter.searchRecent(xQueryRequest(q, defaultDiscoveryFilters(), now));
-  await adapter.searchRecent(
-    xQueryRequest({ ...q, postType: 'original' }, defaultDiscoveryFilters(), now, recentId),
-  );
-  expect(urls.length).toBe(4);
-  for (const { searchParams: p } of urls.slice(0, 2)) {
-    expect(p.get('start_time')).toBe('2026-11-28T11:00:00.000Z');
-    expect(p.has('since_id')).toBe(false);
-    expect(p.get('query')).toBe('(audit OR history) is:reply');
-  }
-  for (const { searchParams: p } of urls.slice(2)) {
-    expect(p.get('query')).toContain('(audit OR history) -is:reply');
-    expect(p.get('since_id')).toBe(recentId);
-    expect(p.has('start_time')).toBe(false);
-  }
+test('optional X bearer token rejects whitespace and accepts unset', () => {
+  expect(optionalXBearerToken.parse(undefined)).toBeUndefined();
+  expect(optionalXBearerToken.parse('')).toBeUndefined();
+  expect(optionalXBearerToken.parse('  token  ')).toBe('token');
+  expect(() => optionalXBearerToken.parse('bad token')).toThrow();
 });
 
-test('X never pages back past the age horizon, whatever the saved cursor', async () => {
+/** Search with a fixture answer and return the requests X would have billed. */
+async function searched(request: Partial<XRecentSearch>, answer: unknown = { meta: {} }) {
   const urls: URL[] = [];
-  const adapter = createLiveXSearchAdapter('fixture', (async (input: RequestInfo | URL) => {
-    urls.push(new URL(String(input)));
-    return Response.json({ meta: {} });
-  }) as unknown as typeof fetch);
-  const q = { query: 'audit', postType: 'both' as const, maxAgeHours: 1 };
-  const oldId = snowflakeAt(now.getTime() - 5 * 3_600_000);
-  await adapter.searchRecent(xQueryRequest(q, defaultDiscoveryFilters(), now, oldId));
-  expect(urls).toHaveLength(1);
-  expect(urls[0]!.searchParams.has('since_id')).toBe(false);
-  expect(urls[0]!.searchParams.get('start_time')).toBe('2026-11-28T11:00:00.000Z');
+  const result = await searchRecentXPosts(
+    { query: 'audit', startTime: hoursAgo(1), maxResults: 10, ...request },
+    {
+      token: 'fixture',
+      signal: AbortSignal.timeout(5000),
+      fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+        expect(new Headers(init?.headers).get('authorization')).toBe('Bearer fixture');
+        urls.push(new URL(String(input)));
+        return answer instanceof Response ? answer : Response.json(answer);
+      }) as unknown as typeof fetch,
+    },
+  );
+  return { result, urls };
+}
 
-  // A backward continuation that is already past the horizon buys nothing.
-  const result = await adapter.searchRecent({
-    ...xQueryRequest(q, defaultDiscoveryFilters(), now, oldId),
-    untilId: snowflakeAt(now.getTime() - 2 * 3_600_000),
-  });
-  expect(result.posts).toEqual([]);
+test('a search buys one page with authors and without media', async () => {
+  const { result, urls } = await searched(
+    { sinceId: recentId },
+    {
+      data: [
+        { id: '2001', text: 'older', author_id: 'u1' },
+        { id: '2002', text: 'newer', author_id: 'u1' },
+      ],
+      includes: { users: [{ id: 'u1', username: 'pager' }] },
+      meta: { next_token: 'more' },
+    },
+  );
+  expect(result.posts.map(({ id, authorUsername }) => [id, authorUsername])).toEqual([
+    ['2002', 'pager'],
+    ['2001', 'pager'],
+  ]);
+  expect(result.hasMore).toBe(true);
   expect(urls).toHaveLength(1);
+  const { searchParams: sent } = urls[0];
+  expect(sent.get('expansions')).toBe('author_id,referenced_tweets.id');
+  expect(sent.has('media.fields')).toBe(false);
+  expect(sent.get('since_id')).toBe(recentId);
+  expect(sent.has('start_time')).toBe(false);
+});
+
+test('a search never reaches past its age horizon, whatever the saved cursor', async () => {
+  const { urls } = await searched({ sinceId: snowflakeAt(now.getTime() - 5 * 3_600_000) });
+  expect(urls[0].searchParams.has('since_id')).toBe(false);
+  expect(urls[0].searchParams.get('start_time')).toBe(hoursAgo(1));
+  // A backward continuation that is already past the horizon buys nothing.
+  const past = await searched({ untilId: snowflakeAt(now.getTime() - 2 * 3_600_000) });
+  expect(past).toEqual({ result: { posts: [], hasMore: false }, urls: [] });
+});
+
+test('a refused or incomplete search is an error, not an empty result', async () => {
+  await expect(
+    searched({}, Response.json({ detail: 'Slow down' }, { status: 429 })),
+  ).rejects.toThrow('X recent search failed (429): Slow down');
+  await expect(searched({}, { errors: [{ message: 'Unavailable' }] })).rejects.toThrow(
+    'incomplete search response',
+  );
+});
+
+test('post ids compare by age', () => {
+  expect(compareSnowflake('1001', '1002')).toBeLessThan(0);
+  expect(compareSnowflake('999', '1002')).toBeLessThan(0);
+  expect(compareSnowflake('1002', '1002')).toBe(0);
 });
 
 test('older ancestors and bounded accessible conversation are evidence even when recent search is partial', async () => {
@@ -172,32 +208,4 @@ test('quotes retain separate original text and identify an inaccessible original
     'Quoted original unavailable (post 100).',
   ]);
   expect(quotedOriginalContext([{ type: 'retweeted', id: '100' }], [original])).toBeUndefined();
-});
-
-test('X discovery buys author and media expansions only when asked', async () => {
-  const urls: URL[] = [];
-  const adapter = createLiveXSearchAdapter('fixture', (async (input: RequestInfo | URL) => {
-    const url = new URL(String(input));
-    urls.push(url);
-    if (url.pathname === '/2/users')
-      return Response.json({ data: [{ id: '7', username: 'ada', name: 'Ada' }] });
-    return Response.json({ meta: {} });
-  }) as unknown as typeof fetch);
-  const q = { query: 'audit', postType: 'both' as const };
-  await adapter.searchRecent({
-    ...xQueryRequest(q, defaultDiscoveryFilters(), now),
-    includeAuthors: false,
-    includeMedia: false,
-  });
-  await adapter.searchRecent(xQueryRequest(q, defaultDiscoveryFilters(), now));
-  expect(urls[0]!.searchParams.get('expansions')).toBe('referenced_tweets.id');
-  expect(urls[0]!.searchParams.has('user.fields')).toBe(false);
-  expect(urls[0]!.searchParams.has('media.fields')).toBe(false);
-  expect(urls[1]!.searchParams.get('expansions')).toBe(
-    'author_id,referenced_tweets.id,attachments.media_keys',
-  );
-
-  const users = await adapter.lookupUsers!(['7']);
-  expect(urls[2]!.searchParams.get('ids')).toBe('7');
-  expect(users.get('7')).toMatchObject({ username: 'ada' });
 });

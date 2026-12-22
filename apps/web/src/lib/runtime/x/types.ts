@@ -41,47 +41,6 @@ export interface XSearchPost {
   raw: Record<string, unknown>;
 }
 
-export interface XSearchRequest {
-  query: string;
-  sinceId?: string | null;
-  startTime?: string;
-  untilId?: string;
-  postType?: 'original' | 'reply' | 'both';
-  maxResults?: number;
-  /** Stop walking pages once this many posts are collected. */
-  maxPosts?: number;
-  /** Upper bound on provider requests for this search (live adapter default: 5). */
-  maxPages?: number;
-  /** Expand authors in the search. X bills each one; default true. */
-  includeAuthors?: boolean;
-  /** Expand attached media in the search. X bills each item; default true. */
-  includeMedia?: boolean;
-  signal?: AbortSignal;
-}
-
-export type XSearchAvailability = { available: true } | { available: false; reason: string };
-
-export interface XSearchResult {
-  posts: XSearchPost[];
-  /**
-   * Newest provider id across the full result set (all pages).
-   * Callers advance since_id only after every page has been consumed.
-   */
-  newestId: string | null;
-  hasMore?: boolean;
-}
-
-/**
- * Authorized X recent-search adapter. Fixture and live API share this surface.
- * When unavailable, callers record status and skip the network — never throw for
- * a missing token.
- */
-export interface XSearchAdapter {
-  readonly name: 'fixture' | 'x-api';
-  availability(): XSearchAvailability;
-  searchRecent(request: XSearchRequest): Promise<XSearchResult>;
-}
-
 export const X_PROVIDER = 'x' as const;
 /** Posts in which someone addressed the connected account. */
 export const X_ARRIVAL_KINDS = ['mention', 'own-post-reply', 'own-post-quote'] as const;

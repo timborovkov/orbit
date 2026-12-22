@@ -1,16 +1,8 @@
 import { postMedia } from '@/lib/runtime/x/post-media';
 import { xRetryAt } from '@/lib/runtime/x/reply-provider';
-import { resolveXBearerToken } from '@/lib/runtime/x/settings';
 import { compareSnowflake, snowflakeTime } from '@/lib/runtime/x/snowflake';
 import { quotedOriginalContext } from '@/lib/runtime/x/thread-context';
-import type {
-  XAuthorPayload,
-  XSearchAdapter,
-  XSearchAvailability,
-  XSearchPost,
-  XSearchRequest,
-  XSearchResult,
-} from '@/lib/runtime/x/types';
+import type { XAuthorPayload, XSearchPost } from '@/lib/runtime/x/types';
 
 const RECENT_SEARCH_URL = 'https://api.x.com/2/tweets/search/recent';
 
@@ -24,9 +16,6 @@ export class XSearchRequestError extends Error {
     this.retryAt = xRetryAt(response);
   }
 }
-/** Safety cap so a runaway next_token cannot loop forever. */
-export const X_RECENT_SEARCH_MAX_PAGES = 5;
-
 const X_POST_FIELDS =
   'created_at,author_id,conversation_id,public_metrics,lang,in_reply_to_user_id,referenced_tweets,entities,attachments';
 export const X_USER_FIELDS =
@@ -76,22 +65,10 @@ type UserPayload = XAuthorPayload;
 interface SearchResponse {
   data?: TweetPayload[];
   includes?: { users?: UserPayload[]; media?: unknown[]; tweets?: unknown[] };
-  meta?: {
-    newest_id?: string;
-    oldest_id?: string;
-    result_count?: number;
-    next_token?: string;
-  };
+  meta?: { next_token?: string };
   title?: string;
   detail?: string;
   errors?: { message?: string }[];
-}
-
-function newestAmong(posts: XSearchPost[], fallback: string | null): string | null {
-  return posts.reduce<string | null>(
-    (max, post) => (!max || compareSnowflake(post.id, max) > 0 ? post.id : max),
-    fallback,
-  );
 }
 
 function resolvePostType(tweet: TweetPayload): XSearchPost['postType'] {
@@ -156,137 +133,46 @@ export function mapXPage(body: SearchResponse): XSearchPost[] {
     });
 }
 
-/**
- * X API v2 recent-search adapter. Without X_BEARER_TOKEN, availability reports
- * unavailable and searchRecent throws a clear error — callers must check first.
- * Walks `meta.next_token` pages before returning so since_id does not skip older matches.
- */
-export function createLiveXSearchAdapter(
-  token: string | undefined = resolveXBearerToken(),
-  fetchImpl: typeof fetch = fetch,
-): XSearchAdapter {
-  const bearer = token?.trim() ? token.trim() : undefined;
+export interface XRecentSearch {
+  query: string;
+  sinceId?: string | null;
+  untilId?: string;
+  startTime: string;
+  maxResults: number;
+}
+
+/** One page of recent posts, the newest first. X bills every post and author in it. */
+export async function searchRecentXPosts(
+  { query, sinceId, untilId, startTime, maxResults }: XRecentSearch,
+  { token, fetch: request, signal }: { token: string; fetch: typeof fetch; signal: AbortSignal },
+): Promise<{ posts: XSearchPost[]; hasMore: boolean }> {
+  const horizon = Date.parse(startTime);
+  // X rejects a request whose upper id predates its start time.
+  if (untilId && snowflakeTime(untilId) < horizon) return { posts: [], hasMore: false };
+  const url = new URL(RECENT_SEARCH_URL);
+  url.searchParams.set('query', query);
+  url.searchParams.set('sort_order', 'recency');
+  url.searchParams.set('max_results', String(maxResults));
+  setXPostFields(url, { authors: true, media: false });
+  // A cursor older than the horizon would buy posts that nobody asked for.
+  if (sinceId && snowflakeTime(sinceId) >= horizon) url.searchParams.set('since_id', sinceId);
+  else url.searchParams.set('start_time', startTime);
+  if (untilId) url.searchParams.set('until_id', untilId);
+  const response = await request(url, {
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+    signal,
+  });
+  if (!response.ok) {
+    const { detail, title, errors } = (await response.json().catch(() => ({}))) as SearchResponse;
+    const messages = errors?.flatMap(({ message }) => message ?? []).join('; ');
+    throw new XSearchRequestError(response, detail ?? title ?? (messages || response.statusText));
+  }
+  const body = (await response.json()) as SearchResponse;
+  const posts = mapXPage(body);
+  if ((body.errors?.length && !posts.length) || posts.length !== (body.data?.length ?? 0))
+    throw new Error('X returned an incomplete search response.');
   return {
-    name: 'x-api',
-    availability(): XSearchAvailability {
-      if (!bearer) {
-        return {
-          available: false,
-          reason: 'X_BEARER_TOKEN is not set. X search is unavailable.',
-        };
-      }
-      return { available: true };
-    },
-    async searchRecent(request: XSearchRequest): Promise<XSearchResult> {
-      if (!bearer) {
-        throw new Error('X_BEARER_TOKEN is not set. X search is unavailable.');
-      }
-      const expression = request.query.trim();
-      // The descending window may have passed a shorter query's age horizon.
-      // X rejects a request whose upper ID predates its start time.
-      if (request.untilId && request.startTime) {
-        if (snowflakeTime(request.untilId) < Date.parse(request.startTime))
-          return { posts: [], newestId: request.sinceId ?? null };
-      }
-      // X bills every post it returns. A cursor older than the age horizon would
-      // buy posts the filters then reject, so the horizon bounds the search.
-      const sinceId =
-        request.sinceId &&
-        (!request.startTime || snowflakeTime(request.sinceId) >= Date.parse(request.startTime))
-          ? request.sinceId
-          : undefined;
-      const operator =
-        request.postType === 'reply'
-          ? 'is:reply'
-          : request.postType === 'original'
-            ? '-is:reply -is:retweet -is:quote'
-            : '';
-      // A full-length expression can still be checked locally.
-      const combined = `(${expression}) ${operator}`;
-      const query = operator && combined.length <= 512 ? combined : expression;
-      if (!query) return { posts: [], newestId: request.sinceId ?? null };
-
-      const maxResults = Math.min(Math.max(request.maxResults ?? 10, 10), 100);
-      const maxPages = Math.min(
-        Math.max(Math.floor(request.maxPages ?? X_RECENT_SEARCH_MAX_PAGES), 1),
-        X_RECENT_SEARCH_MAX_PAGES,
-      );
-      const maxPosts = request.maxPosts && request.maxPosts > 0 ? request.maxPosts : undefined;
-
-      const fetchPages = async (
-        paginationToken: string | undefined,
-        pages: number,
-        collected: XSearchPost[],
-        newestId: string | null,
-      ): Promise<XSearchResult> => {
-        request.signal?.throwIfAborted();
-        const url = new URL(RECENT_SEARCH_URL);
-        url.searchParams.set('query', query);
-        url.searchParams.set('sort_order', 'recency');
-        url.searchParams.set('max_results', String(maxResults));
-        setXPostFields(url, {
-          authors: request.includeAuthors !== false,
-          media: request.includeMedia !== false,
-        });
-        if (sinceId) url.searchParams.set('since_id', sinceId);
-        else if (request.startTime) url.searchParams.set('start_time', request.startTime);
-        if (request.untilId) url.searchParams.set('until_id', request.untilId);
-        if (paginationToken) url.searchParams.set('pagination_token', paginationToken);
-
-        const response = await fetchImpl(url, {
-          method: 'GET',
-          headers: {
-            Authorization: `Bearer ${bearer}`,
-            Accept: 'application/json',
-          },
-          signal: request.signal,
-        });
-        if (!response.ok) {
-          const body = (await response.json().catch(() => ({}))) as SearchResponse;
-          const fromErrors = body.errors
-            ?.map((error) => error.message)
-            .filter(Boolean)
-            .join('; ');
-          const detail = body.detail ?? body.title ?? fromErrors ?? response.statusText;
-          throw new XSearchRequestError(response, detail);
-        }
-        const body = (await response.json()) as SearchResponse;
-        const pagePosts = mapXPage(body);
-        if (
-          (body.errors?.length && !body.data?.length) ||
-          pagePosts.length !== (body.data?.length ?? 0)
-        ) {
-          throw new Error('X returned an incomplete search response.');
-        }
-        const nextCollected = [...collected, ...pagePosts];
-        let nextNewest = newestId;
-        if (body.meta?.newest_id) {
-          if (!nextNewest || compareSnowflake(body.meta.newest_id, nextNewest) > 0) {
-            nextNewest = body.meta.newest_id;
-          }
-        }
-        const nextToken = body.meta?.next_token;
-        const limitReached = maxPosts !== undefined && nextCollected.length >= maxPosts;
-        if (nextToken && !limitReached && pages + 1 < maxPages) {
-          return fetchPages(nextToken, pages + 1, nextCollected, nextNewest);
-        }
-        return { posts: nextCollected, newestId: nextNewest, hasMore: Boolean(nextToken) };
-      };
-
-      const {
-        posts: collected,
-        newestId,
-        hasMore,
-      } = await fetchPages(undefined, 0, [], request.sinceId ?? null);
-      // Dedupe by id across pages (provider may overlap near boundaries).
-      const unique = new Map<string, XSearchPost>();
-      for (const post of collected) unique.set(post.id, post);
-      const deduped = [...unique.values()].sort((a, b) => compareSnowflake(a.id, b.id));
-      return {
-        posts: deduped,
-        hasMore,
-        newestId: newestAmong(deduped, newestId),
-      };
-    },
+    posts: posts.sort((a, b) => compareSnowflake(b.id, a.id)),
+    hasMore: Boolean(body.meta?.next_token),
   };
 }

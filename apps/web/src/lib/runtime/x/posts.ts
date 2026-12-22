@@ -3,12 +3,7 @@ import { and, desc, eq, gte, inArray, sql } from 'drizzle-orm';
 import { db } from '@/lib/db';
 import { lockApprovalAgent } from '@/lib/runtime/approval-work';
 import { persistChannelEvent } from '@/lib/runtime/channels/ingest';
-import {
-  createLiveXSearchAdapter,
-  mapXPage,
-  setXPostFields,
-  X_USER_FIELDS,
-} from '@/lib/runtime/x/live';
+import { mapXPage, searchRecentXPosts, setXPostFields, X_USER_FIELDS } from '@/lib/runtime/x/live';
 import { getXUserToken } from '@/lib/runtime/x/oauth';
 import { xReplyRestriction } from '@/lib/runtime/x/own-replies';
 import { xReader } from '@/lib/runtime/x/reads';
@@ -174,20 +169,23 @@ export async function searchXPosts(
   input: { query: string; maxAgeHours: number; limit: number; includeSeen: boolean },
 ) {
   const since = new Date(Date.now() - input.maxAgeHours * 3600_000);
-  const search = createLiveXSearchAdapter(resolveXBearerToken(), xReader(reader.agentId));
-  const availability = search.availability();
-  if (!availability.available) throw new XReadError('X search is not set up on this deployment.');
-  const { posts, hasMore } = await search.searchRecent({
-    query: input.query,
-    sinceId: input.includeSeen ? null : await lastFound(reader.agentId, input.query, since),
-    startTime: since.toISOString(),
-    includeMedia: false,
-    maxPages: 1,
-    maxResults: input.limit,
-    signal: AbortSignal.any([reader.signal, AbortSignal.timeout(10_000)]),
-  });
-  await rememberXPosts(reader, posts, input.query);
-  return { posts: posts.sort((a, b) => compareSnowflake(b.id, a.id)), hasMore: hasMore === true };
+  const token = resolveXBearerToken();
+  if (!token) throw new XReadError('X search is not set up on this deployment.');
+  const page = await searchRecentXPosts(
+    {
+      query: input.query,
+      sinceId: input.includeSeen ? null : await lastFound(reader.agentId, input.query, since),
+      startTime: since.toISOString(),
+      maxResults: input.limit,
+    },
+    {
+      token,
+      fetch: xReader(reader.agentId),
+      signal: AbortSignal.any([reader.signal, AbortSignal.timeout(10_000)]),
+    },
+  );
+  await rememberXPosts(reader, page.posts, input.query);
+  return page;
 }
 
 export async function readXPost(reader: XPostReader, postId: string) {

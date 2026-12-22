@@ -5,13 +5,12 @@ import { db } from '@/lib/db';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
 import type { JobRecord } from '@/lib/queue/types';
 import { arrivalWindowMs, recordXArrival } from '@/lib/runtime/x/arrivals';
-import { createLiveXSearchAdapter, XSearchRequestError } from '@/lib/runtime/x/live';
+import { searchRecentXPosts, XSearchRequestError } from '@/lib/runtime/x/live';
 import { recentXPublications } from '@/lib/runtime/x/mention-context';
 import { xReader, XReadLimitError } from '@/lib/runtime/x/reads';
 import { xPostId } from '@/lib/runtime/x/reply-input';
 import { resolveXBearerToken } from '@/lib/runtime/x/settings';
 import { compareSnowflake } from '@/lib/runtime/x/snowflake';
-import type { XSearchResult } from '@/lib/runtime/x/types';
 import { lockXWork, readsXReplies, recordXPoll, xReadLimitResult } from '@/lib/runtime/x/work';
 import { xReplyCredentials } from '@/lib/schema';
 
@@ -69,26 +68,25 @@ export async function processXOwnReplies(
   });
   if (!snapshot?.roots.length) return defer();
   const { connection, roots } = snapshot;
-  const search = createLiveXSearchAdapter(
-    resolveXBearerToken(),
-    xReader(connection.agentId, undefined, fetchImpl),
-  );
-  const availability = search.availability();
-  let result: XSearchResult | undefined;
+  const token = resolveXBearerToken();
+  let result: Awaited<ReturnType<typeof searchRecentXPosts>> | undefined;
   let failure: unknown;
-  if (availability.available) {
+  if (token) {
     try {
-      result = await search.searchRecent({
-        query: `(${roots.map(({ id }) => 'conversation_id:' + id).join(' OR ')}) -@${connection.username} -from:${connection.username}`,
-        sinceId: connection.ownRepliesSinceId,
-        untilId: connection.ownRepliesUntilId ?? undefined,
-        startTime: new Date(Date.now() - arrivalWindowMs).toISOString(),
-        postType: 'reply',
-        includeMedia: false,
-        maxPages: 1,
-        maxResults: 25,
-        signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
-      });
+      result = await searchRecentXPosts(
+        {
+          query: `(${roots.map(({ id }) => 'conversation_id:' + id).join(' OR ')}) is:reply -@${connection.username} -from:${connection.username}`,
+          sinceId: connection.ownRepliesSinceId,
+          untilId: connection.ownRepliesUntilId ?? undefined,
+          startTime: new Date(Date.now() - arrivalWindowMs).toISOString(),
+          maxResults: 25,
+        },
+        {
+          token,
+          fetch: xReader(connection.agentId, undefined, fetchImpl),
+          signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
+        },
+      );
     } catch (error) {
       if (error instanceof XReadLimitError) {
         await recordXPoll(connection, { ownRepliesPollResult: xReadLimitResult });
@@ -117,7 +115,7 @@ export async function processXOwnReplies(
         .update(xReplyCredentials)
         .set({
           ...observed,
-          ownRepliesPollResult: availability.available
+          ownRepliesPollResult: token
             ? 'X recent search could not check replies. Orbit will retry.'
             : 'X recent search access is unavailable for replies to own posts.',
         })
@@ -191,8 +189,8 @@ export async function processXOwnReplies(
         true,
       );
     }
-    const highWater = current.ownRepliesHighWaterId ?? result.newestId;
-    const oldest = result.posts.at(0)?.id;
+    const highWater = current.ownRepliesHighWaterId ?? result.posts.at(0)?.id;
+    const oldest = result.posts.at(-1)?.id;
     const more =
       result.hasMore && xPostId.safeParse(oldest).success && oldest !== current.ownRepliesUntilId;
     await tx
