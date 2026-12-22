@@ -53,6 +53,18 @@ test('template copies, independent versions, encrypted keys and durable manual r
   await page.getByRole('tab', { name: 'Preview', exact: true }).click();
   await formatting.click();
   await expect(page.getByLabel('Mission', { exact: true })).toBeEditable();
+  // Browser setup sits with the other settings; Activity only watches the browser.
+  await openConfigurationSection(page, 'Browser');
+  await expect(page).toHaveURL(/tab=browser-settings/);
+  await page.getByRole('link', { name: 'Watch it work in Activity' }).click();
+  await expect(page.getByRole('heading', { name: 'Live view' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Sites', exact: true })).toBeHidden();
+  await page.getByRole('link', { name: 'Turn it on in Settings' }).click();
+  const browsing = page.locator('.browser-setting', { hasText: 'Browsing' });
+  await browsing.getByRole('button', { name: 'Turn on', exact: true }).click();
+  await expect(browsing.getByRole('button', { name: 'Turn off', exact: true })).toBeVisible();
+  await browsing.getByRole('button', { name: 'Turn off', exact: true }).click();
+  await expect(browsing.getByRole('button', { name: 'Turn on', exact: true })).toBeVisible();
   await openConfigurationSection(page, 'Discovery');
   const polling = page.getByRole('switch', { name: 'X discovery polling' });
   const savedPolling = await polling.isChecked();
