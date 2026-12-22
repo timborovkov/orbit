@@ -8,7 +8,6 @@ import postgres from 'postgres';
 import { closeDb } from '@/lib/db';
 import { claimJobs, completeJob } from '@/lib/queue/jobs';
 import { startJobWorker } from '@/lib/queue/worker';
-import { CHANNEL_EVENT_JOB, processChannelEventJob } from '@/lib/runtime/channels/ingest';
 import { processSimulationJob } from '@/lib/runtime/execute';
 import { processOutboundJob } from '@/lib/runtime/outbound/process';
 import { CHANNEL_OUTBOUND_JOB } from '@/lib/runtime/outbound/types';
@@ -25,9 +24,9 @@ import { DEMO_AGENTS, DEMO_INTENTS } from '@/lib/seed/ids';
 
 import { completeTry } from './completed-try';
 import { truncateWorkspaceFixtures } from './fixture-cleanup';
+import { act } from './session-harness';
 import {
   chooseMode,
-  chooseOption,
   openAccessSection,
   openChannel,
   openRoutine,
@@ -572,15 +571,17 @@ test('two X accounts expose isolated settings and a practice preview', async ({ 
       '',
     );
     const publishing = await openRoutine(page, 'Publish posts');
-    // A draft only makes sense once the agent may write posts.
-    await expect(publishing.getByRole('button', { name: 'Draft one now' })).toHaveCount(0);
+    // Asking for a post only makes sense once the agent may write posts.
+    const askForPost = publishing.getByRole('button', { name: 'Ask for a post now' });
+    await expect(askForPost).toHaveCount(0);
     await chooseMode(publishing, 'Ask me first');
     const rhythm = await openSetting(publishing, 'How often');
-    await rhythm.getByRole('radio', { name: /^At a fixed interval/ }).check();
-    await chooseOption(rhythm.getByRole('combobox', { name: 'Post' }), '24');
+    await rhythm.getByLabel('Never more per day than').fill('1');
     await saveSetting(rhythm);
-    await expect(publishing.getByRole('button', { name: /^How often/ })).toContainText('Every day');
-    await expect(publishing.getByRole('button', { name: 'Draft one now' })).toBeEnabled();
+    await expect(publishing.getByRole('button', { name: /^How often/ })).toContainText(
+      'at most 1 a day',
+    );
+    await expect(askForPost).toBeEnabled();
     const facts = await openSetting(publishing, 'Facts it may share');
     await facts.getByRole('textbox').fill('Public changelogs explain what shipped and when.');
     await saveSetting(facts);
@@ -595,67 +596,40 @@ test('two X accounts expose isolated settings and a practice preview', async ({ 
     await screenshotToArtifacts(page, 'x-lantern-desktop.png');
 
     await openRoutine(page, 'Publish posts');
-    await publishing.getByRole('button', { name: 'Draft one now' }).click();
-    await expect(page.getByText(/^Writing a draft/)).toBeVisible();
+    await askForPost.click();
     const worker = 'browser-x-publication-fixture';
-    const [eventJob] = await claimJobs({ workerId: worker, types: [CHANNEL_EVENT_JOB] });
-    expect(eventJob?.payload.agentId).toBe(DEMO_AGENTS.john);
-    await processChannelEventJob(eventJob!);
-    await completeJob(eventJob!.id, worker);
-    const [source] =
-      await sql`SELECT run_id FROM source_events WHERE agent_id=${DEMO_AGENTS.john} AND payload->>'kind'='publication'`;
+    const askedFor = async () =>
+      (
+        await sql`SELECT s.id FROM agent_sessions s JOIN session_inbox i ON i.session_id=s.id
+          WHERE s.agent_id=${DEMO_AGENTS.john} AND s.kind='mission' AND i.body LIKE 'Please write a post for X now%'`
+      )[0]?.id;
+    await expect.poll(askedFor).toBeTruthy();
     const draft = 'Share a changelog entry with the date, what shipped, and the audience it helps.';
-    const inference: ModelCall = Object.assign<ModelCall, Pick<ModelCall, 'quote'>>(
-      async ({ stage, grounded, useMemory }) => ({
-        decision: {
-          relevant: true,
-          priority: 1,
-          reason: 'Share a public tip.',
-          ...(grounded && { answer: null, citations: [] }),
-          ...(useMemory && { memoryCitations: [] }),
-          actions: [
-            {
-              type: X_POST_ACTION,
-              draft: stage === 'main' ? draft : null,
-              reason: 'Publish a practical tip.',
-            },
-          ],
-        },
-        inputTokens: 1,
-        outputTokens: 1,
-        costMicros: 1,
-      }),
-      {
-        quote: async () => ({
-          upperBoundMicros: 1,
-          endpoint: 'fixture',
-          maxPrice: { prompt: 0, completion: 0, request: 0 },
-        }),
-      },
-    );
-    await processSimulationJob({ runId: source!.run_id }, () => inference);
-    const [preview] = await sql`SELECT result FROM simulation_runs WHERE id=${source!.run_id}`;
-    expect(preview?.result.error).toBeNull();
-    const inbox = `/approvals?agent=${DEMO_AGENTS.john}&run=${source!.run_id}`;
+    const { results } = await act(sql, await askedFor(), [['x_post', { text: draft }]]);
+    expect(results).toMatchObject([{ status: 'waiting for approval' }]);
+    const inbox = `/approvals?agent=${DEMO_AGENTS.john}`;
     await page.goto(inbox);
-    await expect(page.getByText(draft, { exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Approve', exact: true })).toBeDisabled();
-    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    const proposal = page.locator('li.approvals-card').filter({ hasText: draft });
+    await expect(proposal.getByRole('button', { name: 'Approve', exact: true })).toBeDisabled();
+    const origin = await proposal
+      .getByRole('link', { name: 'See how it got here' })
+      .getAttribute('href');
+    expect(origin).toMatch(/tab=log.*#log-\d+$/);
+    await proposal.getByRole('button', { name: 'Edit', exact: true }).click();
     await page.getByLabel('Draft', { exact: true }).fill('界'.repeat(141));
     await expect(page.getByText('282 / 280 weighted characters')).toBeVisible();
     await screenshotToArtifacts(page, 'x-post-shadow-preview.png');
 
     const [shadowDelivery] =
-      await sql`SELECT id FROM outbound_actions WHERE agent_id=${DEMO_AGENTS.john}`;
+      await sql`SELECT id FROM outbound_actions WHERE agent_id=${DEMO_AGENTS.john} AND action_type=${X_POST_ACTION}`;
     expect(shadowDelivery).toBeUndefined();
-    // The run that wrote the post still waits for its decision.
     await completeTry(sql, DEMO_AGENTS.john);
     await page.goto(`/agents/${DEMO_AGENTS.john}?tab=access`);
     await page.getByRole('button', { name: 'Go live', exact: true }).click();
     await expect(page.locator('#lifecycle .lifecycle-card.is-selected h3')).toHaveText('Live');
     await sql`UPDATE controls SET paused=false WHERE id=1`;
     await page.goto(inbox);
-    await page.getByRole('button', { name: 'Approve', exact: true }).click();
+    await proposal.getByRole('button', { name: 'Approve', exact: true }).click();
     await expect(
       page.getByText('Approved. It goes out shortly.', { exact: true }).first(),
     ).toBeVisible();
@@ -674,7 +648,11 @@ test('two X accounts expose isolated settings and a practice preview', async ({ 
       },
     });
     await completeJob(sendJob!.id, worker);
-    await page.goto(`/agents/${DEMO_AGENTS.john}?run=${source!.run_id}`);
+    await page.goto(origin!);
+    const entry = page.locator(new URL(origin!, page.url()).hash);
+    await expect(entry).toBeInViewport();
+    await expect(entry).toContainText(draft);
+    await openWorkspaceTab(page, 'History');
     const delivery = page.getByRole('region', { name: 'What it sent' });
     await expect(delivery.getByText('X post sent', { exact: true })).toBeVisible();
     await expect(delivery.getByText('Post ID 95001', { exact: true })).toBeVisible();
@@ -682,6 +660,9 @@ test('two X accounts expose isolated settings and a practice preview', async ({ 
       'href',
       'https://x.com/i/web/status/95001',
     );
+    await expect(
+      delivery.getByRole('link', { name: 'See how it got here' }).first(),
+    ).toHaveAttribute('href', origin!);
     await screenshotToArtifacts(page, 'x-post-fixture-activity.png');
 
     await page.setViewportSize({ width: 390, height: 844 });
@@ -694,7 +675,9 @@ test('two X accounts expose isolated settings and a practice preview', async ({ 
     const replies = await openRoutine(page, 'Reply to mentions and comments');
     await expect(replies.getByRole('radio', { name: 'Off', exact: true })).toBeChecked();
     const posts = await openRoutine(page, 'Publish posts');
-    await expect(posts.getByRole('button', { name: /^How often/ })).toContainText('Only when');
+    await expect(posts.getByRole('button', { name: /^How often/ })).toContainText(
+      'When it has something to say',
+    );
     const posting = await openSetting(posts, 'What to post about');
     await posting.getByRole('textbox').focus();
     await page.keyboard.press('Tab');
@@ -803,7 +786,6 @@ test('X publishing shows account formats and saves a flexible editorial policy',
   const form = await openRoutine(page, 'Publish posts');
   await chooseMode(form, 'Ask me first');
   const rhythm = await openSetting(form, 'How often');
-  await rhythm.getByRole('radio', { name: /^A few times a week/ }).check();
   await rhythm.getByLabel('At least per week').fill('2');
   await saveSetting(rhythm);
   await expect(form.getByRole('button', { name: /^How often/ })).toContainText('2 to 5 a week');
@@ -818,7 +800,9 @@ test('X publishing shows account formats and saves a flexible editorial policy',
     .getByLabel('Mix of formats')
     .fill('Mostly short takes; an occasional sourced link or thread');
   await saveSetting(topics);
-  const hours = await openSetting(form, 'Time of day');
+  const hours = await openSetting(form, 'Best time to post');
+  await hours.getByLabel('From').fill('09:00');
+  await hours.getByLabel('Until').fill('17:00');
   await hours.getByLabel('Timezone').fill('Europe/London');
   await saveSetting(hours);
   // Each of these saved on its own and left the others as they were.
@@ -826,13 +810,20 @@ test('X publishing shows account formats and saves a flexible editorial policy',
     .poll(async () => {
       const [latest] =
         await sql`SELECT config FROM agent_configurations WHERE agent_id=${agent.id} ORDER BY version DESC LIMIT 1`;
-      return latest?.config?.routines?.['x.publication']?.editorialPolicy;
+      return latest?.config;
     })
     .toMatchObject({
-      topics: 'Open source infrastructure',
-      timezone: 'Europe/London',
-      weeklyMinimum: 2,
-      formats: ['thread'],
+      timeZone: 'Europe/London',
+      routines: {
+        'x.publication': {
+          editorialPolicy: {
+            topics: 'Open source infrastructure',
+            preferred: { start: '09:00', end: '17:00' },
+            weeklyMinimum: 2,
+            formats: ['thread'],
+          },
+        },
+      },
     });
   await page.reload();
   await openSetting(form, 'Topics and formats');

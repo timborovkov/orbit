@@ -39,7 +39,7 @@ export const missionModule: SeedModule = {
         agentId: DEMO_AGENTS.john,
         configurationId: DEMO_CONFIGS.johnV2,
         kind: 'mission',
-        simulated: true,
+        simulated: false,
         status: 'sleeping',
         objective:
           'Represent Acme Worklog, discover potential customers, and arrange demos with a human.',
