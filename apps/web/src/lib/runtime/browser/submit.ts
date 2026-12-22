@@ -25,6 +25,8 @@ import {
   outboundActions,
   sourceEvents,
   xReplyCredentials,
+  xReplyReviewOutcomes,
+  xReplyReviews,
 } from '@/lib/schema';
 
 const pendingOrAllowed = ['allow', 'needs-approval'];
@@ -106,6 +108,23 @@ export async function browserFollowExists(tx: Tx, agentId: string, username: str
           `browser.submit:x:follow:${agentId}:${username.toLowerCase()}`,
         ),
         inArray(actionIntents.decision, pendingOrAllowed),
+      ),
+    )
+    .limit(1);
+  return Boolean(row);
+}
+
+/** A reply an administrator posted by hand for the agent, or a draft that may still be posted. */
+async function manualReplyExists(tx: Tx, agentId: string, postId: string) {
+  const [row] = await tx
+    .select({ id: xReplyReviews.id })
+    .from(xReplyReviews)
+    .leftJoin(xReplyReviewOutcomes, eq(xReplyReviewOutcomes.reviewId, xReplyReviews.id))
+    .where(
+      and(
+        eq(xReplyReviews.agentId, agentId),
+        eq(xReplyReviews.postId, postId),
+        sql`coalesce(${xReplyReviewOutcomes.status}, 'posted') = 'posted'`,
       ),
     )
     .limit(1);
@@ -366,6 +385,12 @@ async function builtInRefusal(
     (await apiReplyExists(tx, agentId, plan.targetId!, stage))
   )
     return 'This agent already has a reply to this post through the X API.';
+  if (
+    plan.site === 'x' &&
+    plan.kind === 'reply' &&
+    (await manualReplyExists(tx, agentId, plan.targetId!))
+  )
+    return 'This agent already has a reply to this post in manual review.';
   if (
     plan.site === 'x' &&
     plan.kind === 'follow' &&

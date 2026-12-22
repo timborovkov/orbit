@@ -1,7 +1,8 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 
 import type { Tx } from '@/lib/db';
 import { INTRODUCTION_REVIEW } from '@/lib/runtime/introductions/types';
+import { DM_ACTION, DM_WAITING } from '@/lib/runtime/x/dm/input';
 import { actionIntents, jobs, outboundActions, policyDecisions } from '@/lib/schema';
 
 const reason = 'Withdrawn by the agent.';
@@ -67,6 +68,11 @@ export async function withdrawAction(
       }),
     })
     .where(eq(actionIntents.id, intentId));
+  // The message waits for an answer again.
+  if (intent.actionType === DM_ACTION)
+    await tx.execute(
+      sql`update x_dm_messages set status=${DM_WAITING},intent_id=null,draft=null where intent_id=${intentId} and agent_id=${agentId}`,
+    );
   await tx.insert(policyDecisions).values({
     agentId,
     runId: intent.runId,

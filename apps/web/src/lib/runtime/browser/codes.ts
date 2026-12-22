@@ -1,7 +1,7 @@
 import { and, desc, eq, gte, isNotNull } from 'drizzle-orm';
 
 import { type BrowserSiteKey, browserSites, isBrowserSite } from '@/lib/browser/sites';
-import { db, type Tx } from '@/lib/db';
+import { type Db, db, type Tx } from '@/lib/db';
 import { extractEmailAddress } from '@/lib/runtime/email/headers';
 import { browserAccounts, emailMessages } from '@/lib/schema';
 
@@ -82,7 +82,7 @@ interface LoginMail {
  * mail from their own mail domains; an added site's domain may also be where people write
  * from, so only its messages that carry a log-in code are skipped.
  */
-export async function loginMail(tx: Tx, agentId: string) {
+export async function loginMail(tx: Tx | Db, agentId: string) {
   const accounts = await tx
     .select({ site: browserAccounts.site })
     .from(browserAccounts)

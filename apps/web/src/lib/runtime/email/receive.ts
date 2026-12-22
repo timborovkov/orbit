@@ -307,7 +307,7 @@ export async function processEmailReceiveJob(
         message,
         message.sender,
         and(
-          isNotNull(emailMessages.sessionId),
+          or(isNotNull(emailMessages.sessionId), isNotNull(emailMessages.runId)),
           eq(emailMessages.body, message.body),
           sql`${emailMessages.senderAuthentication} IS DISTINCT FROM 'fail'`,
         ),

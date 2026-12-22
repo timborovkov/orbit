@@ -420,6 +420,26 @@ test('conversations are searched across channels, but only the agent’s own', a
   expect(nothing).toHaveProperty('error');
 });
 
+test('a search of conversations never returns a site’s log-in code', async () => {
+  const agent = await seed();
+  await sql`insert into browser_accounts (agent_id, site, username, handle, encrypted_password)
+    values (${agent.id}, 'x', 'fixture', ${`code_${agent.id.slice(0, 8)}`}, 'unused')`;
+  for (let copy = 0; copy < 9; copy++)
+    await receiveEmail(agent.id, 'X <info@x.com>', 'Log in', 'Your confirmation code is 482913');
+  const real = await receiveEmail(
+    agent.id,
+    `Dana <dana-${agent.id}@example.test>`,
+    'Order',
+    'Here is the confirmation of the discount code you asked for, among many other things.',
+  );
+  const [found] = await use(await mission(agent.id), [
+    'search_conversations',
+    { query: 'confirmation code' },
+  ]);
+  expect(JSON.stringify(found)).not.toContain('482913');
+  expect(found).toMatchObject({ untrustedResults: [{ id: real.id }] });
+});
+
 test('attached skills are listed by summary and loaded in parts', async () => {
   const agent = await seed();
   const name = `playbook-${agent.id}`;

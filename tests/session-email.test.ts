@@ -435,3 +435,26 @@ test('the tools follow the mailbox and the grant, and a test session sends nothi
   await sql`UPDATE jobs SET available_at=now() WHERE payload->>'sessionId'=${mission}`;
   expect((await turn(mission, [])).offered[0]).not.toContain('read_email_thread');
 });
+
+test('a message that a run handled before sessions still counts as received', async () => {
+  const agent = await seed();
+  const from = `run-${randomUUID()}@example.test`;
+  const handled = await receive(agent, { from, messageId: `handled-${from}` });
+  const older = await receive(agent, { from, inReplyTo: [handled.message_id] });
+  const newest = await receive(agent, { from, inReplyTo: [handled.message_id] });
+  // Runs read these two: that is all that is left of it after the change.
+  for (const { id } of [handled, newest]) {
+    const [run] =
+      await sql`INSERT INTO simulation_runs(agent_id,configuration_id,input,actor,status,result,expires_at)
+      VALUES(${agent.id},${agent.versionId},'Fixture',${actor},'completed','{}',now()) RETURNING id`;
+    await sql`UPDATE email_messages SET session_id=null, run_id=${run!.id} WHERE id=${id}`;
+    await sql`DELETE FROM session_inbox WHERE key=${`email:${id}`}`;
+  }
+
+  const copy = await receive(agent, { from, messageId: handled.message_id });
+  expect(copy).toMatchObject({ skip_reason: expect.stringContaining('Another copy') });
+  await turn(await missionOf(agent.id), [
+    [['reply_to_email', { messageId: older.id, text: 'Outdated.' }]],
+  ]);
+  expect(await intentsOf(agent.id)).toHaveLength(0);
+});

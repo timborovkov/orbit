@@ -141,7 +141,7 @@ const trends = sessionTool({
   input: z.object({}),
   action: readAction,
   execute: (_, { session, signal }) =>
-    answer(async () => ({ untrustedTrends: await readXTrends(session.agentId, signal) })),
+    answer(async () => ({ untrustedTrends: await readXTrends(session, signal) })),
 });
 
 const myPosts = sessionTool({
@@ -307,7 +307,7 @@ const readDms = sessionTool({
   async execute({ threadId }, { session }) {
     const [threads, messages] = await Promise.all([
       db().execute(sql`
-        select t.id as "threadId",t.peer_id as "personId",t.peer_handle as username,t.opted_out_event_id is not null as "optedOut",t.last_message_at::text as "lastMessageAt",
+        select t.id as "threadId",t.peer_id as "userId",t.peer_handle as username,t.opted_out_event_id is not null as "optedOut",t.last_message_at::text as "lastMessageAt",
           (select left(m.body,300) from x_dm_messages m where m.thread_id=t.id order by m.occurred_at desc,m.event_id::numeric desc limit 1) as latest
         from x_dm_threads t join x_reply_credentials c on c.agent_id=t.agent_id and c.user_id=t.account_id
         where t.agent_id=${session.agentId} and (${threadId ?? null}::uuid is null or t.id=${threadId ?? null})

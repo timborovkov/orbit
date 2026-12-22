@@ -1,6 +1,7 @@
 import { and, asc, eq, gte, inArray, sql } from 'drizzle-orm';
 
 import type { Tx } from '@/lib/db';
+import { isDoNotContact } from '@/lib/policy/do-not-contact';
 import { postToMission } from '@/lib/runtime/sessions/store';
 import { persistXPost } from '@/lib/runtime/x/source-events';
 import { X_ARRIVAL_KINDS, X_PROVIDER } from '@/lib/runtime/x/types';
@@ -39,6 +40,16 @@ function describeXPost(source: SourceEvent) {
 }
 
 async function deliverXArrival(tx: Tx, source: SourceEvent) {
+  if (source.authorId && (await isDoNotContact(tx, `x:${source.authorId}`))) {
+    await tx
+      .update(sourceEvents)
+      .set({
+        admissionStatus: 'rejected',
+        admissionReason: 'The author is on the do-not-contact list.',
+      })
+      .where(eq(sourceEvents.id, source.id));
+    return;
+  }
   await postToMission(tx, source.agentId, {
     key: `x:${source.providerEventId}`,
     source: 'external',

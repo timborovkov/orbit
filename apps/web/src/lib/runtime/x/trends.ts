@@ -2,6 +2,7 @@ import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { db } from '@/lib/db';
+import type { Session } from '@/lib/runtime/sessions/types';
 import { getXUserToken } from '@/lib/runtime/x/oauth';
 import { xReader } from '@/lib/runtime/x/reads';
 import { xReplyCredentials } from '@/lib/schema';
@@ -13,7 +14,10 @@ const trends = z.object({
 });
 
 /** What X shows as trending for the agent's account. The administrator sees the latest answer. */
-export async function readXTrends(agentId: string, signal: AbortSignal) {
+export async function readXTrends(
+  { agentId, simulated }: Pick<Session, 'agentId' | 'simulated'>,
+  signal: AbortSignal,
+) {
   const credential = await db().transaction((tx) => getXUserToken(tx, agentId));
   if (!credential.token) return { error: 'An administrator must connect or reconnect X.' };
   const url = new URL('https://api.x.com/2/users/personalized_trends');
@@ -40,14 +44,16 @@ export async function readXTrends(agentId: string, signal: AbortSignal) {
     observedAt: new Date(now).toISOString(),
     expiresAt: new Date(now + 3600_000).toISOString(),
   }));
-  await db()
-    .update(xReplyCredentials)
-    .set({ trendSnapshot: { availability: 'Verified', signals } })
-    .where(
-      and(
-        eq(xReplyCredentials.agentId, agentId),
-        eq(xReplyCredentials.connectionId, credential.connection.connectionId),
-      ),
-    );
+  // A test leaves no trace.
+  if (!simulated)
+    await db()
+      .update(xReplyCredentials)
+      .set({ trendSnapshot: { availability: 'Verified', signals } })
+      .where(
+        and(
+          eq(xReplyCredentials.agentId, agentId),
+          eq(xReplyCredentials.connectionId, credential.connection.connectionId),
+        ),
+      );
   return { trends: signals.map(({ topic, evidence }) => ({ topic, evidence })) };
 }
