@@ -117,7 +117,7 @@ export function UpNext({
           ))}
         </ol>
       ) : (
-        <p className="all-clear">No reminders. It still answers what comes in.</p>
+        <p className="all-clear">No reminders yet.</p>
       )}
     </Group>
   );
