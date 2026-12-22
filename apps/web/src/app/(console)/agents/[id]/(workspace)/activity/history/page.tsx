@@ -1,10 +1,11 @@
 import { z } from 'zod';
 
-import { ActivityHeading } from '@/app/activity-heading';
 import { HistoryWorkbench } from '@/app/history-workbench';
 import { Clock } from '@/app/moment';
 import { OpenTarget } from '@/app/open-target';
 import { PendingRunRefresh } from '@/app/pending-run-refresh';
+import { SubpageHeading } from '@/app/subpage-heading';
+import { agentLinks } from '@/lib/agent-links';
 import { ACTIVE_CRAWL_STATES, type CrawlStatus } from '@/lib/research';
 import { listFollowUpEvents } from '@/lib/server/activity-queries';
 import { getWebResearchActivity } from '@/lib/server/research-queries';
@@ -34,7 +35,10 @@ export default async function AgentHistoryPage({
   const now = new Date().toISOString();
   return (
     <Clock now={now}>
-      <ActivityHeading agentId={id} title="Older work" />
+      <SubpageHeading
+        parent={{ href: agentLinks.activity(id), label: 'Activity' }}
+        title="Older work"
+      />
       <HistoryWorkbench
         key={focusRunId ?? 'history'}
         agentId={id}

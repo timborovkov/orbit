@@ -136,3 +136,28 @@ export async function getDmInbox(
     moreMessages: messages.length > 50,
   };
 }
+
+/** One private conversation, found by itself or by a request that belongs to it. */
+export async function getDmConversation(
+  agentId: string,
+  at: { thread?: string; intent?: string; page: number },
+) {
+  await requireAdmin();
+  const [peer] = await db().execute<{
+    id: string;
+    name: string;
+    contact: string;
+    personId: string;
+    optedOut: boolean;
+  }>(sql`
+    SELECT t.id, coalesce('@' || t.peer_handle, 'X account ' || t.peer_id) AS name,
+      'x:' || t.peer_id AS contact, i.person_id AS "personId",
+      t.opted_out_event_id IS NOT NULL AS "optedOut"
+    FROM x_dm_threads t JOIN person_identities i ON i.id = t.identity_id
+    JOIN x_reply_credentials c ON c.agent_id = t.agent_id AND c.user_id = t.account_id
+    WHERE t.agent_id = ${agentId} AND (t.id = ${at.thread ?? null}
+      OR (${at.thread ?? null}::uuid IS NULL AND t.id = (SELECT thread_id FROM x_dm_messages
+        WHERE agent_id = ${agentId} AND intent_id = ${at.intent ?? null})))`);
+  if (!peer) return null;
+  return { ...(await getDmInbox(agentId, peer.id, 1, at.page, at.intent)), peer };
+}

@@ -122,7 +122,6 @@ test('the admin can enable Sarah’s inbox and inspect a draft on mobile', async
     await page.reload();
     await expect(pace).toContainText('After 30 seconds');
     await expect(emailRoutine.getByRole('radio', { name: 'Ask me first' })).toBeChecked();
-    await openAgentPlace(page, 'email inbox');
 
     const result = {
       error: null,
@@ -176,7 +175,7 @@ test('the admin can enable Sarah’s inbox and inspect a draft on mobile', async
     )`;
 
     await page.goto(agentLinks.run(agentId, run!.id));
-    const opened = page.locator('.run-detail[open]');
+    const opened = page.locator('.feed-item[open]');
     await expect(opened.getByRole('heading', { name: 'Incoming email' })).toBeVisible();
     await expect(opened.locator('.run-input > p')).toHaveText(subject + '\nWhere are my invoices?');
     await expect(opened.locator(':scope > summary')).toBeFocused();
@@ -186,17 +185,18 @@ test('the admin can enable Sarah’s inbox and inspect a draft on mobile', async
     await page.goto(url);
     await page.getByRole('link', { name: new RegExp(subject) }).click();
     await expect(page).toHaveURL(new RegExp(threadId));
-    const inbox = page.locator('#email');
+    const inbox = page.getByRole('region', { name: `Conversation with ${subject}` });
     await expect(inbox.getByText('Waiting for you', { exact: true })).toBeVisible();
-    await expect(page.getByLabel('Reply draft')).toBeVisible();
+    await expect(inbox.getByText('Open Billing to find your invoices.')).toBeVisible();
+    await expect(inbox.getByRole('textbox')).toHaveCount(0);
+    await inbox.getByText('Details', { exact: true }).click();
     await expect(inbox.getByText(/sarah-faq.md/)).toBeVisible();
-    await expect(page.getByLabel('Your last try')).toHaveCount(0);
     await expect(
       page.getByText('<img src=x>Where are my invoices?', { exact: true }),
     ).toBeVisible();
 
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(page.getByRole('button', { name: 'Approve & queue' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Approve', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Reject' })).toBeVisible();
     for (const mode of ['Light', 'Dark']) {
       await chooseTheme(page, mode);
@@ -204,7 +204,7 @@ test('the admin can enable Sarah’s inbox and inspect a draft on mobile', async
         390,
       );
       const audit = await new AxeBuilder({ page })
-        .include('.email-inbox')
+        .include('.conversation')
         .withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'])
         .analyze();
       expect(audit.violations).toEqual([]);

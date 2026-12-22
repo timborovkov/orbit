@@ -48,43 +48,24 @@ export const agentLinks = {
     return from.logEntry ? agentLinks.logEntry(id, from.logEntry) : null;
   },
 
-  /** The inboxes share one page. Each keeps its place in the address under its own names. */
-  conversations: (id: string) => page(id, 'conversations'),
-  email: (
-    id: string,
-    at: { thread?: string; message?: string; page?: number; messagePage?: number } = {},
-  ) =>
+  /** Every conversation is on one page, which opens the one its address names. */
+  conversations: (id: string, at: { page?: number } = {}) =>
+    link(page(id, 'conversations'), { page: later(at.page) }),
+  email: (id: string, at: { thread?: string; message?: string; messagePage?: number } = {}) =>
     link(
       page(id, 'conversations'),
-      {
-        emailPage: later(at.page),
-        messagePage: later(at.messagePage),
-        emailThread: at.thread,
-        emailMessage: at.message,
-      },
-      at.message ? `message-${at.message}` : at.thread ? 'email-thread-heading' : 'email',
+      { messagePage: later(at.messagePage), emailThread: at.thread, emailMessage: at.message },
+      at.message && `message-${at.message}`,
     ),
-  dms: (
-    id: string,
-    at: { thread?: string | null; intent?: string; page?: number; messagePage?: number } = {},
-  ) =>
+  dms: (id: string, at: { thread?: string | null; intent?: string; messagePage?: number } = {}) =>
     link(
       page(id, 'conversations'),
-      {
-        dmPage: later(at.page),
-        dmMessagePage: later(at.messagePage),
-        dmThread: at.thread,
-        dmIntent: at.intent,
-      },
-      at.intent ? `dm-${at.intent}` : 'dms',
+      { messagePage: later(at.messagePage), dmThread: at.thread, dmIntent: at.intent },
+      at.intent && `dm-${at.intent}`,
     ),
-  /** The replies the administrator posts on X by hand. */
-  xReplies: (id: string, at: { history?: boolean; page?: number; draft?: string } = {}) =>
-    link(
-      page(id, 'conversations'),
-      { replyHistory: at.history ? 1 : null, replyPage: later(at.page), replyExample: at.draft },
-      at.draft ? `x-reply-${at.draft}` : 'x-replies',
-    ),
+  /** A post on X with the replies to it that the administrator posts by hand. */
+  xReplies: (id: string, at: { draft?: string } = {}) =>
+    link(page(id, 'conversations'), { reply: at.draft }, at.draft && `x-reply-${at.draft}`),
 
   brief: (id: string, section?: 'knowledge' | 'skills') => link(page(id, 'brief'), {}, section),
   memory: (id: string, memoryPage?: number) =>

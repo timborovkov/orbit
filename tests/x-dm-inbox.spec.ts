@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { expect, test } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 import postgres from 'postgres';
 
 import { agentLinks } from '../apps/web/src/lib/agent-links';
@@ -15,6 +15,8 @@ const id = randomUUID(),
   intent = randomUUID(),
   message = randomUUID();
 const actor = 'admin@example.com';
+const conversation = (page: Page) =>
+  page.getByRole('region', { name: 'Conversation with @fixture_peer' });
 let paused: boolean;
 test.beforeAll(async () => {
   const [controls] = await sql`SELECT paused FROM controls WHERE id=1`;
@@ -70,6 +72,7 @@ test('X DM model calls are visible in History with a link to the thread', async 
   await page.goto(agentLinks.run(id, message), { waitUntil: 'domcontentloaded' });
   const dmRun = page.locator(`#run-${message}[data-channel="x_dm"]`);
   await expect(dmRun.locator(':scope > summary')).toBeFocused();
+  await dmRun.getByText('Details', { exact: true }).click();
   await dmRun.getByText('Main · Call 1', { exact: true }).click();
   await expect(dmRun.getByText('fixture/private', { exact: true })).toBeVisible();
   await expect(dmRun.getByText('4,500 tokens', { exact: true })).toBeVisible();
@@ -77,7 +80,7 @@ test('X DM model calls are visible in History with a link to the thread', async 
   await dmRun.getByRole('link', { name: 'View X DM thread' }).click();
   await expect(page).toHaveURL(/\/conversations\?.*dmThread=/);
   await expect(
-    page.locator('#dms').getByText('Private browser fixture question', { exact: true }),
+    conversation(page).getByText('Private browser fixture question', { exact: true }),
   ).toBeVisible();
 });
 
@@ -126,18 +129,24 @@ test('authenticated account settings and mobile private thread review', async ({
   await page
     .getByRole('link', { name: 'DM browser fixture wants to answer a private message on X' })
     .click();
-  await expect(page.getByRole('heading', { name: 'X DMs · @fixture_inbox' })).toBeVisible();
+  await expect(page.locator('#dm-' + intent)).toBeFocused();
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByRole('link', { name: 'Newer messages' })).toBeVisible();
   await page.getByRole('link', { name: 'Newer messages' }).focus();
   await page.keyboard.press('Enter');
   await page.getByRole('link', { name: 'Older messages' }).click();
   await expect(
-    page.locator('#dms').getByText('Private browser fixture question', { exact: true }),
+    conversation(page).getByText('Private browser fixture question', { exact: true }),
   ).toBeVisible();
-  await page.getByLabel('Edit reply').fill('Updated fixture reply');
-  await page.getByRole('button', { name: 'Approve and queue' }).click();
-  await expect(page.getByText(/Received · .* · queued/)).toBeVisible();
+  const answer = page.locator('#dm-' + intent);
+  await expect(answer.getByText('Reply STOP to opt out.', { exact: true })).toBeVisible();
+  await expect(answer.getByRole('textbox')).toHaveCount(0);
+  await answer.getByRole('button', { name: 'Edit', exact: true }).click();
+  await expect(answer.getByLabel('Edit the answer')).toHaveValue('A synthetic answer.');
+  await answer.getByLabel('Edit the answer').fill('Updated fixture reply');
+  await answer.getByRole('button', { name: 'Approve with edits' }).click();
+  await expect(answer.getByText('Queued', { exact: true })).toBeVisible();
+  await expect(answer).toBeFocused();
   expect((await sql`SELECT draft FROM x_dm_messages WHERE id=${message}`)[0]?.draft).toContain(
     'Updated fixture reply',
   );

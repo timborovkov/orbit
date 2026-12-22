@@ -1,6 +1,6 @@
 import Link from 'next/link';
 
-import { ActivityHeading } from '@/app/activity-heading';
+import { SubpageHeading } from '@/app/subpage-heading';
 import { EmptyState } from '@/components/empty-state';
 import { ExternalLink } from '@/components/external-link';
 import { agentLinks } from '@/lib/agent-links';
@@ -30,8 +30,8 @@ export async function FollowingList({
   const href = (p: number) => agentLinks.following(agentId, p);
   return (
     <div className="activity-page">
-      <ActivityHeading
-        agentId={agentId}
+      <SubpageHeading
+        parent={{ href: agentLinks.activity(agentId), label: 'Activity' }}
         title={`Accounts ${username ? `@${username}` : 'it'} follows`}
       >
         {summary.synced_at ? `${summary.count} accounts. ` : ''}It trims back to {target} and never
@@ -40,7 +40,7 @@ export async function FollowingList({
         <Link className="person-source-link" href={agentLinks.ability(agentId, 'x.following')}>
           Change this
         </Link>
-      </ActivityHeading>
+      </SubpageHeading>
       <div className="group-surface">
         {items.length > 0 ? (
           <ul className="record-list" role="list">
