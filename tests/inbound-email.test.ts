@@ -16,7 +16,7 @@ import {
 } from '@/lib/queue/jobs';
 import { createPlaygroundStreamProgress, playgroundChunksFromResult } from '@/lib/runtime/chat-ui';
 import { fetchReceivedEmail } from '@/lib/runtime/email/provider';
-import { buildEmailDraftInput, processEmailReceiveJob } from '@/lib/runtime/email/receive';
+import { processEmailReceiveJob } from '@/lib/runtime/email/receive';
 import { EMAIL_DRAFT_JOB, EMAIL_RECEIVE_JOB } from '@/lib/runtime/email/settings';
 import {
   processEvaluationReplayJob,
@@ -31,11 +31,10 @@ import { stubEmbedders } from '@/lib/runtime/knowledge/embed';
 import { searchKnowledge } from '@/lib/runtime/knowledge/search';
 import { processMemoryEmbedding } from '@/lib/runtime/memory/store';
 import { MEMORY_CAPTURE } from '@/lib/runtime/memory/types';
-import { admitRun, enqueueSimulation } from '@/lib/runtime/run-admission';
+import { enqueueSimulation } from '@/lib/runtime/run-admission';
 import { draftAnswerFromResult, type ModelCall } from '@/lib/runtime/simulation';
 import { createFixtureXSearchAdapter } from '@/lib/runtime/x/fixture';
 import { processDiscoveryPoll } from '@/lib/runtime/x/poll';
-import { agents, emailMessages } from '@/lib/schema';
 import { setEmailEnabled } from '@/lib/server/email-mutations';
 import { cancelFollowUp } from '@/lib/server/follow-up-mutations';
 import { persistPeopleGrant } from '@/lib/server/introduction-mutations';
@@ -47,6 +46,7 @@ import { persistTregGrants } from '@/lib/server/research-mutations';
 import { persistConfigurationSection } from '@/lib/server/workspace-mutations';
 
 import { completeRun } from './completed-run';
+import { admitEmailRun } from './email-run';
 
 const databaseUrl =
   process.env.TEST_DATABASE_URL ??
@@ -184,26 +184,6 @@ async function receive(fixtures: Map<string, ResendFixture>, count: number) {
   } finally {
     fetchMock.mockRestore();
   }
-}
-
-/** An email run from before sessions, whose learned facts and commitments still work. */
-async function admitEmailRun(emailId: string) {
-  const runId = await db().transaction(async (tx) => {
-    const message = (await tx.select().from(emailMessages)).find(
-      ({ resendEmailId }) => resendEmailId === emailId,
-    );
-    const agent = (await tx.select().from(agents)).find(({ id }) => id === message!.agentId);
-    const admitted = await admitRun(tx, agent!, {
-      actor: 'system:email',
-      configurationId: message!.configurationId!,
-      input: await buildEmailDraftInput(tx, message!),
-      origin: 'email',
-      toolFlow: 'replies',
-    });
-    expect(admitted.runId).toBeDefined();
-    return admitted.runId!;
-  });
-  await sql`UPDATE email_messages SET run_id=${runId} WHERE resend_email_id=${emailId}`;
 }
 
 /** What the agent's inbox was given, oldest first. */
@@ -485,7 +465,7 @@ async function incomingMemorySource(address: string, body: string, date = new Da
   const event = delivery([address], date);
   expect((await POST(request(event))).status).toBe(200);
   await receive(new Map([[event.data.email_id, { text: body }]]), 1);
-  await admitEmailRun(event.data.email_id);
+  await admitEmailRun(sql, event.data.email_id);
   const [message] = await sql<{ id: string; run_id: string }[]>`
     SELECT id,run_id FROM email_messages WHERE resend_email_id=${event.data.email_id}
   `;
@@ -951,7 +931,7 @@ async function sarahCommitment(
     ]),
     1,
   );
-  await admitEmailRun(first.data.email_id);
+  await admitEmailRun(sql, first.data.email_id);
   const call: ModelCall = async (modelRequest) => {
     if (modelRequest.stage === 'main') {
       const exec = modelRequest.tools?.[tool]?.execute;
