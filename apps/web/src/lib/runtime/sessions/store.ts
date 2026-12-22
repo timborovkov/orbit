@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import type { ModelMessage } from 'ai';
-import { and, asc, eq, gte, inArray, isNull, ne, or, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, gte, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 
 import { db, type Tx } from '@/lib/db';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
@@ -26,7 +26,6 @@ import {
  */
 
 const MISSION_RETRY_MS = 60 * 60_000;
-export const BUDGET_WAIT = 'Waiting for the budget to renew.';
 /** What one step shows of a full inbox. The rest follows in the next ones. */
 const INBOX_EVENTS = 50;
 const INBOX_CHARS = 60_000;
@@ -166,7 +165,12 @@ export async function postEvent(tx: Tx, sessionId: string, event: SessionEvent) 
       failures: 0,
       lastError: null,
     });
-  if (session.status !== 'awake') await wake(tx, session);
+  // While the model keeps refusing a mission, only its administrator can cut the wait short.
+  // Everything else is read once the model answers again.
+  const asked = event.source === 'administrator';
+  if (asked && session.failures) await change(tx, session.id, { failures: 0 });
+  const refused = session.kind === 'mission' && session.failures > 0 && session.wakeAt;
+  if (session.status !== 'awake' && (asked || !refused)) await wake(tx, session);
   return 'posted' as const;
 }
 
@@ -611,23 +615,35 @@ export async function abandonSession(id: string, jobId: string) {
   await closeSession(id, { error: 'The worker could not continue this session.' }, { jobId });
 }
 
-/** Called with the agent locked, once its budget has changed. */
-export async function wakeFromBudget(tx: Tx, agentId: string) {
+/**
+ * Called with the agent locked, once its administrator changed something that work may have waited
+ * for: the budget, the key or the configuration.
+ */
+export async function wakeAfterError(tx: Tx, agentId: string) {
   const held = await tx
     .select()
     .from(agentSessions)
     .where(
       and(
         eq(agentSessions.agentId, agentId),
-        eq(agentSessions.status, 'sleeping'),
-        eq(agentSessions.wakeReason, BUDGET_WAIT),
-        sql`${agentSessions.lastError} IS NOT NULL AND ${agentSessions.wakeAt} > now()`,
+        or(
+          // One that is trying right now starts counting again.
+          and(eq(agentSessions.status, 'awake'), gt(agentSessions.failures, 0)),
+          and(
+            eq(agentSessions.status, 'sleeping'),
+            isNotNull(agentSessions.lastError),
+            gt(agentSessions.wakeAt, new Date()),
+          ),
+        ),
       ),
     )
     // Parents first, the order in which a finishing child locks them.
     .orderBy(asc(agentSessions.createdAt))
     .for('update');
-  for (const session of held) await wake(tx, session);
+  for (const session of held) {
+    await change(tx, session.id, { failures: 0 });
+    if (session.status === 'sleeping') await wake(tx, session);
+  }
 }
 
 /** Queue open sessions whose job is gone: after a resume, or after a worker let one go. */

@@ -275,3 +275,78 @@ test('worker drains in-flight work on shutdown', async () => {
   await worker.stop();
   expect(finished).toBe(true);
 });
+
+test('each lane has its own slots, and a full one holds up no other', async () => {
+  const [session, delivery, other] = ['session', 'delivery', 'other'].map(
+    (name) => `${prefix}.lane.${name}`,
+  );
+  const leaseMs = 400;
+  const running = new Map<string, number>();
+  const peak = new Map<string, number>();
+  let finished = 0;
+  let release = () => undefined as void;
+  const held = new Promise<void>((resolve) => {
+    release = () => {
+      resolve();
+    };
+  });
+  const track = (type: string, work: () => Promise<unknown>) => async () => {
+    running.set(type, (running.get(type) ?? 0) + 1);
+    peak.set(type, Math.max(peak.get(type) ?? 0, running.get(type)!));
+    await work();
+    running.set(type, running.get(type)! - 1);
+    finished++;
+  };
+  for (let index = 0; index < 5; index++) await enqueueJob(db(), { type: session, payload: {} });
+  const worker = startJobWorker({
+    workerId: `${prefix}-lanes`,
+    pollMs: 20,
+    recoveryMs: 50,
+    leaseMs,
+    heartbeatIntervalMs: 50,
+    lanes: [
+      { types: [delivery], slots: 2 },
+      { types: [session], slots: 3 },
+    ],
+    handlers: {
+      [session]: track(session, () => held),
+      [delivery]: track(delivery, () => Bun.sleep(10)),
+      [other]: track(other, () => Bun.sleep(10)),
+    },
+  });
+  const until = async (done: () => boolean) => {
+    for (let attempt = 0; attempt < 200 && !done(); attempt++) await Bun.sleep(10);
+    expect(done()).toBe(true);
+  };
+  await until(() => running.get(session) === 3);
+  for (let index = 0; index < 3; index++) {
+    await enqueueJob(db(), { type: delivery, payload: {} });
+    await enqueueJob(db(), { type: other, payload: {} });
+  }
+  await until(() => finished === 6);
+  expect(peak.get(session)).toBe(3);
+  expect(peak.get(delivery)).toBeLessThanOrEqual(2);
+  expect(peak.get(other)).toBe(1);
+
+  // Longer than a lease: every running job is renewed, so none is taken back.
+  await Bun.sleep(leaseMs * 2);
+  const jobs = await sqlClient()<{ status: string; attempts: number }[]>`
+    SELECT status, attempts FROM jobs WHERE type=${session}`;
+  expect(jobs.filter(({ status }) => status === 'claimed')).toHaveLength(3);
+  expect(jobs.every(({ attempts }) => attempts <= 1)).toBe(true);
+
+  const stopping = worker.stop();
+  await Bun.sleep(50);
+  release();
+  await stopping;
+  expect(finished).toBe(9);
+  const after = await sqlClient()<{ status: string }[]>`
+    SELECT status FROM jobs WHERE type=${session} ORDER BY status`;
+  expect(after.map(({ status }) => status)).toEqual([
+    'completed',
+    'completed',
+    'completed',
+    'pending',
+    'pending',
+  ]);
+});

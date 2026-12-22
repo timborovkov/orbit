@@ -8,12 +8,14 @@ import { INTRODUCTION_REVIEW } from '@/lib/runtime/introductions/types';
 import { limitDelay } from '@/lib/runtime/outbound/limits';
 import {
   CHANNEL_OUTBOUND_JOB,
+  EMAIL_INTRODUCTION_ACTION,
   inboundJobPriority,
   type OutboundActionStatus,
 } from '@/lib/runtime/outbound/types';
+import { freeTarget, neverSent } from '@/lib/runtime/outbound/withdraw';
 import { reportAction } from '@/lib/runtime/sessions/store';
 import { manualXReplyBlocksDelivery } from '@/lib/runtime/x/manual-reply-review';
-import { actionIntents, outboundActions } from '@/lib/schema';
+import { actionIntents, jobs, outboundActions } from '@/lib/schema';
 
 /** When an action may leave: after the response delay, and within the administrator's limits. */
 export async function deliveryTiming(
@@ -153,15 +155,25 @@ export async function markOutboundStatus(
     await reportOutcomes(store, [outboundId]);
 }
 
-/** Tell the agent what became of its finished deliveries. */
+/**
+ * Tell the agent what became of its finished deliveries. One that was blocked before it reached
+ * the provider gives up its target, which the agent may then propose again.
+ */
 export async function reportOutcomes(store: Tx, outboundIds: string[]) {
   if (!outboundIds.length) return;
   const rows = await store
-    .select({ intent: actionIntents, outbound: outboundActions })
+    .select({ intent: actionIntents, outbound: outboundActions, job: jobs })
     .from(outboundActions)
+    .leftJoin(jobs, eq(jobs.id, outboundActions.jobId))
     .innerJoin(actionIntents, eq(actionIntents.id, outboundActions.intentId))
     .where(inArray(outboundActions.id, outboundIds));
-  for (const { intent, outbound } of rows)
+  for (const { intent, outbound, job } of rows) {
+    // While its job is claimed, the current attempt is the one that blocked it.
+    const attempts = job?.status === 'claimed' ? job.attempts - 1 : job?.attempts;
+    // An introduction is its own target, whose agreements and draft stay on record.
+    const reusable = outbound.actionType !== EMAIL_INTRODUCTION_ACTION;
+    if (reusable && outbound.status === 'blocked' && neverSent(outbound, attempts))
+      await freeTarget(store, intent.id, outbound, outbound.reason ?? 'Not delivered.');
     await reportAction(
       store,
       intent,
@@ -172,6 +184,7 @@ export async function reportOutcomes(store: Tx, outboundIds: string[]) {
           }
         : { type: 'action.not_sent', text: `Not delivered. ${outbound.reason ?? ''}` },
     );
+  }
 }
 
 export async function loadOutboundForDispatch(outboundId: string, store = db()) {

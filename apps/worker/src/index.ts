@@ -3,7 +3,8 @@ import { hostname } from 'node:os';
 import { migrateDatabase } from '@orbit/migrate';
 import * as Sentry from '@sentry/bun';
 
-import { closeDb } from '@/lib/db';
+import { BROWSER_SUBMIT } from '@/lib/browser/submit';
+import { closeDb, setPoolSize } from '@/lib/db';
 import { KNOWLEDGE_JOB_TYPE, SHARED_KNOWLEDGE_JOB_TYPE } from '@/lib/knowledge/types';
 import { registerErrorCapture } from '@/lib/observability/errors';
 import { sentryInitOptions } from '@/lib/observability/sentry-runtime';
@@ -37,6 +38,7 @@ import {
 } from '@/lib/runtime/outbound/process';
 import { pendingWork } from '@/lib/runtime/pending-work';
 import { processPublicationMetrics, PUBLICATION_METRICS_JOB } from '@/lib/runtime/routines/metrics';
+import { SESSION_JOB_TYPE } from '@/lib/runtime/sessions/types';
 import { ensureTelemetryContext, reportFailure, shutdownTelemetry } from '@/lib/runtime/telemetry';
 import { workerEnvConfig } from '@/lib/worker-env';
 
@@ -127,8 +129,19 @@ async function runKnowledgeJob(job: JobRecord, signal: AbortSignal) {
   }
 }
 
+// Covers the slots below, a lease renewal for each, and the reconcile loop.
+setPoolSize(24);
+
 const worker = startJobWorker({
   workerId,
+  lanes: [
+    // Deliveries through an API never wait for one that first has to work its way through a site.
+    { types: outboundJobTypes.filter((type) => type !== BROWSER_SUBMIT), slots: 2 },
+    { types: [BROWSER_SUBMIT], slots: 1 },
+    { types: [SESSION_JOB_TYPE], slots: 3 },
+  ],
+  // Everything else, such as receiving email and reading X.
+  concurrency: 2,
   handlers: {
     ...providerJobs,
     [PUBLICATION_METRICS_JOB]: processPublicationMetrics,

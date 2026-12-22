@@ -17,6 +17,7 @@ import { claimJobs, releaseClaim } from '@/lib/queue/jobs';
 import { expireStaleApprovals } from '@/lib/runtime/approval-work';
 import { registerChannel } from '@/lib/runtime/channels/registry';
 import {
+  finalizeExhaustedOutboundJob,
   finalizeOutboundForCancelledJobs,
   processOutboundJob,
   reconcileOutboundJobs,
@@ -133,10 +134,21 @@ async function deliver(intentId: string) {
     limit: 20,
   }))
     if (job.id === jobId) {
-      await processOutboundJob(job, new AbortController().signal);
+      const result = await processOutboundJob(job, new AbortController().signal);
+      if (result?.deferUntil) {
+        await releaseClaim(job.id, 'policy');
+        continue;
+      }
       // The same job a second time, as after a lost acknowledgement.
       await processOutboundJob(job, new AbortController().signal);
     } else await releaseClaim(job.id, 'policy');
+}
+
+/** An approved action whose delivery waits in the queue. */
+async function queued(agentId: string, draft: string, idempotencyKey: string = randomUUID()) {
+  const proposed = await propose(agentId, { type: SEND, payload: { draft }, idempotencyKey });
+  await reviewProposedAction(actor, agentId, proposed.intentId, 'approved');
+  return proposed.intentId;
 }
 
 test('the global pause refuses an action and records why', async () => {
@@ -405,23 +417,23 @@ test('the agent learns that a delivery was cancelled or given up', async () => {
     await reviewProposedAction(actor, agent.id, intentId, 'approved');
     return { sessionId, intentId, jobId: (await outboundOf(intentId)).job_id as string };
   };
-  const [paused, cancelled, dead] = [
-    await queued('Paused'),
+  const [stopped, cancelled, dead] = [
+    await queued('Stopped'),
     await queued('Cancelled'),
     await queued('Dead'),
   ];
   const news = async (intentId: string) =>
-    (await inbox(sql, paused.sessionId, 'action.not_sent')).filter(({ body }) =>
+    (await inbox(sql, stopped.sessionId, 'action.not_sent')).filter(({ body }) =>
       body.includes(intentId),
     );
 
-  // A pause or stop closes the deliveries whose jobs it cancelled.
-  await sql`UPDATE jobs SET status='cancelled' WHERE id=${paused.jobId}`;
+  // A stop closes the deliveries whose jobs it cancelled.
+  await sql`UPDATE jobs SET status='cancelled' WHERE id=${stopped.jobId}`;
   await db().transaction((tx) =>
-    finalizeOutboundForCancelledJobs(tx, [paused.jobId], 'The agent was paused.'),
+    finalizeOutboundForCancelledJobs(tx, [stopped.jobId], 'The agent was stopped.'),
   );
-  expect(await news(paused.intentId)).toMatchObject([
-    { source: 'orbit', body: expect.stringContaining('Not delivered. The agent was paused.') },
+  expect(await news(stopped.intentId)).toMatchObject([
+    { source: 'orbit', body: expect.stringContaining('Not delivered. The agent was stopped.') },
   ]);
 
   // What was missed at the time is closed by the regular check, and told once.
@@ -431,6 +443,87 @@ test('the agent learns that a delivery was cancelled or given up', async () => {
   await reconcileOutboundJobs();
   expect((await outboundOf(cancelled.intentId)).status).toBe('blocked');
   expect((await outboundOf(dead.intentId)).status).toBe('failed');
-  for (const { intentId } of [paused, cancelled, dead])
+  for (const { intentId } of [stopped, cancelled, dead])
     expect(await news(intentId)).toHaveLength(1);
+});
+
+test('a delivery waits out a pause and is checked again when the agent resumes', async () => {
+  const agent = await seed({
+    tools: [SEND],
+    approve: [SEND],
+    budgets: { ...uncapped, dailyOutboundActions: 1 },
+  });
+  const [first, second] = [await queued(agent.id, 'First'), await queued(agent.id, 'Second')];
+  const before = deliveries.length;
+  await persistLifecycle(actor, agent.id, 'paused');
+  for (const intentId of [first, second]) {
+    await deliver(intentId);
+    expect(await outboundOf(intentId)).toMatchObject({
+      status: 'queued',
+      reason: expect.stringContaining('resumed'),
+    });
+  }
+  expect(deliveries).toHaveLength(before);
+  await sql`UPDATE agents SET lifecycle='live' WHERE id=${agent.id}`;
+  await deliver(first);
+  await deliver(second);
+  expect(deliveries.slice(before)).toEqual(['First']);
+  expect((await outboundOf(first)).status).toBe('sent');
+  expect(await outboundOf(second)).toMatchObject({
+    status: 'blocked',
+    reason: expect.stringContaining('outbound-action cap'),
+  });
+});
+
+test('a blocked target is free again only when no earlier attempt can have arrived', async () => {
+  const agent = await seed({ tools: [SEND], approve: [SEND] });
+  for (const attempts of [0, 1]) {
+    const key = randomUUID();
+    const first = await queued(agent.id, 'Hello', key);
+    await sql`UPDATE jobs SET attempts=${attempts}
+      WHERE id=${(await outboundOf(first)).job_id as string}`;
+    await persistLifecycle(actor, agent.id, 'stopped');
+    expect((await outboundOf(first)).status).toBe('blocked');
+    await sql`UPDATE agents SET lifecycle='live' WHERE id=${agent.id}`;
+    const again = await propose(agent.id, {
+      type: SEND,
+      payload: { draft: 'Again' },
+      idempotencyKey: key,
+    });
+    expect(again.intentId === first).toBe(attempts > 0);
+    if (!attempts) expect(again.decision).toBe('needs-approval');
+  }
+});
+
+test('closing a delivery takes the agent before the delivery, as dispatch does', async () => {
+  const agent = await seed({ tools: [SEND], approve: [SEND] });
+  for (const status of ['dead', 'cancelled'] as const) {
+    const intentId = await queued(agent.id, 'Hello');
+    const { id: outboundId, job_id: jobId } = await outboundOf(intentId);
+    await sql`UPDATE jobs SET status=${status} WHERE id=${jobId}`;
+    for (const close of [
+      () => finalizeExhaustedOutboundJob({ outboundId }, 'Gone'),
+      reconcileOutboundJobs,
+    ]) {
+      if (status === 'cancelled' && close !== reconcileOutboundJobs) continue;
+      await sql`UPDATE outbound_actions SET status='queued' WHERE id=${outboundId}`;
+      let closing: Promise<unknown> = Promise.resolve();
+      await sql.begin(async (tx) => {
+        await tx`SELECT id FROM agents WHERE id=${agent.id} FOR UPDATE`;
+        closing = close();
+        let waiting = false;
+        for (let attempt = 0; attempt < 200 && !waiting; attempt++) {
+          [{ waiting }] = await sql<{ waiting: boolean }[]>`SELECT EXISTS (
+            SELECT 1 FROM pg_stat_activity WHERE datname=current_database()
+              AND wait_event_type='Lock' AND query ILIKE '%agents%for update%') AS waiting`;
+          if (!waiting) await Bun.sleep(10);
+        }
+        expect(waiting).toBe(true);
+        // Fails at once if the closer already holds the delivery.
+        await tx`SELECT id FROM outbound_actions WHERE id=${outboundId} FOR UPDATE NOWAIT`;
+      });
+      await closing;
+      expect((await outboundOf(intentId)).status).not.toBe('queued');
+    }
+  }
 });

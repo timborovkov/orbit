@@ -385,6 +385,17 @@ test('the agent sees its actions and withdraws what has not left', async () => {
   expect(delivery).toEqual({ status: 'blocked', job: 'cancelled' });
 });
 
+test('an action whose earlier delivery attempt may have arrived is not withdrawn', async () => {
+  const agent = await seed();
+  const queued = await action(agent.id, { type: 'email.send', queued: true });
+  await sql`UPDATE jobs SET attempts=1
+    WHERE id=(SELECT job_id FROM outbound_actions WHERE intent_id=${queued})`;
+  const { results } = await act(sql, await mission(agent.id), [
+    ['withdraw_action', { actionId: queued }],
+  ]);
+  expect(results[0].error).toContain('Too late');
+});
+
 test('of an approval and a withdrawal at the same moment only one takes effect', async () => {
   const agent = await seed({ lifecycle: 'live', tools: ['x.post'], approvals: ['x.post'] });
   const session = await mission(agent.id);

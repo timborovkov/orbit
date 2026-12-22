@@ -20,8 +20,18 @@ const globalDb = globalThis as unknown as {
   orbitSql?: ReturnType<typeof postgres>;
 };
 
+let poolSize = 5;
+
+/**
+ * For the worker, before its first query. Work that waits for an agent's lock keeps a connection,
+ * and a browser delivery needs further ones while it holds that lock.
+ */
+export function setPoolSize(connections: number) {
+  poolSize = connections;
+}
+
 export function sqlClient() {
-  globalDb.orbitSql ??= postgres(databaseUrl(), { max: 5 });
+  globalDb.orbitSql ??= postgres(databaseUrl(), { max: poolSize });
   return globalDb.orbitSql;
 }
 

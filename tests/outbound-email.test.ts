@@ -8,7 +8,7 @@ import './shim-server-only';
 import { budgetDefaults } from '@/lib/budgets';
 import { db } from '@/lib/db';
 import { cancelWorkForLifecycle } from '@/lib/lifecycle-work';
-import { claimJobs, completeJob, enqueueJob } from '@/lib/queue/jobs';
+import { claimJobs, completeJob, enqueueJob, releaseClaim } from '@/lib/queue/jobs';
 import { processEmailReceiveJob } from '@/lib/runtime/email/receive';
 import { processEmailSendJob } from '@/lib/runtime/email/send';
 import { EMAIL_RECEIVE_JOB } from '@/lib/runtime/email/settings';
@@ -154,8 +154,9 @@ async function processQueuedSend(transport: ReturnType<typeof createStubEmailTra
   const claimed = await claimJobs({ workerId, limit: 5, types: [EMAIL_SEND_JOB] });
   expect(claimed.length).toBeGreaterThan(0);
   for (const job of claimed) {
-    await processEmailSendJob(job, signal, transport);
-    await completeJob(job.id, workerId);
+    const result = await processEmailSendJob(job, signal, transport);
+    if (result?.deferUntil) await releaseClaim(job.id, workerId);
+    else await completeJob(job.id, workerId);
   }
   return claimed;
 }
@@ -214,7 +215,7 @@ test('Shadow keeps a draft waiting and sends nothing', async () => {
   expect(jobs).toHaveLength(0);
 });
 
-test('global pause after approval blocks dispatch without sending', async () => {
+test('an approved email waits out a global pause', async () => {
   await releasePause();
   const agent = await createAgent('live');
   const seeded = await seedDraft(agent.id, agent.version);
@@ -229,11 +230,14 @@ test('global pause after approval blocks dispatch without sending', async () => 
 
   const [outbound] =
     await sql`SELECT status, reason FROM outbound_actions WHERE intent_id=${seeded.intentId}`;
-  expect(outbound?.status).toBe('blocked');
-  expect(String(outbound?.reason)).toContain('Global outbound pause');
+  expect(outbound?.status).toBe('queued');
+  expect(String(outbound?.reason)).toContain('global outbound pause');
+  await releasePause();
+  await processQueuedSend(transport);
+  expect(transport.calls).toHaveLength(1);
 });
 
-test('global pause after claim is observed under the controls lock', async () => {
+test('a global pause after the claim still holds the email', async () => {
   await releasePause();
   const agent = await createAgent('live');
   const seeded = await seedDraft(agent.id, agent.version);
@@ -247,15 +251,19 @@ test('global pause after claim is observed under the controls lock', async () =>
   await enablePause();
 
   const transport = createStubEmailTransport();
-  await processEmailSendJob(mine!, signal, transport);
+  expect(await processEmailSendJob(mine!, signal, transport)).toHaveProperty('deferUntil');
+  await releaseClaim(mine!.id, workerId);
   expect(transport.calls).toHaveLength(0);
   const [outbound] =
     await sql`SELECT status, reason FROM outbound_actions WHERE intent_id=${seeded.intentId}`;
-  expect(outbound?.status).toBe('blocked');
-  expect(String(outbound?.reason)).toContain('Global outbound pause');
+  expect(outbound?.status).toBe('queued');
+  expect(String(outbound?.reason)).toContain('global outbound pause');
+  await releasePause();
+  await processQueuedSend(transport);
+  expect(transport.calls).toHaveLength(1);
 });
 
-test('agent pause after approval blocks dispatch', async () => {
+test('an approved email waits until its paused agent is resumed', async () => {
   await releasePause();
   const agent = await createAgent('live');
   const seeded = await seedDraft(agent.id, agent.version);
@@ -269,8 +277,11 @@ test('agent pause after approval blocks dispatch', async () => {
   expect(transport.calls).toHaveLength(0);
   const [outbound] =
     await sql`SELECT status, reason FROM outbound_actions WHERE intent_id=${seeded.intentId}`;
-  expect(outbound?.status).toBe('blocked');
-  expect(String(outbound?.reason)).toContain('paused');
+  expect(outbound?.status).toBe('queued');
+  expect(String(outbound?.reason)).toContain('resumed');
+  await sql`UPDATE agents SET lifecycle='live' WHERE id=${agent.id}`;
+  await processQueuedSend(transport);
+  expect(transport.calls).toHaveLength(1);
 });
 
 test('rejection never sends', async () => {
@@ -447,7 +458,7 @@ test('proposal persistence failures are classified as retryable', async () => {
   }
 });
 
-test('pausing an agent finalizes queued outbound when email.send is cancelled', async () => {
+test('a pause keeps a queued email, a stop closes it', async () => {
   await releasePause();
   const agent = await createAgent('live');
   const seeded = await seedDraft(agent.id, agent.version);
@@ -460,7 +471,8 @@ test('pausing an agent finalizes queued outbound when email.send is cancelled', 
   expect(before?.status).toBe('queued');
   expect(before?.job_id).toBeTruthy();
 
-  const cancelled = await cancelWorkForLifecycle(agent.id, 'paused');
+  expect(await cancelWorkForLifecycle(agent.id, 'paused')).not.toContain(before!.job_id);
+  const cancelled = await cancelWorkForLifecycle(agent.id, 'stopped');
   expect(cancelled).toContain(before!.job_id);
 
   const [job] = await sql`SELECT status FROM jobs WHERE id=${before!.job_id}`;
@@ -468,7 +480,7 @@ test('pausing an agent finalizes queued outbound when email.send is cancelled', 
 
   const [outbound] = await sql`SELECT status, reason FROM outbound_actions WHERE id=${before!.id}`;
   expect(outbound?.status).toBe('blocked');
-  expect(String(outbound?.reason)).toContain('paused');
+  expect(String(outbound?.reason)).toContain('stopped');
 
   const inbox = await getEmailInbox(agent.id, seeded.threadId, 1, 1);
   expect(inbox.pending).toBe(false);

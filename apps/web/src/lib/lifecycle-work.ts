@@ -4,6 +4,7 @@ import { db, type Tx } from '@/lib/db';
 import { KNOWLEDGE_JOB_TYPE } from '@/lib/knowledge/types';
 import { cancelPendingJobsForAgent } from '@/lib/queue/jobs';
 import { lockApprovalAgent, recordApprovalReviews } from '@/lib/runtime/approval-work';
+import { channelOutboundJobTypes } from '@/lib/runtime/channels/registry';
 import { EMAIL_RECEIVE_JOB } from '@/lib/runtime/email/settings';
 import { finalizeOutboundForCancelledJobs } from '@/lib/runtime/outbound/process';
 import { pendingWork } from '@/lib/runtime/pending-work';
@@ -11,6 +12,7 @@ import { actionIntents, agents, emailMessages } from '@/lib/schema';
 
 /**
  * Cancel jobs for a pause/stop transition. Pause keeps claimed work running; stop cancels it.
+ * Deliveries wait out a pause and are checked in full again before they leave.
  * Knowledge ingestion jobs are excluded so documents are not left stuck in pending.
  */
 export async function cancelWorkForLifecycle(
@@ -45,6 +47,7 @@ export async function cancelWorkForLifecycle(
     excludeTypes: [
       KNOWLEDGE_JOB_TYPE,
       EMAIL_RECEIVE_JOB,
+      ...(next === 'paused' ? channelOutboundJobTypes() : []),
       ...pendingWork.flatMap(({ type, keepJobForCancellation }) =>
         keepJobForCancellation ? [type] : [],
       ),

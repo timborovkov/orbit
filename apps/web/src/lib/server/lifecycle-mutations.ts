@@ -19,7 +19,7 @@ import { activeConfiguration, activeConfigurationId } from '@/lib/runtime/active
 import { scheduleChannelWork } from '@/lib/runtime/channels/registry';
 import { configSchema } from '@/lib/runtime/config';
 import { startMission, tellMission } from '@/lib/runtime/sessions/mission';
-import { wakeFromBudget } from '@/lib/runtime/sessions/store';
+import { wakeAfterError } from '@/lib/runtime/sessions/store';
 import {
   agents,
   agentSessions,
@@ -192,7 +192,7 @@ export async function persistBudgets(
       if (!parsed.success) return { error: 'Check budget values stay within allowed ranges.' };
       await tx.update(agents).set({ budgets: parsed.data }).where(eq(agents.id, agentId));
       await tx.insert(audit).values({ actor, action: `Updated budgets for ${agent.name}` });
-      await wakeFromBudget(tx, agentId);
+      await wakeAfterError(tx, agentId);
       return { budgets: parsed.data };
     },
   );

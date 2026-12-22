@@ -579,7 +579,8 @@ export async function authorizeAction(
         .for('update')
     ).at(0);
     // A refusal by policy, such as during a pause, holds only while its cause does. A person's
-    // decision and anything already handed to delivery stay final.
+    // decision and anything queued, sent or possibly sent stay final. A delivery that was blocked
+    // before it reached the provider has given up its key, so its target is found free here.
     const retry =
       existing?.decision === 'deny' &&
       evaluated.decision !== 'deny' &&
