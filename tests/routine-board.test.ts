@@ -242,8 +242,18 @@ test('what is written and waits for its time comes up on the agent and on Home',
     await sql`INSERT INTO outbound_actions(agent_id,intent_id,action_type,status,idempotency_key,body,job_id)
     VALUES(${agentId},${intent!.id},'x.follow','queued',${randomUUID()},'',${job!.id}) RETURNING id`;
   const expected = { id: send!.id, at, text: 'Follows @builder' };
-  expect((await getRoutineBoard(agentId, new Date())).delayed).toMatchObject([expected]);
-  expect(await getComingUp()).toContainEqual(expect.objectContaining(expected));
+  const [controls] = await sql`SELECT paused FROM controls WHERE id=1`;
+  try {
+    await sql`UPDATE controls SET paused=false WHERE id=1`;
+    expect((await getRoutineBoard(agentId, new Date())).delayed).toMatchObject([expected]);
+    expect(await getComingUp()).toContainEqual(expect.objectContaining(expected));
+    // The worker looks again every minute, but nothing goes out while sending is paused.
+    await sql`UPDATE controls SET paused=true WHERE id=1`;
+    expect((await getRoutineBoard(agentId, new Date())).delayed).toEqual([]);
+    expect(await getComingUp()).not.toContainEqual(expect.objectContaining({ id: send!.id }));
+  } finally {
+    await sql`UPDATE controls SET paused=${controls!.paused} WHERE id=1`;
+  }
 });
 
 test('a busy week still loads', async () => {

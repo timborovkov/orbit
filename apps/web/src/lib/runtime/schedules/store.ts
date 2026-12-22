@@ -97,8 +97,8 @@ const lockMission = (tx: Tx, agentId: string) =>
     .where(and(eq(agentSessions.agentId, agentId), eq(agentSessions.kind, 'mission')))
     .for('update');
 
-/** Times of day mean something else in another time zone. */
-export async function moveSchedules(tx: Tx, agentId: string, timeZone: string) {
+/** Times of day mean something else in another time zone. A first time chosen for later stands. */
+export async function moveSchedules(tx: Tx, agentId: string, from: string, to: string) {
   await lockMission(tx, agentId);
   const rows = await tx
     .select()
@@ -106,10 +106,11 @@ export async function moveSchedules(tx: Tx, agentId: string, timeZone: string) {
     .where(and(eq(agentSchedules.agentId, agentId), isNotNull(agentSchedules.cadence)));
   const now = new Date();
   await inOrder(rows, async ({ id, cadence, nextAt }) => {
-    if (cadence && cadence.every !== 'hours' && nextAt > now)
+    if (!cadence || cadence.every === 'hours') return;
+    if (nextAt.getTime() === nextOccurrence(cadence, now, from).getTime())
       await tx
         .update(agentSchedules)
-        .set({ nextAt: nextOccurrence(cadence, now, timeZone), updatedAt: now })
+        .set({ nextAt: nextOccurrence(cadence, now, to), updatedAt: now })
         .where(eq(agentSchedules.id, id));
   });
 }

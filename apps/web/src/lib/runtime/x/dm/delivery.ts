@@ -8,6 +8,7 @@ import { inspectDmThread } from '@/lib/runtime/x/dm/preflight';
 import { sendDm } from '@/lib/runtime/x/dm/provider';
 import { getXUserToken } from '@/lib/runtime/x/oauth';
 import { xReader } from '@/lib/runtime/x/reads';
+import { OTHER_AGENT_ACCOUNT, runByAnotherAgent } from '@/lib/runtime/x/reply';
 
 async function target(tx: Tx, intent: ActionIntent) {
   const p = intent.payload;
@@ -43,12 +44,16 @@ async function target(tx: Tx, intent: ActionIntent) {
 const unavailable =
   'DM reply blocked. Check the original account, thread, opt-out, scopes and X approval.';
 export async function validateDmApproval(tx: Tx, intent: ActionIntent) {
-  if (!(await target(tx, intent))) return unavailable;
+  const message = await target(tx, intent);
+  if (!message) return unavailable;
+  if (await runByAnotherAgent(tx, intent.agentId, message.peer_id)) return OTHER_AGENT_ACCOUNT;
 }
 export const prepareDmDelivery: ChannelAction['prepareDelivery'] = async (tx, outbound, intent) => {
   const message = await target(tx, intent);
   if (!message || (!message.automatic && intent.reviewStatus !== 'approved'))
     return { error: unavailable };
+  if (await runByAnotherAgent(tx, intent.agentId, message.peer_id))
+    return { error: OTHER_AGENT_ACCOUNT };
   if (message.syncing)
     return {
       error: 'Waiting for DM history to finish syncing.',

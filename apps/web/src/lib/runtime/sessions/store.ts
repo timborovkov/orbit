@@ -704,6 +704,7 @@ export async function endSessionsForStop(tx: Tx, agentId: string) {
       wakeAt: null,
       jobId: null,
       preview: '',
+      failures: 0,
       lastError: 'The agent was stopped.',
     }),
   );

@@ -3,6 +3,7 @@ import { eq, sql } from 'drizzle-orm';
 import type { Tx } from '@/lib/db';
 import type { OutboundProposal, Session } from '@/lib/runtime/sessions/types';
 import { DM_ACTION, DM_WAITING, replyText } from '@/lib/runtime/x/dm/input';
+import { OTHER_AGENT_ACCOUNT, runByAnotherAgent } from '@/lib/runtime/x/reply';
 import { actionIntents } from '@/lib/schema';
 
 /** An answer to one incoming message that nobody answered yet. The caller holds the agent lock. */
@@ -32,6 +33,7 @@ export async function proposeDmReply(
       error:
         'You cannot answer this message. It was answered already, the person opted out, or the X account is not ready for replies.',
     };
+  if (await runByAnotherAgent(tx, agentId, message.peer_id)) return { error: OTHER_AGENT_ACCOUNT };
   return {
     candidate: {
       type: DM_ACTION,

@@ -219,7 +219,7 @@ function deliveryText(action: string, person: string | null) {
 
 /**
  * Answers and posts that were decided on and wait for a delay, quiet hours or a daily limit, of
- * one agent or of all that are working.
+ * one agent or of all that are working. While sending is paused, none has a time.
  */
 async function delayedDeliveries(agentId?: string) {
   const rows = await db().execute<{
@@ -256,6 +256,7 @@ async function delayedDeliveries(agentId?: string) {
     LEFT JOIN email_messages m ON m.id::text = i.payload->>'emailMessageId'
     WHERE ${agentId ? sql`o.agent_id = ${agentId}` : sql`a.lifecycle IN ('live', 'shadow')`}
       AND o.status = 'queued' AND j.available_at > now()
+      AND NOT (SELECT paused FROM controls WHERE id = 1) AND a.lifecycle <> 'paused'
       AND o.action_type IN ('x.post', 'x.reply', 'x.follow', 'x.unfollow', 'x_dm.reply', 'email.send')
     ORDER BY j.available_at LIMIT 6`);
   return [...rows].map(({ agent_id, action, person, ...row }) => ({

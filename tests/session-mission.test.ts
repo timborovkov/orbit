@@ -298,6 +298,28 @@ test('a new time zone moves the times of day', async () => {
   expect(moved.next_at.toISOString()).toContain('T00:00:00');
 });
 
+test('a new time zone keeps a first time that was chosen for later', async () => {
+  const agent = await seed({ config: { timeZone: 'UTC' } });
+  const at = new Date(Date.now() + 90 * 86_400_000);
+  await call('create_schedule', {
+    agentId: agent.id,
+    text: 'From spring on',
+    at: at.toISOString(),
+    repeat: { every: 'day', time: '09:00' },
+  });
+  await change(agent.id, { timeZone: 'Asia/Tokyo' });
+  const [kept] = await schedules(agent.id);
+  expect(kept.next_at).toEqual(at);
+});
+
+test('a stop forgets how often the model refused before', async () => {
+  const agent = await seed();
+  const id = await mission(agent.id);
+  await sql`UPDATE agent_sessions SET failures=6 WHERE id=${id}`;
+  await persistLifecycle(actor, agent.id, 'stopped');
+  expect((await missions(agent.id))[0].failures).toBe(0);
+});
+
 async function action(
   agentId: string,
   values: { type?: string; review?: string; sentAgo?: number; queued?: boolean } = {},

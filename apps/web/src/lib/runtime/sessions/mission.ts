@@ -116,8 +116,8 @@ export async function configurationActivated(
 ) {
   // A change of model, for one, is not told to the agent but may be what its work waited for.
   await wakeAfterError(tx, agentId);
-  if (agentTimeZone(before) !== agentTimeZone(after))
-    await moveSchedules(tx, agentId, agentTimeZone(after));
+  const [from, to] = [agentTimeZone(before), agentTimeZone(after)];
+  if (from !== to) await moveSchedules(tx, agentId, from, to);
   const [left, right] = [before, after].map((config) => {
     const parsed = configSchema.safeParse(config).data ?? config;
     return { ...parsed, limits: parsed.limits ?? defaultLimits };

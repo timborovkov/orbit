@@ -231,6 +231,36 @@ test('automatic Live reply, paused dispatch, uncertain echo and account replacem
   }
 });
 
+test('agents do not answer each other in direct messages', async () => {
+  const a = await agent('automatic');
+  await poll(a, [
+    msg(a.account, 251, 'one'),
+    msg(a.account, 252, 'two'),
+    msg(a.account, 253, 'three'),
+  ]);
+  await answer(a, 251);
+  const queued = await outbound(a);
+  await sql`UPDATE x_dm_messages SET review_required=true WHERE agent_id=${a.id} AND event_id='252'`;
+  await answer(a, 252);
+  const { intent_id: waiting, thread_id: threadId } = await message(a, 252);
+  const other = await seed();
+  await sql`UPDATE x_reply_credentials SET user_id='99999999999' WHERE agent_id=${other.id}`;
+  try {
+    expect(await answer(a, 253)).toMatchObject({
+      error: expect.stringContaining('Another Orbit agent'),
+    });
+    expect(
+      await reviewProposedAction(actor, a.id, waiting, 'approved', {
+        dmReview: { threadId, draft: 'Approved response' },
+      }),
+    ).toMatchObject({ error: expect.stringContaining('Another Orbit agent') });
+    expect(await dispatch(queued, refused)).toBe(0);
+    expect((await delivery(queued)).status).toBe('blocked');
+  } finally {
+    await sql`DELETE FROM x_reply_credentials WHERE agent_id=${other.id}`;
+  }
+});
+
 test('poll respects rate resets, missing grants and a same-account reconnection', async () => {
   const a = await agent('disabled');
   const reset = Math.ceil(Date.now() / 1000) + 3600;
