@@ -151,6 +151,7 @@ const scripts: Record<string, string> = {
   '/imported.js': workerScript('imported'),
   '/shared.js': workerScript('shared'),
   '/nested.js': workerScript('nested'),
+  '/redirected.js': workerScript('redirected'),
 };
 const socketMessages: string[] = [];
 /** Workers that ran, whether or not they had sockets. */
@@ -328,6 +329,15 @@ beforeAll(async () => {
     async fetch(request, server) {
       const url = new URL(request.url);
       if (url.pathname === '/socket' && server.upgrade(request, { data: undefined })) return;
+      if (url.pathname === '/moved.js')
+        return new Response(null, { status: 302, headers: { location: '/redirected.js' } });
+      if (url.pathname === '/latin.js')
+        return new Response(
+          Buffer.from("fetch('/alive?from=' + '\u00e9'.charCodeAt(0));", 'latin1'),
+          {
+            headers: { 'content-type': 'text/javascript; charset=iso-8859-1' },
+          },
+        );
       const script = scripts[url.pathname];
       if (script) {
         received.push({ method: 'GET', host: '', path: url.pathname + url.search, body: '' });
@@ -1786,6 +1796,37 @@ test('the open web and an approved action have no WebSockets, and a pause stops 
     await session.page.evaluate(`socket.send('after')`).catch(() => undefined);
     await Bun.sleep(300);
     expect(socketMessages).toEqual(['before']);
+  } finally {
+    await session.close();
+  }
+}, 30_000);
+
+test('a socket that closes after sending still delivers, and workers keep their charset', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'full');
+  const session = await open(agentId, 'example.com', 'task');
+  try {
+    socketMessages.length = 0;
+    socketAlive.clear();
+    await session.goto('https://example.com/');
+    await session.page.evaluate(`new Promise((done) => {
+      const socket = new WebSocket('wss://example.com/socket');
+      socket.onopen = () => { socket.send('one');
+        socket.send('[null,"5","phoenix","heartbeat",{}]'); socket.send('two'); socket.close(); };
+      socket.onclose = done;
+    })`);
+    expect(session.takeWrites()).toBe(2);
+    await session.page.evaluate(`{
+      new Worker('/latin.js');
+      new Worker('/moved.js');
+      const frame = document.body.appendChild(document.createElement('iframe'));
+      frame.contentWindow.eval("new Worker('https://example.com/worker.js')");
+      if (frame.contentWindow.SharedWorker) throw new Error('A frame has shared workers.');
+    }`);
+    await Bun.sleep(1000);
+    expect(socketMessages).toEqual(['one', '[null,"5","phoenix","heartbeat",{}]', 'two']);
+    // The script is read in its own charset. One that moved is refused, as it would lose the guard.
+    expect([...socketAlive].sort()).toEqual(['233', 'worker']);
   } finally {
     await session.close();
   }

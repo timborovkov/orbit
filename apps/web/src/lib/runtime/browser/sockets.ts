@@ -71,7 +71,7 @@ export function isWorkerScript(url: string) {
   return marked.test(url);
 }
 
-/** Load a worker's script without its sockets. A redirect is refused, as it would lose the mark. */
+/** Load a worker's script without its sockets. */
 export async function loadWorkerScript(route: Route) {
   try {
     const response = await route.fetch({
@@ -79,6 +79,9 @@ export async function loadWorkerScript(route: Route) {
       maxRedirects: 0,
       timeout: 15_000,
     });
+    // Neither the browser nor Playwright brings a redirected request back to be guarded.
+    if (response.status() >= 300 && response.status() < 400)
+      throw new Error('The worker script moved.');
     const headers = response.headers();
     delete headers['content-encoding'];
     delete headers['content-length'];
@@ -90,15 +93,64 @@ export async function loadWorkerScript(route: Route) {
     await route.fulfill({
       status: response.status(),
       headers,
-      body: WORKER_PRELUDE + (await response.text()),
+      // Joined as bytes: the script may be in another charset.
+      body: Buffer.concat([Buffer.from(WORKER_PRELUDE), await response.body()]),
     });
   } catch {
     await route.abort('blockedbyclient').catch(() => undefined);
   }
 }
 
-/** A message that only keeps the connection open. */
-const keepAlive = /^(?:|[23]|ping|pong|\{"(?:type|op|event|action)":"(?:ping|pong|heartbeat)"\})$/i;
+const phoenixEvents = new Set(['heartbeat', 'phx_join', 'phx_leave']);
+const graphQLControls = new Set(['connection_init', 'connection_terminate', 'complete', 'stop']);
+
+/**
+ * Whether a message only opens or keeps a connection or asks for updates, in the formats of
+ * common socket libraries. They send these by themselves, so counting them as changes would
+ * use up the limit while the agent only reads. Anything else may be a change.
+ */
+export function isSocketUpkeep(message: string | Buffer) {
+  if (typeof message !== 'string') return false;
+  // Plain pings, Engine.IO's pings and upgrade, and joining or leaving a Socket.IO namespace.
+  if (/^(?:|ping|pong|[23](?:probe)?|5|4[01](?:$|[/{][^]*))$/i.test(message)) return true;
+  let parsed: unknown;
+  try {
+    // SignalR ends each message with a record separator.
+    parsed = JSON.parse(message.endsWith('\u001e') ? message.slice(0, -1) : message);
+  } catch {
+    return false;
+  }
+  if (!parsed || typeof parsed !== 'object') return false;
+  // Phoenix: [join, ref, topic, event, payload].
+  if (Array.isArray(parsed)) return parsed.length === 5 && phoenixEvents.has(parsed[3] as string);
+  const { type, op, event, action, command, identifier, topic, payload, protocol, version } =
+    parsed as Record<string, unknown>;
+  const names = Object.keys(parsed);
+  if (
+    names.length === 1 &&
+    /^(?:ping|pong|heartbeat)$/i.test(String(type ?? op ?? event ?? action))
+  )
+    return true;
+  // SignalR's ping and handshake.
+  if (names.length === 1 && type === 6) return true;
+  if (names.length === 2 && typeof protocol === 'string' && typeof version === 'number')
+    return true;
+  // Rails Action Cable.
+  if ((command === 'subscribe' || command === 'unsubscribe') && typeof identifier === 'string')
+    return true;
+  if (typeof event === 'string')
+    return (
+      (typeof topic === 'string' && phoenixEvents.has(event)) ||
+      /^pusher:(?:ping|pong|subscribe|unsubscribe)$/.test(event)
+    );
+  if (typeof type !== 'string') return false;
+  if (graphQLControls.has(type)) return true;
+  // GraphQL over WebSocket: a query or subscription reads, a mutation does not.
+  const query = (payload as { query?: unknown } | null | undefined)?.query;
+  if ((type !== 'subscribe' && type !== 'start') || typeof query !== 'string') return false;
+  const text = query.replace(/#[^\n]*/g, ' ').trim();
+  return /^(?:query\b|subscription\b|fragment\b|\{)/.test(text) && !/\bmutation\b/.test(text);
+}
 
 export interface SocketRules {
   /** Whether a page may open this socket at all. */
@@ -126,12 +178,17 @@ export async function guardSockets(context: BrowserContext, rules: SocketRules) 
       // One at a time, so that messages arrive in the order the page sent them.
       queue = queue.then(async () => {
         if (refused) return;
-        const free = typeof message === 'string' && keepAlive.test(message);
-        if (free ? rules.mayOpen(url) : await rules.maySend(url).catch(() => false))
+        if (
+          isSocketUpkeep(message) ? rules.mayOpen(url) : await rules.maySend(url).catch(() => false)
+        )
           return server.send(message);
         refused = true;
         await Promise.all([refuse(), server.close().catch(() => undefined)]);
       });
+    });
+    // A page may close right after it sends; what it sent is still being checked then.
+    socket.onClose((code, reason) => {
+      queue = queue.then(() => server.close({ code, reason }).catch(() => undefined));
     });
   });
 }
