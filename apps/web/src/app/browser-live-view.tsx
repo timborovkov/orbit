@@ -160,9 +160,7 @@ export function BrowserLiveView({ agentId, sites }: { agentId: string; sites: Li
   if (unavailable || status === null)
     return (
       <p className="muted" role="status">
-        {unavailable
-          ? 'Live view is unavailable. The web service cannot reach the worker.'
-          : 'Connecting to the browser…'}
+        {unavailable ? 'Live view is not available right now.' : 'Connecting to the browser…'}
       </p>
     );
 

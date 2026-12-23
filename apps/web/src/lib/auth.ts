@@ -15,6 +15,7 @@ import { audit, sessions } from '@/lib/schema';
 
 /** Shared by the stored session and its cookie, so neither outlives the other. */
 const SESSION_SECONDS = 7 * 24 * 60 * 60;
+export const SIGN_IN_ACTION = 'Administrator signed in';
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 function matches(a: string, b: string) {
@@ -151,7 +152,7 @@ export async function signIn(form: FormData) {
   await createSession();
   await db().insert(audit).values({
     actor: config.ORBIT_ADMIN_EMAIL,
-    action: 'Administrator signed in',
+    action: SIGN_IN_ACTION,
   });
   return 'success' as const;
 }

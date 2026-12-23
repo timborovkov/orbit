@@ -10,11 +10,12 @@ import {
 } from '@/lib/browser/submit';
 import { BudgetError } from '@/lib/budgets';
 import { db, type Tx } from '@/lib/db';
-import type { CandidateAction, PolicyContext } from '@/lib/policy/gateway';
 import type { JobRecord } from '@/lib/queue/types';
 import { BROWSER_PROVIDER, BROWSER_SUBMIT, performBrowserWork } from '@/lib/runtime/browser/work';
 import type { ActionIntent, ChannelAction } from '@/lib/runtime/channels/types';
 import { loadOutboundForDispatch } from '@/lib/runtime/outbound/dispatch';
+import { limitDelay } from '@/lib/runtime/outbound/limits';
+import type { OutboundProposal } from '@/lib/runtime/sessions/types';
 import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 import { X_PROVIDER } from '@/lib/runtime/x/types';
 import {
@@ -24,6 +25,8 @@ import {
   outboundActions,
   sourceEvents,
   xReplyCredentials,
+  xReplyReviewOutcomes,
+  xReplyReviews,
 } from '@/lib/schema';
 
 const pendingOrAllowed = ['allow', 'needs-approval'];
@@ -105,6 +108,23 @@ export async function browserFollowExists(tx: Tx, agentId: string, username: str
           `browser.submit:x:follow:${agentId}:${username.toLowerCase()}`,
         ),
         inArray(actionIntents.decision, pendingOrAllowed),
+      ),
+    )
+    .limit(1);
+  return Boolean(row);
+}
+
+/** A reply an administrator posted by hand for the agent, or a draft that may still be posted. */
+async function manualReplyExists(tx: Tx, agentId: string, postId: string) {
+  const [row] = await tx
+    .select({ id: xReplyReviews.id })
+    .from(xReplyReviews)
+    .leftJoin(xReplyReviewOutcomes, eq(xReplyReviewOutcomes.reviewId, xReplyReviews.id))
+    .where(
+      and(
+        eq(xReplyReviews.agentId, agentId),
+        eq(xReplyReviews.postId, postId),
+        sql`coalesce(${xReplyReviewOutcomes.status}, 'posted') = 'posted'`,
       ),
     )
     .limit(1);
@@ -367,6 +387,12 @@ async function builtInRefusal(
     return 'This agent already has a reply to this post through the X API.';
   if (
     plan.site === 'x' &&
+    plan.kind === 'reply' &&
+    (await manualReplyExists(tx, agentId, plan.targetId!))
+  )
+    return 'This agent already has a reply to this post in manual review.';
+  if (
+    plan.site === 'x' &&
     plan.kind === 'follow' &&
     (await apiFollowExists(tx, agentId, plan.handle!, stage))
   )
@@ -415,21 +441,23 @@ async function deliveryRefusal(tx: Tx, agentId: string, stored: BrowserSubmitPla
   return builtInRefusal(tx, agentId, plan, 'deliver');
 }
 
-/** Checks for a declared browser action that do not depend on the gateway's grants. */
+/**
+ * Checks for a declared browser action that do not depend on the gateway's grants. `callKey` tells
+ * two actions without a target of their own, such as posts, apart.
+ */
 export async function bindBrowserSubmit(
   tx: Tx,
-  policy: PolicyContext,
+  agentId: string,
   input: BrowserSubmitInput,
-): Promise<{ candidate: CandidateAction } | { error: string }> {
-  const { agentId, runId } = policy;
-  if (!runId) return { error: 'This tool needs a running task.' };
+  callKey: string,
+): Promise<Pick<OutboundProposal, 'candidate'> | { error: string }> {
   const parsed = planBrowserSubmit(input);
   if ('error' in parsed) return parsed;
   const plan =
     parsed.plan.site === 'x' && parsed.plan.targetId && parsed.plan.threadId
       ? { ...parsed.plan, threadId: await xConversation(tx, parsed.plan.targetId) }
       : parsed.plan;
-  if (!isBrowserSite(plan.site)) return bindAddedSiteAction(tx, policy, plan, runId);
+  if (!isBrowserSite(plan.site)) return bindAddedSiteAction(tx, agentId, plan, callKey);
   const refused = await builtInRefusal(tx, agentId, plan, 'propose');
   if (refused) return { error: refused };
   const limit = await limitReached(tx, agentId, plan);
@@ -437,8 +465,7 @@ export async function bindBrowserSubmit(
   return {
     candidate: {
       type: BROWSER_SUBMIT,
-      toolTargetRunId: runId,
-      idempotencyKey: browserSubmitKey(agentId, plan, runId),
+      idempotencyKey: browserSubmitKey(agentId, plan, callKey),
       recipients: plan.handle ? [`${plan.site}:${plan.handle}`] : [],
       payload: {
         site: plan.site,
@@ -459,11 +486,10 @@ export async function bindBrowserSubmit(
  */
 async function bindAddedSiteAction(
   tx: Tx,
-  policy: PolicyContext,
+  agentId: string,
   plan: BrowserSubmitPlan,
-  runId: string,
-): Promise<{ candidate: CandidateAction } | { error: string }> {
-  const { agentId } = policy;
+  callKey: string,
+): Promise<Pick<OutboundProposal, 'candidate'> | { error: string }> {
   const [site] = await tx
     .select({ writeMode: agentBrowserSites.writeMode })
     .from(agentBrowserSites)
@@ -479,8 +505,7 @@ async function bindAddedSiteAction(
   return {
     candidate: {
       type: BROWSER_SUBMIT,
-      toolTargetRunId: runId,
-      idempotencyKey: browserSubmitKey(agentId, plan, runId),
+      idempotencyKey: browserSubmitKey(agentId, plan, callKey),
       requiresReview: true,
       recipients: [],
       payload: {
@@ -527,7 +552,16 @@ async function mayNotDeliver(
   outbound: { id: string; agentId: string },
 ): Promise<{ error: string; deferUntil?: Date } | null> {
   const refused = await deliveryRefusal(tx, outbound.agentId, plan);
-  return refused ? { error: refused } : deliveryLimit(tx, outbound.agentId, plan, outbound.id);
+  if (refused) return { error: refused };
+  const held = await limitDelay(
+    tx,
+    outbound.agentId,
+    { type: BROWSER_SUBMIT, payload: { kind: plan.kind } },
+    outbound.id,
+  );
+  return held
+    ? { error: held.reason, deferUntil: held.until }
+    : deliveryLimit(tx, outbound.agentId, plan, outbound.id);
 }
 
 /**
@@ -572,7 +606,7 @@ export async function dispatchBrowserSubmit(job: JobRecord, signal: AbortSignal)
     goal: browserSubmitGoal(plan),
     approvedText: plan.text ?? undefined,
     submission: plan,
-    runId: intent.runId,
+    agentSession: intent.sessionId ? { id: intent.sessionId } : undefined,
     intentId: intent.id,
     holder: `outbound:${outbound.id}`,
     maxSteps: 16,

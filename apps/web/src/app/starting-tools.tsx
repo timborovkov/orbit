@@ -1,136 +1,126 @@
 'use client';
 
-import { useState } from 'react';
+import { useId, useState } from 'react';
 
 import { saveStartingTools } from '@/actions/tool-access';
-import { PriceBadge } from '@/app/price-badge';
-import { ExceptionEditor } from '@/app/tool-exceptions';
-import { useHydrated } from '@/app/use-hydrated';
-import { WorkspaceForm } from '@/app/workspace-form';
-import { ChoiceSelect } from '@/components/ui/choice-select';
-import { startingTools } from '@/lib/starting-tools';
-import {
-  describeException,
-  emptyToolDefaults,
-  exceptionKey,
-  resolveStartingAccess,
-  type ToolDefaults,
-} from '@/lib/tool-access';
+import { Price } from '@/app/price';
+import { EditRow } from '@/components/edit-row';
+import { Input } from '@/components/ui/input';
+import type { ToolDefaults } from '@/lib/starting-tools';
 import { groupTools, sharedPrice, toolPrice } from '@/lib/tool-prices';
 
+/** What a new agent may do from the start. A template adds to the workspace or leaves out. */
 export function StartingTools({
   options,
   initial,
-  workspace = emptyToolDefaults,
+  workspaceGrant = [],
   template,
   revision,
 }: {
   options: Record<string, string>;
   initial: ToolDefaults;
-  workspace?: ToolDefaults;
+  workspaceGrant?: string[];
   template?: string;
   revision: number;
 }) {
-  const hydrated = useHydrated();
-  const [draft, setDraft] = useState(() => ({
-    ...initial,
-    grant: initial.grant.filter((id) => Object.hasOwn(options, id)),
-    remove: initial.remove.filter((id) => Object.hasOwn(options, id)),
-  }));
-  const removed = new Set(draft.remove),
-    granted = new Set(draft.grant),
-    inherited = new Set(workspace.grant);
-  const effective = resolveStartingAccess(workspace, draft);
+  const on = Object.entries(options)
+    .filter(([id]) => startsWith(initial, workspaceGrant, id))
+    .map(([, label]) => label);
   return (
-    <WorkspaceForm
+    <EditRow
+      label="Starting abilities"
+      value={
+        on.length
+          ? `${on.slice(0, 3).join(', ')}${on.length > 3 ? ` and ${on.length - 3} more` : ''}`
+          : 'None'
+      }
+      unset={!on.length}
+      description={
+        template
+          ? 'Only for agents created from now on. The rest follows the workspace.'
+          : 'Every template starts from these. Only for agents created from now on.'
+      }
+      size="wide"
       action={saveStartingTools}
-      label="Save starting tools"
-      saveState
-      saveHint="Applies when a new agent is created."
     >
       {template && <input type="hidden" name="template" value={template} />}
       <input type="hidden" name="revision" value={revision} />
+      <ToolChoice options={options} initial={initial} workspaceGrant={workspaceGrant} />
+    </EditRow>
+  );
+}
+
+const startsWith = ({ grant, remove }: ToolDefaults, workspaceGrant: string[], id: string) =>
+  !remove.includes(id) && (grant.includes(id) || workspaceGrant.includes(id));
+
+function ToolChoice({
+  options,
+  initial,
+  workspaceGrant,
+}: {
+  options: Record<string, string>;
+  initial: ToolDefaults;
+  workspaceGrant: string[];
+}) {
+  const id = useId();
+  const [draft, setDraft] = useState(() => ({
+    grant: initial.grant.filter((tool) => Object.hasOwn(options, tool)),
+    remove: initial.remove.filter((tool) => Object.hasOwn(options, tool)),
+  }));
+  const [search, setSearch] = useState('');
+  const visible = Object.keys(options).filter((tool) =>
+    options[tool].toLowerCase().includes(search.trim().toLowerCase()),
+  );
+
+  function change(tool: string, wanted: boolean) {
+    const inherited = workspaceGrant.includes(tool);
+    const grant = draft.grant.filter((other) => other !== tool);
+    const remove = draft.remove.filter((other) => other !== tool);
+    if (wanted && !inherited) grant.push(tool);
+    if (!wanted && inherited) remove.push(tool);
+    setDraft({ grant, remove });
+  }
+
+  return (
+    <>
       <input type="hidden" name="defaults" value={JSON.stringify(draft)} />
-      <div className="starting-tools">
-        {groupTools(Object.keys(options)).map(({ title, tools }) => {
-          const price = sharedPrice(tools);
-          return (
-            <section key={title} aria-label={title}>
-              <div className="badged-title">
-                <h3>{title}</h3>
-                <PriceBadge price={price} />
-              </div>
-              <ul className="price-list" role="list">
-                {tools.map((id) => (
-                  <li key={id}>
-                    <div className="badged-title">
-                      <span>{options[id]}</span>
-                      {!price && <PriceBadge price={toolPrice(id)} />}
-                    </div>
-                    <ChoiceSelect
-                      aria-label={options[id]}
-                      disabled={!hydrated}
-                      value={removed.has(id) ? 'remove' : granted.has(id) ? 'grant' : ''}
-                      onValueChange={(value) =>
-                        setDraft({
-                          ...draft,
-                          grant: [
-                            ...draft.grant.filter((v) => v !== id),
-                            ...(value === 'grant' ? [id] : []),
-                          ],
-                          remove: [
-                            ...draft.remove.filter((v) => v !== id),
-                            ...(value === 'remove' ? [id] : []),
-                          ],
-                        })
-                      }
-                      options={[
-                        {
-                          value: '',
-                          label: template
-                            ? 'Inherit · ' + (inherited.has(id) ? 'on' : 'off')
-                            : 'Off',
-                        },
-                        { value: 'grant', label: 'Grant' },
-                        ...(template ? [{ value: 'remove', label: 'Exclude' }] : []),
-                      ]}
-                    />
-                  </li>
-                ))}
-              </ul>
-            </section>
-          );
-        })}
-      </div>
-      {(effective.enabledTools.length > 0 || draft.exceptions.length > 0) && (
-        <section className="starting-blocks" aria-label="Blocked tools">
-          <h3>Blocked tools</h3>
-          <ExceptionEditor
-            labels={options}
-            tools={effective.enabledTools}
-            rules={draft.exceptions}
-            onChange={(exceptions) => setDraft({ ...draft, exceptions })}
-          />
-        </section>
-      )}
-      {workspace.exceptions.map((rule) => (
-        <label key={exceptionKey(rule)} className="flex gap-2 px-5 pb-3 text-sm">
-          <input
-            type="checkbox"
-            disabled={!hydrated}
-            checked={!draft.removeExceptions.some((r) => exceptionKey(r) === exceptionKey(rule))}
-            onChange={(e) =>
-              setDraft({
-                ...draft,
-                removeExceptions: e.target.checked
-                  ? draft.removeExceptions.filter((r) => exceptionKey(r) !== exceptionKey(rule))
-                  : [...draft.removeExceptions, rule],
-              })
-            }
-          />
-          Inherit {startingTools[rule.tool] ?? rule.tool} block · {describeException(rule)}
-        </label>
-      ))}
-    </WorkspaceForm>
+      <Input
+        type="search"
+        aria-label="Find an ability"
+        placeholder="Find an ability"
+        value={search}
+        onChange={(event) => {
+          setSearch(event.target.value);
+        }}
+        onKeyDown={(event) => {
+          // Enter here looks something up. It must not save the panel.
+          if (event.key === 'Enter') event.preventDefault();
+        }}
+      />
+      {groupTools(visible).map(({ title, tools }) => {
+        const shared = sharedPrice(tools);
+        return (
+          <section key={title} className="tool-group" aria-label={title}>
+            <h3>
+              {title} <Price of={shared} />
+            </h3>
+            {tools.map((tool) => (
+              <label key={tool} className="check-field" htmlFor={`${id}-${tool}`}>
+                <input
+                  id={`${id}-${tool}`}
+                  type="checkbox"
+                  checked={startsWith(draft, workspaceGrant, tool)}
+                  onChange={(event) => {
+                    change(tool, event.target.checked);
+                  }}
+                />
+                {options[tool]} {!shared && <Price of={toolPrice(tool)} />}
+              </label>
+            ))}
+          </section>
+        );
+      })}
+      {!visible.length && <p className="muted">Nothing is called that.</p>}
+    </>
   );
 }

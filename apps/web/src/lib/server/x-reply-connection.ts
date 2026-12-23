@@ -14,7 +14,6 @@ import { lockApprovalAgent } from '@/lib/runtime/approval-work';
 import {
   activeRoutineSetting,
   configuredRoutine,
-  X_PUBLISH_ROUTINE,
   X_REPLY_ROUTINE,
 } from '@/lib/runtime/routines/settings';
 import { decryptSecret, encryptSecret } from '@/lib/runtime/secrets';
@@ -24,9 +23,13 @@ import {
   xOAuthConfig,
   xTokenValues,
 } from '@/lib/runtime/x/oauth';
+import { X_POST_ACTION } from '@/lib/runtime/x/publication-input';
+import { xReader } from '@/lib/runtime/x/reads';
+import { X_ENGAGE_GRANT, X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 import { identifyXReplyAccount } from '@/lib/runtime/x/reply-provider';
-import { cancelXWork, previewXPublication } from '@/lib/runtime/x/work';
+import { cancelXWork } from '@/lib/runtime/x/work';
 import { agents, audit, configurations, xOAuthAttempts, xReplyCredentials } from '@/lib/schema';
+import { applyToolGrants } from '@/lib/server/policy-mutations';
 import { lockConfiguration, saveNextConfiguration } from '@/lib/server/workspace-mutations';
 
 const hash = (text: string) => createHash('sha256').update(text).digest('base64url');
@@ -58,10 +61,10 @@ export async function getXOAuthCallbackAdmin(state: string) {
   return actor && { actor, binding: hash(JSON.stringify([actor, session])) };
 }
 
-export async function getXReplyConnection(
-  agentId: string,
-  oauthStatus?: 'connected' | 'cancelled' | 'failed',
-) {
+/** How signing in at X ended. */
+type XConnectionResult = 'connected' | 'cancelled' | 'failed';
+
+export async function getXReplyConnection(agentId: string, oauthStatus?: XConnectionResult) {
   await requireAdmin();
   const [[agent], [connection]] = await Promise.all([
     db()
@@ -77,7 +80,6 @@ export async function getXReplyConnection(
         dmPolledAt: xReplyCredentials.dmPolledAt,
         subscriptionType: xReplyCredentials.subscriptionType,
         trendSnapshot: xReplyCredentials.trendSnapshot,
-        engagementAccess: xReplyCredentials.engagementAccess,
         publishScope: sql<boolean>`${xReplyCredentials.oauthScopes} @> ARRAY['tweet.write']::text[]`,
         mediaScope: sql<boolean>`${xReplyCredentials.oauthScopes} @> ARRAY['media.write']::text[]`,
         followScopes: sql<boolean>`${xReplyCredentials.oauthScopes} @> ARRAY['follows.read','follows.write']::text[]`,
@@ -90,9 +92,10 @@ export async function getXReplyConnection(
         mentionsPolledAt: xReplyCredentials.mentionsPolledAt,
         ownRepliesPollResult: xReplyCredentials.ownRepliesPollResult,
         ownRepliesPolledAt: xReplyCredentials.ownRepliesPolledAt,
+        quotesPollResult: xReplyCredentials.quotesPollResult,
         mentionsPollResult: xReplyCredentials.mentionsPollResult,
-        postAutomatic: xReplyCredentials.postAutomatic,
-        postIntervalHours: xReplyCredentials.postIntervalHours,
+        // An agent that seldom calls X would otherwise report it long after credits were added.
+        outOfCredits: sql<boolean>`coalesce(${xReplyCredentials.outOfCreditsAt} > now() - interval '1 day', false)`,
         postPublicMaterial: xReplyCredentials.postPublicMaterial,
         connectionId: xReplyCredentials.connectionId,
       })
@@ -114,12 +117,6 @@ export async function getXReplyConnection(
         .orderBy(desc(configurations.version))
         .limit(1)
     : [];
-  const publishing = activeRoutineSetting(
-    latest?.config,
-    X_PUBLISH_ROUTINE,
-    latest?.version ?? 0,
-    connection?.routineMinVersion ?? 1,
-  );
   const replies = activeRoutineSetting(
     latest?.config,
     X_REPLY_ROUTINE,
@@ -139,16 +136,7 @@ export async function getXReplyConnection(
               }
             : null,
           following: configuredRoutine(latest?.config, 'x.following'),
-          mentionsEnabled:
-            (replies.enabled ?? connection.mentionsEnabled) && replies.mode !== 'disabled',
-          postAutomatic:
-            publishing.mode === undefined
-              ? connection.postAutomatic
-              : publishing.mode === 'automatic',
-          postIntervalHours:
-            publishing.intervalHours === undefined
-              ? connection.postIntervalHours
-              : publishing.intervalHours,
+          mentionsEnabled: replies.enabled ?? connection.mentionsEnabled,
         }
       : null,
     connectionHealth,
@@ -157,6 +145,14 @@ export async function getXReplyConnection(
     oauthStatus,
   };
 }
+
+/** Posting and answering were allowed for one account. Another one is allowed again on its own. */
+const revokeAccountGrants = (tx: Tx, actor: string, agentId: string) =>
+  applyToolGrants(tx, actor, agentId, {
+    [X_POST_ACTION]: false,
+    [X_REPLY_ACTION]: false,
+    [X_ENGAGE_GRANT]: false,
+  });
 
 async function saveConnection(
   tx: Tx,
@@ -171,7 +167,10 @@ async function saveConnection(
     .from(xReplyCredentials)
     .where(eq(xReplyCredentials.agentId, agentId));
   const sameAccount = current?.userId === account.id;
-  if (current && !sameAccount) await cancelXWork(tx, agentId, name, actor);
+  if (current && !sameAccount) {
+    await cancelXWork(tx, agentId, name, actor);
+    await revokeAccountGrants(tx, actor, agentId);
+  }
   const values = {
     ...credentials,
     connectionId: sameAccount ? current.connectionId : randomUUID(),
@@ -179,7 +178,6 @@ async function saveConnection(
       ? {}
       : {
           trendSnapshot: null,
-          engagementAccess: {},
           dmEnabledAt: null,
           dmAutomaticSince: null,
           dmReplyMode: 'disabled' as const,
@@ -200,8 +198,11 @@ async function saveConnection(
           ownRepliesHighWaterId: null,
           ownRepliesPollResult: null,
           ownRepliesPolledAt: null,
-          postIntervalHours: null,
-          postAutomatic: false,
+          quotesSinceId: null,
+          quotesUntilId: null,
+          quotesHighWaterId: null,
+          quotesPollResult: null,
+          quotesPolledAt: null,
           postPublicMaterial: '',
         }),
     subscriptionType: account.subscription_type ?? null,
@@ -222,28 +223,15 @@ async function saveConnection(
         .update(xReplyCredentials)
         .set({ routineMinVersion: current.version + 1 })
         .where(eq(xReplyCredentials.agentId, agentId));
-    const settings = current?.config.routines;
-    const publishing = settings?.[X_PUBLISH_ROUTINE];
-    const replies = settings?.[X_REPLY_ROUTINE];
-    if (
-      current &&
-      settings &&
-      (publishing?.enabled !== undefined || replies?.enabled !== undefined)
-    ) {
+    const replies = current?.config.routines?.[X_REPLY_ROUTINE];
+    if (current && replies?.enabled !== undefined)
       await saveNextConfiguration(tx, actor, current, {
         ...current.config,
         routines: {
-          ...settings,
-          [X_PUBLISH_ROUTINE]: {
-            ...settings[X_PUBLISH_ROUTINE],
-            enabled: false,
-            intervalHours: null,
-            mode: 'approval',
-          },
-          [X_REPLY_ROUTINE]: { ...settings[X_REPLY_ROUTINE], enabled: false, mode: 'approval' },
+          ...current.config.routines,
+          [X_REPLY_ROUTINE]: { ...replies, enabled: false },
         },
       });
-    }
   }
   await tx.delete(xOAuthAttempts).where(eq(xOAuthAttempts.agentId, agentId));
   await tx
@@ -267,7 +255,7 @@ export async function connectXReplyAccount(
   token: string,
   expectedConnectionId: string | null,
 ) {
-  const { account, error } = await identifyXReplyAccount(token);
+  const { account, error } = await identifyXReplyAccount(token, xReader(agentId));
   if (!account) return { error };
   try {
     return await db().transaction(async (tx) => {
@@ -342,7 +330,7 @@ export async function finishXOAuth(
   binding: string,
   state: string,
   code: string | null,
-) {
+): Promise<{ agentId: string; status: XConnectionResult } | null> {
   const filter = and(
     eq(xOAuthAttempts.stateHash, hash(state)),
     eq(xOAuthAttempts.adminBinding, binding),
@@ -364,7 +352,7 @@ export async function finishXOAuth(
       const verifier = decryptSecret(`x-oauth:${agentId}`, attempt.encryptedVerifier);
       const { tokens } = await exchangeXToken({ code, verifier });
       if (!tokens) return { agentId, status: 'failed' };
-      const { account } = await identifyXReplyAccount(tokens.access_token);
+      const { account } = await identifyXReplyAccount(tokens.access_token, xReader(agentId, tx));
       if (!account) return { agentId, status: 'failed' };
       await saveConnection(
         tx,
@@ -425,6 +413,7 @@ export async function disconnectXReplyAccount(
       return { error: xConnectionChanged };
     await tx.delete(xOAuthAttempts).where(eq(xOAuthAttempts.agentId, agentId));
     await cancelXWork(tx, agentId, agent.name, actor);
+    await revokeAccountGrants(tx, actor, agentId);
     await tx.delete(xReplyCredentials).where(eq(xReplyCredentials.agentId, agentId));
     await tx
       .insert(audit)
@@ -459,8 +448,4 @@ export async function saveXPublicMaterial(
       .values({ actor, action: `Updated the public material for @${connection.username}` });
     return { message: 'Public facts saved.' };
   });
-}
-
-export async function queueXPublicationPreview(agentId: string, connectionId: string) {
-  return db().transaction((tx) => previewXPublication(tx, agentId, connectionId));
 }

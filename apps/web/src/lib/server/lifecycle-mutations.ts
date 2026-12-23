@@ -1,6 +1,8 @@
 import 'server-only';
 
-import { and, desc, eq, inArray, isNull, or } from 'drizzle-orm';
+import { randomUUID } from 'node:crypto';
+
+import { and, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 
 import { type AgentBudgets, budgetDefaults, budgetsSchema, parseBudgets } from '@/lib/budgets';
 import { type Db, db, type Tx } from '@/lib/db';
@@ -16,36 +18,47 @@ import { requirePrincipalScope } from '@/lib/principal';
 import { activeConfiguration, activeConfigurationId } from '@/lib/runtime/active-configuration';
 import { scheduleChannelWork } from '@/lib/runtime/channels/registry';
 import { configSchema } from '@/lib/runtime/config';
+import { startMission, tellMission } from '@/lib/runtime/sessions/mission';
+import { wakeAfterError } from '@/lib/runtime/sessions/store';
 import {
   agents,
+  agentSessions,
   type ApprovalSettings,
   audit,
   configurations,
   evaluationComparisons,
-  runs,
+  sessionEntries,
+  sessionToolCalls,
 } from '@/lib/schema';
 import { releaseDraftHold } from '@/lib/server/workspace-mutations';
 
 /**
- * Why the agent may not go live yet: the version it would run has never finished a run, or its
- * newest evaluation failed. Playground, evaluation and shadow runs all count as a check.
+ * Why the agent may not go live yet: the version it would run has never been tried to the end, or
+ * its newest evaluation failed.
  */
 export async function liveBlocker(tx: Tx | Db, agentId: string) {
   const configurationId = await activeConfigurationId(tx, agentId);
   if (!configurationId) return 'Write the brief before going live.';
   const [checked] = await tx
-    .select({ id: runs.id })
-    .from(runs)
+    .select({ id: agentSessions.id })
+    .from(agentSessions)
+    .innerJoin(sessionEntries, eq(sessionEntries.sessionId, agentSessions.id))
     .where(
       and(
-        eq(runs.agentId, agentId),
-        eq(runs.configurationId, configurationId),
-        eq(runs.status, 'completed'),
+        eq(agentSessions.agentId, agentId),
+        eq(agentSessions.configurationId, configurationId),
+        inArray(agentSessions.kind, ['playground', 'evaluation']),
+        eq(sessionEntries.kind, 'assistant'),
+        // The agent came to an end by itself: it answered, or chose to wait.
+        sql`NOT EXISTS (SELECT 1 FROM ${sessionToolCalls}
+          WHERE ${sessionToolCalls.sessionId} = ${sessionEntries.sessionId}
+            AND ${sessionToolCalls.seq} = ${sessionEntries.seq}
+            AND (${sessionToolCalls.tool} <> 'sleep' OR ${sessionToolCalls.status} <> 'done'))`,
       ),
     )
     .limit(1);
   if (!checked)
-    return 'This version has not completed a run yet. Try it out or run an evaluation, then go live.';
+    return 'This version has not been checked yet. Try it out or run an evaluation, then go live.';
   const [evaluated] = await tx
     .select({ status: evaluationComparisons.status })
     .from(evaluationComparisons)
@@ -133,6 +146,17 @@ export async function persistLifecycle(
           .limit(1)
       ).at(0);
       if (version) await scheduleChannelWork(tx, agentId, configSchema.parse(version.config));
+      if (canAcceptBackgroundWork(agent.lifecycle))
+        await tellMission(tx, agentId, {
+          key: `lifecycle:${randomUUID()}`,
+          source: 'orbit',
+          type: 'lifecycle.changed',
+          body:
+            parsed.data === 'live'
+              ? 'Your administrator took you live. What you send now goes out, except where approval is required.'
+              : 'Your administrator moved you to practice. Nothing you send leaves Orbit now: it is recorded or waits for approval.',
+        });
+      else await startMission(tx, agentId);
     }
 
     return {
@@ -168,6 +192,7 @@ export async function persistBudgets(
       if (!parsed.success) return { error: 'Check budget values stay within allowed ranges.' };
       await tx.update(agents).set({ budgets: parsed.data }).where(eq(agents.id, agentId));
       await tx.insert(audit).values({ actor, action: `Updated budgets for ${agent.name}` });
+      await wakeAfterError(tx, agentId);
       return { budgets: parsed.data };
     },
   );
@@ -175,11 +200,12 @@ export async function persistBudgets(
   return { message: 'Limits saved.', budgets: result.budgets };
 }
 
-export async function persistApprovalTools(
+/** Which actions ask first is chosen with each ability, and stays as it is saved. */
+export async function persistApprovalLimits(
   actor: string,
   agentId: string,
   version: number,
-  settings: ApprovalSettings,
+  limits: Omit<ApprovalSettings, 'approvalTools'>,
 ) {
   return db().transaction(async (tx) => {
     const agent = (await tx.select().from(agents).where(eq(agents.id, agentId)).for('update')).at(
@@ -197,15 +223,14 @@ export async function persistApprovalTools(
     if (current?.version !== version) {
       return { error: 'Configuration changed. Refresh the workspace and try again.' };
     }
-    const { approvalTools, approvalExpiresAfterHours, approvalOnReject, approvalSpendCents } =
-      agent;
+    const { approvalTools, approvalExpiresAfterHours, approvalSpendCents } = agent;
+    const settings = { ...(current.approvalSettings ?? { approvalTools }), ...limits };
     await tx
       .update(configurations)
       .set({
         approvalSettings: {
           approvalTools,
           approvalExpiresAfterHours,
-          approvalOnReject,
           approvalSpendCents,
         },
       })
@@ -223,8 +248,14 @@ export async function persistApprovalTools(
       await tx.update(agents).set(settings).where(eq(agents.id, agentId));
     await tx.insert(audit).values({
       actor,
-      action: `Changed approval requirements for ${agent.name} in configuration v${version + 1}`,
+      action: `Changed approval limits for ${agent.name} in configuration v${version + 1}`,
     });
-    return { message: 'Approval requirements saved.' };
+    return {
+      message: 'Approval limits saved.',
+      notice:
+        agent.pinnedConfigurationId && !agent.draftHold
+          ? 'Saved in a new version. This agent runs an older one, so nothing changes until you switch.'
+          : undefined,
+    };
   });
 }

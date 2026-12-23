@@ -4,24 +4,15 @@ import { useRef, useState, useTransition } from 'react';
 
 import { Search } from 'lucide-react';
 
-import { grantCatalogTool, revokeCatalogTool, searchTreg } from '@/actions/treg-catalog';
+import { grantCatalogTool, searchTreg } from '@/actions/treg-catalog';
 import { useHydrated } from '@/app/use-hydrated';
 import { WorkspaceForm } from '@/app/workspace-form';
 import { Button } from '@/components/ui/button';
 import { ChoiceSelect } from '@/components/ui/choice-select';
 import { Input } from '@/components/ui/input';
-import type { assignedCatalog } from '@/lib/server/treg-catalog';
 import { isTregOperation, type TregContract } from '@/lib/treg';
 
-export function TregCatalog({
-  agentId,
-  revision,
-  grants,
-}: {
-  agentId: string;
-  revision: number;
-  grants: Awaited<ReturnType<typeof assignedCatalog>>;
-}) {
+export function TregCatalog({ agentId, revision }: { agentId: string; revision: number }) {
   const hydrated = useHydrated();
   const submittedQuery = useRef('');
   const [source, setSource] = useState<'catalog' | 'team'>('catalog');
@@ -114,25 +105,6 @@ export function TregCatalog({
           </div>
         </div>
       )}
-      {grants.length > 0 && (
-        <>
-          <h3>Added</h3>
-          {grants.map((g) => (
-            <details key={g.id} className="rounded-md border p-3">
-              <summary>
-                {g.title} · {g.effect}
-              </summary>
-              <p className="my-2 break-all text-sm">
-                {g.method} {g.path}
-              </p>
-              <WorkspaceForm variant="destructive" label="Remove" action={revokeCatalogTool}>
-                {hidden}
-                <input type="hidden" name="id" value={g.id} />
-              </WorkspaceForm>
-            </details>
-          ))}
-        </>
-      )}
     </section>
   );
 }
@@ -155,15 +127,15 @@ function OperationRow({
         </span>
       </summary>
       <div className="mt-3 space-y-3 text-sm">
-        <code className="break-all">{c.endpoint}</code>
-        {source === 'catalog' && (
-          <div className="break-all text-muted-foreground">
-            {c.method} {c.path}
-          </div>
-        )}
         <p>{c.price}</p>
         <details>
-          <summary>What it needs</summary>
+          <summary>Technical details</summary>
+          <code className="break-all">{c.endpoint}</code>
+          {source === 'catalog' && (
+            <div className="break-all text-muted-foreground">
+              {c.method} {c.path}
+            </div>
+          )}
           <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all">
             {JSON.stringify(c.parameters, null, 2)}
           </pre>
@@ -203,7 +175,7 @@ function OperationRow({
                 name="effect"
                 defaultValue="write"
                 options={[
-                  { value: 'write', label: 'Changes something, so your approval rules apply' },
+                  { value: 'write', label: 'Changes something' },
                   { value: 'lookup', label: 'Only looks something up' },
                 ]}
               />

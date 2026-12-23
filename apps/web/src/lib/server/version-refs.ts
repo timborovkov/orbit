@@ -2,20 +2,13 @@ import 'server-only';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 
 import { requireAdmin } from '@/lib/auth';
+import { changedParts } from '@/lib/configuration-changes';
 import { db } from '@/lib/db';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
 import { scheduleChannelWork } from '@/lib/runtime/channels/registry';
 import { configSchema } from '@/lib/runtime/config';
-import { X_PUBLICATION_JOB } from '@/lib/runtime/x/types';
-import { scheduleXWork, xPublicationSettings } from '@/lib/runtime/x/work';
-import {
-  agents,
-  audit,
-  configurations,
-  configurationTags,
-  discoveryCursors,
-  xReplyCredentials,
-} from '@/lib/schema';
+import { activeConfig, configurationActivated } from '@/lib/runtime/sessions/mission';
+import { agents, audit, configurations, configurationTags } from '@/lib/schema';
 import { lockConfiguration } from '@/lib/server/workspace-mutations';
 
 export async function versionSummaries(agentId?: string) {
@@ -41,6 +34,34 @@ export async function versionSnapshots(agentId: string, ids: string[]) {
     .select()
     .from(configurations)
     .where(and(eq(configurations.agentId, agentId), inArray(configurations.id, ids)));
+}
+
+const historyPage = 20;
+
+/** Saved versions, newest first, each with what it changed from the one before. */
+export async function versionHistory(agentId: string, page: number) {
+  await requireAdmin();
+  const rows = await db()
+    .select({
+      id: configurations.id,
+      version: configurations.version,
+      actor: configurations.actor,
+      createdAt: configurations.createdAt,
+      config: configurations.config,
+      approvalSettings: configurations.approvalSettings,
+    })
+    .from(configurations)
+    .where(eq(configurations.agentId, agentId))
+    .orderBy(desc(configurations.version))
+    .limit(historyPage + 1)
+    .offset((page - 1) * historyPage);
+  return {
+    items: rows.slice(0, historyPage).map(({ config: _, approvalSettings: __, ...row }, index) => {
+      const earlier = rows.at(index + 1);
+      return { ...row, changed: earlier && changedParts(earlier, rows[index]) };
+    }),
+    hasMore: rows.length > historyPage,
+  };
 }
 
 export async function getVersionAgent(id: string) {
@@ -77,11 +98,7 @@ export async function changeRef(
         (op === 'follow' && target !== latest.id)
       )
         return 'Selection changed. Review the current versions.';
-      const [connection] = await tx
-        .select()
-        .from(xReplyCredentials)
-        .where(eq(xReplyCredentials.agentId, agentId));
-      const previous = connection ? await xPublicationSettings(tx, connection) : undefined;
+      const previous = await activeConfig(tx, agentId);
       await tx
         .update(agents)
         .set({
@@ -92,16 +109,9 @@ export async function changeRef(
           ...version.approvalSettings,
         })
         .where(eq(agents.id, agentId));
-      await tx
-        .update(discoveryCursors)
-        .set({ untilId: null, highWaterId: null })
-        .where(and(eq(discoveryCursors.agentId, agentId), eq(discoveryCursors.provider, 'x')));
+      if (previous)
+        await configurationActivated(tx, agentId, previous, version.config, version.version);
       if (canAcceptBackgroundWork(latest.agent.lifecycle)) {
-        if (connection && previous?.enabled) {
-          const next = await xPublicationSettings(tx, connection);
-          if (next.enabled && next.intervalHours !== previous.intervalHours)
-            await scheduleXWork(tx, agentId, true, X_PUBLICATION_JOB);
-        }
         await scheduleChannelWork(tx, agentId, configSchema.parse(version.config));
       }
       detail = op === 'pin' ? 'Pinned' : 'Following latest at';

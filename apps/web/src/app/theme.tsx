@@ -1,32 +1,16 @@
 'use client';
 
-import { useId, useSyncExternalStore } from 'react';
+import { useId } from 'react';
 
-import { Monitor, Moon, Sun } from 'lucide-react';
+import { themes, useTheme } from '@/app/use-theme';
 
-const modes = [
-  { value: 'light', label: 'Light', Icon: Sun },
-  { value: 'dark', label: 'Dark', Icon: Moon },
-  { value: 'auto', label: 'Auto', Icon: Monitor },
-] as const;
-function subscribe(onChange: () => void) {
-  window.addEventListener('orbit-theme-change', onChange);
-  window.addEventListener('storage', onChange);
-  return () => {
-    window.removeEventListener('orbit-theme-change', onChange);
-    window.removeEventListener('storage', onChange);
-  };
-}
-function snapshot() {
-  return document.documentElement.dataset.theme ?? 'auto';
-}
 export function ThemeSwitch() {
-  const theme = useSyncExternalStore(subscribe, snapshot, () => 'auto');
+  const { theme, setTheme } = useTheme();
   const group = useId();
   return (
     <fieldset className="theme-switch">
       <legend className="sr-only">Appearance</legend>
-      {modes.map(({ value, label, Icon }) => (
+      {themes.map(({ value, label, Icon }) => (
         <label
           key={value}
           className="theme-option"
@@ -38,13 +22,7 @@ export function ThemeSwitch() {
             value={value}
             checked={theme === value}
             onChange={() => {
-              document.documentElement.dataset.theme = value;
-              try {
-                localStorage.setItem('orbit-theme', value);
-              } catch {
-                /* Storage is optional. */
-              }
-              window.dispatchEvent(new Event('orbit-theme-change'));
+              setTheme(value);
             }}
           />
           <span className="theme-segment">

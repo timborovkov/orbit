@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 
 import type { Tx } from '@/lib/db';
 import type { JobRecord } from '@/lib/queue/types';
@@ -9,17 +9,12 @@ import {
   replyThreadingHeaders,
   sendingDomainMatches,
 } from '@/lib/runtime/email/headers';
+import { outdatedReply } from '@/lib/runtime/email/replies';
 import { sendingEmailDomain } from '@/lib/runtime/email/settings';
 import { createResendTransport, type EmailTransport } from '@/lib/runtime/email/transport';
 import { processOutboundJob } from '@/lib/runtime/outbound/process';
 import { EMAIL_SEND_ACTION } from '@/lib/runtime/outbound/types';
 import { emailMailboxes, emailMessages } from '@/lib/schema';
-
-export {
-  finalizeExhaustedOutboundJob,
-  reconcileCancelledOutboundJobs,
-  reconcileDeadOutboundJobs,
-} from '@/lib/runtime/outbound/process';
 
 export async function validateEmailApproval(tx: Tx, intent: ActionIntent) {
   const [mailbox] = await tx
@@ -30,6 +25,16 @@ export async function validateEmailApproval(tx: Tx, intent: ActionIntent) {
   if (typeof intent.payload.draft !== 'string' || !intent.payload.draft.trim()) {
     return 'Approved email replies need a non-empty draft.';
   }
+  const [message] = await tx
+    .select()
+    .from(emailMessages)
+    .where(
+      and(
+        eq(emailMessages.agentId, intent.agentId),
+        sql`${emailMessages.id}::text = ${intent.payload.emailMessageId}`,
+      ),
+    );
+  if (message) return await outdatedReply(tx, intent, message);
 }
 
 export async function prepareEmailDelivery(
@@ -52,6 +57,8 @@ export async function prepareEmailDelivery(
       ),
     );
   if (!message) return { error: 'Inbound message was deleted before dispatch.' };
+  const outdated = await outdatedReply(tx, intent, message);
+  if (outdated) return { error: outdated };
   const to = extractEmailAddress(message.sender);
   if (!to) return { error: 'Inbound sender address is not a valid reply destination.' };
   const body = (
@@ -100,7 +107,7 @@ export async function prepareEmailDelivery(
   };
 }
 
-/** Compatibility entry point for integrations injecting a Resend transport. */
+/** Deliver one email through the given transport. The worker sends through Resend's own. */
 export function processEmailSendJob(
   job: JobRecord,
   signal: AbortSignal,

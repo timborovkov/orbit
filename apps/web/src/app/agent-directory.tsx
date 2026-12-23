@@ -4,9 +4,10 @@ import { useRef, useSyncExternalStore } from 'react';
 
 import { useSearchParams } from 'next/navigation';
 
-import { Search } from 'lucide-react';
+import { Bot, Search } from 'lucide-react';
 
 import { AgentRoster, type AgentSummary } from '@/app/agent-roster';
+import { EmptyState } from '@/components/empty-state';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -18,8 +19,14 @@ import {
 } from '@/components/ui/select';
 import { lifecycleLabels, lifecycleStates } from '@/lib/lifecycle';
 
+/** Fewer than this are found faster by looking than by filtering. */
+const manyAgents = 6;
+
 const needsAttention = (agent: AgentSummary) =>
-  agent.pendingApprovals > 0 || agent.recentFailures > 0;
+  agent.pendingApprovals > 0 ||
+  agent.recentFailures > 0 ||
+  agent.problem !== null ||
+  agent.xReconnect !== null;
 
 function subscribeToFilters(onChange: () => void) {
   window.addEventListener('orbit-directory-filter', onChange);
@@ -67,69 +74,78 @@ export function AgentDirectory({ agents }: { agents: AgentSummary[] }) {
       (!attentionOnly || needsAttention(agent)) &&
       (agent.name.toLowerCase().includes(needle) || agent.mission.toLowerCase().includes(needle)),
   );
-  return (
-    <section className="surface directory-panel" aria-label="Agents">
-      <div className="directory-filters">
-        <label className="directory-search">
-          <Search size={16} aria-hidden="true" />
-          <Input
-            ref={searchInput}
-            type="search"
-            placeholder="Search agents or missions…"
-            aria-label="Search agents or missions"
-            value={query}
-            onChange={(e) => updateFilters(e.target.value, mode)}
-          />
-        </label>
-        <Select value={mode} onValueChange={(value) => updateFilters(query, value)}>
-          <SelectTrigger aria-label="Filter by lifecycle">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All lifecycles</SelectItem>
-            {lifecycleStates.map((state) => (
-              <SelectItem key={state} value={state}>
-                {lifecycleLabels[state]}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Button
-          variant="outline"
-          aria-pressed={attentionOnly}
-          disabled={!attentionCount && !attentionOnly}
-          onClick={() => {
-            updateFilters(query, mode, !attentionOnly);
-          }}
-        >
-          Needs you
-          <span className="directory-attention-count">{attentionCount}</span>
-        </Button>
+  const filtering = Boolean(query) || mode !== 'all' || attentionOnly;
+  if (!agents.length)
+    return (
+      <div className="group-surface">
+        <EmptyState icon={<Bot size={26} />} title="No agents yet">
+          Create one and tell it what you want done. It practises first, so nothing goes out until
+          you say so.
+        </EmptyState>
       </div>
-      <div className="directory-result">
-        <span role="status">
-          {filtered.length} {filtered.length === 1 ? 'agent' : 'agents'}
-        </span>
-        {(query || mode !== 'all' || attentionOnly) && (
+    );
+  return (
+    <section aria-label="Agents">
+      {(agents.length >= manyAgents || filtering) && (
+        <div className="directory-filters">
+          <label className="directory-search">
+            <Search size={16} aria-hidden="true" />
+            <Input
+              ref={searchInput}
+              type="search"
+              placeholder="Search by name or job"
+              aria-label="Search agents"
+              value={query}
+              onChange={(e) => updateFilters(e.target.value, mode)}
+            />
+          </label>
+          <Select value={mode} onValueChange={(value) => updateFilters(query, value)}>
+            <SelectTrigger aria-label="Filter by status">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">Any status</SelectItem>
+              {lifecycleStates.map((state) => (
+                <SelectItem key={state} value={state}>
+                  {lifecycleLabels[state]}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
           <Button
-            variant="ghost"
-            size="sm"
+            variant="outline"
+            aria-pressed={attentionOnly}
+            disabled={!attentionCount && !attentionOnly}
             onClick={() => {
-              updateFilters('', 'all', false);
-              searchInput.current?.focus();
+              updateFilters(query, mode, !attentionOnly);
             }}
           >
-            Clear filters
+            Needs you
+            <span className="directory-attention-count">{attentionCount}</span>
           </Button>
-        )}
-      </div>
-      {filtered.length || !agents.length ? (
-        <AgentRoster agents={filtered} />
-      ) : (
-        <div className="roster-empty">
-          <h3>No matching agents</h3>
+          {filtering && (
+            <Button
+              variant="ghost"
+              onClick={() => {
+                updateFilters('', 'all', false);
+                searchInput.current?.focus();
+              }}
+            >
+              Clear filters
+            </Button>
+          )}
+          <span className="sr-only" role="status">
+            {filtered.length} {filtered.length === 1 ? 'agent' : 'agents'}
+          </span>
         </div>
       )}
+      <div className="group-surface">
+        {filtered.length ? (
+          <AgentRoster agents={filtered} />
+        ) : (
+          <EmptyState>No agent matches.</EmptyState>
+        )}
+      </div>
     </section>
   );
 }

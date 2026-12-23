@@ -1,15 +1,13 @@
-'use client';
-
-import { useState } from 'react';
-
 import { saveFirecrawlCredential, saveWebResearchAccess } from '@/actions/research';
+import { AccountPanel } from '@/app/ability-panel';
+import { AbilityPlace } from '@/app/ability-place';
+import { AbilityRow } from '@/app/ability-row';
 import { AccessCredentialForms } from '@/app/access-credential-forms';
-import { PriceBadge } from '@/app/price-badge';
 import { SeedListEditor } from '@/app/seed-list-editor';
-import { WorkspaceForm } from '@/app/workspace-form';
+import { EditRow } from '@/components/edit-row';
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
-import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
+import type { FormValues } from '@/lib/form-values';
 import {
   type ResearchKeySource,
   WEB_CRAWL,
@@ -18,170 +16,178 @@ import {
   type WebTool,
 } from '@/lib/research';
 import type { WebResearchSeeds } from '@/lib/runtime/research/seeds';
+import { plainTextSnippet } from '@/lib/text/plain-snippet';
 import { toolPrice } from '@/lib/tool-prices';
 
-const researchTools = [
-  {
-    id: WEB_SEARCH,
-    label: 'Search the web',
-    description: 'Finds pages about a topic.',
+const connections: Record<ResearchKeySource, { status: string; detail: string }> = {
+  agent: { status: 'Connected with its own key', detail: 'Its own Firecrawl key pays.' },
+  environment: {
+    status: 'Connected with the shared key',
+    detail: 'Add a key here to bill this agent separately.',
   },
-  {
-    id: WEB_READ,
-    label: 'Read a web page',
-    description: 'Opens a public page and keeps the link as its source.',
+  keyless: { status: 'Connected', detail: 'Your own Firecrawl server needs no key.' },
+  missing: {
+    status: 'Not connected',
+    detail: 'Web research needs a key from your Firecrawl account.',
   },
-  {
-    id: WEB_CRAWL,
-    label: 'Read a whole site',
-    description: 'Follows links and reads many pages, only on the sites you list.',
-  },
-] as const;
-
-const connectionLabels: Record<ResearchKeySource, string> = {
-  agent: 'Connected with its own key.',
-  environment: 'Connected with the shared key. Add one here to bill this agent separately.',
-  keyless: 'Connected to your own Firecrawl server without a key.',
-  missing: 'Not connected. Web research needs a key from your Firecrawl account.',
 };
 
-type ResearchGrants = {
-  agentId: string;
-  tools: WebTool[];
-  scopes: string[];
-  seeds: WebResearchSeeds;
-};
+const summary = (items: string[], none: string) =>
+  items.length
+    ? `${plainTextSnippet(items[0], 60)}${items.length > 1 ? ` and ${items.length - 1} more` : ''}`
+    : none;
 
-function ResearchGrantSettings({
+/** What the agent may look up on the public web. */
+export function ResearchPlace({
   agentId,
   tools,
   scopes,
   seeds,
   keySource,
-}: ResearchGrants & { keySource: ResearchKeySource }) {
-  const [enabled, setEnabled] = useState<Record<WebTool, boolean>>(() => ({
-    [WEB_SEARCH]: tools.includes(WEB_SEARCH),
-    [WEB_READ]: tools.includes(WEB_READ),
-    [WEB_CRAWL]: tools.includes(WEB_CRAWL),
-  }));
-
+}: {
+  agentId: string;
+  tools: WebTool[];
+  scopes: string[];
+  seeds: WebResearchSeeds;
+  keySource: ResearchKeySource;
+}) {
+  const missing = keySource === 'missing';
+  const unused =
+    !tools.length &&
+    !scopes.length &&
+    !seeds.queries.length &&
+    !seeds.sources.length &&
+    keySource !== 'agent';
+  const part = (name: string): FormValues => [
+    ['agentId', agentId],
+    ['part', name],
+  ];
+  const row = (tool: WebTool) => ({
+    id: tool,
+    price: toolPrice(tool, keySource),
+    choice: {
+      value: String(tools.includes(tool)),
+      options: [
+        { value: 'false', label: 'Off' },
+        { value: 'true', label: 'On' },
+      ],
+      name: 'enabled',
+      values: [...part('tool'), ['tool', tool]] satisfies FormValues,
+      action: saveWebResearchAccess,
+    },
+  });
+  const noSites = tools.includes(WEB_CRAWL) && !scopes.length;
   return (
-    <section aria-labelledby="research-access-heading">
-      <div className="editor-section-heading">
-        <h2 id="research-access-heading">Web research</h2>
-        <p className="muted">Lets the agent look things up on the public web while it works.</p>
-      </div>
-      <WorkspaceForm action={saveWebResearchAccess} label="Save web research" saveState>
-        <input type="hidden" name="agentId" value={agentId} />
-        {(Object.keys(enabled) as WebTool[]).map((id) =>
-          enabled[id] ? <input key={`tool-${id}`} type="hidden" name="tools" value={id} /> : null,
-        )}
-        <div className="setting-list">
-          {researchTools.map(({ id, label, description }) => (
-            <div className="setting-switch" key={id}>
-              <div>
-                <div className="badged-title">
-                  <label htmlFor={id}>{label}</label>
-                  <PriceBadge price={toolPrice(id, keySource)} />
-                </div>
-                <p id={id + '-description'} className="muted">
-                  {description}
-                </p>
-              </div>
-              <Switch
-                id={id}
-                checked={enabled[id]}
-                aria-describedby={id + '-description'}
-                aria-label={label}
-                onCheckedChange={(value) => {
-                  setEnabled((previous) => ({ ...previous, [id]: value }));
-                }}
-              />
-            </div>
-          ))}
-        </div>
-
-        <Field hidden={!enabled[WEB_CRAWL]}>
-          <FieldLabel htmlFor="web-crawl-scopes">Sites it may read in full</FieldLabel>
-          <Textarea
-            id="web-crawl-scopes"
-            name="scopes"
-            rows={4}
-            maxLength={10_000}
-            defaultValue={scopes.join('\n')}
-            placeholder="https://example.com/docs"
-            aria-describedby="web-crawl-help"
+    <AbilityPlace
+      id="research"
+      title="Web research"
+      unused={unused ? 'Search the web and read pages while it works' : undefined}
+      panels={[WEB_SEARCH, WEB_READ, WEB_CRAWL, 'research-key']}
+      status={
+        <span data-problem={(missing && tools.length > 0) || undefined}>
+          {connections[keySource].status}
+        </span>
+      }
+      action={
+        <AccountPanel
+          id="research-key"
+          label={missing ? 'Connect' : 'Key'}
+          title="Firecrawl key"
+          description={connections[keySource].detail}
+        >
+          <AccessCredentialForms
+            agentId={agentId}
+            hasAgentCredential={keySource === 'agent'}
+            credentialAction={saveFirecrawlCredential}
+            placeholder="Enter a Firecrawl key for this agent"
+            credentialLabel="Firecrawl API key"
           />
-          <FieldDescription id="web-crawl-help">
-            One address per line. A single * allows any public site.
-          </FieldDescription>
-        </Field>
-
-        <details className="form-disclosure" open={seeds.queries.length + seeds.sources.length > 0}>
-          <summary>Where to look first</summary>
-          <div className="form-disclosure-body">
-            <div className="research-seeds">
-              <div className="editor-section-heading">
-                <h3>Searches to start from</h3>
-                <p className="muted">
-                  Suggestions for the agent. It still decides what to search for.
-                </p>
-              </div>
-              <SeedListEditor
-                key={`queries-${seeds.queries.join('\u0001')}`}
-                name="seedQuery"
-                label="Search phrase"
-                initialValues={seeds.queries}
-                placeholder="e.g. AI agent observability best practices"
-                maxLength={500}
-              />
-            </div>
-
-            <div className="research-seeds">
-              <div className="editor-section-heading">
-                <h3>Sites to prefer</h3>
-                <p className="muted">Pages it should try before the rest of the web.</p>
-              </div>
-              <SeedListEditor
-                key={`sources-${seeds.sources.join('\u0001')}`}
-                name="seedSource"
-                label="Site or page"
-                initialValues={seeds.sources}
-                placeholder="https://example.com/docs"
-                maxLength={2048}
-              />
-            </div>
-          </div>
-        </details>
-      </WorkspaceForm>
-    </section>
-  );
-}
-
-export function ResearchAccess({
-  keySource,
-  ...grants
-}: ResearchGrants & { keySource: ResearchKeySource }) {
-  return (
-    <div className="research-access">
-      <ResearchGrantSettings
-        key={JSON.stringify([grants.tools, grants.scopes, grants.seeds])}
-        {...grants}
-        keySource={keySource}
-      />
-      <section aria-labelledby="research-credential-heading">
-        <div className="editor-section-heading">
-          <h2 id="research-credential-heading">Firecrawl</h2>
-          <p className="muted">{connectionLabels[keySource]}</p>
+        </AccountPanel>
+      }
+    >
+      <AbilityRow
+        {...row(WEB_SEARCH)}
+        title="Search the web"
+        description="Finds pages about a topic. It decides itself what to search for."
+      >
+        <div className="group-surface">
+          <EditRow
+            key={seeds.queries.join('\n')}
+            label="Searches to start from"
+            value={summary(seeds.queries, 'Its own choice')}
+            unset={!seeds.queries.length}
+            values={part('queries')}
+            action={saveWebResearchAccess}
+          >
+            <SeedListEditor
+              name="seedQuery"
+              label="Search phrase"
+              initialValues={seeds.queries}
+              placeholder="e.g. AI agent observability best practices"
+              maxLength={500}
+            />
+          </EditRow>
         </div>
-        <AccessCredentialForms
-          agentId={grants.agentId}
-          hasAgentCredential={keySource === 'agent'}
-          credentialAction={saveFirecrawlCredential}
-          placeholder="Enter a Firecrawl key for this agent"
-          credentialLabel="Firecrawl API key"
-        />
-      </section>
-    </div>
+      </AbilityRow>
+      <AbilityRow
+        {...row(WEB_READ)}
+        title="Read a web page"
+        description="Opens a public page and keeps the link as its source."
+      >
+        <div className="group-surface">
+          <EditRow
+            key={seeds.sources.join('\n')}
+            label="Sites to prefer"
+            value={summary(seeds.sources, 'None')}
+            unset={!seeds.sources.length}
+            description="Pages it tries before the rest of the web."
+            values={part('sources')}
+            action={saveWebResearchAccess}
+          >
+            <SeedListEditor
+              name="seedSource"
+              label="Site or page"
+              initialValues={seeds.sources}
+              placeholder="https://example.com/docs"
+              maxLength={2048}
+            />
+          </EditRow>
+        </div>
+      </AbilityRow>
+      <AbilityRow
+        {...row(WEB_CRAWL)}
+        title="Read a whole site"
+        description="Follows links and reads many pages, only on the sites you list."
+        line={noSites ? 'Needs the sites it may read' : undefined}
+        problem={noSites}
+      >
+        <div className="group-surface">
+          <EditRow
+            label="Sites it may read in full"
+            value={summary(scopes, 'None yet')}
+            unset={!scopes.length}
+            problem={noSites}
+            values={part('scopes')}
+            action={saveWebResearchAccess}
+          >
+            <Field>
+              <FieldLabel htmlFor="web-crawl-scopes">Sites</FieldLabel>
+              <Textarea
+                id="web-crawl-scopes"
+                name="scopes"
+                rows={6}
+                maxLength={10_000}
+                defaultValue={scopes.join('\n')}
+                placeholder="https://example.com/docs"
+                aria-describedby="web-crawl-help"
+              />
+              <FieldDescription id="web-crawl-help">
+                One address per line. A single * allows any public site.
+              </FieldDescription>
+            </Field>
+          </EditRow>
+        </div>
+      </AbilityRow>
+    </AbilityPlace>
   );
 }

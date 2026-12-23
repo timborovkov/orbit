@@ -1,20 +1,9 @@
 import type { RoutineState } from '@/app/routine-summary';
+import type { FormValues } from '@/lib/form-values';
 import type { channelRoutines } from '@/lib/runtime/channels/registry';
-import { discoverySettings, type StoredAgentConfig } from '@/lib/runtime/config';
-import { defaultResponseDelaySeconds } from '@/lib/runtime/routines/settings';
+import { type AgentConfig, defaultLimits } from '@/lib/runtime/config';
 import { followingSettings } from '@/lib/runtime/x/following/settings';
 import { configuredXQueries } from '@/lib/runtime/x/search-query';
-import type { getXReplyConnection } from '@/lib/server/x-reply-connection';
-
-type XConnection = Awaited<ReturnType<typeof getXReplyConnection>>['connection'];
-export type FormValues = [name: string, value: string][];
-
-/** The hours between posts as they apply now, including the account's older setting. */
-export function postingInterval(state: RoutineState, connection: XConnection) {
-  return state.settings.intervalHours === undefined
-    ? connection?.postIntervalHours
-    : state.settings.intervalHours;
-}
 
 /**
  * Every saved setting of a routine as the form fields `saveRoutine` reads. One control can then
@@ -26,21 +15,18 @@ export function routineValues({
   routine,
   state,
   config,
-  connection,
   enabledTools,
 }: {
   agentId: string;
   version: number;
   routine: ReturnType<typeof channelRoutines>[number];
   state: RoutineState;
-  config: StoredAgentConfig;
-  connection: XConnection;
+  config: AgentConfig;
   enabledTools: ReadonlySet<string>;
 }): FormValues {
   const { settings } = state;
   const policy = settings.editorialPolicy;
-  const interval = postingInterval(state, connection);
-  const discovery = discoverySettings(config);
+  const limits = config.limits ?? defaultLimits;
   const following = settings.following ?? followingSettings.parse({});
   // Before the first choice both are on, so switching the activity on is enough. Once it is on,
   // having neither was a decision.
@@ -52,28 +38,23 @@ export function routineValues({
     ['version', String(version)],
     ['routineId', routine.id],
     ['choice', state.choice],
-    ['mode', state.mode],
-    ['delaySeconds', String(settings.delaySeconds ?? defaultResponseDelaySeconds)],
-    ['intervalMinutes', String(settings.intervalMinutes ?? routine.intervalMinutesDefault ?? '')],
-    ['intervalHours', String(interval ?? '')],
     ['publishingInstructions', settings.publishingInstructions ?? ''],
     ...flag('inspectPublicMedia', settings.inspectPublicMedia),
     ...flag('monitorEngagement', settings.monitorEngagement),
-    ...flag('editorialEnabled', Boolean(policy)),
     ...(policy?.formats ?? []).map((format): [string, string] => ['formats', format]),
     ...flag('providerTrends', policy?.providerTrends),
-    ['timezone', policy?.timezone ?? 'UTC'],
     ['topics', policy?.topics ?? ''],
     ['formatMix', policy?.formatMix ?? ''],
-    ['weeklyMinimum', String(policy?.weeklyMinimum ?? 3)],
-    ['weeklyMaximum', String(policy?.weeklyMaximum ?? 5)],
-    // A plan that starts next to a fixed interval must not hold that interval back.
-    ['spacingHours', String(policy?.spacingHours ?? (interval ? 0 : 6))],
-    ['dailyLimit', String(policy?.dailyLimit ?? (interval ? 24 : 2))],
+    ['weeklyMinimum', String(policy?.weeklyMinimum ?? '')],
+    ['weeklyMaximum', String(policy?.weeklyMaximum ?? '')],
     ['preferredStart', policy?.preferred?.start ?? ''],
     ['preferredEnd', policy?.preferred?.end ?? ''],
-    ['quietStart', policy?.quiet?.start ?? ''],
-    ['quietEnd', policy?.quiet?.end ?? ''],
+    ['timeZone', config.timeZone ?? ''],
+    ['responseDelaySeconds', String(limits.responseDelaySeconds)],
+    ['quietStart', limits.quietHours?.start ?? ''],
+    ['quietEnd', limits.quietHours?.end ?? ''],
+    ['maxPostsPerDay', String(limits.maxPostsPerDay ?? '')],
+    ['postSpacingHours', String(limits.postSpacingHours ?? '')],
     ...flag('suggestFollows', first || enabledTools.has('x.follow')),
     ...flag('suggestUnfollows', first || enabledTools.has('x.unfollow')),
     ['strategy', following.strategy],
@@ -83,16 +64,6 @@ export function routineValues({
     ['target', String(following.target)],
     ['cap', String(following.cap)],
     ['xSearchQuerySettings', JSON.stringify(configuredXQueries(config))],
-    ['xDiscoveryFilters', JSON.stringify(discovery.filters)],
-    ['xDiscoveryMaxPostsPerPoll', String(discovery.maxPosts)],
+    ['xDiscoveryPaused', String(config.xDiscoveryPaused)],
   ];
-}
-
-/** The saved values with some fields replaced by what a form now holds. */
-export function withChanges(values: FormValues, owned: readonly string[], changes?: FormData) {
-  const form = new FormData();
-  const replaced = new Set(owned);
-  for (const [name, value] of values) if (!replaced.has(name)) form.append(name, value);
-  changes?.forEach((value, name) => form.append(name, value));
-  return form;
 }

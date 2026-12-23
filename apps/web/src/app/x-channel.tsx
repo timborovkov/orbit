@@ -1,25 +1,83 @@
+import type { ReactNode } from 'react';
+
 import Link from 'next/link';
 
-import { CircleCheck } from 'lucide-react';
-
 import { changeManualXReplyReview } from '@/actions/manual-x-reply-review';
+import { saveFeedGrant } from '@/actions/policy';
 import { authorizeXAccount, saveXReplyConnection } from '@/actions/x-reply';
-import type { AgentRoutine } from '@/app/agent-routines';
-import { RoutineLinks } from '@/app/routine-links';
+import { AccountPanel } from '@/app/ability-panel';
+import { AbilityPlace } from '@/app/ability-place';
+import { AbilityRow } from '@/app/ability-row';
+import { type AgentRoutine, X_ACCOUNT_PANEL } from '@/app/agent-routines';
+import { MoreOptions } from '@/app/more-options';
+import { RoutineRows, type RoutineRowsInput } from '@/app/routine-rows';
+import { SaveButton } from '@/app/save-button';
 import { SettingSwitch } from '@/app/setting-switch';
 import { WorkspaceForm } from '@/app/workspace-form';
 import { Button } from '@/components/ui/button';
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
+import { agentLinks } from '@/lib/agent-links';
 import { X_DISCOVERY_ROUTINE, X_REPLY_ROUTINE } from '@/lib/runtime/routines/settings';
-import { xReplyReviewUrl } from '@/lib/runtime/x/manual-reply-input';
 import type { getXReplyConnection } from '@/lib/server/x-reply-connection';
+import { toolPrice } from '@/lib/tool-prices';
 
 type XAccount = Awaited<ReturnType<typeof getXReplyConnection>>;
 type XConnection = NonNullable<XAccount['connection']>;
 
-/** The X account an agent works from. What it does there is in its routines. */
-export function XChannel({
+const TIMELINE = 'timeline';
+
+/** The X account an agent works from, and what it does there. */
+export function XPlace({
+  routines,
+  ...input
+}: RoutineRowsInput & {
+  /** What it does on X, each with its state. */
+  routines: AgentRoutine[];
+}) {
+  const { agentId, agentName, xAccount } = input;
+  const { connection, connectionHealth, oauthStatus } = xAccount;
+  const reading = input.enabledTools.includes('social.feed');
+  const healthy = Boolean(connection && !connection.revokedAt);
+  const unused =
+    !connection &&
+    !oauthStatus &&
+    !reading &&
+    routines.every(({ tone }) => tone === 'off') &&
+    !xAccount.manualXReplyReview;
+  return (
+    <AbilityPlace
+      id="x"
+      title="X"
+      unused={unused ? 'Post, reply, follow and answer messages' : undefined}
+      panels={[X_ACCOUNT_PANEL, TIMELINE, ...routines.map(({ routine }) => routine.id)]}
+      status={
+        connection ? (
+          <span data-problem={!healthy || undefined}>
+            @{connection.username} · {connectionHealth}
+          </span>
+        ) : (
+          'No account yet'
+        )
+      }
+      action={
+        <XAccountPanel
+          agentId={agentId}
+          agentName={agentName}
+          xAccount={xAccount}
+          routines={routines}
+        />
+      }
+    >
+      <SignInResult status={oauthStatus} />
+      <RoutineRows {...input} routines={routines} />
+      <TimelineRow agentId={agentId} reading={reading} connection={connection} />
+    </AbilityPlace>
+  );
+}
+
+/** The account in the header: signing in at X, and behind a button everything else about it. */
+function XAccountPanel({
   agentId,
   agentName,
   xAccount,
@@ -28,97 +86,112 @@ export function XChannel({
   agentId: string;
   agentName: string;
   xAccount: XAccount;
-  /** What it does on X, each with its state. */
   routines: AgentRoutine[];
 }) {
-  const repliesOn = routines.some(
-    ({ routine: { id }, state: { choice } }) =>
-      (id === X_REPLY_ROUTINE || id === X_DISCOVERY_ROUTINE) &&
-      (choice === 'ask' || choice === 'auto'),
-  );
+  const { connection, connectionHealth, oauthConfigured } = xAccount;
+  const healthy = Boolean(connection && !connection.revokedAt);
+  const needsApproval =
+    !xAccount.manualXReplyReview &&
+    routines.some(
+      ({ routine: { id }, state: { choice } }) =>
+        (id === X_REPLY_ROUTINE || id === X_DISCOVERY_ROUTINE) &&
+        (choice === 'ask' || choice === 'auto'),
+    );
   return (
-    <div className="channel-page">
-      <header className="editor-section-heading">
-        <h2>X</h2>
-        <p className="muted">The account {agentName} works from.</p>
-      </header>
-      <XAccountPanel
-        agentId={agentId}
-        agentName={agentName}
-        xAccount={xAccount}
-        needsApproval={repliesOn && !xAccount.manualXReplyReview}
-      />
-      <section className="channel-section" aria-labelledby="x-activities-heading">
-        <h3 id="x-activities-heading">What {agentName} does here</h3>
-        <RoutineLinks agentId={agentId} routines={routines} />
-      </section>
+    <div className="ability-actions">
+      {!healthy && oauthConfigured && <ConnectButton agentId={agentId} connection={connection} />}
+      <AccountPanel
+        id={X_ACCOUNT_PANEL}
+        label={healthy || oauthConfigured ? 'Account' : connection ? 'Reconnect' : 'Connect'}
+        title={connection ? `@${connection.username}` : 'Connect an X account'}
+        description={
+          connection
+            ? connectionHealth
+            : `Use an account that belongs to ${agentName}, not your personal one.`
+        }
+      >
+        <XAccountOptions
+          agentId={agentId}
+          agentName={agentName}
+          xAccount={xAccount}
+          needsApproval={needsApproval}
+        />
+      </AccountPanel>
     </div>
   );
 }
 
-function XAccountPanel({
-  agentId,
-  agentName,
-  xAccount,
-  needsApproval,
-}: {
-  agentId: string;
-  agentName: string;
-  xAccount: XAccount;
-  /** Replies are on, so X's own approval is the next thing to sort out. */
-  needsApproval: boolean;
-}) {
-  const { connection, connectionHealth, oauthConfigured, oauthStatus } = xAccount;
-  const connectionId = connection?.connectionId ?? '';
-  const healthy = connection && !connection.revokedAt;
+/** What came of signing in at X, said once on the way back. */
+function SignInResult({ status }: { status: XAccount['oauthStatus'] }) {
+  if (status !== 'failed' && status !== 'cancelled') return null;
+  const failed = status === 'failed';
   return (
-    <section id="x-account" className="channel-account" aria-labelledby="x-account-heading">
-      <div className="channel-account-heading">
-        <div>
-          <h3 id="x-account-heading">
-            {connection ? `@${connection.username}` : 'Connect an X account'}
-          </h3>
-          <p className="muted">
-            {connection
-              ? connectionHealth
-              : `Use an account that belongs to ${agentName}, not your personal one.`}
-          </p>
-        </div>
-        {healthy && (
-          <span className="state-label" data-tone="ok">
-            <CircleCheck size={13} aria-hidden="true" /> Connected
-          </span>
-        )}
-        {oauthConfigured && (
-          <form action={authorizeXAccount}>
-            <input type="hidden" name="agentId" value={agentId} />
-            <input type="hidden" name="connectionId" value={connectionId} />
-            <Button type="submit" variant={healthy ? 'outline' : 'default'}>
-              {connection ? 'Reconnect with X' : 'Connect with X'}
-            </Button>
-          </form>
-        )}
-      </div>
-      {oauthStatus === 'failed' && (
-        <p role="alert" className="form-error">
-          X authorization could not be completed. Try connecting again.
-        </p>
-      )}
-      {oauthStatus === 'cancelled' && <p role="status">X authorization cancelled.</p>}
-      {connection && needsApproval && !connection.aiReplyApprovedAt && (
-        <PlatformApproval agentId={agentId} connection={connection} />
-      )}
-      <AccountOptions
-        agentId={agentId}
-        agentName={agentName}
-        xAccount={xAccount}
-        needsApproval={needsApproval}
-      />
-    </section>
+    <p
+      role={failed ? 'alert' : 'status'}
+      className="ability-answer"
+      data-refused={failed || undefined}
+    >
+      {failed
+        ? 'X authorization could not be completed. Try connecting again.'
+        : 'X authorization cancelled.'}
+    </p>
   );
 }
 
-function AccountOptions({
+function TimelineRow({
+  agentId,
+  reading,
+  connection,
+}: {
+  agentId: string;
+  reading: boolean;
+  connection: XAccount['connection'];
+}) {
+  const problem = !connection
+    ? 'Needs an X account'
+    : connection.revokedAt
+      ? 'Reconnect the X account'
+      : undefined;
+  return (
+    <AbilityRow
+      id={TIMELINE}
+      title="Read the home timeline"
+      price={toolPrice('social.feed')}
+      line={reading ? (problem ?? 'When it wants to') : undefined}
+      problem={reading && Boolean(problem)}
+      choice={{
+        value: String(reading),
+        options: [
+          { value: 'false', label: 'Off' },
+          { value: 'true', label: 'On' },
+        ],
+        name: 'enabled',
+        values: [['agentId', agentId]],
+        action: saveFeedGrant,
+      }}
+    />
+  );
+}
+
+function ConnectButton({
+  agentId,
+  connection,
+}: {
+  agentId: string;
+  connection: XAccount['connection'];
+}) {
+  return (
+    <form action={authorizeXAccount}>
+      <input type="hidden" name="agentId" value={agentId} />
+      <input type="hidden" name="connectionId" value={connection?.connectionId ?? ''} />
+      <Button type="submit" size="sm" variant="outline">
+        {connection ? 'Reconnect with X' : 'Connect with X'}
+      </Button>
+    </form>
+  );
+}
+
+function XAccountOptions({
   agentId,
   agentName,
   xAccount: { connection, oauthConfigured, manualXReplyReview },
@@ -127,43 +200,55 @@ function AccountOptions({
   agentId: string;
   agentName: string;
   xAccount: XAccount;
+  /** Replies are on, so X's own approval is the next thing to sort out. */
   needsApproval: boolean;
 }) {
-  // Searching works without an account, so an administrator can post those replies by hand.
-  const postsByHand = (
-    <SettingSwitch
-      action={changeManualXReplyReview}
-      fields={{ agentId }}
-      enabled={manualXReplyReview}
-      title="I post the replies myself"
-      description={
-        <>
-          {agentName} only drafts. Each reply waits in{' '}
-          <Link className="person-source-link" href={xReplyReviewUrl(agentId)}>
-            X Reply Review
-          </Link>{' '}
-          for you to post on X.
-        </>
-      }
-    />
+  const token = <TokenConnection agentId={agentId} connection={connection} />;
+  const approval: ReactNode = connection && (
+    <PlatformApproval agentId={agentId} connection={connection} />
   );
-  if (!connection)
-    return (
-      <details className="channel-more" open={!oauthConfigured || manualXReplyReview}>
-        <summary>Other ways to set this up</summary>
-        {postsByHand}
-        <TokenConnection agentId={agentId} connection={connection} />
-      </details>
-    );
+  const approvalFirst = needsApproval && !connection?.aiReplyApprovedAt;
+  // Without a sign-in at X the token is the only way in.
+  const tokenFirst = !oauthConfigured && (!connection || Boolean(connection.revokedAt));
   return (
-    <details className="channel-more">
-      <summary>Account options</summary>
-      {postsByHand}
-      {(connection.aiReplyApprovedAt ?? !needsApproval) && (
-        <PlatformApproval agentId={agentId} connection={connection} />
+    <>
+      {oauthConfigured && <ConnectButton agentId={agentId} connection={connection} />}
+      {tokenFirst && token}
+      {approvalFirst && approval}
+      <SettingSwitch
+        action={changeManualXReplyReview}
+        fields={{ agentId }}
+        enabled={manualXReplyReview}
+        title="I post the replies myself"
+        description={
+          <>
+            {agentName} only drafts. Each reply waits in{' '}
+            <Link className="person-source-link" href={agentLinks.xReplies(agentId)}>
+              Conversations
+            </Link>{' '}
+            for you to post on X.
+          </>
+        }
+      />
+      {(connection || !tokenFirst) && (
+        <MoreOptions>
+          {!approvalFirst && approval}
+          {!tokenFirst && token}
+          {connection && (
+            <SaveButton
+              action={saveXReplyConnection}
+              label="Disconnect X account"
+              confirm={`${agentName} can no longer read or write on X as @${connection.username}.`}
+              values={[
+                ['agentId', agentId],
+                ['connectionId', connection.connectionId],
+                ['disconnect', 'true'],
+              ]}
+            />
+          )}
+        </MoreOptions>
       )}
-      <TokenConnection agentId={agentId} connection={connection} />
-    </details>
+    </>
   );
 }
 
@@ -209,41 +294,28 @@ function TokenConnection({
   connection: XAccount['connection'];
 }) {
   return (
-    <>
-      <WorkspaceForm
-        action={saveXReplyConnection}
-        label={connection ? 'Replace X token' : 'Connect using token'}
-        variant="outline"
-      >
-        <input type="hidden" name="agentId" value={agentId} />
-        <input type="hidden" name="connectionId" value={connection?.connectionId ?? ''} />
-        <Field>
-          <FieldLabel htmlFor="x-user-token">X user access token</FieldLabel>
-          <Input
-            id="x-user-token"
-            name="token"
-            type="password"
-            autoComplete="new-password"
-            aria-describedby="x-user-token-help"
-            required
-            maxLength={4096}
-          />
-          <FieldDescription id="x-user-token-help">
-            A user token with tweet.read, tweet.write and users.read access.
-          </FieldDescription>
-        </Field>
-      </WorkspaceForm>
-      {connection && (
-        <WorkspaceForm
-          action={saveXReplyConnection}
-          variant="destructive"
-          label="Disconnect X account"
-        >
-          <input type="hidden" name="agentId" value={agentId} />
-          <input type="hidden" name="connectionId" value={connection.connectionId} />
-          <input type="hidden" name="disconnect" value="true" />
-        </WorkspaceForm>
-      )}
-    </>
+    <WorkspaceForm
+      action={saveXReplyConnection}
+      label={connection ? 'Replace X token' : 'Connect using token'}
+      variant="outline"
+    >
+      <input type="hidden" name="agentId" value={agentId} />
+      <input type="hidden" name="connectionId" value={connection?.connectionId ?? ''} />
+      <Field>
+        <FieldLabel htmlFor="x-user-token">X user access token</FieldLabel>
+        <Input
+          id="x-user-token"
+          name="token"
+          type="password"
+          autoComplete="new-password"
+          aria-describedby="x-user-token-help"
+          required
+          maxLength={4096}
+        />
+        <FieldDescription id="x-user-token-help">
+          A user token with tweet.read, tweet.write and users.read access.
+        </FieldDescription>
+      </Field>
+    </WorkspaceForm>
   );
 }

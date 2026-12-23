@@ -5,12 +5,10 @@ import { z } from 'zod';
 import { requireScope } from '@/lib/auth';
 import { currentPrincipal, scopeIncludes } from '@/lib/principal';
 import { chatConfigChanges } from '@/lib/runtime/chat-config-proposal';
-import { enqueueSimulation } from '@/lib/runtime/run-admission';
 import { addDoNotContact } from '@/lib/server/do-not-contact';
 import { persistLifecycle } from '@/lib/server/lifecycle-mutations';
 import { defineOperation, OperationFailure, settle } from '@/lib/server/operations/registry';
 import { reviewProposedAction } from '@/lib/server/policy-mutations';
-import { versionSummaries } from '@/lib/server/version-refs';
 import {
   previewConfigurationChange,
   saveConfigurationChange,
@@ -27,7 +25,7 @@ const configDiff = z.array(
 );
 
 const changes = chatConfigChanges.describe(
-  'Fields to change, each with its complete replacement value: name, mission, role, personality, instructions, engagementCriteria, mainModel, evaluatorModel, xDiscoveryPaused, xDiscoveryMaxPostsPerPoll, xSearchQuerySettings, xDiscoveryFilters. Changing xDiscoveryPaused, xDiscoveryMaxPostsPerPoll, xSearchQuerySettings or xDiscoveryFilters needs the admin scope.',
+  'Fields to change, each with its complete replacement value: name, mission, role, personality, instructions, engagementCriteria, mainModel, readingModel, xDiscoveryPaused, xSearchQuerySettings. Changing xDiscoveryPaused or xSearchQuerySettings needs the admin scope.',
 );
 
 async function requireSpendScope(fields: { field: string }[]) {
@@ -38,7 +36,7 @@ export const operateOperations = [
   defineOperation({
     name: 'decide_approval',
     title: 'Approve or reject a proposed action',
-    description: `Approve or reject one pending proposed action from list_pending_approvals. Approval re-runs every policy check and may queue a real external send when the agent is live and the global outbound pause is off. ${confirm} Show the draft you are approving. X DM replies and drafts moved to X Reply Review must be decided in the browser.`,
+    description: `Approve or reject one pending proposed action from list_pending_approvals. Approval re-runs every policy check and may queue a real external send when the agent is live and the global outbound pause is off. ${confirm} Show the draft you are approving. X DM replies and replies an administrator posts by hand must be decided in the browser.`,
     scope: 'operate',
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
     http: { method: 'POST', path: '/agents/{agentId}/approvals/{intentId}/decision' },
@@ -70,7 +68,7 @@ export const operateOperations = [
   defineOperation({
     name: 'pause_agent',
     title: 'Pause an agent',
-    description: `Pause a shadow or live agent. It stops accepting new work and pending jobs are cancelled; running work finishes or expires. ${confirm}`,
+    description: `Pause a shadow or live agent. It stops accepting new work and sends nothing; approved deliveries wait and are checked again after it resumes. Running work finishes or expires. ${confirm}`,
     scope: 'operate',
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
     http: { method: 'POST', path: '/agents/{agentId}/pause' },
@@ -91,40 +89,6 @@ export const operateOperations = [
     input: z.object({ agentId }),
     async handler({ agentId: id }, { actor }) {
       return settle(await persistLifecycle(actor, id, 'shadow', ['paused']));
-    },
-  }),
-  defineOperation({
-    name: 'start_playground_run',
-    title: 'Start a playground simulation',
-    description:
-      'Queue a playground simulation: the agent evaluates the input with mocked tools and never writes externally. It uses model budget. Returns a runId; follow it with get_run. Defaults to the latest configuration version.',
-    scope: 'operate',
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
-    http: { method: 'POST', path: '/agents/{agentId}/playground-runs' },
-    output: z.object({ runId: z.uuid(), version: z.number().int(), message: z.string() }),
-    input: z.object({
-      agentId,
-      input: z.string().trim().min(1).max(16000).describe('A post, message or question to test.'),
-      version: z.number().int().positive().optional().describe('Configuration version to test.'),
-    }),
-    async handler({ agentId: id, input, version }, { actor }) {
-      const versions = await versionSummaries(id);
-      const chosen =
-        version === undefined ? versions.at(0) : versions.find((row) => row.version === version);
-      if (!chosen) throw new OperationFailure('Configuration version not found.', 'not_found');
-      const queued = await enqueueSimulation({
-        actor,
-        agentId: id,
-        configurationId: chosen.id,
-        input,
-      });
-      if ('error' in queued || !queued.runId)
-        throw new OperationFailure(
-          ('notice' in queued && queued.notice) ||
-            ('error' in queued && queued.error) ||
-            'The simulation could not be queued.',
-        );
-      return { runId: queued.runId, version: chosen.version, message: queued.message };
     },
   }),
   defineOperation({

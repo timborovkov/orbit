@@ -17,20 +17,16 @@ export function mergeApprovalTools(
 
 /**
  * True when this write action requires administrator approval under configured
- * approvalTools or the spend threshold. Introduce/escalate are opt-in via
- * approvalTools like other actions. Outbound email replies always require
- * approval through its adapter. Preliminary (evaluator) proposals skip this.
+ * approvalTools, the spend threshold, or its adapter.
  */
 export function actionNeedsApproval(input: {
   actionType: string;
-  preliminary?: boolean;
   requiredByAdapter?: boolean;
   approvalTools: string[];
   approvalSpendCents: number | null;
   /** Day spend already recorded for the agent, in microdollars. */
   daySpendMicros: bigint;
 }): boolean {
-  if (input.preliminary) return false;
   if (input.requiredByAdapter) return true;
   if (input.approvalTools.includes(input.actionType)) return true;
   if (input.actionType === 'x.follow' && input.approvalTools.includes('follow')) return true;

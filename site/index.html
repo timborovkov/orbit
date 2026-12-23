@@ -72,7 +72,7 @@
               "Tools: A web browser of its own, web research, skills and anything with MCP.",
               "Memory: Who it has met and what they talked about.",
               "Knowledge: Your PDFs, guides and FAQs, with sources kept.",
-              "Routines: When to search, post, reply and follow up.",
+              "Initiative: It decides when to search, post and reply, and asks you first where you say so.",
               "Model and budget: The AI model you choose, and what it can spend."
             ],
             "sameAs": "https://github.com/timborovkov/orbit",
@@ -690,8 +690,10 @@
                 <path d="M24 24h8" />
               </svg>
               <div>
-                <h3>Routines</h3>
-                <p>When to search, post, reply and follow up.</p>
+                <h3>Initiative</h3>
+                <p>
+                  It decides when to search, post and reply, and asks you first where you say so.
+                </p>
               </div>
             </li>
             <li>
@@ -715,7 +717,7 @@
             met.
           </p>
           <div class="views" id="views" role="group" aria-label="Choose a screen" hidden>
-            <button type="button" data-view="overview" aria-pressed="false">Overview</button
+            <button type="button" data-view="overview" aria-pressed="false">Home</button
             ><button type="button" data-view="approvals" aria-pressed="false">Approvals</button
             ><button type="button" data-view="people" aria-pressed="false">People</button>
           </div>
@@ -729,7 +731,7 @@
                 src="assets/console-overview.webp"
                 width="1920"
                 height="1200"
-                alt="The Orbit overview: the personas, each with its mission and status, and how many are live." /></picture
+                alt="The Orbit home page: what the personas need from you, each request with Approve, Edit and Reject." /></picture
             ><picture data-view="approvals"
               ><source
                 media="(max-width: 700px)"
@@ -740,7 +742,7 @@
                 width="1920"
                 height="1200"
                 loading="lazy"
-                alt="The approvals inbox: messages written by personas, each with Approve, Reject and Edit." /></picture
+                alt="The approvals inbox: messages written by personas, each with Approve, Edit and Reject." /></picture
             ><picture data-view="people"
               ><source
                 media="(max-width: 700px)"

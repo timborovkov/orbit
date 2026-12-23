@@ -7,16 +7,11 @@ import { Button } from '@/components/ui/button';
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { SubmitButton } from '@/components/ui/submit-button';
-import { API_TOKEN_SCOPE_HELP } from '@/lib/api-tokens';
+import { API_TOKEN_SCOPE_HELP, scopeLabels } from '@/lib/api-tokens';
 import type { Scope } from '@/lib/principal';
 
 // `@/lib/principal` holds the scope order but imports Node APIs; keep this list in step.
 const scopes: readonly Scope[] = ['read', 'operate', 'admin'];
-const scopeLabels: Record<Scope, string> = {
-  read: 'Read',
-  operate: 'Operate',
-  admin: 'Admin',
-};
 
 export function ConsentForm({
   request,

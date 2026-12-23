@@ -16,12 +16,12 @@ export const lifecycleDescriptions: Record<LifecycleState, string> = {
   shadow:
     'Reads, decides and drafts as it would for real, but nothing leaves Orbit. New agents start here.',
   live: 'Does its job for real. It can send through the channels you allowed, and still asks first where you said so.',
-  paused: 'Takes no new work. Anything already in progress finishes.',
+  paused: 'Does nothing and sends nothing. It continues where it was when you resume it.',
   stopped: 'Waiting work is cancelled and nothing is sent until you turn it back on.',
 };
 
-/** Simulations and worker jobs are refused while paused or stopped. */
-export function canEnqueueSimulation(lifecycle: LifecycleState): boolean {
+/** A paused or stopped agent starts nothing, not even a test. */
+export function canStartSession(lifecycle: LifecycleState): boolean {
   return lifecycle !== 'stopped' && lifecycle !== 'paused';
 }
 

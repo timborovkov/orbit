@@ -1,4 +1,5 @@
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 
 import { notifyApprovalPending } from '@/lib/approvals/notify';
 import { actionNeedsApproval, mergeApprovalTools } from '@/lib/approvals/rules';
@@ -17,71 +18,61 @@ import { KNOWLEDGE_SEARCH_TOOL } from '@/lib/knowledge/types';
 import { canAcceptBackgroundWork, type LifecycleState } from '@/lib/lifecycle';
 import { mcpToolId, mcpToolIsReadOnly, normalizeMcpAllowlist } from '@/lib/mcp-allowlist';
 import { recipientConsentFailure } from '@/lib/policy/consent';
-import { type ExecutionContext, executionContextForOrigin } from '@/lib/policy/execution-context';
+import type { ExecutionContext } from '@/lib/policy/execution-context';
 import { authorizeOutboundDispatch } from '@/lib/policy/outbound';
 import type { ConsentScope } from '@/lib/policy/scopes';
 import { isWebTool, WEB_CRAWL } from '@/lib/research';
-import { channelAction, channelForRun } from '@/lib/runtime/channels/registry';
+import { channelAction } from '@/lib/runtime/channels/registry';
 import { retryableStore } from '@/lib/runtime/errors';
-import { isCommitmentTool } from '@/lib/runtime/follow-ups/types';
 import { PEOPLE_INTRODUCE, peopleGrant } from '@/lib/runtime/introductions/types';
-import {
-  HISTORY_SEARCH,
-  MEMORY_CAPTURE,
-  MEMORY_SEARCH,
-  memoryCaptureOrigin,
-} from '@/lib/runtime/memory/types';
+import { HISTORY_SEARCH, MEMORY_CAPTURE, MEMORY_SEARCH } from '@/lib/runtime/memory/types';
+import { postLimitRefusal } from '@/lib/runtime/outbound/limits';
 import { crawlAllowed, publicPageUrl } from '@/lib/runtime/research/urls';
-import { routineActionPolicy } from '@/lib/runtime/routines/responses';
-import { countCompetingActiveRuns } from '@/lib/runtime/run-lanes';
-import { modelToolStage } from '@/lib/runtime/tool-context';
+import { inEvaluation } from '@/lib/runtime/sessions/types';
+import { xActionGrant } from '@/lib/runtime/x/grants';
+import { manualXReplyMessage } from '@/lib/runtime/x/manual-reply-input';
+import { X_ENGAGE_GRANT } from '@/lib/runtime/x/reply-input';
+import { X_READ, X_READ_USES } from '@/lib/runtime/x/types';
 import {
   actionIntents,
   agentIntroductionRecipients,
   agentMcpConnections,
   agents,
+  agentSessions,
   agentSkills,
-  configurations,
   controls,
   mcpConnections,
   type McpTransport,
   outboundActions,
   policyDecisions,
-  runMemoryEvidence,
-  runs,
+  type SessionKind,
   skills,
   usageCounters,
 } from '@/lib/schema';
-import {
-  defaultToolFlow,
-  describeException,
-  matchingException,
-  type ToolContext,
-  type ToolException,
-  type ToolStage,
-} from '@/lib/tool-access';
 import { isTregCapability, isTregOperation } from '@/lib/treg';
+
+const parentSessions = alias(agentSessions, 'parent_session');
 
 export type PolicyDecision = 'allow' | 'deny' | 'needs-approval' | 'suppressed';
 
 export interface CandidateAction {
-  /** Set only after the runtime verifies the inbound routine and its bound run. */
-  routineAutomatic?: boolean;
-  /** A trusted channel run may require review for an individual opportunity. */
+  /** The tool may ask for a review of this one action. */
   requiresReview?: boolean;
   type: string;
+  /** The permission that covers this action when it is not `type`. Orbit decides it from its records. */
+  grant?: string;
   payload?: Record<string, unknown>;
   idempotencyKey: string;
+  /** The session tool call making the proposal. */
+  callKey?: string;
+  notBefore?: Date;
   /** When true, this is a read-only tool invocation rather than an external write. */
   readOnly?: boolean;
   webCrawlUrl?: string;
   tregCredentialReady?: boolean;
   savedTregResult?: boolean;
   tregBudgetBlocked?: boolean;
-  toolTargetRunId?: string;
-  toolStage?: ToolStage;
   recipients?: string[];
-  preliminary?: boolean;
   executionToken?: string;
   introductionAssignmentId?: string;
   mcp?: { connectionId: string; name: string; url: string; transport: McpTransport };
@@ -90,26 +81,22 @@ export interface CandidateAction {
 export interface PolicyContext {
   actor: string;
   agentId: string;
-  runId?: string | null;
-  /** Derived from the run origin; replay always suppresses external writes. */
+  /** The session doing the work. Actions that no session proposed have none. */
+  session?: Pick<typeof agentSessions.$inferSelect, 'id' | 'kind' | 'simulated' | 'memorySnapshot'>;
+  /** An evaluation is a replay, which always suppresses external writes. */
   executionContext: ExecutionContext;
-  runOrigin?: typeof runs.$inferSelect.origin;
-  runChannel?: string;
-  hasMemoryEvidence?: boolean;
   lifecycle: LifecycleState;
   manualXReplyReview?: boolean;
   enabledTools: string[];
   introductionAssignmentId?: string;
   webCrawlScopes?: string[];
-  toolExceptions?: ToolException[];
-  toolContext?: ToolContext;
   approvalTools: string[];
   approvalSpendCents: number | null;
   approvalExpiresAfterHours: number | null;
   consentRequiredTools: ConsentScope[];
   budgets: ReturnType<typeof parseBudgets>;
   globalPaused: boolean;
-  usage: BudgetSnapshot['day'] & { month: BudgetSnapshot['month']; activeRuns: number };
+  usage: BudgetSnapshot['day'] & { month: BudgetSnapshot['month'] };
 }
 
 export interface PolicyResult {
@@ -134,10 +121,9 @@ function emptyUsage() {
 export async function loadPolicyContext(
   agentId: string,
   actor: string,
-  runId?: string | null,
-  store: Store = db(),
-  options: { currentApproval?: boolean } = {},
+  options: { sessionId?: string | null; store?: Store } = {},
 ): Promise<PolicyContext | null> {
+  const store = options.store ?? db();
   const [row] = await store
     .select({ agent: agents, assignmentId: agentIntroductionRecipients.id })
     .from(agents)
@@ -145,23 +131,22 @@ export async function loadPolicyContext(
     .where(eq(agents.id, agentId));
   if (!row) return null;
   const { agent } = row;
-  const runRow = runId
+  const session = options.sessionId
     ? (
         await store
           .select({
-            settings: configurations.approvalSettings,
-            introductionWork: runs.introductionWork,
-            flow: runs.toolFlow,
-            origin: runs.origin,
-            channel: runs.channel,
+            id: agentSessions.id,
+            // A delegated task is bound by whatever its parent is for.
+            kind: sql<SessionKind>`coalesce(${parentSessions.kind}, ${agentSessions.kind})`,
+            simulated: agentSessions.simulated,
+            memorySnapshot: agentSessions.memorySnapshot,
           })
-          .from(runs)
-          .innerJoin(configurations, eq(configurations.id, runs.configurationId))
-          .where(and(eq(runs.id, runId), eq(runs.agentId, agentId)))
+          .from(agentSessions)
+          .leftJoin(parentSessions, eq(parentSessions.id, agentSessions.parentId))
+          .where(and(eq(agentSessions.id, options.sessionId), eq(agentSessions.agentId, agentId)))
       ).at(0)
     : undefined;
-  const approval = options.currentApproval ? agent : (runRow?.settings ?? agent);
-  const executionContext = executionContextForOrigin(runRow?.origin);
+  if (options.sessionId && !session) return null;
   const global = (await store.select().from(controls).where(eq(controls.id, 1))).at(0);
   const today = new Date().toISOString().slice(0, 10);
   const monthStart = `${today.slice(0, 7)}-01`;
@@ -171,45 +156,19 @@ export async function loadPolicyContext(
     .where(eq(usageCounters.agentId, agentId));
   const day = counters.find((row) => row.period === 'day' && row.periodStart === today);
   const month = counters.find((row) => row.period === 'month' && row.periodStart === monthStart);
-  // Exclude the already-admitted run and cross-lane occupancy so in-run tool
-  // authorization does not trip maxConcurrentRuns (defaults to 1) when an interactive
-  // Playground run coexists with a background run.
-  const activeRows = await store
-    .select({ id: runs.id, origin: runs.origin, status: runs.status })
-    .from(runs)
-    .where(
-      and(
-        eq(runs.agentId, agentId),
-        inArray(runs.status, ['queued', 'running', 'awaiting_approval']),
-      ),
-    );
-  const activeRuns = countCompetingActiveRuns(
-    activeRows,
-    runId ? { id: runId, origin: runRow?.origin } : null,
-  );
-
   return {
     actor,
     agentId,
-    runId: runId ?? null,
-    executionContext,
-    runOrigin: runRow?.origin,
-    runChannel: runRow && channelForRun(runRow)?.id,
+    session,
+    executionContext: session && inEvaluation(session) ? 'replay' : 'standard',
     lifecycle: agent.lifecycle,
     manualXReplyReview: agent.manualXReplyReview,
     enabledTools: Array.isArray(agent.enabledTools) ? agent.enabledTools : [],
     introductionAssignmentId: row.assignmentId ?? undefined,
     webCrawlScopes: agent.webCrawlScopes,
-    toolExceptions: agent.toolExceptions,
-    toolContext: {
-      replay: runRow?.origin === 'replay',
-      introductionWork: runRow?.introductionWork,
-      flow: runRow?.flow ?? defaultToolFlow(runRow?.origin),
-      channel: runRow && (channelForRun(runRow)?.id ?? runRow.origin),
-    },
-    approvalTools: mergeApprovalTools(approval.approvalTools, global?.approvalTools),
-    approvalSpendCents: approval.approvalSpendCents,
-    approvalExpiresAfterHours: approval.approvalExpiresAfterHours,
+    approvalTools: mergeApprovalTools(agent.approvalTools, global?.approvalTools),
+    approvalSpendCents: agent.approvalSpendCents,
+    approvalExpiresAfterHours: agent.approvalExpiresAfterHours,
     consentRequiredTools: agent.consentRequiredTools,
     budgets: parseBudgets(agent.budgets),
     globalPaused: global?.paused ?? true,
@@ -228,9 +187,13 @@ export async function loadPolicyContext(
             outboundActions: month.outboundActions,
           }
         : emptyUsage(),
-      activeRuns,
     },
   };
+}
+
+/** Whether a session is asking, rather than an administrator or a detached check. */
+function isOwned(ctx: PolicyContext, action: CandidateAction) {
+  return Boolean(action.executionToken && ctx.session);
 }
 
 function isMeteredLookup(type: string) {
@@ -238,9 +201,25 @@ function isMeteredLookup(type: string) {
     type === 'social.feed' ||
     type === 'browser.task' ||
     type.startsWith('x.following.') ||
+    type === X_READ ||
     isWebTool(type) ||
     (isTregCapability(type) && !type.startsWith('treg.write.'))
   );
+}
+
+/** An agent whose list names no native tool may use them all. */
+function nativeToolGranted(enabledTools: readonly string[], type: string) {
+  // knowledge.search is opt-in and must not flip empty-list semantics for other native tools.
+  const native = enabledTools.filter((tool) => {
+    return (
+      !isMeteredLookup(tool) &&
+      tool !== KNOWLEDGE_SEARCH_TOOL &&
+      tool !== X_ENGAGE_GRANT &&
+      !peopleGrant.safeParse(tool).success &&
+      !channelAction(tool)
+    );
+  });
+  return !native.length || native.includes(type);
 }
 
 export function evaluateCandidate(
@@ -255,32 +234,7 @@ export function evaluateCandidate(
   violation?: BudgetViolation;
 } {
   const reasons: string[] = [];
-  const toolContext = {
-    ...ctx.toolContext,
-    stage:
-      action.toolStage ?? modelToolStage.getStore() ?? (action.preliminary ? 'evaluator' : 'main'),
-  };
-  if (!ctx.runId) toolContext.channel = channelAction(action.type)?.channel ?? toolContext.channel;
-  if (
-    action.type === 'introduce' ||
-    action.type === 'email.introduction' ||
-    action.type === 'people.introduction.review'
-  )
-    toolContext.introductionWork = true;
-  const excluded =
-    matchingException(ctx.toolExceptions ?? [], action.type, toolContext) ??
-    (action.type === 'load_skill' &&
-      matchingException(
-        ctx.toolExceptions ?? [],
-        'skill:' + (typeof action.payload?.name === 'string' ? action.payload.name : ''),
-        toolContext,
-      ));
-  if (excluded)
-    return {
-      decision: 'deny',
-      reasons: ['Disabled in ' + describeException(excluded) + ' by an administrator.'],
-    };
-
+  const grant = action.grant ?? action.type;
   if (ctx.lifecycle === 'stopped') {
     reasons.push('Agent is stopped; external writes are blocked.');
     return { decision: 'deny', reasons };
@@ -291,63 +245,30 @@ export function evaluateCandidate(
     return { decision: 'deny', reasons };
   }
 
-  if (ctx.runOrigin === 'admin_chat' && !action.readOnly)
-    return { decision: 'suppressed', reasons: ['Admin chat records proposals without dispatch.'] };
-  if (
-    !action.readOnly &&
-    (action.type.startsWith('treg.write.') || action.toolTargetRunId) &&
-    (ctx.runOrigin === 'playground' || ctx.executionContext === 'replay')
-  )
+  if (ctx.session?.simulated && !action.readOnly)
     return {
       decision: 'suppressed',
-      reasons: ['This run records external write proposals without dispatch.'],
+      reasons: ['This session is a test. External writes are recorded without dispatch.'],
     };
   if (action.savedTregResult && action.readOnly && isTregCapability(action.type)) {
-    const allowed = Boolean(
-      ctx.runId && action.executionToken && ctx.enabledTools.includes(action.type),
-    );
+    const allowed = isOwned(ctx, action) && ctx.enabledTools.includes(action.type);
     return {
       decision: allowed ? 'allow' : 'deny',
       reasons: [allowed ? 'Read saved Treg result.' : 'This Treg grant is unavailable.'],
     };
   }
-  let followingGrant: string | undefined;
-  if (['x.following.inspect', 'x.following.review', 'x.following.search'].includes(action.type)) {
-    const grant = action.type === 'x.following.review' ? 'x.unfollow' : 'x.follow';
-    const allowed =
-      ctx.runChannel === 'x' &&
-      ctx.runId &&
-      action.readOnly &&
-      action.executionToken &&
-      ctx.executionContext !== 'replay' &&
-      ctx.enabledTools.includes(grant) &&
-      !matchingException(ctx.toolExceptions ?? [], grant, toolContext);
-    if (!allowed) return { decision: 'deny', reasons: ['Following lookup unavailable.'] };
-    followingGrant = grant;
+  let readGranted = false;
+  if (action.type === X_READ) {
+    if (!X_READ_USES.some((type) => ctx.enabledTools.includes(type)) && !ctx.manualXReplyReview)
+      return { decision: 'deny', reasons: ['Nothing this agent may do needs X.'] };
+    readGranted = true;
   }
   if (ctx.manualXReplyReview && action.type === 'x.reply' && !action.readOnly) {
-    return { decision: 'suppressed', reasons: ['This agent uses manual X reply review.'] };
-  }
-  if (action.type === 'social.review_feed_post') {
-    const permitted =
-      ctx.runId &&
-      ctx.runOrigin &&
-      action.executionToken &&
-      action.readOnly &&
-      !['admin_chat', 'playground', 'replay'].includes(ctx.runOrigin) &&
-      ['social.feed', 'x.reply'].every(
-        (type) =>
-          (ctx.enabledTools.includes(type) ||
-            (type === 'x.reply' && (ctx.lifecycle === 'shadow' || ctx.manualXReplyReview))) &&
-          !matchingException(ctx.toolExceptions ?? [], type, toolContext),
-      );
-    return permitted
-      ? { decision: 'allow', reasons: ['Feed reply evaluation is granted.'] }
-      : { decision: 'deny', reasons: ['Feed reply evaluation is unavailable.'] };
+    return { decision: 'suppressed', reasons: [manualXReplyMessage] };
   }
   if (peopleGrant.safeParse(action.type).success) {
-    if (!ctx.runId || !ctx.runOrigin || !action.executionToken) {
-      return { decision: 'deny', reasons: ['People tools require an owned run.'] };
+    if (!isOwned(ctx, action)) {
+      return { decision: 'deny', reasons: ['People tools require an owned session.'] };
     }
     if (
       action.type === PEOPLE_INTRODUCE &&
@@ -370,53 +291,20 @@ export function evaluateCandidate(
     return { decision: 'allow', reasons: ['People tool permitted for this agent.'] };
   }
 
-  if (isCommitmentTool(action.type)) {
-    if (
-      !ctx.runId ||
-      !action.executionToken ||
-      ctx.runOrigin === 'playground' ||
-      ctx.executionContext === 'replay'
-    ) {
-      return { decision: 'deny', reasons: ['Commitments require an owned channel run.'] };
-    }
-    if (!ctx.enabledTools.includes(action.type)) {
-      return { decision: 'deny', reasons: ['This commitment tool is not enabled for the agent.'] };
-    }
-    return { decision: 'allow', reasons: ['The conversation commitment is permitted.'] };
-  }
-
-  // Internal memory operations are tied to a persisted, owned run. Capture does
+  // Internal memory operations are tied to a persisted, owned session. Capture does
   // not dispatch outbound actions or change any configuration or permissions.
   if (
     action.type === MEMORY_CAPTURE ||
     action.type === MEMORY_SEARCH ||
     action.type === HISTORY_SEARCH
   ) {
-    if (!ctx.runId || !ctx.runOrigin || !action.executionToken) {
-      return { decision: 'deny', reasons: ['Memory requires an owned run.'] };
+    if (!isOwned(ctx, action)) {
+      return { decision: 'deny', reasons: ['Memory requires an owned session.'] };
     }
-    if (
-      action.type === MEMORY_CAPTURE &&
-      (ctx.executionContext === 'replay' || !memoryCaptureOrigin(ctx.runOrigin))
-    ) {
-      return { decision: 'deny', reasons: ['This run can read memory only.'] };
-    }
-    if (action.type === MEMORY_CAPTURE && !ctx.hasMemoryEvidence) {
-      return { decision: 'deny', reasons: ['Memory capture requires a persisted source.'] };
+    if (action.type === MEMORY_CAPTURE && ctx.executionContext === 'replay') {
+      return { decision: 'deny', reasons: ['An evaluation can read memory only.'] };
     }
     return { decision: 'allow', reasons: ['Agent memory operation permitted.'] };
-  }
-
-  if (
-    action.type === 'introduce' &&
-    action.executionToken &&
-    ctx.executionContext !== 'replay' &&
-    (ctx.introductionAssignmentId || ctx.enabledTools.includes(PEOPLE_INTRODUCE))
-  ) {
-    return {
-      decision: 'deny',
-      reasons: ['Use the People introduction tool for proposal-specific consent.'],
-    };
   }
 
   if (!action.readOnly && !canAcceptBackgroundWork(ctx.lifecycle)) {
@@ -427,18 +315,14 @@ export function evaluateCandidate(
   const meteredLookup = isMeteredLookup(action.type);
   if (
     meteredLookup &&
-    (!action.readOnly ||
-      !ctx.runId ||
-      !ctx.runOrigin ||
-      !action.executionToken ||
-      ctx.executionContext === 'replay')
+    (!action.readOnly || !isOwned(ctx, action) || ctx.executionContext === 'replay')
   ) {
     return {
       decision: 'deny',
       reasons: [
         isTregOperation(action.type)
-          ? 'Treg requires an active authorised run.'
-          : 'External lookups require an active authorised run.',
+          ? 'Treg requires an active authorised session.'
+          : 'External lookups require an active authorised session.',
       ],
     };
   }
@@ -452,52 +336,20 @@ export function evaluateCandidate(
     }
   }
   const isMcp = action.type.startsWith('mcp:');
-  if (action.type === 'social.feed' && ctx.runOrigin === 'playground')
-    return { decision: 'deny', reasons: ['Feed access requires an active channel run.'] };
-  const inRunTool = action.type === 'load_skill' || isMcp;
+  if (action.type === 'social.feed' && ctx.session?.simulated)
+    return { decision: 'deny', reasons: ['A test cannot read the connected account’s feed.'] };
+  const unmetered = action.type === 'load_skill' || isMcp;
   const registered = channelAction(action.type);
-  if (
-    registered &&
-    !action.toolTargetRunId &&
-    registered.channel !== 'treg' &&
-    ctx.executionContext !== 'replay' &&
-    (registered.action.standalone ? ctx.runId !== null : registered.channel !== ctx.runChannel)
-  ) {
-    return { decision: 'deny', reasons: ['Action is unavailable for this run’s channel.'] };
+  if (registered && !ctx.enabledTools.includes(grant)) {
+    return { decision: 'deny', reasons: [`Tool ${grant} is not enabled for this agent.`] };
   }
-  if (
-    registered &&
-    !registered.action.usesProviderGrant &&
-    !ctx.enabledTools.includes(action.type)
-  ) {
-    return { decision: 'deny', reasons: [`Tool ${action.type} is not enabled for this agent.`] };
-  }
-  // knowledge.search is opt-in and must not flip empty-list semantics for other native tools.
-  const nativeEnablementTools = ctx.enabledTools.filter((tool) => {
-    const channelGrant = channelAction(tool)?.action;
-    return (
-      !isMeteredLookup(tool) &&
-      tool !== KNOWLEDGE_SEARCH_TOOL &&
-      !isCommitmentTool(tool) &&
-      !peopleGrant.safeParse(tool).success &&
-      (!channelGrant || channelGrant.usesProviderGrant)
-    );
-  });
-  if (
-    action.toolTargetRunId &&
-    !registered?.action.usesProviderGrant &&
-    !ctx.enabledTools.includes(action.type)
-  )
-    return { decision: 'deny', reasons: ['The action is no longer granted to this agent.'] };
   const toolDenied = isMcp
     ? !mcpGranted
     : action.type === 'load_skill'
       ? false
       : meteredLookup || action.type === KNOWLEDGE_SEARCH_TOOL
-        ? !ctx.enabledTools.includes(followingGrant ?? action.type)
-        : (!registered || registered.action.usesProviderGrant) &&
-          nativeEnablementTools.length > 0 &&
-          !nativeEnablementTools.includes(action.type);
+        ? !readGranted && !ctx.enabledTools.includes(action.type)
+        : !registered && !nativeToolGranted(ctx.enabledTools, action.type);
   if (toolDenied) {
     reasons.push(`Tool ${action.type} is not enabled for this agent.`);
     return { decision: 'deny', reasons };
@@ -512,7 +364,7 @@ export function evaluateCandidate(
     if (!action.tregCredentialReady)
       return {
         decision: 'deny',
-        reasons: ['Configure a usable Treg key in Access or the deployment environment.'],
+        reasons: ['Connect a Treg key under Paid lookups on Abilities.'],
       };
   }
 
@@ -524,11 +376,6 @@ export function evaluateCandidate(
       outboundActions: ctx.usage.outboundActions,
     },
     month: ctx.usage.month,
-    // Tools inside an already admitted run do not open another concurrency slot.
-    activeRuns:
-      ctx.runId && (meteredLookup || action.type === KNOWLEDGE_SEARCH_TOOL || inRunTool)
-        ? 0
-        : ctx.usage.activeRuns,
   };
 
   if (!action.readOnly) {
@@ -551,11 +398,10 @@ export function evaluateCandidate(
     if (
       !options.skipApproval &&
       actionNeedsApproval({
-        actionType: action.type,
-        preliminary: action.preliminary,
+        actionType: grant,
         requiredByAdapter:
           action.requiresReview ||
-          (registered?.action.alwaysRequiresApproval && !action.routineAutomatic) ||
+          registered?.action.alwaysRequiresApproval ||
           (ctx.lifecycle === 'shadow' && registered?.action.reviewInShadow),
         approvalTools: ctx.approvalTools,
         approvalSpendCents: ctx.approvalSpendCents,
@@ -592,8 +438,8 @@ export function evaluateCandidate(
   }
 
   // load_skill and authorized MCP tools add neither inference requests nor spend —
-  // the stage reservation already covers them (and may exactly fill the spend cap).
-  const requestLimit = inRunTool
+  // the reservation for the model call already covers them (and may exactly fill the spend cap).
+  const requestLimit = unmetered
     ? checkRequestBudgets(snapshot, BigInt(0), 0, { checkSpend: false })
     : checkRequestBudgets(snapshot, BigInt(0), 1, { checkSpend: !meteredLookup });
   if (requestLimit) {
@@ -603,6 +449,24 @@ export function evaluateCandidate(
 
   reasons.push('Read-only tool permitted within budgets.');
   return { decision: 'allow', reasons };
+}
+
+/** Whether `token` still holds the session. Another worker taking over rotates it. */
+async function ownsSession(tx: Tx, agentId: string, id: string, token?: string) {
+  if (!token) return false;
+  const [owned] = await tx
+    .select({ id: agentSessions.id })
+    .from(agentSessions)
+    .where(
+      and(
+        eq(agentSessions.id, id),
+        eq(agentSessions.agentId, agentId),
+        eq(agentSessions.executionToken, token),
+        eq(agentSessions.status, 'awake'),
+      ),
+    )
+    .for('update');
+  return Boolean(owned);
 }
 
 /**
@@ -624,54 +488,20 @@ export async function authorizeAction(
         .where(eq(agents.id, ctx.agentId))
         .for('update')
     ).at(0);
-    const current = agent && (await loadPolicyContext(ctx.agentId, ctx.actor, ctx.runId, tx));
-    if (!current) throw new BudgetError('cancelled');
+    const current =
+      agent &&
+      (await loadPolicyContext(ctx.agentId, ctx.actor, { sessionId: ctx.session?.id, store: tx }));
+    const { session } = ctx;
     if (
-      action.toolTargetRunId &&
-      action.toolTargetRunId !== ctx.runId &&
-      !(
-        await tx
-          .select({ id: runs.id })
-          .from(runs)
-          .where(and(eq(runs.id, action.toolTargetRunId), eq(runs.agentId, ctx.agentId)))
-          .limit(1)
-      )[0]
+      !current ||
+      !session ||
+      !(await ownsSession(tx, ctx.agentId, session.id, action.executionToken))
     )
-      throw new Error('Invalid tool target.');
-
-    if (action.executionToken && ctx.runId) {
-      const query = tx
-        .select({ id: runs.id })
-        .from(runs)
-        .where(
-          and(
-            eq(runs.id, ctx.runId),
-            eq(runs.agentId, ctx.agentId),
-            eq(runs.executionToken, action.executionToken),
-            eq(runs.status, 'running'),
-            sql`${runs.expiresAt} > now()`,
-          ),
-        );
-      const storesInternalRecord =
-        action.type === MEMORY_CAPTURE ||
-        action.type === PEOPLE_INTRODUCE ||
-        isCommitmentTool(action.type);
-      const owned = (await (storesInternalRecord ? query.for('update') : query)).at(0);
-      if (!owned) throw new BudgetError('cancelled');
-      if (action.type === MEMORY_CAPTURE && memoryCaptureOrigin(current.runOrigin)) {
-        const sources = await tx
-          .select({ id: runMemoryEvidence.sourceId })
-          .from(runMemoryEvidence)
-          .where(
-            and(eq(runMemoryEvidence.agentId, ctx.agentId), eq(runMemoryEvidence.runId, owned.id)),
-          )
-          .limit(2);
-        current.hasMemoryEvidence = sources.length === 1;
-      }
-    }
+      throw new BudgetError('cancelled');
+    action = { ...action, grant: await xActionGrant(tx, ctx.agentId, action) };
     const recipients = action.recipients ?? [];
     const consentFailure =
-      action.readOnly || action.type === MEMORY_CAPTURE || isCommitmentTool(action.type)
+      action.readOnly || action.type === MEMORY_CAPTURE
         ? null
         : await recipientConsentFailure(
             tx,
@@ -681,6 +511,9 @@ export async function authorizeAction(
             current.consentRequiredTools,
             action.payload,
           );
+    const limitFailure = action.readOnly
+      ? null
+      : await postLimitRefusal(tx, current.agentId, action);
     const mcp = action.type.startsWith('mcp:') && action.readOnly ? action.mcp : undefined;
     const grant =
       mcp &&
@@ -712,7 +545,6 @@ export async function authorizeAction(
     );
     const skillAttached =
       action.type !== 'load_skill' ||
-      !ctx.runId ||
       (
         await tx
           .select({ id: skills.id })
@@ -726,59 +558,29 @@ export async function authorizeAction(
           )
           .limit(1)
       ).length > 0;
-    const routine = action.readOnly
-      ? {}
-      : await routineActionPolicy(tx, {
-          agentId: current.agentId,
-          type: action.type,
-          runId: current.runId,
-          targetRunId: action.toolTargetRunId,
-          payload: action.payload,
-          introductionWork: current.toolContext?.introductionWork,
-        });
-    if (routine.response)
-      action = {
-        ...action,
-        payload: { ...action.payload, routineResponseId: routine.response.sourceId },
-      };
     const evaluated = skillAttached
-      ? routine.error
-        ? { decision: 'deny' as const, reasons: [routine.error], violation: undefined }
-        : evaluateCandidate(
-            current,
-            {
-              ...action,
-              routineAutomatic: routine.automatic && current.lifecycle === 'live',
-              requiresReview: action.requiresReview || routine.requiresApproval,
-            },
-            consentFailure,
-            mcpGranted,
-          )
+      ? evaluateCandidate(current, action, consentFailure ?? limitFailure, mcpGranted)
       : {
           decision: 'deny' as const,
           reasons: ['Skill is no longer attached to this agent.'],
           violation: undefined,
         };
-    // An interactive proposal must never occupy a real recipient's delivery slot.
-    const intentKey =
-      action.toolTargetRunId &&
-      (current.runOrigin === 'admin_chat' ||
-        current.runOrigin === 'playground' ||
-        current.executionContext === 'replay')
-        ? ['preview', current.runId, action.idempotencyKey].join(':')
-        : action.idempotencyKey;
     const existing = (
       await tx
         .select()
         .from(actionIntents)
         .where(
-          and(eq(actionIntents.agentId, ctx.agentId), eq(actionIntents.idempotencyKey, intentKey)),
+          and(
+            eq(actionIntents.agentId, ctx.agentId),
+            eq(actionIntents.idempotencyKey, action.idempotencyKey),
+          ),
         )
         .limit(1)
         .for('update')
     ).at(0);
     // A refusal by policy, such as during a pause, holds only while its cause does. A person's
-    // decision and anything already handed to delivery stay final.
+    // decision and anything queued, sent or possibly sent stay final. A delivery that was blocked
+    // before it reached the provider has given up its key, so its target is found free here.
     const retry =
       existing?.decision === 'deny' &&
       evaluated.decision !== 'deny' &&
@@ -795,7 +597,7 @@ export async function authorizeAction(
         // Record the fresh policy outcome without rewriting the original human decision.
         await tx.insert(policyDecisions).values({
           agentId: current.agentId,
-          runId: current.runId,
+          sessionId: session.id,
           actionType: action.type,
           decision: evaluated.decision,
           reasons: evaluated.reasons,
@@ -818,7 +620,7 @@ export async function authorizeAction(
       if (!audit) {
         await tx.insert(policyDecisions).values({
           agentId: ctx.agentId,
-          runId: ctx.runId ?? null,
+          sessionId: session.id,
           actionType: action.type,
           decision: existing.decision,
           reasons: Array.isArray(existing.reasons) ? existing.reasons : [],
@@ -852,18 +654,15 @@ export async function authorizeAction(
         : null;
     const values = {
       agentId: ctx.agentId,
-      runId: ctx.runId ?? null,
+      sessionId: session.id,
+      callKey: action.callKey,
+      notBefore: action.notBefore,
       actionType: action.type,
       payload: action.payload ?? {},
       recipients,
       reviewStatus: evaluated.decision === 'needs-approval' ? ('pending' as const) : null,
       reviewExpiresAt,
-      toolTargetRunId: action.toolTargetRunId,
-      toolStage:
-        action.toolStage ??
-        modelToolStage.getStore() ??
-        (action.preliminary ? 'evaluator' : 'main'),
-      idempotencyKey: intentKey,
+      idempotencyKey: action.idempotencyKey,
       decision: evaluated.decision,
       reasons: evaluated.reasons,
     } satisfies typeof actionIntents.$inferInsert;
@@ -881,7 +680,7 @@ export async function authorizeAction(
 
     await tx.insert(policyDecisions).values({
       agentId: ctx.agentId,
-      runId: ctx.runId ?? null,
+      sessionId: session.id,
       actionType: action.type,
       decision: evaluated.decision,
       reasons: evaluated.reasons,
@@ -893,7 +692,6 @@ export async function authorizeAction(
       void notifyApprovalPending({
         intentId: intent.id,
         agentId: ctx.agentId,
-        runId: ctx.runId ?? null,
         actionType: action.type,
         reason: evaluated.reasons[0] ?? 'Approval required',
         createdAt: intent.createdAt,
@@ -910,34 +708,6 @@ export async function authorizeAction(
     };
   };
   return store ? authorize(store) : db().transaction(authorize);
-}
-
-/** Record a dispatch blocked after authorization, such as a concurrent budget reservation. */
-export async function recordBlockedDispatch(
-  ctx: PolicyContext,
-  actionType: string,
-  intentId: string,
-  error: BudgetError,
-): Promise<PolicyResult> {
-  const decision = 'deny';
-  const reasons = [error.message];
-  await db()
-    .insert(policyDecisions)
-    .values({
-      agentId: ctx.agentId,
-      runId: ctx.runId ?? null,
-      actionType,
-      decision,
-      reasons,
-      intentId,
-      actor: ctx.actor,
-    });
-  return {
-    decision,
-    reasons,
-    intentId,
-    violation: error.kind === 'cancelled' ? undefined : error.kind,
-  };
 }
 
 export async function recordRequestUsage(
@@ -967,15 +737,11 @@ export async function reserveRequestQuota(
   agentId: string,
   upperBoundMicros?: number,
   execution?: {
-    /** When set with token, reservation is scoped to an owned running simulation. */
-    runId?: string;
+    /** When set with token, reservation is scoped to a session this worker holds. */
+    sessionId?: string;
     token?: string;
     signal?: AbortSignal;
-    /** When set, reservation is idempotent per run+stage across queue retries. */
-    stage?: 'evaluator' | 'main';
     requiredTool?: string;
-    /** Commit a channel-specific dispatch marker atomically with a new request reservation. */
-    beforeReserve?: (tx: Tx) => Promise<void>;
     /**
      * Provider calls covered by this reservation (tool loops may issue several).
      * Defaults to 1. Request counters and request-cap checks use this value.
@@ -999,30 +765,12 @@ export async function reserveRequestQuota(
       ) {
         throw new BudgetError('cancelled');
       }
-      let runRow:
-        | {
-            id: string;
-            result: (typeof runs)['$inferSelect']['result'];
-          }
-        | undefined;
-      if (execution?.runId && execution.token) {
-        runRow = (
-          await tx
-            .select({ id: runs.id, result: runs.result })
-            .from(runs)
-            .where(
-              and(
-                eq(runs.id, execution.runId),
-                eq(runs.agentId, agentId),
-                eq(runs.status, 'running'),
-                eq(runs.executionToken, execution.token),
-                sql`${runs.expiresAt} > now()`,
-              ),
-            )
-            .for('update')
-        ).at(0);
-        if (!runRow) throw new BudgetError('cancelled');
-      }
+      if (
+        execution?.sessionId &&
+        (agent.lifecycle === 'paused' ||
+          !(await ownsSession(tx, agentId, execution.sessionId, execution.token)))
+      )
+        throw new BudgetError('cancelled');
       const budgets = parseBudgets(agent.budgets);
       const today = new Date().toISOString().slice(0, 10);
       const monthStart = `${today.slice(0, 7)}-01`;
@@ -1038,144 +786,33 @@ export async function reserveRequestQuota(
       if (upperBoundMicros === undefined && hasSpendCap(budgets))
         throw new BudgetError('unknown-price');
 
-      if (execution?.stage && runRow) {
-        const existing = runRow.result.quotaReservations?.find(
-          (entry) => entry.stage === execution.stage,
-        );
-        if (existing) {
-          // Settle against the original accounting day, not the retry's UTC date.
-          const periodStart = existing.periodStart;
-          const reservationMonthStart = `${periodStart.slice(0, 7)}-01`;
-          const reservationDay =
-            counters.find((row) => row.period === 'day' && row.periodStart === periodStart) ??
-            emptyUsage();
-          const reservationMonth =
-            counters.find(
-              (row) => row.period === 'month' && row.periodStart === reservationMonthStart,
-            ) ?? emptyUsage();
-          let reservedMicros = BigInt(existing.reservedMicros);
-          let reservedRequests = existing.reservedRequests ?? 1;
-          let reservation = existing;
-          const additionalSpend =
-            requestedMicros > reservedMicros ? requestedMicros - reservedMicros : BigInt(0);
-          const additionalRequests =
-            providerCalls > reservedRequests ? providerCalls - reservedRequests : 0;
-          if (additionalSpend > BigInt(0) || additionalRequests > 0) {
-            // Top up spend and/or request slots against the original accounting period.
-            // Request slots can grow when a retry attaches tools (e.g. skill load_skill).
-            for (const [reached, reservationKind, used, cap] of [
-              [
-                'daily-spend',
-                'daily-spend-reservation',
-                reservationDay.spendMicros,
-                budgets.dailySpendCents,
-              ],
-              [
-                'monthly-spend',
-                'monthly-spend-reservation',
-                reservationMonth.spendMicros,
-                budgets.monthlySpendCents,
-              ],
-            ] as const) {
-              if (cap === null || additionalSpend === BigInt(0)) continue;
-              const limit = BigInt(cap) * BigInt(10_000);
-              if (used >= limit) throw new BudgetError(reached);
-              if (used + additionalSpend > limit) throw new BudgetError(reservationKind);
-            }
-            if (additionalRequests > 0) {
-              if (reservationDay.requests + additionalRequests > budgets.dailyRequests) {
-                throw new BudgetError('daily-requests');
-              }
-              if (reservationMonth.requests + additionalRequests > budgets.monthlyRequests) {
-                throw new BudgetError('monthly-requests');
-              }
-            }
-            await recordRequestUsage(tx, agentId, periodStart, additionalSpend, additionalRequests);
-            reservedMicros = requestedMicros > reservedMicros ? requestedMicros : reservedMicros;
-            reservedRequests = Math.max(reservedRequests, providerCalls);
-            reservation = {
-              stage: execution.stage,
-              reservedMicros: reservedMicros.toString(),
-              reservedRequests,
-              periodStart,
-            };
-            const quotaReservations = [
-              ...(runRow.result.quotaReservations ?? []).filter(
-                (entry) => entry.stage !== execution.stage,
-              ),
-              reservation,
-            ];
-            await tx
-              .update(runs)
-              .set({ result: { ...runRow.result, quotaReservations } })
-              .where(eq(runs.id, runRow.id));
-          }
-          return {
-            today: periodStart,
-            reservedMicros,
-            reservedRequests,
-            reservation,
-            reused: true as const,
-          };
-        }
-      }
-
       const violation = checkRequestBudgets(
-        { budgets, day, month, activeRuns: 0 },
+        { budgets, day, month },
         requestedMicros,
         providerCalls,
       );
       if (violation) throw new BudgetError(violation);
-      await execution?.beforeReserve?.(tx);
       await recordRequestUsage(tx, agentId, today, requestedMicros, providerCalls);
-      const reservation =
-        execution?.stage !== undefined
-          ? {
-              stage: execution.stage,
-              reservedMicros: requestedMicros.toString(),
-              reservedRequests: providerCalls,
-              periodStart: today,
-            }
-          : undefined;
-      if (runRow && reservation) {
-        const quotaReservations = [...(runRow.result.quotaReservations ?? []), reservation];
-        await tx
-          .update(runs)
-          .set({ result: { ...runRow.result, quotaReservations } })
-          .where(eq(runs.id, runRow.id));
-      }
-      return {
-        today,
-        reservedMicros: requestedMicros,
-        reservedRequests: providerCalls,
-        reservation,
-        reused: false as const,
-      };
+      return { today, reservedMicros: requestedMicros, reservedRequests: providerCalls };
     }),
   );
 
   // Keep the full reservation after ambiguous failures or missing costs. Settlement is attempted
   // once per dispatch, so a connection loss during commit cannot double-apply the adjustment.
-  return Object.assign(
-    async (billedMicros: number, actualProviderCalls?: number) => {
-      const spendAdjustment = BigInt(billedMicros) - outcome.reservedMicros;
-      // Release unused request slots once the generation-step count is known.
-      const requestAdjustment =
-        actualProviderCalls === undefined
-          ? 0
-          : Math.max(0, actualProviderCalls) - outcome.reservedRequests;
-      if (spendAdjustment !== BigInt(0) || requestAdjustment !== 0) {
-        await db().transaction((tx) =>
-          recordRequestUsage(tx, agentId, outcome.today, spendAdjustment, requestAdjustment),
-        );
-      }
-    },
-    {
-      reservation: outcome.reservation,
-      reused: outcome.reused,
-      reservedMicros: outcome.reservedMicros,
-    },
-  );
+  const settle = async (billedMicros: number, actualProviderCalls?: number) => {
+    const spendAdjustment = BigInt(billedMicros) - outcome.reservedMicros;
+    // Release unused request slots once the generation-step count is known.
+    const requestAdjustment =
+      actualProviderCalls === undefined
+        ? 0
+        : Math.max(0, actualProviderCalls) - outcome.reservedRequests;
+    if (spendAdjustment !== BigInt(0) || requestAdjustment !== 0) {
+      await db().transaction((tx) =>
+        recordRequestUsage(tx, agentId, outcome.today, spendAdjustment, requestAdjustment),
+      );
+    }
+  };
+  return Object.assign(settle, { reservedMicros: outcome.reservedMicros });
 }
 
 /** Pure evaluation helper for unit tests without persistence. */
@@ -1184,7 +821,6 @@ export function evaluateActionForTest(
     PolicyContext,
     | 'actor'
     | 'agentId'
-    | 'runId'
     | 'usage'
     | 'approvalTools'
     | 'approvalSpendCents'
@@ -1206,7 +842,6 @@ export function evaluateActionForTest(
     {
       actor: 'test',
       agentId: '00000000-0000-0000-0000-000000000000',
-      runId: null,
       executionContext: ctx.executionContext ?? 'standard',
       approvalTools: ctx.approvalTools ?? [],
       approvalSpendCents: ctx.approvalSpendCents ?? null,
@@ -1215,7 +850,6 @@ export function evaluateActionForTest(
       usage: ctx.usage ?? {
         ...emptyUsage(),
         month: emptyUsage(),
-        activeRuns: 0,
       },
       ...ctx,
     },

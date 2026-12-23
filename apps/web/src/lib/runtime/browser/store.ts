@@ -63,10 +63,6 @@ export async function openBrowserProfile(agentId: string) {
   };
 }
 
-export async function loadBrowserProfile(agentId: string) {
-  return (await openBrowserProfile(agentId)).state;
-}
-
 /** The agent's sites: the built-in ones, the domains an administrator added, and open web. */
 export async function loadAgentBrowserSites(
   agentId: string,
@@ -197,6 +193,13 @@ export async function forgetSiteInProfile(tx: Tx, agentId: string, site: Browser
       target: browserProfiles.agentId,
       set: { encryptedState, generation, siteResets, updatedAt: new Date() },
     });
+}
+
+export async function loadBrowserAccounts(agentId: string) {
+  return db()
+    .select({ site: browserAccounts.site })
+    .from(browserAccounts)
+    .where(eq(browserAccounts.agentId, agentId));
 }
 
 export async function loadBrowserAccount(agentId: string, site: BrowserSiteKey) {

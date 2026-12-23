@@ -53,13 +53,15 @@ afterAll(async () => {
 });
 
 async function agentNow() {
-  const [agent] = await sql`SELECT enabled_tools FROM agents WHERE id=${agentId}`;
-  const [latest] = await sql`SELECT version, config FROM agent_configurations
+  const [agent] = await sql`SELECT enabled_tools, approval_tools FROM agents WHERE id=${agentId}`;
+  const [latest] = await sql`SELECT version, config, approval_settings FROM agent_configurations
     WHERE agent_id=${agentId} ORDER BY version DESC LIMIT 1`;
   return {
     tools: agent!.enabled_tools as string[],
+    asks: agent!.approval_tools as string[],
     version: latest!.version as number,
-    routines: latest!.config.routines as Record<string, { mode?: string }>,
+    config: latest!.config,
+    saved: latest!.approval_settings?.approvalTools as string[] | undefined,
   };
 }
 
@@ -71,18 +73,19 @@ async function save(routineId: string, choice: string, fields: Record<string, st
     version: String(version),
     routineId,
     choice,
-    mode: 'automatic',
-    delaySeconds: '60',
-    intervalMinutes: '15',
-    intervalHours: '24',
+    timeZone: 'UTC',
+    responseDelaySeconds: '60',
+    quietStart: '',
+    quietEnd: '',
+    maxPostsPerDay: '',
+    postSpacingHours: '',
     publishingInstructions: '',
     strategy: '',
     cleanup: '',
     target: '100',
     cap: '200',
     xSearchQuerySettings: query,
-    xDiscoveryFilters: '{}',
-    xDiscoveryMaxPostsPerPoll: '10',
+    xDiscoveryPaused: 'false',
     ...fields,
   };
   for (const [name, value] of Object.entries(values)) form.set(name, value);
@@ -93,31 +96,44 @@ async function save(routineId: string, choice: string, fields: Record<string, st
 const chosen = { chosen: 'on' };
 
 test('changing a setting never gives permission to send', async () => {
-  await save('x.discovery', 'auto', { intervalMinutes: '30' });
-  await save('x.public-replies', 'auto');
-  await save('x.publication', 'auto');
-  expect((await agentNow()).tools).toEqual([]);
+  await save('x.discovery', 'auto');
+  await save('x.public-replies', 'auto', { responseDelaySeconds: '120' });
+  await save('x.publication', 'auto', { maxPostsPerDay: '2', postSpacingHours: '4' });
+  const { tools, config } = await agentNow();
+  expect(tools).toEqual([]);
+  expect(config.limits).toMatchObject({
+    responseDelaySeconds: 60,
+    maxPostsPerDay: 2,
+    postSpacingHours: 4,
+  });
 });
 
-test('allowing one reply routine makes the other one ask first', async () => {
+test('each kind of reply is allowed and reviewed by its own choice', async () => {
   await save('x.public-replies', 'ask', chosen);
-  const { tools, routines } = await agentNow();
-  expect(tools).toEqual(['x.reply']);
-  expect(routines['x.public-replies']?.mode).toBe('approval');
-  expect(routines['x.discovery']?.mode).toBe('approval');
-  // Once both may reply, each choice stands on its own.
+  let now = await agentNow();
+  expect(now.tools).toEqual(['x.reply']);
+  expect(now.asks).toContain('x.reply');
+  expect(now.saved).toEqual(now.asks);
   await save('x.discovery', 'auto', chosen);
-  await save('x.public-replies', 'ask', chosen);
-  expect((await agentNow()).routines['x.discovery']?.mode).toBe('automatic');
+  now = await agentNow();
+  expect(now.tools.toSorted()).toEqual(['x.engage', 'x.reply']);
+  expect(now.asks).toContain('x.reply');
+  expect(now.asks).not.toContain('x.engage');
 });
 
-test('switching off the last routine that needs a permission takes it back', async () => {
+test('switching off or only reading takes the permission back', async () => {
   await save('x.public-replies', 'ask', chosen);
   await save('x.discovery', 'ask', chosen);
+  await save('x.public-replies', 'read', chosen);
+  let now = await agentNow();
+  expect(now.tools).toEqual(['x.engage']);
+  expect(now.config.routines['x.public-replies'].enabled).toBe(true);
   await save('x.public-replies', 'off', chosen);
-  expect((await agentNow()).tools).toEqual(['x.reply']);
-  await save('x.discovery', 'read', chosen);
-  expect((await agentNow()).tools).toEqual([]);
+  await save('x.discovery', 'off', chosen);
+  now = await agentNow();
+  expect(now.tools).toEqual([]);
+  expect(now.config.routines['x.public-replies'].enabled).toBe(false);
+  expect(now.config.xDiscoveryPaused).toBe(true);
   await save('x.publication', 'ask', chosen);
   expect((await agentNow()).tools).toEqual(['x.post']);
   await save('x.publication', 'off', chosen);
@@ -133,7 +149,7 @@ test('a version that is not running gives no permission to the one that is', asy
 
 test('changing the pace of direct messages does not switch them back on', async () => {
   await sql`UPDATE x_reply_credentials SET dm_enabled_at=NULL WHERE agent_id=${agentId}`;
-  await save('x_dm.inbox', 'auto', { delaySeconds: '120' });
+  await save('x_dm.inbox', 'auto', { responseDelaySeconds: '120' });
   const [connection] =
     await sql`SELECT dm_enabled_at FROM x_reply_credentials WHERE agent_id=${agentId}`;
   expect(connection!.dm_enabled_at).toBeNull();
@@ -149,14 +165,14 @@ test('following starts with both suggestions and keeps a deliberate no', async (
   expect((await agentNow()).tools).toEqual(['x.unfollow']);
 });
 
-test('saving public facts leaves the planned post where it is', async () => {
+test('saving public facts leaves the reminder to post where it is', async () => {
   const at = new Date(Date.now() + 600_000);
-  const [job] = await sql`INSERT INTO jobs(type,payload,status,available_at,idempotency_key)
-    VALUES('x.publication.opportunity',${sql.json({ agentId, connectionId })},'pending',${at},
-      ${`x.publication.opportunity:${agentId}:${connectionId}`}) RETURNING id`;
+  const [schedule] =
+    await sql`INSERT INTO agent_schedules(agent_id,owner,routine_id,text,next_at,created_by)
+    VALUES(${agentId},'administrator','x.publication','Write a post.',${at},${actor}) RETURNING id`;
   expect(
     await saveXPublicMaterial(actor, agentId, connectionId, 'We launch in May.'),
   ).toHaveProperty('message');
-  const [after] = await sql`SELECT status, available_at FROM jobs WHERE id=${job!.id}`;
-  expect(after).toEqual({ status: 'pending', available_at: at });
+  const [after] = await sql`SELECT next_at FROM agent_schedules WHERE id=${schedule!.id}`;
+  expect(after!.next_at).toEqual(at);
 });

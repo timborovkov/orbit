@@ -2,8 +2,7 @@
 
 import { useState } from 'react';
 
-import { saveAgentBudgets } from '@/actions/lifecycle';
-import { WorkspaceForm } from '@/app/workspace-form';
+import { MoreOptions } from '@/app/more-options';
 import { Field, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -16,7 +15,6 @@ import {
 } from '@/lib/budget-money';
 import type { budgetFields } from '@/lib/budgets';
 import { type AgentBudgets, budgetNoCapAriaLabel } from '@/lib/budgets';
-import { cn } from '@/lib/utils';
 
 export interface BudgetUsageView {
   day: { spendMicros: bigint; requests: number; outboundActions: number; xReads: number };
@@ -48,55 +46,29 @@ function usageLine(
       return `${usage.month.outboundActions} used of ${budgets.monthlyOutboundActions} this month`;
     case 'dailyXReads':
       return `${usage.day.xReads} used of ${budgets.dailyXReads} today`;
-    case 'maxConcurrentRuns':
-      return `${usage.activeRuns} now, of ${budgets.maxConcurrentRuns}`;
     default:
       return null;
   }
 }
 
-const moreLimits = [
-  {
-    id: 'requests',
-    title: 'Thinking',
-    description: 'How often it may use its AI model.',
-    keys: ['dailyRequests', 'monthlyRequests'],
-  },
-  {
-    id: 'outbound',
-    title: 'Sending',
-    description: 'How many messages, posts and other actions may leave Orbit.',
-    keys: ['dailyOutboundActions', 'monthlyOutboundActions'],
-  },
-  {
-    id: 'x-reads',
-    title: 'Searching X',
-    description: 'X charges for every post it returns. Searching stops for the day at this number.',
-    keys: ['dailyXReads'],
-  },
-  {
-    id: 'run',
-    title: 'Each piece of work',
-    description: 'Stops one conversation or task from taking over. Work waiting for you counts.',
-    keys: ['maxConcurrentRuns', 'maxToolStepsPerRun', 'runDeadlineSeconds'],
-  },
+const quotas = [
+  'dailyRequests',
+  'monthlyRequests',
+  'dailyOutboundActions',
+  'monthlyOutboundActions',
+  'dailyXReads',
 ] as const;
 
-const fieldMeta: Record<
-  (typeof budgetFields)[number]['key'],
-  { shortLabel: string; suffix?: string; min: number }
-> = {
-  dailySpendCents: { shortLabel: 'Per day', suffix: '$', min: 0 },
-  monthlySpendCents: { shortLabel: 'Per month', suffix: '$', min: 0 },
-  dailyRequests: { shortLabel: 'AI calls per day', min: 0 },
-  monthlyRequests: { shortLabel: 'AI calls per month', min: 0 },
-  dailyOutboundActions: { shortLabel: 'Sent per day', min: 0 },
-  monthlyOutboundActions: { shortLabel: 'Sent per month', min: 0 },
-  maxConcurrentRuns: { shortLabel: 'At the same time', min: 1 },
-  maxToolStepsPerRun: { shortLabel: 'Steps, at most', min: 1 },
-  runDeadlineSeconds: { shortLabel: 'Seconds, at most', min: 30 },
-  dailyXReads: { shortLabel: 'Posts read per day', min: 0 },
-};
+const fieldMeta: Record<(typeof budgetFields)[number]['key'], { shortLabel: string; min: number }> =
+  {
+    dailySpendCents: { shortLabel: 'A day, in dollars', min: 0 },
+    monthlySpendCents: { shortLabel: 'A month, in dollars', min: 0 },
+    dailyRequests: { shortLabel: 'AI calls a day', min: 0 },
+    monthlyRequests: { shortLabel: 'AI calls a month', min: 0 },
+    dailyOutboundActions: { shortLabel: 'Sent or published a day', min: 0 },
+    monthlyOutboundActions: { shortLabel: 'Sent or published a month', min: 0 },
+    dailyXReads: { shortLabel: 'Posts and profiles read on X a day', min: 0 },
+  };
 
 function BudgetUsage({ id, text }: { id?: string; text: string | null }) {
   if (!text || !id) return null;
@@ -123,12 +95,10 @@ function SpendCapField({
   const inputId = `budget-${spendFields.dollars}`;
   const usageId = used ? `${inputId}-usage` : undefined;
   return (
-    <Field className="budget-field gap-2">
+    <Field className="budget-field">
       <div className="budget-field-heading">
-        <FieldLabel htmlFor={inputId} className="budget-field-label">
-          {meta.shortLabel}
-        </FieldLabel>
-        <div className="budget-unlimited gap-2">
+        <FieldLabel htmlFor={inputId}>{meta.shortLabel}</FieldLabel>
+        <div className="budget-unlimited">
           <Label htmlFor={`${inputId}-unlimited`}>No limit</Label>
           <Switch
             id={`${inputId}-unlimited`}
@@ -139,22 +109,18 @@ function SpendCapField({
           {unlimited ? <input type="hidden" name={spendFields.unlimited} value="on" /> : null}
         </div>
       </div>
-      <div className={cn('budget-input-wrap', 'has-suffix')}>
-        <Input
-          id={inputId}
-          name={spendFields.dollars}
-          type="number"
-          inputMode="decimal"
-          min={meta.min}
-          step="0.01"
-          defaultValue={centsToDollarsInput(budgets[fieldKey])}
-          required={!unlimited}
-          disabled={unlimited}
-          aria-describedby={usageId}
-          className="m-0"
-        />
-        <span className="budget-suffix">$</span>
-      </div>
+      <Input
+        id={inputId}
+        name={spendFields.dollars}
+        type="number"
+        inputMode="decimal"
+        min={meta.min}
+        step="0.01"
+        defaultValue={centsToDollarsInput(budgets[fieldKey])}
+        required={!unlimited}
+        disabled={unlimited}
+        aria-describedby={usageId}
+      />
       <BudgetUsage id={usageId} text={used} />
     </Field>
   );
@@ -174,32 +140,25 @@ function QuotaField({
   const inputId = `budget-${fieldKey}`;
   const usageId = used ? `${inputId}-usage` : undefined;
   return (
-    <Field className="budget-field gap-2">
-      <div className="budget-field-heading">
-        <FieldLabel htmlFor={inputId} className="budget-field-label">
-          {meta.shortLabel}
-        </FieldLabel>
-      </div>
-      <div className={cn('budget-input-wrap', meta.suffix && 'has-suffix')}>
-        <Input
-          id={inputId}
-          name={fieldKey}
-          type="number"
-          inputMode="numeric"
-          min={meta.min}
-          defaultValue={budgets[fieldKey]}
-          required
-          aria-describedby={usageId}
-          className="m-0"
-        />
-        {meta.suffix ? <span className="budget-suffix">{meta.suffix}</span> : null}
-      </div>
+    <Field className="budget-field">
+      <FieldLabel htmlFor={inputId}>{meta.shortLabel}</FieldLabel>
+      <Input
+        id={inputId}
+        name={fieldKey}
+        type="number"
+        inputMode="numeric"
+        min={meta.min}
+        defaultValue={budgets[fieldKey]}
+        required
+        aria-describedby={usageId}
+      />
       <BudgetUsage id={usageId} text={used} />
     </Field>
   );
 }
 
-export function BudgetSettings({
+/** Every limit there is, so saving never leaves one out. The rarer ones are folded away. */
+export function BudgetFields({
   agentId,
   budgets,
   usage,
@@ -209,38 +168,16 @@ export function BudgetSettings({
   usage: BudgetUsageView;
 }) {
   return (
-    <section id="budgets" className="access-workbench">
-      <div className="editor-section-heading">
-        <h2>Spending limits</h2>
-        <p className="muted">
-          At a limit the agent stops until the next day or month, counted in UTC. Costs that are not
-          confirmed yet are included.
-        </p>
-      </div>
-      <WorkspaceForm action={saveAgentBudgets} label="Save limits" saveState>
-        <input type="hidden" name="agentId" value={agentId} />
-        <div className="budget-spend">
-          {(['dailySpendCents', 'monthlySpendCents'] as const).map((key) => (
-            <SpendCapField key={key} fieldKey={key} budgets={budgets} usage={usage} />
-          ))}
-        </div>
-        <details className="form-disclosure">
-          <summary>More limits: AI calls, sending, X searches</summary>
-          <div className="form-disclosure-body budget-groups">
-            {moreLimits.map((group) => (
-              <section key={group.id} aria-labelledby={`budget-${group.id}-title`}>
-                <h3 id={`budget-${group.id}-title`}>{group.title}</h3>
-                <p className="muted">{group.description}</p>
-                <div className="budget-card-grid">
-                  {group.keys.map((key) => (
-                    <QuotaField key={key} fieldKey={key} budgets={budgets} usage={usage} />
-                  ))}
-                </div>
-              </section>
-            ))}
-          </div>
-        </details>
-      </WorkspaceForm>
-    </section>
+    <>
+      <input type="hidden" name="agentId" value={agentId} />
+      {(['dailySpendCents', 'monthlySpendCents'] as const).map((key) => (
+        <SpendCapField key={key} fieldKey={key} budgets={budgets} usage={usage} />
+      ))}
+      <MoreOptions>
+        {quotas.map((key) => (
+          <QuotaField key={key} fieldKey={key} budgets={budgets} usage={usage} />
+        ))}
+      </MoreOptions>
+    </>
   );
 }

@@ -3,6 +3,7 @@ import type { Browser, BrowserContext, Page, Request, Response, Route } from 'pl
 
 import {
   type BrowserSiteId,
+  browserSiteIds,
   type BrowserSiteRules,
   browserSites,
   isAccountWrite,
@@ -52,7 +53,7 @@ export class BrowserSessionError extends Error {}
 
 export class BrowserBusyError extends BrowserSessionError {
   constructor() {
-    super('The agent’s browser is busy with other work. Try later.');
+    super('The browser is busy with other work. Try later.');
   }
 }
 
@@ -66,7 +67,14 @@ export class BrowserPageError extends BrowserSessionError {
   }
 }
 
-export type PageElement = { ref: number; role: string; label: string; testId?: string };
+export type PageElement = {
+  ref: number;
+  role: string;
+  label: string;
+  testId?: string;
+  /** Where a link leads, unless its address is too long to be of use. */
+  href?: string;
+};
 export type ObservedSitePost = {
   id: string;
   url: string;
@@ -79,7 +87,9 @@ export type PageObservation = {
   url: string;
   title: string;
   elements: PageElement[];
+  /** The beginning of the page's text; `readText` gives the rest. */
   text: string;
+  textLength?: number;
   posts: ObservedSitePost[];
   challenge: boolean;
   /** The site's signed-in cookie is present, for sites that have a known one. */
@@ -89,11 +99,15 @@ export type PageObservation = {
 const viewport = browserViewport;
 let shared: Promise<Browser> | undefined;
 let active = 0;
+let browsing = 0;
 const waiting: (() => void)[] = [];
 
+/** One for each agent session the worker runs at once, and one for approved actions. */
+const DEFAULT_MAX_SESSIONS = 4;
+
 function maxSessions() {
-  const value = Number(process.env.BROWSER_MAX_SESSIONS ?? 2);
-  return Number.isInteger(value) && value > 0 && value <= 16 ? value : 2;
+  const value = Number(process.env.BROWSER_MAX_SESSIONS || DEFAULT_MAX_SESSIONS);
+  return Number.isInteger(value) && value > 0 && value <= 16 ? value : DEFAULT_MAX_SESSIONS;
 }
 
 /**
@@ -135,20 +149,32 @@ async function browser() {
       ],
     }),
   );
-  const instance = await shared.catch((error: unknown) => {
-    shared = undefined;
+  // Several sessions may find the same browser gone. Only the first replaces it.
+  const launched = shared;
+  const instance = await launched.catch((error: unknown) => {
+    if (shared === launched) shared = undefined;
     throw error;
   });
   if (!instance.isConnected()) {
-    shared = undefined;
+    if (shared === launched) shared = undefined;
     return browser();
   }
   return instance;
 }
 
-async function slot(signal: AbortSignal) {
-  while (active >= maxSessions()) {
+/** How long a new tab may take to show its page. */
+const NEW_TAB_MS = 15_000;
+
+/** How long browsing waits for a slot before the agent goes on with something else. */
+const SLOT_WAIT_MS = 60_000;
+
+/** Browsing never takes the last slot of several, so that an approved action need not wait for it. */
+async function slot(signal: AbortSignal, purpose: BrowserPurpose) {
+  const task = purpose === 'task';
+  const deadline = Date.now() + SLOT_WAIT_MS;
+  while (active >= maxSessions() || (task && browsing >= Math.max(1, maxSessions() - 1))) {
     signal.throwIfAborted();
+    if (task && Date.now() > deadline) throw new BrowserBusyError();
     await new Promise<void>((resolve) => {
       const timer = setTimeout(() => {
         // Poll again without leaving a stale waiter for releaseSlot to wake.
@@ -164,6 +190,7 @@ async function slot(signal: AbortSignal) {
     });
   }
   active++;
+  if (task) browsing++;
 }
 
 /** A hung page can keep Chromium from answering, so shutdown waits for sessions only this long. */
@@ -190,8 +217,9 @@ export async function closeBrowser() {
   closeBrowserDisplay();
 }
 
-function releaseSlot() {
+function releaseSlot(purpose: BrowserPurpose) {
   active = Math.max(0, active - 1);
+  if (purpose === 'task') browsing = Math.max(0, browsing - 1);
   waiting.shift()?.();
 }
 
@@ -237,7 +265,8 @@ export async function browserRequestAllowed(value: string, signal: AbortSignal) 
 const observeScript = () => {
   const selector =
     'a[href],button,input:not([type=hidden]),textarea,select,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[role=textbox],[role=searchbox],[contenteditable=true]';
-  const elements: { ref: number; role: string; label: string; testId?: string }[] = [];
+  const elements: { ref: number; role: string; label: string; testId?: string; href?: string }[] =
+    [];
   let ref = 0;
   // Reddit renders its controls inside open shadow roots, which querySelectorAll does not enter.
   const nodes: HTMLElement[] = [];
@@ -255,9 +284,10 @@ const observeScript = () => {
       continue;
     if (elements.length >= 90) continue;
     const input = node as HTMLInputElement;
-    const label = (
+    const list = node instanceof HTMLSelectElement ? node : undefined;
+    const named = (
       node.getAttribute('aria-label') ||
-      node.innerText ||
+      (list ? list.labels[0]?.innerText || list.name : node.innerText) ||
       input.placeholder ||
       node.getAttribute('title') ||
       (input.type === 'submit' ? input.value : '') ||
@@ -266,6 +296,20 @@ const observeScript = () => {
       .replace(/\s+/g, ' ')
       .trim()
       .slice(0, 120);
+    const options = Array.from(list?.options ?? [], (option) => option.label.trim());
+    const label = list
+      ? `${named}, set to "${list.selectedOptions[0]?.label.trim() ?? ''}", options: ${options.join(' | ')}`.slice(
+          0,
+          600,
+        )
+      : named;
+    const link = node instanceof HTMLAnchorElement ? URL.parse(node.href) : null;
+    const href =
+      link && /^https?:$/.test(link.protocol)
+        ? link.origin === location.origin
+          ? link.pathname + link.search
+          : link.href
+        : '';
     const role =
       node.getAttribute('role') ||
       (node.tagName === 'A'
@@ -276,7 +320,13 @@ const observeScript = () => {
     ref++;
     node.setAttribute('data-orbit-ref', String(ref));
     const testId = node.getAttribute('data-testid') ?? undefined;
-    elements.push({ ref, role, label, ...(testId ? { testId } : {}) });
+    elements.push({
+      ref,
+      role,
+      label,
+      ...(testId ? { testId } : {}),
+      ...(href && href.length <= 200 ? { href } : {}),
+    });
   }
   const posts: {
     id: string;
@@ -383,11 +433,13 @@ const observeScript = () => {
       'iframe[src*="recaptcha"],iframe[src*="hcaptcha"],iframe[src*="arkoselabs"],iframe[src*="funcaptcha"],iframe[src*="challenges.cloudflare"],#arkose_iframe',
     ),
   );
+  const text = (document.body?.innerText ?? '').replace(/\n{3,}/g, '\n\n');
   return {
     url: location.href,
     title: document.title,
     elements,
-    text: (document.body?.innerText ?? '').replace(/\n{3,}/g, '\n\n').slice(0, 6000),
+    text: text.slice(0, 6000),
+    textLength: text.length,
     posts,
     challenge,
   };
@@ -549,6 +601,19 @@ function graphQLRead(request: Request) {
   );
 }
 
+/** Keys the agent may press; arrows move through suggestions. */
+export const browserKeys = ['Enter', 'Escape', 'Tab', 'ArrowDown', 'ArrowUp'] as const;
+type BrowserKey = (typeof browserKeys)[number];
+
+/** The frame a request comes from, or undefined while its tab is still opening. */
+function frameOf(request: Request) {
+  try {
+    return request.frame();
+  } catch {
+    return undefined;
+  }
+}
+
 async function stopSignals(agentId: string) {
   const [[control], [agent]] = await Promise.all([
     db().select({ paused: controls.paused }).from(controls).where(eq(controls.id, 1)),
@@ -582,8 +647,12 @@ async function sessionScope(agentId: string, site: BrowserSiteRules) {
  * applies the guards for its purpose: browsing never publishes, a submission publishes once.
  */
 export class BrowserSession {
-  readonly page: Page;
   private step = 0;
+  /** A tab the page is opening, which the session goes on in. */
+  private openingTab?: Promise<unknown>;
+  /** The check of the page load a click started, which can outlast the click. */
+  private navigating?: Promise<unknown>;
+  private readonly firstTab: Page;
   private publishes = 0;
   /** While the agent logs in, control guards follow log-in rules; network guards do not change. */
   private loggingIn = false;
@@ -598,6 +667,8 @@ export class BrowserSession {
   /** Changes refused during the current input, and why. */
   private blockedWrites = 0;
   private budgetReason = '';
+  /** Why the last input could not open the page it leads to. */
+  private refusedLoad?: string;
   /** Closes the session when outbound actions are paused or the agent is paused or stopped. */
   private stopWatch?: ReturnType<typeof setInterval>;
   /** Ask first: the form the approved control submits, when it has one. */
@@ -621,7 +692,10 @@ export class BrowserSession {
     readonly sessionId: string,
     private readonly context: BrowserContext,
     page: Page,
-    private readonly owner: { runId?: string | null; intentId?: string | null },
+    private readonly owner: {
+      agentSessionId?: string;
+      intentId?: string | null;
+    },
     private readonly signal: AbortSignal,
     private readonly lease: { renew: ReturnType<typeof setInterval> },
     /** The profile generation this session loaded; saving drops sites reset since. */
@@ -638,10 +712,19 @@ export class BrowserSession {
     private readonly submission?: BrowserSubmitPlan,
     private readonly mayWrite = false,
   ) {
-    this.page = page;
-    this.view = new BrowserView(context, page, purpose === 'takeover', () =>
-      notifyWatchers(agentId),
+    this.firstTab = page;
+    this.view = new BrowserView(
+      context,
+      page,
+      purpose === 'takeover' || purpose === 'task',
+      purpose === 'takeover',
+      () => notifyWatchers(agentId),
     );
+  }
+
+  /** The page the session works on: the newest tab while browsing. */
+  get page() {
+    return this.view.current;
   }
 
   static async open(options: {
@@ -650,14 +733,14 @@ export class BrowserSession {
     purpose: BrowserPurpose;
     holder: string;
     signal: AbortSignal;
-    runId?: string | null;
+    agentSessionId?: string;
     intentId?: string | null;
     waitMs?: number;
     /** Submit mode: the approved action. Only a request for this target is published. */
     submission?: BrowserSubmitPlan;
     /**
-     * Whether full control may change the site in this session: the agent is live, the run is
-     * a real one and outbound actions are not paused. Otherwise the session only reads.
+     * Whether full control may change the site in this session: the agent is live, the work is
+     * not a test and outbound actions are not paused. Otherwise the session only reads.
      */
     mayWrite?: boolean;
   }) {
@@ -681,7 +764,7 @@ export class BrowserSession {
       }, 30_000),
     };
     let context: BrowserContext | undefined;
-    await slot(signal).catch(async (error: unknown) => {
+    await slot(signal, purpose).catch(async (error: unknown) => {
       clearInterval(lease.renew);
       await releaseBrowserLease(agentId, sessionId);
       throw error;
@@ -708,7 +791,10 @@ export class BrowserSession {
         sessionId,
         context,
         page,
-        { runId: options.runId, intentId: options.intentId },
+        {
+          agentSessionId: options.agentSessionId,
+          intentId: options.intentId,
+        },
         signal,
         lease,
         generation,
@@ -720,6 +806,7 @@ export class BrowserSession {
       await context.route('**/*', (route) => opened.guard(route));
       context.on('response', (response) => void opened.noteRecipient(response.url(), response));
       page.on('download', (download) => void download.cancel());
+      context.on('page', (tab) => tab.on('download', (download) => void download.cancel()));
       await opened.view.prepare();
       open.set(agentId, opened);
       notifyWatchers(agentId);
@@ -736,26 +823,57 @@ export class BrowserSession {
     } catch (error) {
       clearInterval(lease.renew);
       await context?.close().catch(() => undefined);
-      releaseSlot();
+      releaseSlot(purpose);
       await releaseBrowserLease(agentId, sessionId);
       throw error;
     }
   }
 
-  private async guard(route: Route) {
+  private guard(route: Route) {
+    const decided = this.decide(route);
+    if (route.request().isNavigationRequest()) this.navigating = decided.catch(() => undefined);
+    return decided;
+  }
+
+  private async decide(route: Route) {
     const request = route.request();
     const url = request.url();
-    if (!(await browserRequestAllowed(url, this.signal).catch(() => false)))
-      return route.abort('blockedbyclient');
-    if (this.purpose === 'takeover') return route.continue();
+    const allowed = await browserRequestAllowed(url, this.signal).catch(() => false);
+    if (this.purpose === 'takeover')
+      return allowed ? route.continue() : route.abort('blockedbyclient');
     const method = request.method();
     const write = isWriteMethod(method);
     const navigation = request.isNavigationRequest();
-    const pageLoad = navigation && request.frame() === this.page.mainFrame();
+    const frame = frameOf(request);
+    // The first load of a new tab has no frame yet.
+    const pageLoad = navigation && !frame?.parentFrame();
+    const refuse = () => {
+      if (!pageLoad) return route.abort('blockedbyclient');
+      this.refusedLoad = write
+        ? 'That sends something to the site, which is blocked here. The page stays as it was.'
+        : `That leads to ${URL.parse(url)?.hostname ?? 'a page'}, which cannot be opened from here. The page stays as it was.`;
+      // Any other refusal would replace the page with Chromium's error page.
+      return route.abort('aborted');
+    };
+    if (!allowed) return refuse();
     // The profile holds every site's cookies, so other sites are neither opened, in any frame,
     // nor written to.
-    if ((navigation || write) && this.isOtherSite(url)) return route.abort('blockedbyclient');
-    if (pageLoad && !this.mayOpen(url)) return route.abort('blockedbyclient');
+    if ((navigation || write) && this.isOtherSite(url)) return refuse();
+    if (pageLoad && !this.mayOpen(url)) return refuse();
+    if (
+      pageLoad &&
+      this.purpose === 'task' &&
+      (!frame || (frame.url() === 'about:blank' && frame.page() !== this.firstTab))
+    )
+      this.openingTab = (
+        frame
+          ? Promise.resolve(frame.page())
+          : this.context.waitForEvent('page', { timeout: NEW_TAB_MS })
+      )
+        .then((tab) =>
+          tab.waitForURL(/^https?:/, { waitUntil: 'domcontentloaded', timeout: NEW_TAB_MS }),
+        )
+        .catch(() => undefined);
     if (this.site.builtIn) {
       const id = this.site.key as BrowserSiteId;
       if (isPublishRequest(id, url, method)) {
@@ -770,7 +888,7 @@ export class BrowserSession {
         this.publishedRequest = request;
       } else if (write && !this.builtInWriteAllowed(id, request))
         return route.abort('blockedbyclient');
-    } else if (write && !(await this.writeAllowed(request))) return route.abort('blockedbyclient');
+    } else if (write && !(await this.writeAllowed(request))) return refuse();
     return route.continue();
   }
 
@@ -793,6 +911,8 @@ export class BrowserSession {
   }
 
   private isOtherSite(url: string | URL) {
+    // The open web holds no sign-ins and writes nothing, so every site is just a public page there.
+    if (this.site.key === OPEN_WEB) return false;
     return this.scope.others.some((site) => onRulesDomain(site, url));
   }
 
@@ -824,11 +944,16 @@ export class BrowserSession {
   private async writeAllowed(request: Request) {
     const url = request.url();
     // A GraphQL query reads, though it is sent as a POST: pages load content with it.
-    if (this.site.key === OPEN_WEB) return graphQLRead(request);
+    if (this.site.key === OPEN_WEB)
+      return (
+        graphQLRead(request) ||
+        browserSiteIds.some((id) => onSiteDomain(id, url) && isReadRequest(id, url, 'POST'))
+      );
     if (this.logInWrites()) return true;
     if (onRulesDomain(this.site, url) && graphQLRead(request)) return true;
     // Only the site's own pages write; a public page opened on the open web stays read-only.
-    if (!onRulesDomain(this.site, this.page.url()) || this.onOtherAgentPage()) return false;
+    const from = frameOf(request)?.page().url() ?? this.page.url();
+    if (!onRulesDomain(this.site, from) || this.onOtherAgentPage(from)) return false;
     const own = onRulesDomain(this.site, url);
     if (this.fullControl) {
       if (!own) return true;
@@ -890,10 +1015,10 @@ export class BrowserSession {
   }
 
   /** A page of an account another Orbit agent runs on this site: no writes there. */
-  private onOtherAgentPage() {
+  private onOtherAgentPage(url = this.page.url()) {
     if (!this.scope.otherHandles.length) return false;
     const segments = new Set(
-      (URL.parse(this.page.url())?.pathname ?? '')
+      (URL.parse(url)?.pathname ?? '')
         .toLowerCase()
         .split('/')
         .map((segment) => segment.replace(/^@/, '')),
@@ -1019,9 +1144,15 @@ export class BrowserSession {
    */
   private async acting(run: () => Promise<void>, quiet = false) {
     this.blockedWrites = 0;
+    this.refusedLoad = undefined;
+    const { page } = this;
     await run();
+    // A refused link can leave its new tab behind, empty.
+    if (this.refusedLoad && this.page !== page && !/^https?:/.test(this.page.url()))
+      await this.page.close();
     if (this.fullControl && this.blockedWrites && !quiet)
       throw new BrowserSessionError(this.budgetReason);
+    if (this.refusedLoad && !quiet) throw new BrowserSessionError(this.refusedLoad);
   }
 
   get published() {
@@ -1064,6 +1195,9 @@ export class BrowserSession {
   }
 
   async settle() {
+    await this.navigating;
+    await this.openingTab;
+    this.openingTab = undefined;
     await this.page.waitForLoadState('networkidle', { timeout: 4000 }).catch(() => undefined);
   }
 
@@ -1071,6 +1205,42 @@ export class BrowserSession {
     const page = await this.page.evaluate(observeScript);
     this.observed = { ...page, hasSession: await this.hasSessionCookie() };
     return this.observed;
+  }
+
+  /** More of the page's text than an observation shows, from a position in it. */
+  readText(from: number) {
+    return this.page.evaluate((start) => {
+      const text = (document.body?.innerText ?? '').replace(/\n{3,}/g, '\n\n');
+      return { text: text.slice(start, start + 12_000), length: text.length };
+    }, from);
+  }
+
+  /** The page before this one, or the tab before it when this tab has none. */
+  async back() {
+    const { page } = this;
+    const url = page.url();
+    await this.acting(async () => {
+      await page.goBack({ waitUntil: 'domcontentloaded', timeout: 30_000 });
+      if (page.url() !== url && page.url() !== 'about:blank') return this.settle();
+      if (this.context.pages().length > 1) return page.close();
+      if (page.url() !== url)
+        await page.goForward({ waitUntil: 'domcontentloaded', timeout: 30_000 });
+      throw new BrowserSessionError('There is no earlier page.');
+    });
+  }
+
+  /** Pick an option of a drop-down list. What the page then sends meets the usual guards. */
+  async choose(ref: number, option: string) {
+    const { element, locator } = this.element(ref);
+    if (element.role !== 'select')
+      throw new BrowserSessionError('That is not a drop-down list. Click it instead.');
+    await this.acting(async () => {
+      await locator.selectOption({ label: option }, { timeout: 5000 }).catch(() => {
+        throw new BrowserSessionError('The list has no such option. Use its exact wording.');
+      });
+      await this.page.waitForTimeout(300);
+      await this.settle();
+    });
   }
 
   private async hasSessionCookie() {
@@ -1275,7 +1445,7 @@ export class BrowserSession {
     return accepted.includes(path);
   }
 
-  /** Free text only into search fields; anything else must be an approved submission. */
+  /** X and Reddit: free text only into search fields; the rest must be an approved submission. */
   async typeSearch(ref: number, text: string) {
     const { element, locator } = this.element(ref);
     if (
@@ -1286,9 +1456,12 @@ export class BrowserSession {
     await locator.fill(text.slice(0, 200), { timeout: 10_000 });
   }
 
-  /** Full control: the agent's own text into any field but a password. */
+  /**
+   * Any field but a password, outside X and Reddit. Filters and forms need it to be read at all;
+   * whether the page may send what was typed is up to the network guard.
+   */
   async typeText(ref: number, text: string) {
-    if (!this.fullControl)
+    if (this.site.builtIn || this.purpose !== 'task')
       throw new BrowserSessionError('Free text can only be typed into a search field here.');
     const { element, locator } = this.element(ref);
     if (element.role === 'input:password')
@@ -1336,7 +1509,7 @@ export class BrowserSession {
     await locator.fill(value, { timeout: 10_000 });
   }
 
-  async press(key: 'Enter' | 'Escape' | 'Tab') {
+  async press(key: BrowserKey) {
     if (key === 'Enter' && (this.loggingIn || this.purpose === 'login')) {
       const focused = await this.focusedField();
       if (searchField.test(focused))
@@ -1348,7 +1521,7 @@ export class BrowserSession {
       this.purpose !== 'submit' &&
       this.purpose !== 'login' &&
       this.purpose !== 'takeover' &&
-      !this.fullControl
+      this.site.builtIn
     ) {
       const focused = await this.focusedField();
       if (!searchField.test(focused))
@@ -1428,7 +1601,7 @@ export class BrowserSession {
       await tx.insert(browserSteps).values({
         agentId: this.agentId,
         sessionId: this.sessionId,
-        runId: this.owner.runId ?? null,
+        agentSessionId: this.owner.agentSessionId ?? null,
         intentId: this.owner.intentId ?? null,
         site: this.site.key,
         purpose: this.purpose,
@@ -1443,14 +1616,16 @@ export class BrowserSession {
       await recordOutboundUsage(tx, this.agentId);
       await tx.insert(policyDecisions).values({
         agentId: this.agentId,
-        runId: this.owner.runId ?? null,
+        sessionId: this.owner.agentSessionId ?? null,
         actionType: BROWSER_WRITE,
         decision: 'allow',
         reasons: [
           `Full control on ${this.site.label}: ${action} sent ${writes} ${writes === 1 ? 'change' : 'changes'}.`,
         ],
         intentId: this.owner.intentId ?? null,
-        actor: this.owner.runId ? `run:${this.owner.runId}` : 'system:browser',
+        actor: this.owner.agentSessionId
+          ? `session:${this.owner.agentSessionId}`
+          : 'system:browser',
       });
     });
   }
@@ -1472,7 +1647,7 @@ export class BrowserSession {
       }
     } finally {
       await this.context.close().catch(() => undefined);
-      releaseSlot();
+      releaseSlot(this.purpose);
       if (open.get(this.agentId) === this) open.delete(this.agentId);
       this.view.close();
       notifyWatchers(this.agentId);

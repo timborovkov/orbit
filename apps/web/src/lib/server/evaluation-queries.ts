@@ -1,8 +1,10 @@
 import 'server-only';
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 
 import { requireAdmin } from '@/lib/auth';
 import { db } from '@/lib/db';
+import { readableEvent } from '@/lib/readable-event';
 import { channelAdapter, channelItemHref, channelLabel } from '@/lib/runtime/channels/registry';
 import {
   agents,
@@ -12,6 +14,7 @@ import {
   runs,
   sourceEvents,
 } from '@/lib/schema';
+import { getSessionView } from '@/lib/server/session-queries';
 import { versionSummaries } from '@/lib/server/version-refs';
 
 const caseSourceSelection = {
@@ -24,12 +27,30 @@ const caseSourceJoin = and(
   eq(sourceEvents.agentId, evaluationCases.agentId),
 );
 
-export async function listEvaluationWorkspace(agentId?: string) {
+const versionNumber = (id: AnyPgColumn) =>
+  sql<number>`(select version from agent_configurations where id = ${id})`;
+
+/** What the agent was given, as a person would read it. */
+const given = (events: { source: string; body: string }[]) =>
+  events
+    .map(readableEvent)
+    .map(({ from, subject, body }) =>
+      [from && `From ${from}`, subject, body].filter(Boolean).join('\n'),
+    )
+    .join('\n\n');
+
+export async function listEvaluationWorkspace(agentId?: string, caseId?: string) {
   await requireAdmin();
   const database = db();
 
-  const caseFilter = agentId ? and(eq(evaluationCases.agentId, agentId)) : undefined;
-  const comparisonFilter = agentId ? and(eq(evaluationComparisons.agentId, agentId)) : undefined;
+  const caseFilter = and(
+    agentId ? eq(evaluationCases.agentId, agentId) : undefined,
+    caseId ? eq(evaluationCases.id, caseId) : undefined,
+  );
+  const comparisonFilter = and(
+    agentId ? eq(evaluationComparisons.agentId, agentId) : undefined,
+    caseId ? eq(evaluationComparisons.caseId, caseId) : undefined,
+  );
 
   const [agentRows, cases, comparisons, versionRows] = await Promise.all([
     database.select({ id: agents.id, name: agents.name }).from(agents).orderBy(agents.name),
@@ -41,8 +62,7 @@ export async function listEvaluationWorkspace(agentId?: string) {
         sourceKind: evaluationCases.sourceKind,
         sourceChannel: evaluationCases.sourceChannel,
         ...caseSourceSelection,
-        input: evaluationCases.input,
-        recipients: evaluationCases.recipients,
+        events: evaluationCases.events,
         createdAt: evaluationCases.createdAt,
         agentName: agents.name,
       })
@@ -59,21 +79,13 @@ export async function listEvaluationWorkspace(agentId?: string) {
         caseId: evaluationComparisons.caseId,
         status: evaluationComparisons.status,
         createdAt: evaluationComparisons.createdAt,
-        finishedAt: evaluationComparisons.finishedAt,
         error: evaluationComparisons.error,
-        leftConfigurationId: evaluationComparisons.leftConfigurationId,
+        leftVersion: versionNumber(evaluationComparisons.leftConfigurationId),
         leftTag: evaluationComparisons.leftTag,
+        rightVersion: versionNumber(evaluationComparisons.rightConfigurationId),
         rightTag: evaluationComparisons.rightTag,
-        rightConfigurationId: evaluationComparisons.rightConfigurationId,
-        leftRunId: evaluationComparisons.leftRunId,
-        rightRunId: evaluationComparisons.rightRunId,
-        agentName: agents.name,
-        caseTitle: evaluationCases.title,
-        caseInput: evaluationCases.input,
       })
       .from(evaluationComparisons)
-      .innerJoin(agents, eq(agents.id, evaluationComparisons.agentId))
-      .innerJoin(evaluationCases, eq(evaluationCases.id, evaluationComparisons.caseId))
       .where(comparisonFilter)
       .orderBy(desc(evaluationComparisons.createdAt))
       .limit(100),
@@ -82,10 +94,11 @@ export async function listEvaluationWorkspace(agentId?: string) {
 
   return {
     agents: agentRows,
-    cases: cases.map(({ sourceProvider, sourceProviderId, ...row }) => {
+    cases: cases.map(({ sourceProvider, sourceProviderId, events, ...row }) => {
       const id = row.sourceChannel ?? channelAdapter(row.sourceKind)?.id;
       return {
         ...row,
+        input: given(events),
         sourceLabel: id ? channelLabel(id) : 'Try-out',
         externalSourceHref: channelItemHref(sourceProvider, sourceProviderId),
       };
@@ -115,10 +128,11 @@ export async function getEvaluationComparison(comparisonId: string) {
         rightConfigurationId: evaluationComparisons.rightConfigurationId,
         leftRunId: evaluationComparisons.leftRunId,
         rightRunId: evaluationComparisons.rightRunId,
+        leftSessionId: evaluationComparisons.leftSessionId,
+        rightSessionId: evaluationComparisons.rightSessionId,
         agentName: agents.name,
         caseTitle: evaluationCases.title,
-        caseInput: evaluationCases.input,
-        caseRecipients: evaluationCases.recipients,
+        caseEvents: evaluationCases.events,
         caseSourceChannel: evaluationCases.sourceChannel,
         caseSourceKind: evaluationCases.sourceKind,
         ...caseSourceSelection,
@@ -136,7 +150,6 @@ export async function getEvaluationComparison(comparisonId: string) {
     .select({
       id: configurations.id,
       version: configurations.version,
-      config: configurations.config,
     })
     .from(configurations)
     .where(
@@ -156,9 +169,15 @@ export async function getEvaluationComparison(comparisonId: string) {
     return (await database.select().from(runs).where(eq(runs.id, runId))).at(0) ?? null;
   };
 
-  const [leftRun, rightRun] = await Promise.all([
+  const loadSession = async (sessionId: string | null) =>
+    sessionId ? await getSessionView(sessionId) : null;
+
+  // Comparisons made before sessions keep the runs they produced.
+  const [leftRun, rightRun, leftSession, rightSession] = await Promise.all([
     loadRun(comparison.leftRunId),
     loadRun(comparison.rightRunId),
+    loadSession(comparison.leftSessionId),
+    loadSession(comparison.rightSessionId),
   ]);
 
   const leftVersion = versionFor(comparison.leftConfigurationId);
@@ -167,20 +186,23 @@ export async function getEvaluationComparison(comparisonId: string) {
 
   return {
     comparison,
+    input: given(comparison.caseEvents),
     sourceLabel: channelId ? channelLabel(channelId) : 'Try-out',
     externalSourceHref: channelItemHref(comparison.sourceProvider, comparison.sourceProviderId),
-    preferDraftAnswer: channelAdapter(channelId)?.run.mode === 'draft',
+    preferDraftAnswer: channelId === 'email',
     left: {
       configurationId: comparison.leftConfigurationId,
       version: leftVersion?.version ?? null,
-      configName: comparison.leftTag ?? leftVersion?.config.name ?? '',
+      tag: comparison.leftTag,
       run: leftRun,
+      session: leftSession,
     },
     right: {
       configurationId: comparison.rightConfigurationId,
       version: rightVersion?.version ?? null,
-      configName: comparison.rightTag ?? rightVersion?.config.name ?? '',
+      tag: comparison.rightTag,
       run: rightRun,
+      session: rightSession,
     },
   };
 }

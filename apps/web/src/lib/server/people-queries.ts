@@ -4,11 +4,10 @@ import { asc, desc, eq, inArray, or, sql } from 'drizzle-orm';
 
 import { requireAdmin } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { relevanceSnippet } from '@/lib/people-display';
-import { channelItemHref, channelLabel } from '@/lib/runtime/channels/registry';
-import { getPersonContextForAgent, listPersonInteractions } from '@/lib/runtime/people/history';
+import { personTitle, relevanceSnippet } from '@/lib/people-display';
+import { isDoNotContact } from '@/lib/policy/do-not-contact';
+import { listPersonInteractions, listPersonNotes } from '@/lib/runtime/people/history';
 import {
-  agents,
   emailMessages,
   people,
   type PersonChannel,
@@ -17,6 +16,7 @@ import {
   personIdentityChanges,
   sourceEvents,
 } from '@/lib/schema';
+import { listPersonIntroductions } from '@/lib/server/introduction-queries';
 import { selectPersonMemories } from '@/lib/server/memory-queries';
 
 const peoplePerPage = 40;
@@ -39,15 +39,15 @@ const latestPeopleSources = sql`
 
 function personActivity(condition: ReturnType<typeof sql>) {
   return sql`
-    select entry.agent_id, entry.occurred_at, entry.excerpt, entry.channel, entry.provider_id from (
+    select entry.agent_id, entry.occurred_at, entry.excerpt from (
       select mail_entry.agent_id, mail_entry.received_at as occurred_at, mail_entry.id,
-        mail_entry.subject as excerpt, 'email'::text as channel, null::text as provider_id
+        mail_entry.subject as excerpt
       from person_identities activity_identity
       join email_messages mail_entry on mail_entry.person_identity_id = activity_identity.id
       where activity_identity.person_id = person.id
       union all
       select post_entry.agent_id, coalesce(post_entry.provider_created_at, post_entry.ingested_at),
-        post_entry.id, left(post_entry.text, 400), post_entry.provider, post_entry.provider_event_id
+        post_entry.id, left(post_entry.text, 400)
       from person_identities activity_identity
       join source_events post_entry on post_entry.person_identity_id = activity_identity.id
         and post_entry.provider = activity_identity.channel
@@ -91,18 +91,12 @@ export async function listPeople(query: string, page: number, linkIdentityId?: s
     sourceAgentId: string | null;
     sourceAgentName: string | null;
     relevance: string | null;
-    relevanceChannel: string | null;
-    relevanceProviderId: string | null;
     lastSeen: string | null;
-    channels: string[];
   }>(sql`
     select person.id, coalesce(person.internal_name, primary_identity.label, primary_contact.label) as name,
       primary_identity.handle, source_agent.id as "sourceAgentId", source_agent.name as "sourceAgentName",
       latest_activity.excerpt as relevance,
-      latest_activity.channel as "relevanceChannel",
-      latest_activity.provider_id as "relevanceProviderId",
-      to_char(latest_activity.occurred_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "lastSeen",
-      array(select distinct channel from person_identities where person_id = person.id order by channel) as channels
+      to_char(latest_activity.occurred_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "lastSeen"
     from people person
     left join lateral (
       select ${displayNameSql} as label,
@@ -123,15 +117,13 @@ export async function listPeople(query: string, page: number, linkIdentityId?: s
   return {
     people: rows.slice(0, peoplePerPage).map((row) => ({
       id: row.id,
-      name: row.name,
+      name: personTitle(row.name),
       handle: row.handle && row.handle !== row.name ? row.handle : null,
       sourceAgent: row.sourceAgentId
         ? { id: row.sourceAgentId, name: row.sourceAgentName ?? 'Agent' }
         : null,
       relevance: relevanceSnippet(row.relevance),
-      relevanceHref: channelItemHref(row.relevanceChannel, row.relevanceProviderId),
       lastSeen: row.lastSeen,
-      channels: row.channels.map(channelLabel),
     })),
     hasOlder: rows.length > peoplePerPage,
     linkSource,
@@ -196,6 +188,31 @@ function loadIdentities(condition: ReturnType<typeof sql>) {
   `);
 }
 
+/** The agents that met someone, by name. */
+function loadAcquaintances(personId: string) {
+  return db().execute<{ id: string; name: string }>(sql`
+    select agent.id, agent.name from agents agent
+    where agent.id in (
+      select mail.agent_id from email_messages mail
+        join person_identities identity on identity.id = mail.person_identity_id
+        where identity.person_id = ${personId}
+      union
+      select post.agent_id from source_events post
+        join person_identities identity on identity.id = post.person_identity_id
+        where identity.person_id = ${personId}
+      union
+      select evidence.agent_id from person_memory_evidence evidence
+        where evidence.person_id = ${personId}
+      union
+      select sent.agent_id from outbound_actions sent
+        join action_intents intent on intent.id = sent.intent_id
+        join person_identities identity on intent.recipients ?| array[
+          identity.identity_key, identity.channel || ':' || identity.identity_key]
+        where identity.person_id = ${personId} and sent.status = 'sent')
+    order by agent.name, agent.id
+  `);
+}
+
 export async function getPerson(
   personId: string,
   page: number,
@@ -216,10 +233,7 @@ export async function getPerson(
       .from(personContacts)
       .where(eq(personContacts.personId, personId))
       .orderBy(asc(personContacts.kind), asc(personContacts.label)),
-    store
-      .select({ id: agents.id, name: agents.name })
-      .from(agents)
-      .orderBy(asc(agents.name), asc(agents.id)),
+    loadAcquaintances(personId),
     linkIdentityId
       ? loadIdentities(sql`identity.id = ${linkIdentityId} and identity.person_id <> ${personId}`)
       : [],
@@ -244,11 +258,21 @@ export async function getPerson(
     return null;
   }
   const selectedAgent = agentsList.find(({ id }) => id === agentId);
-  const [history, memories] = await Promise.all([
-    selectedAgent
-      ? getPersonContextForAgent(selectedAgent.id, personId, page)
-      : listPersonInteractions(personId, page).then((activity) => ({ ...activity, notes: [] })),
-    selectedAgent ? selectPersonMemories(selectedAgent.id, personId) : [],
+  const [history, known, introductions, stopped] = await Promise.all([
+    listPersonInteractions(personId, page, agentId),
+    Promise.all(
+      agentsList
+        .filter(({ id }) => !agentId || id === agentId)
+        .map(async (agent) => {
+          const [memories, notes] = await Promise.all([
+            selectPersonMemories(agent.id, personId),
+            listPersonNotes(agent.id, personId),
+          ]);
+          return { agent, memories, notes };
+        }),
+    ),
+    listPersonIntroductions(personId),
+    store.transaction((tx) => isDoNotContact(tx, personId)),
   ]);
   const evidenceKeys = changes.flatMap(({ evidence }) => evidence);
   const emailKeys = evidenceKeys
@@ -287,9 +311,11 @@ export async function getPerson(
   ];
   return {
     ...history,
-    memories,
+    known: known.filter(({ memories, notes }) => memories.length || notes.length),
+    introductions,
+    stopped,
     id: personId,
-    name: person.internalName ?? identities[0]?.displayName ?? contacts[0].label,
+    name: person.internalName ?? personTitle(identities[0]?.displayName ?? contacts[0].label),
     internalName: person.internalName,
     identities,
     contacts,

@@ -6,12 +6,12 @@ import { z } from 'zod';
 
 import { checkOrigin, requireAdmin } from '@/lib/auth';
 import { parseConfigForm, parseConfigSection } from '@/lib/config-form';
+import { getPendingApprovalCount } from '@/lib/server/approval-queries';
 import {
   persistConfigurationSection,
   persistCredential,
   persistTemplate,
 } from '@/lib/server/workspace-mutations';
-import { getPendingApprovalCount } from '@/lib/server/workspace-queries';
 
 const uuid = z.uuid();
 
@@ -36,7 +36,9 @@ export async function saveConfiguration(form: FormData) {
   if (!parsed.success)
     return {
       error:
-        section === 'brief' ? 'Check the name and the text lengths.' : 'Check the model settings.',
+        section === 'brief'
+          ? 'Check the name, the time zone and the text lengths.'
+          : 'Check the model settings.',
     };
   const saved = await persistConfigurationSection(actor, agentId, version, section, parsed.data);
   if ('error' in saved) return saved;
@@ -57,9 +59,9 @@ export async function saveTemplate(form: FormData) {
   const saved = await persistTemplate(actor, id, revision, parsed.data);
   if (!saved) return { error: 'Template changed in another tab. Reload before saving.' };
   if (saved !== true) return saved;
-  revalidatePath('/templates');
+  revalidatePath('/templates', 'layout');
   revalidatePath('/');
-  return { message: 'Template defaults saved. Existing agents are unchanged.' };
+  return { message: 'Template saved. Agents you already have stay as they are.' };
 }
 export async function saveCredential(form: FormData) {
   await checkOrigin();

@@ -1,10 +1,11 @@
 import { expect, test } from 'bun:test';
 
-import { agentRoutines, type AgentRoutinesInput, outOfCredits } from '@/app/agent-routines';
-import { X_DM_ROUTINE, X_REPLY_ROUTINE } from '@/lib/runtime/routines/settings';
+import { agentRoutines, type AgentRoutinesInput } from '@/app/agent-routines';
+import { outOfCredits } from '@/app/routine-summary';
+import { X_DM_ROUTINE, X_PUBLISH_ROUTINE, X_REPLY_ROUTINE } from '@/lib/runtime/routines/settings';
 import { X_OUT_OF_CREDITS } from '@/lib/runtime/x/credits';
 import { sendDm } from '@/lib/runtime/x/dm/provider';
-import { createLiveXSearchAdapter } from '@/lib/runtime/x/live';
+import { searchRecentXPosts } from '@/lib/runtime/x/live';
 import { createXPost } from '@/lib/runtime/x/reply-provider';
 
 const signal = new AbortController().signal;
@@ -14,7 +15,10 @@ const unpaid = Object.assign(() => Promise.resolve(Response.json({}, { status: 4
 
 test('searching, posting and messaging all name an empty X credit balance', async () => {
   await expect(
-    createLiveXSearchAdapter('fixture', unpaid).searchRecent({ query: 'orbit', signal }),
+    searchRecentXPosts(
+      { query: 'orbit', startTime: new Date(Date.now() - 3_600_000).toISOString(), maxResults: 10 },
+      { token: 'fixture', fetch: unpaid, signal },
+    ),
   ).rejects.toThrow(X_OUT_OF_CREDITS);
   expect(await createXPost('fixture', 'Hello', signal, unpaid)).toMatchObject({
     ok: false,
@@ -27,7 +31,7 @@ test('searching, posting and messaging all name an empty X credit balance', asyn
   });
 });
 
-function routines(mentionsPollResult: string | null, connection: object = {}) {
+function routines(connection: object) {
   const input = {
     lifecycle: 'live',
     config: { routines: {} },
@@ -35,9 +39,7 @@ function routines(mentionsPollResult: string | null, connection: object = {}) {
       connection: {
         username: 'fixture',
         mentionsEnabled: true,
-        mentionsPollResult,
-        ownRepliesPollResult: null,
-        dmPollResult: null,
+        outOfCredits: false,
         dmEnabledAt: new Date(),
         dmReplyMode: 'review',
         aiReplyApprovedAt: new Date(),
@@ -47,22 +49,23 @@ function routines(mentionsPollResult: string | null, connection: object = {}) {
       },
     },
     approvalTools: [],
-    enabledTools: ['x.reply', 'x_dm.reply'],
-    board: { planned: [], search: { error: null } },
+    workspaceApprovalTools: [],
+    enabledTools: ['x.reply', 'x_dm.reply', 'x.post'],
+    board: { schedules: [] },
   } as unknown as AgentRoutinesInput;
   return new Map(agentRoutines(input).map((entry) => [entry.routine.id, entry]));
 }
 
-test('a routine whose last X call was refused for credits asks for attention', () => {
-  const broke = routines(X_OUT_OF_CREDITS);
-  expect(broke.get(X_REPLY_ROUTINE)).toMatchObject({ tone: 'problem', line: outOfCredits });
-  expect(broke.get(X_DM_ROUTINE)?.state.problem).toBeUndefined();
-  expect(routines('Mentions checked.').get(X_REPLY_ROUTINE)?.state.problem).toBeUndefined();
+test('an empty X balance stands in the way of every kind of X work', () => {
+  const broke = routines({ outOfCredits: true });
+  for (const id of [X_REPLY_ROUTINE, X_DM_ROUTINE, X_PUBLISH_ROUTINE])
+    expect(broke.get(id)).toMatchObject({ tone: 'problem', state: { problem: outOfCredits } });
+  expect(routines({}).get(X_REPLY_ROUTINE)?.state.problem).toBeUndefined();
 });
 
 test('credits come before other missing setup, but not before a lost connection', () => {
   const problem = (connection: object) =>
-    routines(X_OUT_OF_CREDITS, connection).get(X_REPLY_ROUTINE)?.state.problem;
+    routines({ outOfCredits: true, ...connection }).get(X_REPLY_ROUTINE)?.state.problem;
   expect(problem({ aiReplyApprovedAt: null })).toBe(outOfCredits);
   expect(problem({ revokedAt: new Date() })).toBe('Reconnect the X account');
 });

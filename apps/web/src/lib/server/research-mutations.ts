@@ -28,6 +28,8 @@ async function lockAgent(tx: Tx, agentId: string) {
       id: agents.id,
       enabledTools: agents.enabledTools,
       revision: agents.toolAccessRevision,
+      scopes: agents.webCrawlScopes,
+      seeds: agents.webResearchSeeds,
     })
     .from(agents)
     .where(eq(agents.id, agentId))
@@ -35,16 +37,25 @@ async function lockAgent(tx: Tx, agentId: string) {
   return agent;
 }
 
+/** Changes only the parts it is given, so one control never writes back what another one shows. */
 export async function persistWebResearchAccess(
   actor: string,
   agentId: string,
-  tools: WebTool[],
-  scopes: string[],
-  seeds: WebResearchSeeds,
+  change: {
+    tools?: Partial<Record<WebTool, boolean>>;
+    scopes?: string[];
+    seeds?: Partial<WebResearchSeeds>;
+  },
 ) {
   return db().transaction(async (tx) => {
     const agent = await lockAgent(tx, agentId);
     if (!agent) return { error: 'Agent not found.' };
+    const tools = new Set(agent.enabledTools.filter(isWebTool));
+    for (const [tool, enabled] of Object.entries(change.tools ?? {}) as [WebTool, boolean][])
+      if (enabled) tools.add(tool);
+      else tools.delete(tool);
+    const scopes = change.scopes ?? agent.scopes;
+    const seeds = { ...agent.seeds, ...change.seeds };
     await tx
       .update(agents)
       .set({
@@ -59,7 +70,7 @@ export async function persistWebResearchAccess(
       .where(and(eq(webCrawls.agentId, agentId), inArray(webCrawls.status, ACTIVE_CRAWL_STATES)));
     if (active) {
       const seed = publicPageUrl(active.seedUrl);
-      if (!tools.includes(WEB_CRAWL) || !seed || !crawlAllowed(seed, scopes)) {
+      if (!tools.has(WEB_CRAWL) || !seed || !crawlAllowed(seed, scopes)) {
         await requestCrawlCancellation(tx, agentId, 'Crawl access was removed.', active.id);
       }
     }

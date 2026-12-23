@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 
+import { agentLinks } from '@/lib/agent-links';
 import { finishXOAuth, getXOAuthCallbackAdmin } from '@/lib/server/x-reply-connection';
 
 export async function GET(request: Request) {
@@ -12,11 +13,7 @@ export async function GET(request: Request) {
   const admin = await getXOAuthCallbackAdmin(state);
   const result = admin && (await finishXOAuth(admin.actor, admin.binding, state, code));
   if (!result) return new NextResponse('Expired or invalid X authorization.', { status: 400 });
-  const query = new URLSearchParams({
-    tab: 'x-channel',
-    xConnection: result.status,
-  });
-  const target = `/agents/${encodeURIComponent(result.agentId)}?${query}`.replaceAll('&', '&amp;');
+  const target = agentLinks.xConnection(result.agentId, result.status);
   // Commit an Orbit document first so the next navigation can carry the Strict session cookie.
   return new NextResponse(
     `<!doctype html><html lang="en"><head><meta charset="utf-8">

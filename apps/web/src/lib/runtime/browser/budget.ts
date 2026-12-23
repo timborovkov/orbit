@@ -34,11 +34,6 @@ export function browserBudget(options: {
       calls++;
       spent += costMicros ?? options.perCallMicros ?? 0;
     },
-    /** Usage outside the call hooks, such as a rate-limited call. */
-    add: (micros: number, extraCalls: number) => {
-      spent += micros;
-      calls += extraCalls;
-    },
     /** Replaces every reservation with what was used: the first carries it, the rest go back. */
     settle: async () => {
       const [first, ...rest] = held;

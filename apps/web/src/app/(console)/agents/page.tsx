@@ -1,22 +1,18 @@
 import { AgentDirectory } from '@/app/agent-directory';
 import { CreateAgent } from '@/app/create-agent';
-import { formatRelativeTime } from '@/lib/format';
+import { Clock } from '@/app/moment';
+import { PageHeading } from '@/components/page-heading';
 import { getAgentDirectory } from '@/lib/server/workspace-queries';
 
 export default async function AgentsPage() {
   const { team, presets } = await getAgentDirectory();
+  const now = new Date().toISOString();
   return (
     <main className="workspace-main" id="main" tabIndex={-1}>
-      <div className="page-heading">
-        <h1>Agents</h1>
-        <CreateAgent templates={presets} />
-      </div>
-      <AgentDirectory
-        agents={team.map(({ lastRunAt, ...agent }) => ({
-          ...agent,
-          lastRun: lastRunAt && formatRelativeTime(lastRunAt),
-        }))}
-      />
+      <PageHeading title="All agents" action={<CreateAgent templates={presets} />} />
+      <Clock now={now}>
+        <AgentDirectory agents={team} />
+      </Clock>
     </main>
   );
 }

@@ -7,8 +7,8 @@ import { z } from 'zod';
 import { checkOrigin, requireAdmin } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { startingToolLibrary } from '@/lib/server/starting-tools';
-import { persistToolDefaults, persistToolExceptions } from '@/lib/server/tool-access-mutations';
-import { toolDefaultsSchema, toolExceptionSchema } from '@/lib/tool-access';
+import { persistToolDefaults } from '@/lib/server/tool-access-mutations';
+import { toolDefaultsSchema } from '@/lib/starting-tools';
 
 function jsonValue(value: FormDataEntryValue | null) {
   if (typeof value !== 'string' || value.length > 100_000) return null;
@@ -18,26 +18,7 @@ function jsonValue(value: FormDataEntryValue | null) {
     return null;
   }
 }
-export async function saveToolExceptions(form: FormData) {
-  await checkOrigin();
-  const actor = await requireAdmin();
-  const input = z
-    .object({
-      id: z.uuid(),
-      revision: z.coerce.number().int().positive(),
-      exceptions: z.array(toolExceptionSchema).max(250),
-    })
-    .safeParse({
-      id: form.get('agentId'),
-      revision: form.get('revision'),
-      exceptions: jsonValue(form.get('exceptions')),
-    });
-  if (!input.success) return { error: 'Choose valid tool exceptions.' };
-  const { id, revision, exceptions } = input.data;
-  const result = await persistToolExceptions(actor, id, revision, exceptions);
-  revalidatePath('/agents/' + id);
-  return result;
-}
+
 export async function saveStartingTools(form: FormData) {
   await checkOrigin();
   const actor = await requireAdmin();
@@ -58,6 +39,6 @@ export async function saveStartingTools(form: FormData) {
   if (![...defaults.grant, ...defaults.remove].every((id) => Object.hasOwn(startingTools, id)))
     return { error: 'Unknown starting grant.' };
   const result = await persistToolDefaults(actor, template, revision, defaults);
-  revalidatePath('/templates');
+  revalidatePath('/templates', 'layout');
   return result;
 }

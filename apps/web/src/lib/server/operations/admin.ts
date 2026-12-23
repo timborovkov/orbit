@@ -7,6 +7,7 @@ import { validateKnowledgeUpload } from '@/lib/knowledge/extract';
 import { maxKnowledgeBytes, maxKnowledgeUploadLabel } from '@/lib/knowledge/types';
 import { lifecycleStates } from '@/lib/lifecycle';
 import type { AgentMcpSelection } from '@/lib/mcp-allowlist';
+import { listAgentMcpSelections } from '@/lib/server/ability-queries';
 import { createAgentFromTemplate } from '@/lib/server/agents-mutations';
 import { persistGlobalPause } from '@/lib/server/controls-mutations';
 import { removeDoNotContact } from '@/lib/server/do-not-contact';
@@ -14,7 +15,7 @@ import { deleteKnowledgeDocument, uploadKnowledgeDocument } from '@/lib/server/k
 import { persistBudgets, persistLifecycle } from '@/lib/server/lifecycle-mutations';
 import { persistAgentMcpConnections } from '@/lib/server/mcp-mutations';
 import { listMcpConnections } from '@/lib/server/mcp-queries';
-import { workspace } from '@/lib/server/operations/read';
+import { existingAgent } from '@/lib/server/operations/read';
 import {
   defineOperation,
   OperationFailure,
@@ -27,7 +28,7 @@ import {
   persistSkill,
   skillInput,
 } from '@/lib/server/skills-mutations';
-import { listSkills } from '@/lib/server/skills-queries';
+import { listAgentSkillIds, listSkills } from '@/lib/server/skills-queries';
 import { getTemplates } from '@/lib/server/workspace-queries';
 
 const agentId = z.uuid().describe('Agent ID from list_agents.');
@@ -58,7 +59,7 @@ async function findSkill(id: string) {
 // attach and detach calls for one agent each keep the other's change.
 async function replaceSkills(actor: string, id: string, next: (current: string[]) => string[]) {
   settle(await persistAgentSkills(actor, id, next));
-  return { skillIds: (await workspace(id)).skillIds };
+  return { skillIds: await listAgentSkillIds(id) };
 }
 
 /** The endpoint without its query string, which may carry a key. */
@@ -73,7 +74,7 @@ async function replaceMcpSelections(
   next: (current: AgentMcpSelection[]) => AgentMcpSelection[],
 ) {
   settle(await persistAgentMcpConnections(actor, id, next));
-  return { connections: (await workspace(id)).mcpSelections };
+  return { connections: await listAgentMcpSelections(id) };
 }
 
 const mcpAttachments = z.object({
@@ -156,7 +157,7 @@ export const adminOperations = [
     async handler({ agentId: id }) {
       const [{ items }, attached] = await Promise.all([
         listSkills(),
-        id ? workspace(id).then((view) => new Set(view.skillIds)) : null,
+        id ? existingAgent(id).then(async () => new Set(await listAgentSkillIds(id))) : null,
       ]);
       return {
         skills: items.map((item) => ({
@@ -308,8 +309,14 @@ export const adminOperations = [
       const [{ items }, granted] = await Promise.all([
         listMcpConnections(),
         id
-          ? workspace(id).then(
-              (view) => new Map(view.mcpSelections.map((row) => [row.connectionId, row.toolNames])),
+          ? existingAgent(id).then(
+              async () =>
+                new Map(
+                  (await listAgentMcpSelections(id)).map((row) => [
+                    row.connectionId,
+                    row.toolNames,
+                  ]),
+                ),
             )
           : null,
       ]);

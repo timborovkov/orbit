@@ -5,6 +5,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import postgres from 'postgres';
 
+import { completeTry } from './completed-try';
+
 import './shim-server-only';
 
 import * as rest from '@/app/api/v1/[...path]/route';
@@ -112,7 +114,6 @@ afterAll(async () => {
   await sql`DELETE FROM agent_mcp_connections WHERE agent_id IN ${sql(agentIds)}`;
   await sql`DELETE FROM simulation_runs WHERE agent_id IN ${sql(agentIds)}`;
   await sql`DELETE FROM jobs WHERE payload->>'agentId' IN ${sql(agentIds)}`;
-  await sql`DELETE FROM discovery_cursors WHERE agent_id IN ${sql(agentIds)}`;
   await sql`DELETE FROM agent_configurations WHERE agent_id IN ${sql(agentIds)}`;
   await sql`DELETE FROM agents WHERE id IN ${sql(agentIds)}`;
   await sql`DELETE FROM skills WHERE id IN ${sql([skillId, ...createdSkills])}`;
@@ -267,14 +268,13 @@ test('an operate token pauses and resumes; a refused transition is a 409', async
 });
 
 test('an admin token switches lifecycle, the global pause and budgets, audited as the token', async () => {
-  await sql`UPDATE simulation_runs SET status = 'failed' WHERE id = ${runId}`;
   const early = await call('PUT', `/agents/${agentId}/lifecycle`, {
     scope: 'admin',
     body: { lifecycle: 'live' },
   });
   expect(early.status).toBe(409);
-  expect(early.body.error.message).toContain('has not completed a run');
-  await sql`UPDATE simulation_runs SET status = 'completed' WHERE id = ${runId}`;
+  expect(early.body.error.message).toContain('has not been checked');
+  await completeTry(sql, agentId);
   const live = await call('PUT', `/agents/${agentId}/lifecycle`, {
     scope: 'admin',
     body: { lifecycle: 'live' },
@@ -291,13 +291,13 @@ test('an admin token switches lifecycle, the global pause and budgets, audited a
 
   const budgets = await call('PATCH', `/agents/${agentId}/budgets`, {
     scope: 'admin',
-    body: { budgets: { maxConcurrentRuns: 3, dailySpendCents: 500 } },
+    body: { budgets: { dailyXReads: 300, dailySpendCents: 500 } },
   });
   expect(budgets.status).toBe(200);
   conforms('set_agent_budgets', budgets.body);
   const [row] = await sql`SELECT budgets FROM agents WHERE id = ${agentId}`;
   expect(row.budgets).toMatchObject({
-    maxConcurrentRuns: 3,
+    dailyXReads: 300,
     dailySpendCents: 500,
     monthlySpendCents: null,
   });
@@ -374,7 +374,7 @@ test('parallel attach, detach and budget calls each keep the other change', asyn
   await Promise.all([
     call('PATCH', `/agents/${agentId}/budgets`, {
       scope: 'admin',
-      body: { budgets: { maxConcurrentRuns: 2 } },
+      body: { budgets: { dailyXReads: 200 } },
     }),
     call('PATCH', `/agents/${agentId}/budgets`, {
       scope: 'admin',
@@ -382,7 +382,7 @@ test('parallel attach, detach and budget calls each keep the other change', asyn
     }),
   ]);
   const [row] = await sql`SELECT budgets FROM agents WHERE id = ${agentId}`;
-  expect(row.budgets).toMatchObject({ maxConcurrentRuns: 2, dailySpendCents: 700 });
+  expect(row.budgets).toMatchObject({ dailyXReads: 200, dailySpendCents: 700 });
 });
 
 test('bodies over 12 MB are refused, and a scope refusal comes before the body is read', async () => {

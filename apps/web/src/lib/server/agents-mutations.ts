@@ -8,6 +8,10 @@ import { canAcceptBackgroundWork } from '@/lib/lifecycle';
 import { requirePrincipalScope } from '@/lib/principal';
 import { scheduleChannelWork } from '@/lib/runtime/channels/registry';
 import { configSchema } from '@/lib/runtime/config';
+import { EMAIL_SEND_ACTION } from '@/lib/runtime/outbound/types';
+import { startMission } from '@/lib/runtime/sessions/mission';
+import { DM_ACTION } from '@/lib/runtime/x/dm/input';
+import { X_POST_ACTION } from '@/lib/runtime/x/publication-input';
 import {
   agentMcpConnections,
   agents,
@@ -18,7 +22,9 @@ import {
   templates,
 } from '@/lib/schema';
 import { startingToolLibrary } from '@/lib/server/starting-tools';
-import { emptyToolDefaults, resolveStartingAccess } from '@/lib/tool-access';
+
+/** What a new agent writes under its own name waits until an administrator decides otherwise. */
+const reviewedAtFirst: string[] = [EMAIL_SEND_ACTION, X_POST_ACTION, DM_ACTION];
 
 export async function createAgentFromTemplate(
   actor: string,
@@ -35,19 +41,27 @@ export async function createAgentFromTemplate(
     if (!template) return null;
     const [workspace] = await tx.select().from(controls).where(eq(controls.id, 1)).for('share');
     const config = configSchema.parse({ ...template.config, ...data });
-    const startingAccess = resolveStartingAccess(
-      workspace?.toolDefaults ?? emptyToolDefaults,
-      template.toolDefaults,
-    );
     const { options, skills, remote } = await startingToolLibrary(tx);
-    const granted = new Set(startingAccess.enabledTools.filter((id) => Object.hasOwn(options, id)));
-    startingAccess.enabledTools = Array.from(granted).filter(
+    const { grant } = template.toolDefaults;
+    const removed = new Set(template.toolDefaults.remove);
+    const granted = new Set(
+      [...(workspace?.toolDefaults.grant ?? []), ...grant].filter(
+        (id) => Object.hasOwn(options, id) && !removed.has(id),
+      ),
+    );
+    const enabledTools = Array.from(granted).filter(
       (id) => !id.startsWith('skill:') && !id.startsWith('mcp:'),
     );
     const agent = (
       await tx
         .insert(agents)
-        .values({ ...data, lifecycle: 'shadow', budgets: budgetDefaults, ...startingAccess })
+        .values({
+          ...data,
+          lifecycle: 'shadow',
+          budgets: budgetDefaults,
+          approvalTools: reviewedAtFirst,
+          enabledTools,
+        })
         .returning()
     ).at(0);
     if (!agent) throw new Error('Agent insert failed');
@@ -75,9 +89,8 @@ export async function createAgentFromTemplate(
       actor,
       config,
       approvalSettings: {
-        approvalTools: [],
+        approvalTools: reviewedAtFirst,
         approvalExpiresAfterHours: null,
-        approvalOnReject: 'continue',
         approvalSpendCents: null,
       },
     });
@@ -87,6 +100,7 @@ export async function createAgentFromTemplate(
     });
     if (canAcceptBackgroundWork(agent.lifecycle)) {
       await scheduleChannelWork(tx, agent.id, config);
+      await startMission(tx, agent.id);
     }
     return agent.id;
   });

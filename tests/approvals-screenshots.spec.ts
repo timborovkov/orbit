@@ -2,18 +2,13 @@ import { copyFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 
 import AxeBuilder from '@axe-core/playwright';
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Locator, type Page, test } from '@playwright/test';
 import postgres from 'postgres';
 
 import { closeDb } from '@/lib/db';
 import { claimJobs, completeJob } from '@/lib/queue/jobs';
-import { startJobWorker } from '@/lib/queue/worker';
-import { CHANNEL_EVENT_JOB, processChannelEventJob } from '@/lib/runtime/channels/ingest';
-import { processSimulationJob } from '@/lib/runtime/execute';
 import { processOutboundJob } from '@/lib/runtime/outbound/process';
 import { CHANNEL_OUTBOUND_JOB } from '@/lib/runtime/outbound/types';
-import { SIMULATION_JOB_TYPE } from '@/lib/runtime/simulation';
-import type { ModelCall } from '@/lib/runtime/simulation';
 import { FIXTURE_X_REPLY_POST } from '@/lib/runtime/x/fixture';
 import { validateXPublication } from '@/lib/runtime/x/publication';
 import { X_POST_ACTION } from '@/lib/runtime/x/publication-input';
@@ -22,16 +17,18 @@ import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 import { runDemoSeed } from '@/lib/seed';
 import { DEMO_AGENTS, DEMO_INTENTS } from '@/lib/seed/ids';
 
-import { completeRun } from './completed-run';
+import { agentLinks } from '../apps/web/src/lib/agent-links';
+import { completeTry } from './completed-try';
 import { truncateWorkspaceFixtures } from './fixture-cleanup';
+import { act } from './session-harness';
 import {
   chooseMode,
   chooseOption,
-  openAccessSection,
-  openChannel,
+  closePanel,
+  openAgentPlace,
+  openPanel,
   openRoutine,
   openSetting,
-  openWorkspaceTab,
   saveSetting,
 } from './workspace-nav';
 
@@ -71,7 +68,7 @@ async function screenshotToArtifacts(
 test.beforeEach(async ({ page }) => {
   await truncateWorkspaceFixtures(
     sql,
-    'web_citations, web_crawls, agent_firecrawl_credentials, agent_memory_evidence_revisions, agent_memories, person_relationship_notes, person_identity_changes, person_link_rejections, person_contacts, person_identities, people, evaluation_comparisons, evaluation_cases, agent_activity_events, follow_ups, outbound_actions, source_events, discovery_cursors, email_messages, email_threads, email_mailboxes, knowledge_chunks, knowledge_documents, knowledge_library_grants, knowledge_libraries, recipient_consents, introduction_proposals, policy_decisions, action_intents, usage_counters, simulation_runs, jobs, agent_credentials, x_reply_credentials, agent_configurations, agent_skills, agent_mcp_connections, skills, mcp_connections, sessions, agents, audit, login_attempts',
+    'web_citations, web_crawls, agent_firecrawl_credentials, agent_memory_evidence_revisions, agent_memories, person_relationship_notes, person_identity_changes, person_link_rejections, person_contacts, person_identities, people, evaluation_comparisons, evaluation_cases, agent_activity_events, follow_ups, outbound_actions, source_events, email_messages, email_threads, email_mailboxes, knowledge_chunks, knowledge_documents, knowledge_library_grants, knowledge_libraries, recipient_consents, introduction_proposals, policy_decisions, action_intents, usage_counters, simulation_runs, jobs, agent_credentials, x_reply_credentials, agent_configurations, agent_skills, agent_mcp_connections, skills, mcp_connections, sessions, agents, audit, login_attempts',
   );
   await sql`UPDATE controls SET paused=true`;
   await page.goto('/login');
@@ -104,16 +101,15 @@ async function seedApprovals() {
   for (const name of ['Approval Screens', 'Second Agent']) {
     const [agent] = await sql`
       INSERT INTO agents(
-        name, mission, lifecycle, budgets, enabled_tools, approval_tools, approval_on_reject
+        name, mission, lifecycle, budgets, enabled_tools, approval_tools
       )
       VALUES (
         ${name},
         'Capture approval UI screenshots.',
         'shadow',
-        '{"dailySpendCents":null,"monthlySpendCents":null,"dailyRequests":1000,"monthlyRequests":10000,"dailyOutboundActions":100,"monthlyOutboundActions":1000,"maxConcurrentRuns":2,"maxToolStepsPerRun":8}'::jsonb,
+        '{"dailySpendCents":null,"monthlySpendCents":null,"dailyRequests":1000,"monthlyRequests":10000,"dailyOutboundActions":100,"monthlyOutboundActions":1000,"maxToolStepsPerRun":8}'::jsonb,
         '[]'::jsonb,
-        '["reply"]'::jsonb,
-        'continue'
+        '["reply"]'::jsonb
       )
       RETURNING id, name
     `;
@@ -137,15 +133,35 @@ async function seedApprovals() {
   return agents[0];
 }
 
-async function openAccessApprovals(page: Page) {
-  await openWorkspaceTab(page, 'Settings');
-  await openAccessSection(page, 'Ask me first');
-  await expect(page.getByTestId('approval-settings')).toBeVisible();
+/** Where the agent asked for it, which the card keeps behind its menu. */
+async function originOf(page: Page, card: Locator) {
+  await card.getByRole('button', { name: 'More about this request' }).click();
+  const link = page.getByRole('menuitem', { name: 'See how it got here' });
+  const href = await link.getAttribute('href');
+  await page.keyboard.press('Escape');
+  await expect(link).toBeHidden();
+  return href;
 }
 
-test('Discovery keeps preview results with the tested query and reveals invalid polling limits', async ({
-  page,
-}) => {
+async function goLive(page: Page) {
+  const status = page.getByRole('button', { name: /^Status:/ });
+  await status.click();
+  await page.getByRole('menuitemradio', { name: /^Live/ }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Go live', exact: true }).click();
+  await expect(status).toHaveAccessibleName(/Live/);
+}
+
+async function selectSeveral(page: Page) {
+  await page.getByRole('button', { name: 'More for this list' }).click();
+  await page.getByRole('menuitem', { name: 'Decide several at once' }).click();
+}
+
+async function openAccessApprovals(page: Page) {
+  await openAgentPlace(page, 'abilities');
+  await expect(page.locator('.abilities section').first()).toBeVisible();
+}
+
+test('The searches suggested to an agent can be narrowed and saved', async ({ page }) => {
   const originalDatabaseUrl = process.env.DATABASE_URL;
   process.env.DATABASE_URL = databaseUrl;
   try {
@@ -155,11 +171,14 @@ test('Discovery keeps preview results with the tested query and reveals invalid 
     else process.env.DATABASE_URL = originalDatabaseUrl;
   }
   // An old bookmark of the discovery settings.
-  await page.goto(`/agents/${DEMO_AGENTS.john}?tab=configure&config=discovery`);
-  const discovery = page.getByRole('article', { name: 'Find conversations to join', exact: true });
+  await page.goto(agentLinks.ability(DEMO_AGENTS.john, 'x.discovery'));
+  const discovery = page.getByRole('dialog', { name: 'Find conversations to join', exact: true });
   await expect(discovery).toBeVisible();
   await discovery.screenshot({ path: artifactPath('x-discovery-settings.png') });
-  const source = await openSetting(discovery, 'What it searches for');
+  const source = await openSetting(
+    page.locator('[data-ability="Find conversations to join"]'),
+    'What it searches for',
+  );
 
   await source.getByRole('textbox', { name: 'Search 1' }).fill('work-history');
   await source.getByRole('button', { name: 'Add search' }).click();
@@ -167,22 +186,15 @@ test('Discovery keeps preview results with the tested query and reveals invalid 
   await second.getByRole('textbox').fill('work-history');
   await second.locator('summary').click();
   await second.getByLabel('Newer than (hours)').fill('0.25');
-  await second.getByRole('button', { name: 'Try it' }).click();
-  await expect(second.getByText('Filtered', { exact: true })).toBeVisible();
-  await expect(second.getByRole('link', { name: /Open on X/ })).toHaveAttribute('target', '_blank');
-  await expect(
-    source.getByRole('group', { name: 'Search 1', exact: true }).getByRole('listitem'),
-  ).toHaveCount(0);
-  await second.screenshot({ path: artifactPath('x-discovery-inline-results.png') });
-  await second.getByRole('textbox').fill('delivery');
-  await expect(second.getByRole('heading', { name: 'Test results' })).toBeHidden();
-
-  await source.getByRole('button', { name: 'Cancel', exact: true }).click();
-  const pace = await openSetting(discovery, 'How often');
-  const cap = pace.getByLabel('Posts to read each time, at most');
-  await cap.fill('51');
-  await pace.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(cap).toBeFocused();
+  await expect(second.locator('summary')).toContainText('from the last 0.25 hours');
+  await second.screenshot({ path: artifactPath('x-discovery-search.png') });
+  await source.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(source).toBeHidden();
+  await openSetting(
+    page.locator('[data-ability="Find conversations to join"]'),
+    'What it searches for',
+  );
+  await expect(source.getByLabel('Newer than (hours)').nth(1)).toHaveValue('0.25');
 });
 
 test('John reviews a discovered X reply and sees its fixture delivery in History', async ({
@@ -198,7 +210,7 @@ test('John reviews a discovered X reply and sees its fixture delivery in History
     await runDemoSeed({ releaseGlobalPause: false });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(approvalsUrl);
-    const proposal = page.locator('li.approvals-card').filter({ hasText: 'wants to reply on X' });
+    const proposal = page.getByRole('article').filter({ hasText: 'wants to reply on X' });
     await expect(proposal).toHaveCount(1);
     const postLink = { name: /^Their post on X/ };
     const postHref = `https://x.com/i/web/status/${FIXTURE_X_REPLY_POST.id}`;
@@ -206,26 +218,26 @@ test('John reviews a discovered X reply and sees its fixture delivery in History
     await expect(proposal.getByRole('link', postLink)).toHaveAttribute('target', '_blank');
     await expect(proposal.getByText('@ops_lead', { exact: true })).toBeVisible();
     await expect(proposal.getByText(FIXTURE_X_REPLY_POST.text, { exact: true })).toBeVisible();
-    const origin = await proposal
-      .getByRole('link', { name: 'See how it got here' })
-      .getAttribute('href');
+    const origin = await originOf(page, proposal);
     expect(origin).toBeTruthy();
     await proposal.getByRole('button', { name: 'Edit', exact: true }).click();
     const editor = proposal.getByRole('textbox', { name: 'Draft' });
     await editor.fill(draft);
     await expect(editor).toHaveAttribute('maxlength', '280');
     await screenshotToArtifacts(page, 'john-x-shadow-approval.png');
-    await expect(proposal.getByRole('button', { name: 'Save & approve' })).toBeDisabled();
+    await expect(proposal.getByRole('button', { name: 'Approve with edits' })).toBeDisabled();
     await expect(
-      page.getByText('Sending is off for every agent, so nothing can be approved right now.'),
-    ).toBeVisible();
+      page.getByText(
+        'Sending is off. Agents keep working, but nothing goes out or can be approved.',
+      ),
+    ).toHaveCount(1);
 
     // Older discovery proposals used the generic Reply action.
     await sql`UPDATE action_intents SET action_type='reply' WHERE id=${DEMO_INTENTS.johnXReply}`;
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(agentUrl);
-    await openWorkspaceTab(page, 'Approvals');
-    const legacyProposal = page.locator(`#proposal-${DEMO_INTENTS.johnXReply}`);
+    await openAgentPlace(page, 'needs you');
+    const legacyProposal = page.locator(`#request-${DEMO_INTENTS.johnXReply}`);
     await expect(legacyProposal.getByText(/wants to reply to/i)).toBeVisible();
     await expect(legacyProposal.getByRole('link', postLink)).toHaveAttribute('href', postHref);
     await expect(legacyProposal.getByText('@ops_lead', { exact: true })).toBeVisible();
@@ -239,13 +251,15 @@ test('John reviews a discovered X reply and sees its fixture delivery in History
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(agentUrl);
-    await openWorkspaceTab(page, 'Settings');
-    await page.getByRole('button', { name: 'Go live', exact: true }).click();
-    await expect(page.locator('#lifecycle .lifecycle-card.is-selected h3')).toHaveText('Live');
+    await openAgentPlace(page, 'settings');
+    await goLive(page);
     const replies = await openRoutine(page, 'Reply to mentions and comments');
     await expect(replies.getByRole('radio', { name: 'Off', exact: true })).toBeVisible();
-    await openChannel(page, 'X');
-    await page.locator('#x-account summary').click();
+    await openAgentPlace(page, 'x');
+    // Signing in at X is the way back, right in the header. A token is the rare way.
+    await expect(page.getByRole('button', { name: 'Reconnect with X' })).toBeVisible();
+    await page.getByRole('button', { name: 'Account', exact: true }).click();
+    await page.getByRole('dialog').getByText('More options', { exact: true }).click();
     await expect(page.getByLabel('X user access token')).toHaveAccessibleDescription(
       'A user token with tweet.read, tweet.write and users.read access.',
     );
@@ -255,11 +269,15 @@ test('John reviews a discovered X reply and sees its fixture delivery in History
     await page.goto(approvalsUrl);
     await proposal.getByRole('button', { name: 'Edit', exact: true }).click();
     await editor.fill(draft);
-    await proposal.getByRole('button', { name: 'Save & approve' }).click();
-    await expect(
-      page.getByTestId('approvals-page').getByText('Approved. It goes out shortly.'),
-    ).toBeVisible();
-    const resolved = page.getByRole('list', { name: 'Resolved approvals' });
+    await proposal.getByRole('button', { name: 'Approve with edits' }).click();
+    await expect(page.getByText('Approved. It goes out shortly.')).toBeVisible();
+    await expect(proposal).toHaveCount(0);
+    await page.getByRole('radio', { name: 'Decided' }).click();
+    const resolved = page
+      .getByRole('list', { name: 'Decisions' })
+      .getByRole('listitem')
+      .filter({ hasText: 'wanted to reply on X' });
+    await resolved.locator('summary').first().click();
     await expect(resolved.getByRole('link', postLink)).toHaveAttribute('href', postHref);
     await expect(resolved.getByText(FIXTURE_X_REPLY_POST.text, { exact: true })).toBeVisible();
     const workerId = 'browser-x-fixture';
@@ -281,11 +299,18 @@ test('John reviews a discovered X reply and sees its fixture delivery in History
     await completeJob(job!.id, workerId);
 
     await page.setViewportSize({ width: 390, height: 844 });
+    // The request opens the step of the log that asked for it.
     await page.goto(origin!);
-    const activity = page.getByRole('region', { name: 'What it sent' });
-    const outcome = activity.getByRole('listitem').filter({ hasText: 'Fixture X reply sent' });
-    await expect(outcome.getByText('Reply ID 90001')).toBeVisible();
-    await expect(outcome.getByRole('link', { name: 'View originating run' })).toHaveAttribute(
+    const step = page.locator(new URL(page.url()).hash);
+    await expect(step).toBeInViewport();
+    await expect(step.getByText(/^Reply to @ops_lead on X/)).toBeVisible();
+    await openAgentPlace(page, 'sent');
+    const activity = page.getByRole('main');
+    const outcome = activity.getByRole('listitem').filter({ hasText: draft });
+    await outcome.locator('summary').first().click();
+    await outcome.getByText('Details', { exact: true }).click();
+    await expect(outcome).toContainText('90001');
+    await expect(outcome.getByRole('link', { name: 'See how it got here' })).toHaveAttribute(
       'href',
       origin!,
     );
@@ -310,7 +335,6 @@ test('Approvals page and agent approval settings screenshots', async ({ page }) 
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/approvals', { waitUntil: 'load' });
     await preparePage(page, theme);
-    await expect(page.getByTestId('approvals-page')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Approvals', exact: true })).toBeVisible();
     await screenshotToArtifacts(page, `approvals-pending-${theme}-desktop-1440x900.png`, {
       fullPage: true,
@@ -322,15 +346,13 @@ test('Approvals page and agent approval settings screenshots', async ({ page }) 
     });
 
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.getByRole('checkbox', { name: 'Select all requests' }).click();
-    await expect(page.getByText(/selected$/)).toBeVisible();
-    // Scroll so the last pending card clears the fixed bulk bar, then shoot the viewport.
-    await page.locator('.approvals-bulk-spacer').scrollIntoViewIfNeeded();
+    await selectSeveral(page);
+    await page.getByRole('checkbox', { name: 'Select all' }).click();
+    await expect(page.getByText('3 selected')).toBeVisible();
     await screenshotToArtifacts(page, `approvals-bulk-${theme}-desktop-1440x900.png`, {
       fullPage: false,
     });
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.locator('.approvals-bulk-spacer').scrollIntoViewIfNeeded();
     await screenshotToArtifacts(page, `approvals-bulk-${theme}-mobile-390x844.png`, {
       fullPage: false,
     });
@@ -339,32 +361,6 @@ test('Approvals page and agent approval settings screenshots', async ({ page }) 
     await page.goto(`/agents/${agent.id}`, { waitUntil: 'load' });
     await preparePage(page, theme);
     await openAccessApprovals(page);
-    const approvalSettings = page.getByTestId('approval-settings');
-    await approvalSettings.scrollIntoViewIfNeeded();
-    const spend = page.locator('.approval-spend-field');
-    await spend.scrollIntoViewIfNeeded();
-    const spendBox = await spend.boundingBox();
-    if (spendBox) {
-      await screenshotToArtifacts(page, `spend-field-only-${theme}.png`, {
-        clip: {
-          x: Math.max(0, spendBox.x - 12),
-          y: Math.max(0, spendBox.y - 40),
-          width: Math.min(420, spendBox.width + 24),
-          height: spendBox.height + 64,
-        },
-      });
-      if (theme === 'light') {
-        await screenshotToArtifacts(page, 'spend-field-only.png', {
-          clip: {
-            x: Math.max(0, spendBox.x - 12),
-            y: Math.max(0, spendBox.y - 40),
-            width: Math.min(420, spendBox.width + 24),
-            height: spendBox.height + 64,
-          },
-        });
-      }
-    }
-    // Capture the Access workbench with Approvals section active (nav + panel).
     await screenshotToArtifacts(page, `agent-approval-settings-${theme}-desktop-1440x900.png`, {
       fullPage: false,
     });
@@ -380,7 +376,7 @@ test('Approvals page and agent approval settings screenshots', async ({ page }) 
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/approvals', { waitUntil: 'load' });
     await preparePage(page, theme);
-    await expect(page.getByTestId('approvals-empty')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Nothing is waiting for you' })).toBeVisible();
     await screenshotToArtifacts(page, `approvals-empty-${theme}-desktop-1440x900.png`, {
       fullPage: true,
     });
@@ -417,105 +413,6 @@ test('Approvals page and agent approval settings screenshots', async ({ page }) 
   });
 });
 
-test('Playground sends a suspended run to Approvals and resumes with no repeat inference', async ({
-  page,
-}) => {
-  const agent = await seedApprovals();
-  await sql`DELETE FROM action_intents`;
-  await sql`UPDATE controls SET paused=false`;
-  const originalDatabaseUrl = process.env.DATABASE_URL;
-  const originalOpenRouterKey = process.env.OPENROUTER_API_KEY;
-  process.env.DATABASE_URL = databaseUrl;
-  process.env.OPENROUTER_API_KEY = 'playwright-approval-fixture';
-  let modelCalls = 0;
-  const workerId = 'playwright-approval-worker';
-  const startWorker = () =>
-    startJobWorker({
-      workerId,
-      pollMs: 40,
-      leaseMs: 5000,
-      handlers: {
-        [SIMULATION_JOB_TYPE]: async (job, signal) => {
-          await processSimulationJob(
-            job.payload,
-            () => async () => {
-              modelCalls++;
-              return {
-                decision: {
-                  relevant: true,
-                  priority: 0.6,
-                  reason: 'Playwright review fixture',
-                  actions: [
-                    { type: 'reply', reason: 'Review this reply', draft: 'Original draft' },
-                  ],
-                },
-                inputTokens: 3,
-                outputTokens: 2,
-              };
-            },
-            signal,
-            { jobId: job.id, workerId },
-          );
-        },
-      },
-    });
-
-  let worker = startWorker();
-
-  try {
-    await page.goto(`/agents/${agent.id}`);
-    await openWorkspaceTab(page, 'Try it out');
-    await page.locator('.playground-options > summary').click();
-    await page.getByLabel('Who it is talking to', { exact: true }).fill('browser-recipient');
-    await page.getByRole('textbox', { name: 'Message or post' }).fill('Please review my reply');
-    await page.getByRole('button', { name: 'Submit' }).click();
-    await expect(
-      page.locator('.playground-conversation').getByText('Waiting for you', { exact: false }),
-    ).toBeVisible();
-    await expect(
-      page.getByRole('button', { name: 'Stop watching', exact: true }),
-    ).not.toBeVisible();
-    const [waiting] = await sql`
-      SELECT r.id, r.job_id, j.status AS job_status, j.claim_expires_at
-      FROM simulation_runs r JOIN jobs j ON j.id=r.job_id
-      WHERE r.agent_id=${agent.id} AND r.status='awaiting_approval'
-    `;
-    expect(waiting.job_status).toBe('completed');
-    expect(waiting.claim_expires_at).toBeNull();
-    expect(modelCalls).toBe(2);
-    await worker.stop();
-
-    await page.getByRole('link', { name: 'Review what it wants to do' }).click();
-    await expect(page).toHaveURL(new RegExp(`run=${waiting.id}$`));
-    const pending = page.getByRole('list', { name: 'Pending approvals' });
-    await expect(pending).toContainText('browser-recipient');
-    await pending.getByRole('button', { name: 'Edit', exact: true }).click();
-    await pending.getByRole('textbox', { name: 'Draft' }).fill('Approved in the browser');
-    await pending.getByRole('button', { name: 'Save & approve' }).click();
-
-    const history = page.getByRole('list', { name: 'Resolved approvals' });
-    await expect(history).toContainText('Approved in the browser');
-    const [queued] = await sql`SELECT status FROM simulation_runs WHERE id=${waiting.id}`;
-    expect(queued.status).toBe('queued');
-    worker = startWorker();
-    await history.getByRole('link', { name: 'See how it got here' }).click();
-    const run = page.locator(`#run-${waiting.id}`);
-    await expect(run.locator(':scope > summary').getByText('Done', { exact: true })).toBeVisible();
-    await expect(run).toContainText('Approved in the browser');
-    const [completed] =
-      await sql`SELECT job_id, result FROM simulation_runs WHERE id=${waiting.id}`;
-    expect(completed.job_id).not.toBe(waiting.job_id);
-    expect(completed.result.steps).toHaveLength(2);
-    expect(modelCalls).toBe(2);
-  } finally {
-    await worker.stop();
-    if (originalOpenRouterKey === undefined) delete process.env.OPENROUTER_API_KEY;
-    else process.env.OPENROUTER_API_KEY = originalOpenRouterKey;
-    if (originalDatabaseUrl === undefined) delete process.env.DATABASE_URL;
-    else process.env.DATABASE_URL = originalDatabaseUrl;
-  }
-});
-
 test('bulk limits and agent filters clear discarded edits without a hydration error', async ({
   page,
 }) => {
@@ -525,21 +422,34 @@ test('bulk limits and agent filters clear discarded edits without a hydration er
   await page.clock.setFixedTime(new Date(Date.now() + 3 * 86_400_000));
   await page.goto('/approvals');
   const reply = page.getByRole('listitem').filter({
-    has: page.getByRole('checkbox', { name: 'Select: Approval Screens wants to reply' }),
+    has: page.getByRole('heading', { name: 'Approval Screens wants to reply' }),
   });
+  const bulk = page.getByRole('region', { name: 'Decide several at once' });
+  await selectSeveral(page);
   await reply.getByRole('checkbox').check();
   await reply.getByRole('button', { name: 'Edit', exact: true }).click();
   await reply.getByRole('textbox', { name: 'Draft' }).fill('Unsaved text');
-  await expect(page.getByRole('button', { name: 'Bulk approve' })).toBeDisabled();
+  // A batch cannot carry an edit, so it waits until the edit is finished or given up.
+  await expect(bulk.getByRole('button', { name: 'Reject' })).toBeDisabled();
+  await expect(bulk.getByRole('alert')).toContainText('Finish or cancel your edits first.');
 
-  const filters = page.getByRole('combobox', { name: 'Filter by agent' });
+  const filters = page.getByRole('combobox', { name: 'Agent', exact: true });
   await filters.click();
   await page.getByRole('option', { name: 'Second Agent' }).click();
   await expect(reply).toHaveCount(0);
   await filters.click();
   await page.getByRole('option', { name: 'All agents' }).click();
+  await expect(reply.getByText('First draft')).toBeVisible();
+  await selectSeveral(page);
   await reply.getByRole('checkbox').check();
-  await expect(page.getByRole('button', { name: 'Bulk approve' })).toBeEnabled();
+  await expect(bulk.getByRole('button', { name: 'Reject' })).toBeEnabled();
+  // Nothing can be approved while sending is off.
+  await expect(bulk.getByRole('button', { name: 'Approve' })).toBeDisabled();
+  await sql`UPDATE controls SET paused=false`;
+  await page.reload();
+  await selectSeveral(page);
+  await reply.getByRole('checkbox').check();
+  await expect(bulk.getByRole('button', { name: 'Approve' })).toBeEnabled();
 
   await sql`
     INSERT INTO action_intents(agent_id, action_type, payload, idempotency_key, decision, review_status)
@@ -547,12 +457,11 @@ test('bulk limits and agent filters clear discarded edits without a hydration er
     FROM generate_series(1,51) AS s(n)
   `;
   await page.reload();
-  await page.getByRole('checkbox', { name: 'Select up to 50 requests' }).check();
+  await selectSeveral(page);
+  await page.getByRole('checkbox', { name: 'Select up to 50' }).check();
   await expect(page.getByText('50 selected')).toBeVisible();
-  await page.getByRole('button', { name: 'Bulk reject' }).click();
-  await expect(
-    page.getByTestId('approvals-page').getByText('50 requests rejected.', { exact: true }),
-  ).toBeVisible();
+  await bulk.getByRole('button', { name: 'Reject' }).click();
+  await expect(page.getByText('50 requests rejected.', { exact: true })).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -563,32 +472,41 @@ test('two X accounts expose isolated settings and a practice preview', async ({ 
   process.env.DATABASE_URL = databaseUrl;
   process.env.ORBIT_ENCRYPTION_KEY = 'a'.repeat(64);
   process.env.OPENROUTER_API_KEY = 'fixture-inference';
-  const john = `/agents/${DEMO_AGENTS.john}?tab=x-channel`;
-  const sarah = `/agents/${DEMO_AGENTS.sarah}?tab=x-channel`;
+  const john = agentLinks.abilities(DEMO_AGENTS.john, 'x');
+  const sarah = agentLinks.abilities(DEMO_AGENTS.sarah, 'x');
   try {
     await runDemoSeed();
     await sql`UPDATE x_reply_credentials SET revoked_at=NULL WHERE agent_id IN (${DEMO_AGENTS.john},${DEMO_AGENTS.sarah})`;
-    await sql`UPDATE agents SET budgets = budgets || '{"maxConcurrentRuns": 8}'::jsonb WHERE id=${DEMO_AGENTS.john}`;
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(john);
     await preparePage(page, 'light');
-    const account = page.locator('#x-account');
-    await expect(account.getByRole('heading', { name: '@orbit_lantern' })).toBeVisible();
-    await expect(account.getByText('User token connected')).toBeVisible();
+    const header = page.locator('#x .group-header');
+    const account = page.getByRole('dialog', { name: /^@/ });
+    const openAccount = async () => {
+      await header.getByRole('button', { name: 'Account', exact: true }).click();
+      await expect(account).toBeVisible();
+    };
+    await expect(header).toContainText('@orbit_lantern · User token connected');
+    await openAccount();
+    await account.getByText('More options', { exact: true }).click();
     await expect(page.getByRole('checkbox', { name: /X has approved AI replies/ })).toHaveAttribute(
       'required',
       '',
     );
     const publishing = await openRoutine(page, 'Publish posts');
-    // A draft only makes sense once the agent may write posts.
-    await expect(publishing.getByRole('button', { name: 'Draft one now' })).toHaveCount(0);
+    // Asking for a post only makes sense once the agent may write posts.
+    await openPanel(publishing);
+    const askForPost = publishing.getByRole('button', { name: 'Ask for a post now' });
+    await expect(askForPost).toHaveCount(0);
     await chooseMode(publishing, 'Ask me first');
+    await openPanel(publishing);
     const rhythm = await openSetting(publishing, 'How often');
-    await rhythm.getByRole('radio', { name: /^At a fixed interval/ }).check();
-    await chooseOption(rhythm.getByRole('combobox', { name: 'Post' }), '24');
+    await rhythm.getByLabel('Never more per day than').fill('1');
     await saveSetting(rhythm);
-    await expect(publishing.getByRole('button', { name: /^How often/ })).toContainText('Every day');
-    await expect(publishing.getByRole('button', { name: 'Draft one now' })).toBeEnabled();
+    await expect(publishing.getByRole('button', { name: /^How often/ })).toContainText(
+      'at most 1 a day',
+    );
+    await expect(askForPost).toBeEnabled();
     const facts = await openSetting(publishing, 'Facts it may share');
     await facts.getByRole('textbox').fill('Public changelogs explain what shipped and when.');
     await saveSetting(facts);
@@ -598,72 +516,43 @@ test('two X accounts expose isolated settings and a practice preview', async ({ 
     await sql`UPDATE x_reply_credentials SET mentions_polled_at=now(),
       mentions_poll_result='X denied mention access. Check app permissions and API access.' WHERE agent_id=${DEMO_AGENTS.john}`;
     await page.reload();
-    const pollStatus = mentions.getByText(/X denied mention access/);
+    await openPanel(mentions);
+    const pollStatus = mentions.getByText(/X denied mention access/).first();
     await expect(pollStatus).toBeVisible();
     await screenshotToArtifacts(page, 'x-lantern-desktop.png');
 
-    await openRoutine(page, 'Publish posts');
-    await publishing.getByRole('button', { name: 'Draft one now' }).click();
-    await expect(page.getByText(/^Writing a draft/)).toBeVisible();
+    await openPanel(await openRoutine(page, 'Publish posts'));
+    await askForPost.click();
     const worker = 'browser-x-publication-fixture';
-    const [eventJob] = await claimJobs({ workerId: worker, types: [CHANNEL_EVENT_JOB] });
-    expect(eventJob?.payload.agentId).toBe(DEMO_AGENTS.john);
-    await processChannelEventJob(eventJob!);
-    await completeJob(eventJob!.id, worker);
-    const [source] =
-      await sql`SELECT run_id FROM source_events WHERE agent_id=${DEMO_AGENTS.john} AND payload->>'kind'='publication'`;
+    const askedFor = async () =>
+      (
+        await sql`SELECT s.id FROM agent_sessions s JOIN session_inbox i ON i.session_id=s.id
+          WHERE s.agent_id=${DEMO_AGENTS.john} AND s.kind='mission' AND i.body LIKE 'Please write a post for X now%'`
+      )[0]?.id;
+    await expect.poll(askedFor).toBeTruthy();
     const draft = 'Share a changelog entry with the date, what shipped, and the audience it helps.';
-    const inference: ModelCall = Object.assign<ModelCall, Pick<ModelCall, 'quote'>>(
-      async ({ stage, grounded, useMemory }) => ({
-        decision: {
-          relevant: true,
-          priority: 1,
-          reason: 'Share a public tip.',
-          ...(grounded && { answer: null, citations: [] }),
-          ...(useMemory && { memoryCitations: [] }),
-          actions: [
-            {
-              type: X_POST_ACTION,
-              draft: stage === 'main' ? draft : null,
-              reason: 'Publish a practical tip.',
-            },
-          ],
-        },
-        inputTokens: 1,
-        outputTokens: 1,
-        costMicros: 1,
-      }),
-      {
-        quote: async () => ({
-          upperBoundMicros: 1,
-          endpoint: 'fixture',
-          maxPrice: { prompt: 0, completion: 0, request: 0 },
-        }),
-      },
-    );
-    await processSimulationJob({ runId: source!.run_id }, () => inference);
-    const [preview] = await sql`SELECT result FROM simulation_runs WHERE id=${source!.run_id}`;
-    expect(preview?.result.error).toBeNull();
-    const inbox = `/approvals?agent=${DEMO_AGENTS.john}&run=${source!.run_id}`;
+    const { results } = await act(sql, await askedFor(), [['x_post', { text: draft }]]);
+    expect(results).toMatchObject([{ status: 'waiting for approval' }]);
+    const inbox = `/approvals?agent=${DEMO_AGENTS.john}`;
     await page.goto(inbox);
-    await expect(page.getByText(draft, { exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Approve', exact: true })).toBeDisabled();
-    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    const proposal = page.getByRole('article').filter({ hasText: draft });
+    await expect(proposal.getByRole('button', { name: 'Approve', exact: true })).toBeDisabled();
+    const origin = await originOf(page, proposal);
+    expect(origin).toMatch(/\/activity\?before=\d+#log-\d+$/);
+    await proposal.getByRole('button', { name: 'Edit', exact: true }).click();
     await page.getByLabel('Draft', { exact: true }).fill('界'.repeat(141));
     await expect(page.getByText('282 / 280 weighted characters')).toBeVisible();
     await screenshotToArtifacts(page, 'x-post-shadow-preview.png');
 
     const [shadowDelivery] =
-      await sql`SELECT id FROM outbound_actions WHERE agent_id=${DEMO_AGENTS.john}`;
+      await sql`SELECT id FROM outbound_actions WHERE agent_id=${DEMO_AGENTS.john} AND action_type=${X_POST_ACTION}`;
     expect(shadowDelivery).toBeUndefined();
-    // The run that wrote the post still waits for its decision.
-    await completeRun(sql, DEMO_AGENTS.john);
-    await page.goto(`/agents/${DEMO_AGENTS.john}?tab=access`);
-    await page.getByRole('button', { name: 'Go live', exact: true }).click();
-    await expect(page.locator('#lifecycle .lifecycle-card.is-selected h3')).toHaveText('Live');
+    await completeTry(sql, DEMO_AGENTS.john);
+    await page.goto(agentLinks.settings(DEMO_AGENTS.john));
+    await goLive(page);
     await sql`UPDATE controls SET paused=false WHERE id=1`;
     await page.goto(inbox);
-    await page.getByRole('button', { name: 'Approve', exact: true }).click();
+    await proposal.getByRole('button', { name: 'Approve', exact: true }).click();
     await expect(
       page.getByText('Approved. It goes out shortly.', { exact: true }).first(),
     ).toBeVisible();
@@ -682,27 +571,38 @@ test('two X accounts expose isolated settings and a practice preview', async ({ 
       },
     });
     await completeJob(sendJob!.id, worker);
-    await page.goto(`/agents/${DEMO_AGENTS.john}?run=${source!.run_id}`);
-    const delivery = page.getByRole('region', { name: 'What it sent' });
-    await expect(delivery.getByText('X post sent', { exact: true })).toBeVisible();
-    await expect(delivery.getByText('Post ID 95001', { exact: true })).toBeVisible();
+    await page.goto(origin!);
+    const entry = page.locator(new URL(origin!, page.url()).hash);
+    await expect(entry).toBeInViewport();
+    await expect(entry).toContainText(draft);
+    await openAgentPlace(page, 'sent');
+    const delivery = page.getByRole('main').getByRole('listitem').filter({ hasText: draft });
+    await delivery.locator('summary').first().click();
     await expect(delivery.getByRole('link', { name: 'View published post on X' })).toHaveAttribute(
       'href',
       'https://x.com/i/web/status/95001',
     );
+    await expect(delivery.getByRole('link', { name: 'See how it got here' })).toHaveAttribute(
+      'href',
+      origin!,
+    );
+    await delivery.getByText('Details', { exact: true }).click();
+    await expect(delivery).toContainText('95001');
     await screenshotToArtifacts(page, 'x-post-fixture-activity.png');
 
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(sarah);
     await preparePage(page, 'dark');
-    await expect(account.getByRole('heading', { name: '@orbit_compass' })).toBeVisible();
-    await expect(account.getByText('User token connected')).toBeVisible();
+    await expect(header).toContainText('@orbit_compass · User token connected');
     await expect(page.getByText('@orbit_lantern', { exact: false })).toHaveCount(0);
     // What John was set to do does not carry over.
     const replies = await openRoutine(page, 'Reply to mentions and comments');
     await expect(replies.getByRole('radio', { name: 'Off', exact: true })).toBeChecked();
     const posts = await openRoutine(page, 'Publish posts');
-    await expect(posts.getByRole('button', { name: /^How often/ })).toContainText('Only when');
+    await openPanel(posts);
+    await expect(posts.getByRole('button', { name: /^How often/ })).toContainText(
+      'When it has something to say',
+    );
     const posting = await openSetting(posts, 'What to post about');
     await posting.getByRole('textbox').focus();
     await page.keyboard.press('Tab');
@@ -711,9 +611,9 @@ test('two X accounts expose isolated settings and a practice preview', async ({ 
       [],
     );
     await page.keyboard.press('Escape');
-    expect(
-      (await new AxeBuilder({ page }).include('.routine-browser').analyze()).violations,
-    ).toEqual([]);
+    expect((await new AxeBuilder({ page }).include('[role=dialog]').analyze()).violations).toEqual(
+      [],
+    );
     for (const width of [320, 768, 1024]) {
       await page.setViewportSize({ width, height: 844 });
       expect(
@@ -722,14 +622,16 @@ test('two X accounts expose isolated settings and a practice preview', async ({ 
     }
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(sarah);
-    await account.scrollIntoViewIfNeeded();
+    await openAccount();
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
     ).toBe(true);
     await account.screenshot({ path: artifactPath('x-compass-mobile-dark.png') });
-    expect((await new AxeBuilder({ page }).include('.channel-page').analyze()).violations).toEqual(
+    expect((await new AxeBuilder({ page }).include('[role=dialog]').analyze()).violations).toEqual(
       [],
     );
+    await closePanel(page);
+    expect((await new AxeBuilder({ page }).include('.abilities').analyze()).violations).toEqual([]);
     for (const width of [320, 768, 1024]) {
       await page.setViewportSize({ width, height: 844 });
       expect(
@@ -762,10 +664,11 @@ test('two X accounts expose isolated settings and a practice preview', async ({ 
 <a href="${cancellation.href.replaceAll('&', '&amp;')}">Cancel authorization</a>`,
       });
     });
+    await openAccount();
     await page.getByRole('button', { name: 'Reconnect with X', exact: true }).click();
     await page.waitForURL('https://x.com/i/oauth2/authorize**');
     const callback = page.waitForRequest('**/api/x/oauth/callback?**');
-    const completed = page.waitForRequest(`**${sarah}&xConnection=connected`);
+    const completed = page.waitForRequest('**/abilities?xConnection=connected');
     await page.getByRole('link', { name: 'Authorize Orbit', exact: true }).click();
     const callbackRequest = await callback;
     expect(callbackRequest.isNavigationRequest()).toBe(true);
@@ -776,20 +679,19 @@ test('two X accounts expose isolated settings and a practice preview', async ({ 
     const completedRequest = await completed;
     expect(await completedRequest.headerValue('cookie')).toContain('orbit-session=');
     expect(await completedRequest.headerValue('referer')).toBeNull();
-    await expect(page).toHaveURL(`${sarah}&xConnection=connected`);
-    await expect(account.getByRole('heading', { name: '@orbit_spare' })).toBeVisible();
-    await expect(account.getByText('OAuth connected')).toBeVisible();
+    await expect(page).toHaveURL(agentLinks.xConnection(DEMO_AGENTS.sarah, 'connected'));
+    await expect(header).toContainText('@orbit_spare · OAuth connected');
     await expect(page.getByText(/@orbit_lantern|@orbit_compass/)).toHaveCount(0);
     expect((await page.request.get(callbackRequest.url())).status()).toBe(400);
 
+    await openAccount();
     await page.getByRole('button', { name: 'Reconnect with X', exact: true }).click();
     await page.getByRole('link', { name: 'Cancel authorization', exact: true }).click();
-    await expect(page).toHaveURL(`${sarah}&xConnection=cancelled`);
+    await expect(page).toHaveURL(agentLinks.xConnection(DEMO_AGENTS.sarah, 'cancelled'));
     await expect(
       page.getByRole('status').filter({ hasText: 'X authorization cancelled.' }),
     ).toBeVisible();
-    await expect(account.getByRole('heading', { name: '@orbit_spare' })).toBeVisible();
-    await expect(account.getByText('OAuth connected')).toBeVisible();
+    await expect(header).toContainText('@orbit_spare · OAuth connected');
   } finally {
     if (priorDb === undefined) delete process.env.DATABASE_URL;
     else process.env.DATABASE_URL = priorDb;
@@ -807,14 +709,13 @@ test('X publishing shows account formats and saves a flexible editorial policy',
   await sql`INSERT INTO x_reply_credentials(agent_id,user_id,username,encrypted_token,oauth_scopes)
     VALUES(${agent.id},'880010','editorial_fixture','unusable',ARRAY['tweet.read','tweet.write','users.read'])
     ON CONFLICT(agent_id) DO UPDATE SET revoked_at=NULL,oauth_scopes=excluded.oauth_scopes`;
-  await page.goto('/agents/' + agent.id + '?tab=routines');
+  await page.goto(agentLinks.abilities(agent.id));
   const form = await openRoutine(page, 'Publish posts');
   await chooseMode(form, 'Ask me first');
   const rhythm = await openSetting(form, 'How often');
-  await rhythm.getByRole('radio', { name: /^A few times a week/ }).check();
   await rhythm.getByLabel('At least per week').fill('2');
   await saveSetting(rhythm);
-  await expect(form.getByRole('button', { name: /^How often/ })).toContainText('2 to 5 a week');
+  await expect(form.getByRole('button', { name: /^How often/ })).toContainText('At least 2 a week');
   const topics = await openSetting(form, 'Topics and formats');
   await expect(topics.getByLabel('Threads', { exact: true })).toBeVisible();
   await expect(topics.getByLabel('Images with a description')).toHaveCount(0);
@@ -826,21 +727,30 @@ test('X publishing shows account formats and saves a flexible editorial policy',
     .getByLabel('Mix of formats')
     .fill('Mostly short takes; an occasional sourced link or thread');
   await saveSetting(topics);
-  const hours = await openSetting(form, 'Time of day');
-  await hours.getByLabel('Timezone').fill('Europe/London');
+  const hours = await openSetting(form, 'Best time to post');
+  await hours.getByLabel('From').fill('09:00');
+  await hours.getByLabel('Until').fill('17:00');
+  // Hours follow the zone of the brief, so there is one place to choose it.
+  await expect(hours.getByRole('link', { name: 'Change it in the brief' })).toBeVisible();
   await saveSetting(hours);
   // Each of these saved on its own and left the others as they were.
   await expect
     .poll(async () => {
       const [latest] =
         await sql`SELECT config FROM agent_configurations WHERE agent_id=${agent.id} ORDER BY version DESC LIMIT 1`;
-      return latest?.config?.routines?.['x.publication']?.editorialPolicy;
+      return latest?.config;
     })
     .toMatchObject({
-      topics: 'Open source infrastructure',
-      timezone: 'Europe/London',
-      weeklyMinimum: 2,
-      formats: ['thread'],
+      routines: {
+        'x.publication': {
+          editorialPolicy: {
+            topics: 'Open source infrastructure',
+            preferred: { start: '09:00', end: '17:00' },
+            weeklyMinimum: 2,
+            formats: ['thread'],
+          },
+        },
+      },
     });
   await page.reload();
   await openSetting(form, 'Topics and formats');
@@ -849,7 +759,9 @@ test('X publishing shows account formats and saves a flexible editorial policy',
     'Open source infrastructure',
   );
   await page.keyboard.press('Escape');
-  await form.screenshot({ path: artifactPath('x-editorial-after-configuration.png') });
+  await page
+    .getByRole('dialog', { name: 'Publish posts' })
+    .screenshot({ path: artifactPath('x-editorial-after-configuration.png') });
 });
 
 test('paused X reply review opens the right composer, then confirms wording edited on X', async ({
@@ -878,52 +790,59 @@ test('paused X reply review opens the right composer, then confirms wording edit
         '555101','fixture-author', ${run!.id})`;
   }
 
-  await page.goto('/agents/' + agentId + '?tab=x-channel');
-  const account = page.locator('#x-account');
+  await page.goto(agentLinks.abilities(agentId, 'x'));
+  await page.getByRole('button', { name: 'Set up X' }).click();
+  await page.locator('#x .group-header').getByRole('button').last().click();
+  const account = page.getByRole('dialog', { name: 'Connect an X account' });
   const byHand = account.getByRole('switch', { name: 'I post the replies myself' });
-  if (!(await byHand.isVisible())) await account.locator('summary').click();
   await byHand.click();
   await expect(byHand).toBeChecked();
-  await account.getByRole('link', { name: 'X Reply Review' }).click();
+  await account.getByRole('link', { name: 'Conversations' }).click();
 
-  const group = page.getByRole('region', { name: 'X post 555100' });
-  await expect(group.getByText('@fixture-author')).toBeVisible();
-  await expect(group.getByRole('link', { name: 'View original thread on X' })).toHaveAttribute(
+  await page.getByRole('link', { name: /@fixture-author/ }).click();
+  const conversation = page.getByRole('region', { name: 'Conversation with @fixture-author' });
+  await expect(conversation.getByRole('link', { name: 'See the post on X' })).toHaveAttribute(
     'href',
-    'https://x.com/i/web/status/555000',
+    'https://x.com/i/web/status/555100',
   );
-  await expect(group.getByRole('article')).toHaveCount(3);
-  await expect(group.locator('.x-review-draft-disclosure[open]')).toHaveCount(1);
+  await expect(
+    conversation.getByRole('link', { name: 'See the whole thread on X' }),
+  ).toHaveAttribute('href', 'https://x.com/i/web/status/555000');
+  const answers = conversation.getByRole('article', { name: /^Answer from/ });
+  await expect(answers).toHaveCount(3);
+  await expect(conversation.getByRole('textbox')).toHaveCount(0);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  const draft = group
-    .getByRole('article')
-    .filter({ hasText: 'Keep the opening and add two facts.' });
-  const disclosure = draft.locator('.x-review-draft-disclosure');
-  await group.locator('.x-review-draft-disclosure[open] > summary').click();
-  await disclosure.locator(':scope > summary').focus();
+  // The text of an answer changes while it is edited, so its place identifies it.
+  const answer = async (text: string) => {
+    const id = await answers.filter({ hasText: text }).getAttribute('id');
+    return page.locator(`#${id}`);
+  };
+  const draft = await answer('Keep the opening and add two facts.');
+  const sibling = await answer('Try another opening.');
+  const rejected = await answer('A reply to an unproductive conversation.');
+  const editor = draft.getByLabel('Edit the reply');
+  await draft.getByRole('button', { name: 'Edit', exact: true }).focus();
   await page.keyboard.press('Enter');
-  await expect(draft.getByLabel('Reply to open on X')).toBeVisible();
+  await expect(editor).toBeFocused();
   await expect(draft.getByRole('button', { name: 'Save edit' })).toBeDisabled();
-  await group.getByText('@fixture-author', { exact: true }).click();
-  await group.screenshot({
+  await conversation.screenshot({
     path: artifactPath('manual-x-reply-pending-desktop.png'),
     style: '.toast-viewport { visibility: hidden; }',
   });
   const longReply = 'A longer reply for manual review. '.repeat(12).trim();
-  await draft.getByLabel('Reply to open on X').fill(longReply);
+  await editor.fill(longReply);
   await draft.getByRole('button', { name: 'Save edit' }).click();
-  await expect(draft.getByText('Edit saved in Orbit')).toBeVisible();
+  await expect(editor).toHaveCount(0);
+  await expect(draft.getByText(longReply, { exact: true })).toBeVisible();
   await expect(draft.getByRole('button', { name: 'Open in X' })).toBeEnabled();
-  await group.screenshot({ path: artifactPath('manual-x-reply-long-draft.png') });
-  await draft.getByLabel('Reply to open on X').fill('Keep the opening and add one fact.');
-  await expect(draft.getByText('Unsaved changes')).toBeVisible();
-  await disclosure.locator(':scope > summary').click();
-  await disclosure.locator(':scope > summary').click();
-  await expect(draft.getByLabel('Reply to open on X')).toHaveValue(
-    'Keep the opening and add one fact.',
-  );
+  await conversation.screenshot({ path: artifactPath('manual-x-reply-long-draft.png') });
+  await draft.getByRole('button', { name: 'Edit', exact: true }).click();
+  await editor.fill('Keep the opening and add one fact.');
   await draft.getByRole('button', { name: 'Save edit' }).click();
-  await expect(draft.getByText('Edit saved in Orbit')).toBeVisible();
+  await expect(
+    draft.getByText('Keep the opening and add one fact.', { exact: true }),
+  ).toBeVisible();
+  await expect(editor).toHaveCount(0);
 
   await context.route('https://x.com/intent/tweet?*', async (route) => {
     await route.fulfill({
@@ -942,15 +861,13 @@ test('paused X reply review opens the right composer, then confirms wording edit
   expect(intent.searchParams.get('in_reply_to')).toBe('555100');
   expect(intent.searchParams.get('text')).toBe('Keep the opening and add one fact.');
   await composer.close();
-  await expect(draft.getByText('Opened on X · Pending')).toBeVisible();
+  await expect(draft.getByText('Opened on X', { exact: true })).toBeVisible();
   expect(await sql`select * from x_reply_review_outcomes where agent_id=${agentId}`).toHaveLength(
     0,
   );
 
   await page.reload();
-  await expect(draft.getByText('Opened on X · Pending')).toBeVisible();
-  if ((await disclosure.getAttribute('open')) === null)
-    await disclosure.locator(':scope > summary').click();
+  await expect(draft.getByText('Opened on X', { exact: true })).toBeVisible();
   const [reopened] = await Promise.all([
     page.waitForEvent('popup'),
     draft.getByRole('button', { name: 'Open in X' }).click(),
@@ -959,83 +876,76 @@ test('paused X reply review opens the right composer, then confirms wording edit
   await reopened.getByRole('button', { name: 'Post reply' }).click();
   await expect(reopened.getByText('Fixture reply published')).toBeVisible();
   await reopened.close();
-  if ((await disclosure.getAttribute('open')) === null)
-    await disclosure.locator(':scope > summary').click();
   expect(await sql`select * from x_reply_review_outcomes where agent_id=${agentId}`).toHaveLength(
     0,
   );
-  await draft.getByText('Confirm posted', { exact: true }).click();
-  await expect(draft.getByLabel('Final wording on X')).toHaveValue(
-    'Keep the opening and add one fact.',
-  );
-  await draft.getByLabel('Final wording on X').fill('Keep the opening.');
-  await group.getByText('@fixture-author', { exact: true }).click();
-  await group.screenshot({
-    path: artifactPath('manual-x-reply-confirm-desktop.png'),
-    style: '.toast-viewport { visibility: hidden; }',
-  });
-  for (const width of [768, 390, 320]) {
+  const posted = page.getByRole('dialog', { name: 'I posted it' });
+  for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 900 });
     await setTheme(page, 'dark');
-    await expect(draft.getByLabel('Final wording on X')).toHaveValue('Keep the opening.');
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       width,
     );
-    await group.screenshot({
-      path: artifactPath('manual-x-reply-confirm-' + width + '.png'),
-      style: '.toast-viewport, .console-topbar { visibility: hidden; }',
-    });
+    expect((await new AxeBuilder({ page }).include('.conversation').analyze()).violations).toEqual(
+      [],
+    );
+    await draft.getByRole('button', { name: 'I posted it' }).click();
+    await expect(posted.getByLabel('What you posted')).toHaveValue(
+      'Keep the opening and add one fact.',
+    );
+    expect((await new AxeBuilder({ page }).include('[role=dialog]').analyze()).violations).toEqual(
+      [],
+    );
+    await posted.screenshot({ path: artifactPath('manual-x-reply-confirm-' + width + '.png') });
+    await page.keyboard.press('Escape');
+    await expect(posted).toHaveCount(0);
   }
-  expect(
-    (await new AxeBuilder({ page }).include('.x-review-workbench').analyze()).violations,
-  ).toEqual([]);
   await page.setViewportSize({ width: 1440, height: 1000 });
   await setTheme(page, 'light');
-  await draft
-    .getByLabel('Published reply URL (optional)')
+  await draft.getByRole('button', { name: 'I posted it' }).click();
+  await posted.getByLabel('What you posted').fill('Keep the opening.');
+  await posted
+    .getByLabel('Link to your reply (optional)')
     .fill('https://x.com/fixture/status/555123');
-  await draft.getByRole('button', { name: 'Record posted reply' }).click();
+  await posted.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(draft.getByText('Posted by you')).toBeVisible();
 
-  await expect(group.getByRole('article')).toHaveCount(2);
-  const sibling = group.getByRole('article').filter({ hasText: 'Try another opening.' });
-  if ((await sibling.locator('.x-review-draft-disclosure').getAttribute('open')) === null)
-    await sibling.locator('.x-review-draft-disclosure > summary').click();
-  await expect(sibling.getByLabel('Reply to open on X')).toBeVisible();
-  await expect(sibling.getByText('Reply already posted')).toBeVisible();
-  await expect(sibling.getByRole('button', { name: 'Open in X' })).toBeDisabled();
-  await sibling.getByRole('button', { name: 'Dismiss draft' }).click();
-  await expect(group.getByRole('article')).toHaveCount(1);
-  const rejected = group
-    .getByRole('article')
-    .filter({ hasText: 'A reply to an unproductive conversation.' });
-  if ((await rejected.locator('.x-review-draft-disclosure').getAttribute('open')) === null)
-    await rejected.locator('.x-review-draft-disclosure > summary').click();
-  await rejected.locator('.x-review-reject > summary').click();
-  await rejected.getByRole('combobox', { name: 'Reason (optional)' }).click();
-  await page.getByRole('option', { name: 'Wrong conversation' }).click();
-  await rejected.getByLabel('Review note (optional)').fill('This thread is bait.');
-  await rejected.getByRole('button', { name: 'Reject draft', exact: true }).click();
-  await expect(page.getByText('No drafts awaiting review.')).toBeVisible();
-  await page.getByRole('link', { name: 'Review history' }).click();
-  await expect(draft.getByText('Reviewer-confirmed')).toBeVisible();
   await expect(
-    draft.locator('.x-review-outcome').getByText('Keep the opening and add one fact.'),
+    sibling.getByText('You already replied to this post.', { exact: false }),
   ).toBeVisible();
+  await expect(sibling.getByRole('button', { name: 'Open in X' })).toBeDisabled();
+  await sibling.getByRole('button', { name: 'Reject', exact: true }).click();
+  const reject = page.getByRole('dialog', { name: 'Reject this reply' });
+  await chooseOption(reject.getByLabel('What was wrong?'), { label: 'Nothing, just remove it' });
+  await expect(reject.getByLabel('Note for the agent (optional)')).toHaveCount(0);
+  await reject.getByRole('button', { name: 'Reject', exact: true }).click();
+  await expect(sibling.getByText('Removed', { exact: true })).toBeVisible();
+  await rejected.getByRole('button', { name: 'Reject', exact: true }).click();
+  await chooseOption(reject.getByLabel('What was wrong?'), { label: 'Wrong conversation' });
+  await reject.getByLabel('Note for the agent (optional)').fill('This thread is bait.');
+  await reject.getByRole('button', { name: 'Reject', exact: true }).click();
+  await expect(rejected.getByText('Rejected', { exact: true })).toBeVisible();
+  await expect(rejected.getByText('Wrong conversation: This thread is bait.')).toBeVisible();
+
+  // What was decided stays readable, and nothing waits any more.
+  await page.reload();
+  await expect(answers.getByRole('button')).toHaveCount(0);
   await expect(draft.getByText('Keep the opening.', { exact: true })).toBeVisible();
-  await expect(draft.getByRole('link', { name: 'View published reply on X' })).toHaveAttribute(
+  await expect(draft.getByRole('link', { name: 'See your reply on X' })).toHaveAttribute(
     'href',
     'https://x.com/i/web/status/555123',
   );
-  await expect(sibling.getByText('Dismissed', { exact: true })).toBeVisible();
-  await expect(group.getByText('Wrong conversation', { exact: true })).toBeVisible();
-  await expect(group.getByText('This thread is bait.')).toBeVisible();
-  await expect(draft.getByText('Confirmed by a reviewer · Not verified by X')).toBeVisible();
-  await group.screenshot({ path: artifactPath('manual-x-reply-review.png') });
+  await draft.getByText('Details', { exact: true }).click();
+  await expect(
+    draft.getByText('Keep the opening and add one fact.', { exact: true }),
+  ).toBeVisible();
+  await expect(draft.getByText('Orbit did not check it on X.', { exact: false })).toBeVisible();
+  await conversation.screenshot({ path: artifactPath('manual-x-reply-review.png') });
   expect(await sql`select * from outbound_actions where agent_id=${agentId}`).toHaveLength(0);
   expect((await sql`select lifecycle from agents where id=${agentId}`)[0]?.lifecycle).toBe(
     'paused',
   );
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(group).toBeVisible();
+  await expect(conversation).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });

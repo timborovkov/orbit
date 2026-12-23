@@ -49,7 +49,7 @@ export async function saveMcpConnection(
   });
   if (!parsed.success) {
     return {
-      error: 'Check the name, URL, transport, tools and header rows.',
+      error: 'Check the name, the address, the tools and the headers.',
     };
   }
   const connectionIdRaw = form.get('connectionId');
@@ -76,20 +76,26 @@ export async function removeMcpConnection(form: FormData): Promise<void> {
   revalidatePath('/');
 }
 
-export async function saveAgentMcpConnections(form: FormData) {
+/** Attaches or detaches one connection, or changes which of its tools the agent has. */
+export async function saveAgentMcpConnection(form: FormData) {
   await checkOrigin();
   const actor = await requireAdmin();
   const agentId = uuid.parse(form.get('agentId'));
-  const selections = z
-    .array(mcpSelectionInput)
-    .safeParse(parseJsonField(form.get('selections'), null));
-  if (!selections.success) return { error: 'Check the selected connections and tools.' };
-  const result = await persistAgentMcpConnections(actor, agentId, selections.data);
+  const selection = mcpSelectionInput.safeParse({
+    connectionId: form.get('connectionId'),
+    revision: form.get('revision'),
+    toolNames: form.getAll('toolName'),
+  });
+  if (!selection.success) return { error: 'Check the selected tools.' };
+  const { connectionId } = selection.data;
+  const attached = form.get('enabled') !== 'false';
+  const result = await persistAgentMcpConnections(actor, agentId, (current) => [
+    ...current.filter((other) => other.connectionId !== connectionId),
+    ...(attached ? [selection.data] : []),
+  ]);
   if ('error' in result) return result;
   revalidatePath(`/agents/${agentId}`);
-  return {
-    message: 'Connected tools saved.',
-  };
+  return { message: 'Connected tools saved.' };
 }
 
 const discoverInput = z.object({
@@ -139,7 +145,7 @@ export async function discoverMcpTools(input: {
     return { tools: tools.sort((a, b) => a.name.localeCompare(b.name)) };
   } catch {
     return {
-      error: 'Could not fetch tools from that server. Check the URL, transport and headers.',
+      error: 'The server did not list its tools. Check the address, the key and how it is reached.',
     };
   } finally {
     try {

@@ -66,17 +66,23 @@ test('shadow and live suppress writes when adapters are absent', () => {
   ).toBe('suppressed');
 });
 
-test('email.send always needs approval and allows after approval in Live', () => {
-  const email = { ...base, runChannel: 'email' };
+test('email.send waits in Shadow and where approvals say so, and allows after approval in Live', () => {
+  const email = { ...base, runChannel: 'email', enabledTools: ['email.send'] };
   expect(
     evaluateActionForTest(email, { type: 'email.send', idempotencyKey: 'email-shadow' }).decision,
   ).toBe('needs-approval');
   expect(
     evaluateActionForTest(
-      { ...email, lifecycle: 'live' },
+      { ...email, lifecycle: 'live', approvalTools: ['email.send'] },
       { type: 'email.send', idempotencyKey: 'email-live' },
     ).decision,
   ).toBe('needs-approval');
+  expect(
+    evaluateActionForTest(
+      { ...email, lifecycle: 'live' },
+      { type: 'email.send', idempotencyKey: 'email-live-automatic' },
+    ).decision,
+  ).toBe('allow');
   expect(
     evaluateActionForTest(
       email,
@@ -91,6 +97,13 @@ test('email.send always needs approval and allows after approval in Live', () =>
       { skipApproval: true },
     ).decision,
   ).toBe('allow');
+  // An agent without any listed tool may use its other tools, but never send mail.
+  expect(
+    evaluateActionForTest(
+      { ...email, lifecycle: 'live', enabledTools: [] },
+      { type: 'email.send', idempotencyKey: 'email-not-granted' },
+    ).decision,
+  ).toBe('deny');
 });
 
 test('read-only tools can allow when budgets permit', () => {
@@ -111,9 +124,6 @@ test('administrator review is opt-in for introductions and escalations', () => {
     const configured = { ...base, approvalTools: [type] };
     expect(evaluateActionForTest(base, action).decision).toBe('suppressed');
     expect(evaluateActionForTest(configured, action).decision).toBe('needs-approval');
-    expect(evaluateActionForTest(configured, { ...action, preliminary: true }).decision).toBe(
-      'suppressed',
-    );
   }
 });
 
@@ -133,14 +143,6 @@ test('configured approval tools return needs-approval', () => {
   expect(result.decision).toBe('needs-approval');
 });
 
-test('preliminary evaluator proposals skip needs-approval', () => {
-  const result = evaluateActionForTest(
-    { ...base, approvalTools: ['reply'] },
-    { type: 'reply', idempotencyKey: 'k12', preliminary: true },
-  );
-  expect(result.decision).toBe('suppressed');
-});
-
 test('spend threshold can require approval', () => {
   const result = evaluateActionForTest(
     {
@@ -152,7 +154,6 @@ test('spend threshold can require approval', () => {
         requests: 1,
         outboundActions: 0,
         month: { spendMicros: BigInt(0), requests: 0, outboundActions: 0 },
-        activeRuns: 0,
       },
     },
     { type: 'reply', idempotencyKey: 'k13' },

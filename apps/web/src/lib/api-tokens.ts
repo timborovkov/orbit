@@ -9,12 +9,18 @@ const TOKEN_BODY = /^[A-Za-z0-9_-]{43}$/;
 
 export const API_TOKEN_EXPIRY_DAYS = [30, 90, 365] as const;
 
+export const scopeLabels: Record<Scope, string> = {
+  read: 'Read only',
+  operate: 'Read and operate',
+  admin: 'Everything',
+};
+
 export const API_TOKEN_SCOPE_HELP: Record<Scope, string> = {
-  read: 'View agents, activity, runs, conversations, approvals, budgets, memory and knowledge.',
+  read: 'See agents, activity, conversations, approvals, budgets, memory and knowledge.',
   operate:
-    'Read, and decide approvals, pause or resume agents, run playground and simulation, and propose configuration versions.',
+    'Also decide approvals, pause or resume agents, try agents out and propose changes to them.',
   admin:
-    'Operate, and switch agents between shadow and live, change the global pause, budgets, libraries and knowledge, and create agents.',
+    'Also create agents, take them live, and change the pause for everyone, budgets and knowledge.',
 };
 
 /** The token from an `Authorization: Bearer orbit_pat_…` header, or null. */

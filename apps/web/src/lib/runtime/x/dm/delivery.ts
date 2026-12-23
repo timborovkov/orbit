@@ -7,6 +7,8 @@ import { DM_ACTION, dmFooter, dmPeer, dmReady } from '@/lib/runtime/x/dm/input';
 import { inspectDmThread } from '@/lib/runtime/x/dm/preflight';
 import { sendDm } from '@/lib/runtime/x/dm/provider';
 import { getXUserToken } from '@/lib/runtime/x/oauth';
+import { xReader } from '@/lib/runtime/x/reads';
+import { OTHER_AGENT_ACCOUNT, runByAnotherAgent } from '@/lib/runtime/x/reply';
 
 async function target(tx: Tx, intent: ActionIntent) {
   const p = intent.payload;
@@ -42,12 +44,16 @@ async function target(tx: Tx, intent: ActionIntent) {
 const unavailable =
   'DM reply blocked. Check the original account, thread, opt-out, scopes and X approval.';
 export async function validateDmApproval(tx: Tx, intent: ActionIntent) {
-  if (!(await target(tx, intent))) return unavailable;
+  const message = await target(tx, intent);
+  if (!message) return unavailable;
+  if (await runByAnotherAgent(tx, intent.agentId, message.peer_id)) return OTHER_AGENT_ACCOUNT;
 }
 export const prepareDmDelivery: ChannelAction['prepareDelivery'] = async (tx, outbound, intent) => {
   const message = await target(tx, intent);
   if (!message || (!message.automatic && intent.reviewStatus !== 'approved'))
     return { error: unavailable };
+  if (await runByAnotherAgent(tx, intent.agentId, message.peer_id))
+    return { error: OTHER_AGENT_ACCOUNT };
   if (message.syncing)
     return {
       error: 'Waiting for DM history to finish syncing.',
@@ -66,6 +72,7 @@ export const prepareDmDelivery: ChannelAction['prepareDelivery'] = async (tx, ou
         message.peer_id,
         String(intent.payload.eventId),
         AbortSignal.any([signal, AbortSignal.timeout(8000)]),
+        xReader(intent.agentId, tx),
       );
       if (!check.ok) {
         if (check.optOut) {
@@ -81,7 +88,13 @@ export const prepareDmDelivery: ChannelAction['prepareDelivery'] = async (tx, ou
         }
         return check;
       }
-      const outcome = await sendDm(token, message.conversation_id, message.draft, signal);
+      const outcome = await sendDm(
+        token,
+        message.conversation_id,
+        message.draft,
+        signal,
+        xReader(intent.agentId, tx),
+      );
       if (outcome.ok)
         await tx.execute(sql`INSERT INTO x_dm_messages(thread_id,agent_id,account_id,connection_id,event_id,sender_id,occurred_at,body,status)
       SELECT thread_id,agent_id,account_id,connection_id,${outcome.id},account_id,now(),draft,'History'

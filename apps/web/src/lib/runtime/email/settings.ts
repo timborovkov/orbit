@@ -1,7 +1,6 @@
 import { z } from 'zod';
 
 export const EMAIL_RECEIVE_JOB = 'email.receive';
-export const EMAIL_DRAFT_JOB = 'email.draft';
 export const EMAIL_ACTOR = 'system:inbound-email';
 
 export function inboundEmailDomain(value: string | undefined) {

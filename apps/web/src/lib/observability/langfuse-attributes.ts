@@ -1,5 +1,3 @@
-const blockedPolicy = new Set(['deny', 'needs-approval', 'suppressed', 'denied']);
-const policyDecisions = new Set(['allow', 'deny', 'needs-approval', 'suppressed', 'denied']);
 const microsPerDollar = 1_000_000;
 const maxCostUsd = Number.MAX_SAFE_INTEGER / microsPerDollar;
 
@@ -64,27 +62,4 @@ export function applyOpenRouterCostToSpan(
   const attributes = generationCostAttributes(cost);
   if (!attributes) return;
   for (const [key, value] of Object.entries(attributes)) span.setAttribute(key, value);
-}
-
-export function langfuseBlockedStatus(
-  attributes: Record<string, string | number | boolean | undefined>,
-  result?: unknown,
-): { level: 'WARNING' | 'ERROR'; message: string } | undefined {
-  const policy = policyDecisionOf(attributes.policy_decision) ?? policyDecisionOf(result);
-  if (policy && blockedPolicy.has(policy)) {
-    return { level: 'WARNING', message: `policy:${policy}` };
-  }
-  const budget =
-    typeof attributes.budget_violation === 'string' ? attributes.budget_violation : undefined;
-  if (budget) return { level: 'ERROR', message: `budget:${budget}` };
-  const outcome = typeof attributes.outcome === 'string' ? attributes.outcome : undefined;
-  if (outcome === 'paid-step-burn' || outcome === 'force-dead-letter') {
-    return { level: 'ERROR', message: outcome };
-  }
-}
-
-function policyDecisionOf(value: unknown): string | undefined {
-  if (typeof value === 'string') return policyDecisions.has(value) ? value : undefined;
-  if (!isPlainObject(value) || typeof value.decision !== 'string') return;
-  return policyDecisions.has(value.decision) ? value.decision : undefined;
 }

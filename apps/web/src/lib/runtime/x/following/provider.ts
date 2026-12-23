@@ -24,10 +24,15 @@ export class XFollowingError extends Error {
     super('X following request failed.');
   }
 }
-async function request(token: string, path: string, signal: AbortSignal, init?: RequestInit) {
-  const response = await fetch(new URL(path, 'https://api.x.com'), {
+/** The account's token with a `fetch` that keeps to the agent's daily X reads. */
+export interface XAccess {
+  token: string;
+  fetch: typeof fetch;
+}
+async function request(access: XAccess, path: string, signal: AbortSignal, init?: RequestInit) {
+  const response = await access.fetch(new URL(path, 'https://api.x.com'), {
     ...init,
-    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    headers: { Authorization: 'Bearer ' + access.token, 'Content-Type': 'application/json' },
     redirect: 'error',
     signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
   });
@@ -35,20 +40,20 @@ async function request(token: string, path: string, signal: AbortSignal, init?: 
   return response.json() as Promise<unknown>;
 }
 export async function relationshipPage(
-  token: string,
+  access: XAccess,
   account: string,
   cursor: string | null,
   signal: AbortSignal,
-  relation: 'following' | 'followers',
+  size: number,
 ) {
-  const query = new URLSearchParams({ max_results: '1000' });
+  const query = new URLSearchParams({ max_results: String(size) });
   if (cursor) query.set('pagination_token', cursor);
   const page = list
     .extend({ errors: z.array(z.unknown()).max(0).optional() })
     .parse(
       await request(
-        token,
-        '/2/users/' + xId.parse(account) + '/' + relation + '?' + query.toString(),
+        access,
+        '/2/users/' + xId.parse(account) + '/following?' + query.toString(),
         signal,
       ),
     );
@@ -56,19 +61,19 @@ export async function relationshipPage(
     throw new Error('Incomplete X following page.');
   return { users: page.data ?? [], cursor: page.meta.next_token ?? null };
 }
-export async function resolveFollowingUser(token: string, username: string, signal: AbortSignal) {
+export async function resolveFollowingUser(access: XAccess, username: string, signal: AbortSignal) {
   return z
     .object({ data: user })
     .parse(
       await request(
-        token,
+        access,
         '/2/users/by/username/' + handle.parse(username) + '?user.fields=connection_status',
         signal,
       ),
     ).data;
 }
 export async function writeFollowing(
-  token: string,
+  access: XAccess,
   account: string,
   target: string,
   follow: boolean,
@@ -76,7 +81,7 @@ export async function writeFollowing(
 ) {
   const path = '/2/users/' + xId.parse(account) + '/following';
   const raw = await request(
-    token,
+    access,
     follow ? path : path + '/' + xId.parse(target),
     signal,
     follow
@@ -94,59 +99,40 @@ export async function writeFollowing(
   return data.following ? 'following' : data.pending_follow ? 'pending' : 'removed';
 }
 
-export async function listContains(
-  token: string,
-  account: string,
-  target: string,
-  relation: 'following' | 'followers',
-  signal: AbortSignal,
-) {
-  let cursor: string | null = null;
-  const seen = new Set<string>();
-  do {
-    const page = await relationshipPage(token, account, cursor, signal, relation);
-    if (page.users.some((entry) => entry.id === target)) return true;
-    cursor = page.cursor;
-    if (cursor && seen.has(cursor)) throw new Error('Incomplete X relationship pagination.');
-    if (cursor) seen.add(cursor);
-  } while (cursor);
-  return false;
-}
-
 export async function relationshipStatus(
-  token: string,
+  access: XAccess,
   account: string,
   id: string,
   signal: AbortSignal,
-  checkFollower = false,
 ) {
   const { data } = z
     .object({ data: user.extend({ protected: z.boolean().optional() }) })
     .parse(
       await request(
-        token,
+        access,
         '/2/users/' + xId.parse(id) + '?user.fields=connection_status,protected',
         signal,
       ),
     );
   if (data.id !== id) throw new Error('X returned a different account.');
   const flags = data.connection_status;
+  // X can leave the flags out. The newest accounts then show whether a recent change took effect.
+  const page = flags ? undefined : await relationshipPage(access, account, null, signal, 100);
   const following = flags
     ? flags.includes('following')
-    : await listContains(token, account, id, 'following', signal);
+    : Boolean(page?.users.some((entry) => entry.id === id));
   // Pending requests to protected accounts do not appear in the following list.
   if (!flags && !following && data.protected !== false)
     throw new Error('X did not confirm the pending relationship state.');
   return {
     username: data.username,
-    followsAgent: flags
-      ? flags.includes('followed_by')
-      : checkFollower && (await listContains(token, account, id, 'followers', signal)),
     state: following ? 'following' : flags?.includes('follow_request_sent') ? 'pending' : 'removed',
+    /** False when an older relationship could still exist beyond the accounts X listed. */
+    certain: following || !page?.cursor,
   } as const;
 }
 
-export async function remoteFollowingCount(token: string, account: string, signal: AbortSignal) {
+export async function remoteFollowingCount(access: XAccess, account: string, signal: AbortSignal) {
   const result = z
     .object({
       data: z.object({
@@ -156,7 +142,7 @@ export async function remoteFollowingCount(token: string, account: string, signa
     })
     .parse(
       await request(
-        token,
+        access,
         '/2/users/' + xId.parse(account) + '?user.fields=public_metrics',
         signal,
       ),

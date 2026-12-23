@@ -1,5 +1,7 @@
+import type { ModelMessage } from 'ai';
 import { sql } from 'drizzle-orm';
 import {
+  type AnyPgColumn,
   bigint,
   boolean,
   check,
@@ -26,12 +28,8 @@ import type { McpToolAllowlistJson } from '@/lib/mcp-allowlist';
 import type { ConsentScope } from '@/lib/policy/scopes';
 import type { Scope } from '@/lib/principal';
 import type { CrawlStatus, WebTool } from '@/lib/research';
-import type { StoredAgentConfig } from '@/lib/runtime/config';
-import type {
-  FollowUpOutcomeKind,
-  FollowUpSource,
-  FollowUpStatus,
-} from '@/lib/runtime/follow-ups/types';
+import type { ChatConfigChanges, ChatConfigReview } from '@/lib/runtime/chat-config-proposal';
+import type { AgentConfig } from '@/lib/runtime/config';
 import type {
   IntroductionDecision,
   IntroductionDisclosure,
@@ -42,19 +40,13 @@ import type {
   PersonMemoryField,
   RecalledMemory,
 } from '@/lib/runtime/memory/types';
-import type { SimulationResult } from '@/lib/runtime/simulation';
+import type { RunResult } from '@/lib/runtime/run-history';
+import type { Cadence, ScheduleOwner } from '@/lib/runtime/schedules/cadence';
 import type {
   ReplyRejectionCategory,
   ReplyReviewOutcome,
 } from '@/lib/runtime/x/manual-reply-input';
-import type { ReplyFeedbackSnapshot } from '@/lib/runtime/x/reply-feedback';
-import {
-  emptyToolDefaults,
-  type ToolDefaults,
-  type ToolException,
-  type ToolFlow,
-  type ToolStage,
-} from '@/lib/tool-access';
+import type { ToolDefaults } from '@/lib/starting-tools';
 import type { TregContract } from '@/lib/treg';
 
 const KNOWLEDGE_EMBEDDING_DIMENSIONS = 1536;
@@ -66,11 +58,9 @@ export const sessions = pgTable('sessions', {
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
 });
 
-export type ApprovalOnReject = 'continue' | 'end';
 export interface ApprovalSettings {
   approvalTools: string[];
   approvalExpiresAfterHours: number | null;
-  approvalOnReject: ApprovalOnReject;
   approvalSpendCents: number | null;
 }
 
@@ -82,9 +72,8 @@ export const agents = pgTable('agents', {
   draftHold: boolean('draft_hold').notNull().default(false),
   pictureKey: text('picture_key'),
   lifecycle: text('lifecycle').$type<LifecycleState>().notNull().default('shadow'),
-  discoveryModelRetryAt: timestamp('discovery_model_retry_at', { withTimezone: true }),
   manualXReplyReview: boolean('manual_x_reply_review').notNull().default(false),
-  browserOpenWeb: boolean('browser_open_web').notNull().default(false),
+  browserOpenWeb: boolean('browser_open_web').notNull().default(true),
   budgets: jsonb('budgets').$type<AgentBudgets>().notNull(),
   approvalTools: jsonb('approval_tools').$type<string[]>().notNull().default([]),
   consentRequiredTools: jsonb('consent_required_tools')
@@ -93,10 +82,6 @@ export const agents = pgTable('agents', {
     .default(['introduce', 'escalate']),
   /** Optional hours until a pending approval auto-rejects; null disables expiry. */
   approvalExpiresAfterHours: integer('approval_expires_after_hours'),
-  approvalOnReject: text('approval_on_reject')
-    .$type<ApprovalOnReject>()
-    .notNull()
-    .default('continue'),
   /** When set, write actions need approval once day spend reaches this many USD cents. */
   approvalSpendCents: integer('approval_spend_cents'),
   memoryFactRetentionDays: integer('memory_fact_retention_days'),
@@ -113,7 +98,6 @@ export const agents = pgTable('agents', {
     .$type<{ queries: string[]; sources: string[] }>()
     .notNull()
     .default({ queries: [], sources: [] }),
-  toolExceptions: jsonb('tool_exceptions').$type<ToolException[]>().notNull().default([]),
   tregDailyCents: integer('treg_daily_cents'),
   tregMonthlyCents: integer('treg_monthly_cents'),
   toolAccessRevision: integer('tool_access_revision').notNull().default(1),
@@ -122,7 +106,10 @@ export const agents = pgTable('agents', {
 });
 
 export const controls = pgTable('controls', {
-  toolDefaults: jsonb('tool_defaults').$type<ToolDefaults>().notNull().default(emptyToolDefaults),
+  toolDefaults: jsonb('tool_defaults')
+    .$type<ToolDefaults>()
+    .notNull()
+    .default({ grant: [], remove: [] }),
   toolDefaultsRevision: integer('tool_defaults_revision').notNull().default(1),
   id: integer('id').primaryKey(),
   paused: boolean('paused').notNull().default(true),
@@ -138,10 +125,13 @@ export const audit = pgTable('audit', {
 });
 
 export const templates = pgTable('templates', {
-  toolDefaults: jsonb('tool_defaults').$type<ToolDefaults>().notNull().default(emptyToolDefaults),
+  toolDefaults: jsonb('tool_defaults')
+    .$type<ToolDefaults>()
+    .notNull()
+    .default({ grant: [], remove: [] }),
   id: text('id').primaryKey(),
   title: text('title').notNull(),
-  config: jsonb('config').$type<StoredAgentConfig>().notNull(),
+  config: jsonb('config').$type<AgentConfig>().notNull(),
   revision: integer('revision').notNull().default(1),
 });
 
@@ -153,7 +143,7 @@ export const configurations = pgTable(
       .notNull()
       .references(() => agents.id),
     version: integer('version').notNull(),
-    config: jsonb('config').$type<StoredAgentConfig>().notNull(),
+    config: jsonb('config').$type<AgentConfig>().notNull(),
     approvalSettings: jsonb('approval_settings').$type<ApprovalSettings>(),
     actor: text('actor').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
@@ -198,10 +188,6 @@ export const xReplyCredentials = pgTable('x_reply_credentials', {
       expiresAt: string;
     }[];
   }>(),
-  engagementAccess: jsonb('engagement_access')
-    .$type<Record<string, string>>()
-    .notNull()
-    .default({}),
   agentId: uuid('agent_id')
     .primaryKey()
     .references(() => agents.id, { onDelete: 'cascade' }),
@@ -236,10 +222,15 @@ export const xReplyCredentials = pgTable('x_reply_credentials', {
   ownRepliesHighWaterId: text('own_replies_high_water_id'),
   ownRepliesPollResult: text('own_replies_poll_result'),
   ownRepliesPolledAt: timestamp('own_replies_polled_at', { withTimezone: true }),
+  quotesSinceId: text('quotes_since_id'),
+  quotesUntilId: text('quotes_until_id'),
+  quotesHighWaterId: text('quotes_high_water_id'),
+  quotesPollResult: text('quotes_poll_result'),
+  quotesPolledAt: timestamp('quotes_polled_at', { withTimezone: true }),
   mentionsPolledAt: timestamp('mentions_polled_at', { withTimezone: true }),
   mentionsPollResult: text('mentions_poll_result'),
-  postIntervalHours: integer('post_interval_hours'),
-  postAutomatic: boolean('post_automatic').default(false).notNull(),
+  /** When X last answered that the API balance is empty. */
+  outOfCreditsAt: timestamp('out_of_credits_at', { withTimezone: true }),
   postPublicMaterial: text('post_public_material').default('').notNull(),
 });
 
@@ -342,8 +333,12 @@ export const browserSteps = pgTable(
     agentId: uuid('agent_id')
       .notNull()
       .references(() => agents.id, { onDelete: 'cascade' }),
+    /** The browser session. `agentSessionId` is the agent's own session that opened it. */
     sessionId: uuid('session_id').notNull(),
     runId: uuid('run_id'),
+    agentSessionId: uuid('agent_session_id').references((): AnyPgColumn => agentSessions.id, {
+      onDelete: 'set null',
+    }),
     intentId: uuid('intent_id'),
     site: text('site').notNull(),
     purpose: text('purpose').$type<BrowserPurpose>().notNull(),
@@ -393,7 +388,16 @@ export const runs = pgTable(
       .notNull()
       .references(() => configurations.id),
     introductionWork: boolean('introduction_work').notNull().default(false),
-    toolFlow: text('tool_flow').$type<ToolFlow>(),
+    toolFlow: text('tool_flow').$type<
+      | 'admin_chat'
+      | 'introductions'
+      | 'replies'
+      | 'discovery'
+      | 'publication'
+      | 'follow_up'
+      | 'playground'
+      | 'replay'
+    >(),
     origin: text('origin')
       .$type<'playground' | 'email' | 'discovery' | 'replay' | 'channel' | 'admin_chat'>()
       .notNull()
@@ -402,15 +406,13 @@ export const runs = pgTable(
     input: text('input').notNull(),
     recipients: jsonb('recipients').$type<string[]>().notNull().default([]),
     status: text('status').$type<RunStatus>().notNull().default('queued'),
-    result: jsonb('result').$type<SimulationResult>().notNull(),
+    result: jsonb('result').$type<RunResult>().notNull(),
     actor: text('actor').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     finishedAt: timestamp('finished_at', { withTimezone: true }),
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
     jobId: uuid('job_id').references(() => jobs.id),
     deferReason: text('defer_reason'),
-    /** Rotated whenever a worker takes ownership of a running execution; fences stale writers. */
-    executionToken: uuid('execution_token'),
   },
   (table) => [unique().on(table.agentId, table.id)],
 );
@@ -570,6 +572,10 @@ export const emailMessages = pgTable(
     runId: uuid('run_id')
       .unique()
       .references(() => runs.id, { onDelete: 'set null' }),
+    /** The mission this message was handed to. */
+    sessionId: uuid('session_id').references((): AnyPgColumn => agentSessions.id, {
+      onDelete: 'set null',
+    }),
     threadId: uuid('thread_id').notNull(),
     messageId: text('message_id'),
     inReplyTo: text('in_reply_to').array().notNull().default([]),
@@ -578,7 +584,6 @@ export const emailMessages = pgTable(
     /** What the receiving server found for SPF, DKIM and DMARC; null when it did not say. */
     senderAuthentication: text('sender_authentication').$type<'pass' | 'fail'>(),
     skipReason: text('skip_reason'),
-    waitingForCapacity: boolean('waiting_for_capacity').notNull().default(false),
   },
   (table) => [
     unique().on(table.agentId, table.id),
@@ -593,6 +598,20 @@ export const emailMessages = pgTable(
 
 export type EvaluationCaseSource = 'playground' | 'email' | 'channel';
 export type EvaluationComparisonStatus = 'queued' | 'running' | 'completed' | 'failed';
+/** What reaches the agent, as its inbox would show it. */
+export interface EvaluationEvent {
+  source: Extract<SessionEventSource, 'administrator' | 'external'>;
+  type: string;
+  body: string;
+}
+/** A result a tool returned when the case was recorded. */
+export interface RecordedResult {
+  tool: string;
+  inputHash: string;
+  /** Older cases kept only the hash. */
+  input?: unknown;
+  output: unknown;
+}
 
 export const evaluationCases = pgTable('evaluation_cases', {
   id: uuid('id').defaultRandom().primaryKey(),
@@ -602,18 +621,16 @@ export const evaluationCases = pgTable('evaluation_cases', {
   title: text('title').notNull(),
   sourceKind: text('source_kind').$type<EvaluationCaseSource>().notNull(),
   sourceChannel: text('source_channel'),
-  toolFlow: text('tool_flow').$type<ToolFlow>(),
-  introductionWork: boolean('introduction_work').notNull().default(false),
-  toolFixtures: jsonb('tool_fixtures')
-    .$type<NonNullable<SimulationResult['toolFixtures']>>()
-    .notNull()
-    .default([]),
+  toolFixtures: jsonb('tool_fixtures').$type<RecordedResult[]>().notNull().default([]),
   sourceRunId: uuid('source_run_id').references(() => runs.id, { onDelete: 'set null' }),
+  sourceSessionId: uuid('source_session_id').references((): AnyPgColumn => agentSessions.id, {
+    onDelete: 'set null',
+  }),
   sourceEmailMessageId: uuid('source_email_message_id').references(() => emailMessages.id, {
     onDelete: 'set null',
   }),
-  input: text('input').notNull(),
-  recipients: jsonb('recipients').$type<string[]>().notNull().default([]),
+  /** Delivered one after another, each once the agent has finished with the one before. */
+  events: jsonb('events').$type<EvaluationEvent[]>().notNull(),
   actor: text('actor').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 });
@@ -636,6 +653,12 @@ export const evaluationComparisons = pgTable('evaluation_comparisons', {
     .references(() => configurations.id),
   leftRunId: uuid('left_run_id').references(() => runs.id, { onDelete: 'set null' }),
   rightRunId: uuid('right_run_id').references(() => runs.id, { onDelete: 'set null' }),
+  leftSessionId: uuid('left_session_id').references((): AnyPgColumn => agentSessions.id, {
+    onDelete: 'set null',
+  }),
+  rightSessionId: uuid('right_session_id').references((): AnyPgColumn => agentSessions.id, {
+    onDelete: 'set null',
+  }),
   status: text('status').$type<EvaluationComparisonStatus>().notNull().default('queued'),
   actor: text('actor').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
@@ -643,17 +666,162 @@ export const evaluationComparisons = pgTable('evaluation_comparisons', {
   jobId: uuid('job_id').references(() => jobs.id, { onDelete: 'set null' }),
   error: text('error'),
   memorySnapshot: jsonb('memory_snapshot').$type<RecalledMemory[]>(),
-  xReplyFeedbackSnapshot: jsonb('x_reply_feedback_snapshot').$type<ReplyFeedbackSnapshot>(),
 });
 
+export type SessionKind = 'mission' | 'admin_chat' | 'playground' | 'evaluation' | 'child';
+export type SessionStatus = 'awake' | 'sleeping' | 'ended' | 'failed';
+export type SessionEventSource = 'administrator' | 'orbit' | 'external';
+
+export const agentSessions = pgTable(
+  'agent_sessions',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    agentId: uuid('agent_id')
+      .notNull()
+      .references(() => agents.id, { onDelete: 'cascade' }),
+    configurationId: uuid('configuration_id')
+      .notNull()
+      .references(() => configurations.id, { onDelete: 'cascade' }),
+    kind: text('kind').$type<SessionKind>().notNull(),
+    /** External writes are recorded and suppressed whatever the agent's lifecycle. */
+    simulated: boolean('simulated').notNull(),
+    status: text('status').$type<SessionStatus>().notNull().default('awake'),
+    parentId: uuid('parent_id').references((): AnyPgColumn => agentSessions.id, {
+      onDelete: 'cascade',
+    }),
+    parentCall: text('parent_call'),
+    objective: text('objective').notNull(),
+    plan: text('plan').notNull().default(''),
+    notes: text('notes').notNull().default(''),
+    /** Stands in for log entries before `contextFrom` in the model's context. */
+    summary: text('summary').notNull().default(''),
+    contextFrom: integer('context_from').notNull().default(1),
+    nextSeq: integer('next_seq').notNull().default(1),
+    /** The answer the model is writing now. Empty once the step is saved. */
+    preview: text('preview').notNull().default(''),
+    report: text('report'),
+    wakeAt: timestamp('wake_at', { withTimezone: true }),
+    wakeReason: text('wake_reason'),
+    /** The one queue job that runs this session now or wakes it later. */
+    jobId: uuid('job_id').references(() => jobs.id, { onDelete: 'set null' }),
+    /** Rotated whenever a worker takes the session, which fences off the previous one. */
+    executionToken: uuid('execution_token'),
+    spendMicros: bigint('spend_micros', { mode: 'number' }).notNull().default(0),
+    failures: integer('failures').notNull().default(0),
+    lastError: text('last_error'),
+    actor: text('actor').notNull(),
+    /** The memories an evaluation may read, fixed when it starts. Null means live memory. */
+    memorySnapshot: jsonb('memory_snapshot').$type<RecalledMemory[]>(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+    endedAt: timestamp('ended_at', { withTimezone: true }),
+  },
+  (table) => [
+    unique('agent_sessions_parent_call').on(table.parentId, table.parentCall),
+    uniqueIndex('agent_sessions_mission_idx')
+      .on(table.agentId)
+      .where(sql`${table.kind} = 'mission'`),
+    uniqueIndex('agent_sessions_admin_chat_idx')
+      .on(table.agentId, table.actor)
+      .where(sql`${table.kind} = 'admin_chat' AND ${table.status} <> 'ended'`),
+    index('agent_sessions_agent_idx').on(table.agentId, table.createdAt.desc()),
+  ],
+);
+
+export const sessionEntries = pgTable(
+  'session_entries',
+  {
+    sessionId: uuid('session_id')
+      .notNull()
+      .references(() => agentSessions.id, { onDelete: 'cascade' }),
+    seq: integer('seq').notNull(),
+    kind: text('kind').$type<'events' | 'assistant' | 'tools'>().notNull(),
+    message: jsonb('message').$type<ModelMessage>().notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    /** The version it ran on. A mission and a chat outlive theirs. */
+    configurationId: uuid('configuration_id').references(() => configurations.id, {
+      onDelete: 'set null',
+    }),
+  },
+  (table) => [primaryKey({ columns: [table.sessionId, table.seq] })],
+);
+
+/** Changes an agent suggested in a chat. Only an administrator applies one. */
+export const configurationProposals = pgTable(
+  'configuration_proposals',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    sessionId: uuid('session_id')
+      .notNull()
+      .references(() => agentSessions.id, { onDelete: 'cascade' }),
+    /** The assistant entry that made the suggestion. */
+    seq: integer('seq').notNull(),
+    callKey: text('call_key').notNull().unique(),
+    baseConfigurationId: uuid('base_configuration_id')
+      .notNull()
+      .references(() => configurations.id, { onDelete: 'cascade' }),
+    changes: jsonb('changes').$type<ChatConfigChanges>().notNull(),
+    review: jsonb('review').$type<ChatConfigReview>(),
+    reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index('configuration_proposals_session_idx').on(table.sessionId, table.seq)],
+);
+
+export const sessionInbox = pgTable(
+  'session_inbox',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    sessionId: uuid('session_id')
+      .notNull()
+      .references(() => agentSessions.id, { onDelete: 'cascade' }),
+    key: text('key').notNull(),
+    source: text('source').$type<SessionEventSource>().notNull(),
+    type: text('type').notNull(),
+    body: text('body').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .default(sql`clock_timestamp()`)
+      .notNull(),
+    /** The log entry that showed it to the agent. */
+    deliveredSeq: integer('delivered_seq'),
+  },
+  (table) => [unique('session_inbox_key').on(table.sessionId, table.key)],
+);
+
+export const sessionToolCalls = pgTable(
+  'session_tool_calls',
+  {
+    sessionId: uuid('session_id').notNull(),
+    seq: integer('seq').notNull(),
+    position: integer('position').notNull(),
+    callId: text('call_id').notNull(),
+    tool: text('tool').notNull(),
+    input: jsonb('input').$type<unknown>().notNull(),
+    status: text('status').$type<'pending' | 'started' | 'done'>().notNull().default('pending'),
+    output: jsonb('output').$type<unknown>(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.sessionId, table.seq, table.position] }),
+    foreignKey({
+      columns: [table.sessionId, table.seq],
+      foreignColumns: [sessionEntries.sessionId, sessionEntries.seq],
+    }).onDelete('cascade'),
+  ],
+);
+
 export const actionIntents = pgTable('action_intents', {
-  toolTargetRunId: uuid('tool_target_run_id').references(() => runs.id),
-  toolStage: text('tool_stage').$type<ToolStage>(),
   id: uuid('id').defaultRandom().primaryKey(),
   agentId: uuid('agent_id')
     .notNull()
     .references(() => agents.id),
   runId: uuid('run_id').references(() => runs.id),
+  /** The run whose post or message this answers, when another run proposed it. */
+  toolTargetRunId: uuid('tool_target_run_id').references(() => runs.id),
+  sessionId: uuid('session_id').references(() => agentSessions.id, { onDelete: 'set null' }),
+  /** The session tool call that proposed this, so a retried call is recognised. */
+  callKey: text('call_key'),
+  /** When a response may be delivered at the earliest. An approval does not move it. */
+  notBefore: timestamp('not_before', { withTimezone: true }),
   actionType: text('action_type').notNull(),
   recipients: jsonb('recipients').$type<string[]>().notNull().default([]),
   reviewStatus: text('review_status').$type<'pending' | 'approved' | 'rejected'>(),
@@ -676,7 +844,8 @@ export const introductionProposals = pgTable(
       .primaryKey()
       .references(() => actionIntents.id, { onDelete: 'cascade' }),
     agentId: uuid('agent_id').notNull(),
-    runId: uuid('run_id').notNull(),
+    runId: uuid('run_id'),
+    sessionId: uuid('session_id').references(() => agentSessions.id, { onDelete: 'cascade' }),
     firstPersonId: uuid('first_person_id')
       .notNull()
       .references(() => people.id),
@@ -695,6 +864,10 @@ export const introductionProposals = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
+    check(
+      'introduction_proposals_owner',
+      sql`num_nonnulls(${table.runId}, ${table.sessionId}) = 1`,
+    ),
     check(
       'introduction_proposals_dismissal_pair',
       sql`(${table.dismissedAt} IS NULL) = (${table.dismissedBy} IS NULL)`,
@@ -748,6 +921,7 @@ export const policyDecisions = pgTable('policy_decisions', {
     .notNull()
     .references(() => agents.id),
   runId: uuid('run_id'),
+  sessionId: uuid('session_id').references(() => agentSessions.id, { onDelete: 'set null' }),
   actionType: text('action_type').notNull(),
   decision: text('decision').notNull(),
   reasons: jsonb('reasons').$type<string[]>().notNull().default([]),
@@ -839,7 +1013,8 @@ export const webCrawls = pgTable(
   {
     id: uuid('id').defaultRandom().primaryKey(),
     agentId: uuid('agent_id').notNull(),
-    runId: uuid('run_id').notNull(),
+    runId: uuid('run_id'),
+    sessionId: uuid('session_id').references(() => agentSessions.id, { onDelete: 'cascade' }),
     intentId: uuid('intent_id')
       .notNull()
       .unique()
@@ -864,6 +1039,7 @@ export const webCrawls = pgTable(
     finishedAt: timestamp('finished_at', { withTimezone: true }),
   },
   (table) => [
+    check('web_crawls_owner', sql`num_nonnulls(${table.runId}, ${table.sessionId}) = 1`),
     foreignKey({
       name: 'web_crawls_owned_run_fk',
       columns: [table.agentId, table.runId],
@@ -881,7 +1057,8 @@ export const webCitations = pgTable(
   {
     id: uuid('id').defaultRandom().primaryKey(),
     agentId: uuid('agent_id').notNull(),
-    runId: uuid('run_id').notNull(),
+    runId: uuid('run_id'),
+    sessionId: uuid('session_id').references(() => agentSessions.id, { onDelete: 'cascade' }),
     intentId: uuid('intent_id')
       .notNull()
       .references(() => actionIntents.id, { onDelete: 'cascade' }),
@@ -895,6 +1072,7 @@ export const webCitations = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
+    check('web_citations_owner', sql`num_nonnulls(${table.runId}, ${table.sessionId}) = 1`),
     foreignKey({
       name: 'web_citations_owned_run_fk',
       columns: [table.agentId, table.runId],
@@ -1057,7 +1235,8 @@ export const xReplyReviews = pgTable(
   {
     id: uuid('id').defaultRandom().primaryKey(),
     agentId: uuid('agent_id').notNull(),
-    runId: uuid('run_id').notNull(),
+    runId: uuid('run_id'),
+    sessionId: uuid('session_id').references(() => agentSessions.id, { onDelete: 'set null' }),
     sourceEventId: uuid('source_event_id').notNull(),
     postId: text('post_id').notNull(),
     originKey: text('origin_key').notNull(),
@@ -1180,7 +1359,8 @@ export const agentMemories = pgTable(
     personValue: text('person_value'),
     note: jsonb('note').$type<MemoryNote>(),
     quote: text('quote').notNull(),
-    runId: uuid('run_id').notNull(),
+    runId: uuid('run_id'),
+    sessionId: uuid('session_id').references(() => agentSessions.id, { onDelete: 'cascade' }),
     sourceKind: text('source_kind').notNull(),
     sourceId: uuid('source_id').notNull(),
     sourceAt: timestamp('source_at', { withTimezone: true }).notNull(),
@@ -1196,6 +1376,7 @@ export const agentMemories = pgTable(
   (table) => [
     unique().on(table.agentId, table.subjectKind, table.identityKey),
     unique().on(table.agentId, table.id),
+    check('agent_memories_owner', sql`num_nonnulls(${table.runId}, ${table.sessionId}) = 1`),
     foreignKey({
       columns: [table.agentId, table.runId],
       foreignColumns: [runs.agentId, runs.id],
@@ -1212,7 +1393,8 @@ export const agentMemoryEvidenceVersions = pgView('agent_memory_evidence_version
   quote: text('quote').notNull(),
   sourceAt: timestamp('source_at', { withTimezone: true }).notNull(),
   correctedBy: text('corrected_by'),
-  runId: uuid('run_id').notNull(),
+  runId: uuid('run_id'),
+  sessionId: uuid('session_id'),
   sourceKind: text('source_kind').notNull(),
   sourceId: uuid('source_id').notNull(),
 }).existing();
@@ -1221,7 +1403,7 @@ const memoryEvidenceColumns = () => ({
   sourceKind: text('source_kind').notNull(),
   sourceId: uuid('source_id').notNull(),
   agentId: uuid('agent_id').notNull(),
-  runId: uuid('run_id').notNull(),
+  runId: uuid('run_id'),
   sourceAt: timestamp('source_at', { withTimezone: true }).notNull(),
   title: text('title'),
   author: text('author'),
@@ -1233,6 +1415,8 @@ const memoryEvidenceColumns = () => ({
   personIdentityId: uuid('person_identity_id'),
   observedAt: timestamp('observed_at', { withTimezone: true }).notNull(),
 });
+/** Every message and post the agent received. */
+export const messageEvidence = pgView('message_evidence', memoryEvidenceColumns()).existing();
 export const runMemoryEvidence = pgView('run_memory_evidence', memoryEvidenceColumns()).existing();
 export const memoryEvidence = pgView('memory_evidence', memoryEvidenceColumns()).existing();
 
@@ -1242,35 +1426,21 @@ export const personMemoryEvidence = pgView('person_memory_evidence', {
   personId: uuid('person_id').notNull(),
 }).existing();
 
-export const discoveryCursors = pgTable(
-  'discovery_cursors',
-  {
-    agentId: uuid('agent_id')
-      .notNull()
-      .references(() => agents.id, { onDelete: 'cascade' }),
-    provider: text('provider').$type<SourceEventProvider>().notNull(),
-    untilId: text('until_id'),
-    highWaterId: text('high_water_id'),
-    sinceId: text('since_id'),
-    lastPolledAt: timestamp('last_polled_at', { withTimezone: true }),
-    lastStatus: text('last_status').notNull().default('idle'),
-    lastError: text('last_error'),
-    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
-  },
-  (table) => [primaryKey({ columns: [table.agentId, table.provider] })],
-);
-
+/** What agents followed up on before they had schedules. Only the activity history reads it. */
 export const followUps = pgTable('follow_ups', {
   id: uuid('id').defaultRandom().primaryKey(),
   agentId: uuid('agent_id')
     .notNull()
     .references(() => agents.id, { onDelete: 'cascade' }),
-  source: text('source').$type<FollowUpSource>().notNull().default('admin'),
+  source: text('source').$type<'admin' | 'agent'>().notNull().default('admin'),
   createdBy: text('created_by').notNull(),
   subject: text('subject').notNull(),
   note: text('note').notNull().default(''),
   dueAt: timestamp('due_at', { withTimezone: true }).notNull(),
-  status: text('status').$type<FollowUpStatus>().notNull().default('scheduled'),
+  status: text('status')
+    .$type<'scheduled' | 'running' | 'completed' | 'cancelled' | 'skipped' | 'failed'>()
+    .notNull()
+    .default('scheduled'),
   attempts: integer('attempts').notNull().default(0),
   jobId: uuid('job_id').references(() => jobs.id, { onDelete: 'set null' }),
   cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
@@ -1279,7 +1449,9 @@ export const followUps = pgTable('follow_ups', {
   startedAt: timestamp('started_at', { withTimezone: true }),
   finishedAt: timestamp('finished_at', { withTimezone: true }),
   outcome: text('outcome'),
-  outcomeKind: text('outcome_kind').$type<FollowUpOutcomeKind>(),
+  outcomeKind: text('outcome_kind').$type<
+    'executed' | 'reply_received' | 'draft_ready' | 'skipped_lifecycle' | 'cancelled' | 'failed'
+  >(),
   waitForEvent: text('wait_for_event'),
   channel: text('channel'),
   accountId: text('account_id'),
@@ -1301,6 +1473,27 @@ export const followUps = pgTable('follow_ups', {
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
+
+export const agentSchedules = pgTable(
+  'agent_schedules',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    agentId: uuid('agent_id')
+      .notNull()
+      .references(() => agents.id, { onDelete: 'cascade' }),
+    owner: text('owner').$type<ScheduleOwner>().notNull(),
+    text: text('text').notNull(),
+    /** The routine this belongs to, such as publishing. */
+    routineId: text('routine_id'),
+    /** Null for a one-off reminder. */
+    cadence: jsonb('cadence').$type<Cadence>(),
+    nextAt: timestamp('next_at', { withTimezone: true }).notNull(),
+    createdBy: text('created_by').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index('agent_schedules_agent_idx').on(table.agentId, table.nextAt)],
+);
 
 export const agentActivityEvents = pgTable('agent_activity_events', {
   id: uuid('id').defaultRandom().primaryKey(),
@@ -1336,35 +1529,6 @@ export const tregUsage = pgTable('treg_usage', {
   chargedMicro: bigint('charged_micro', { mode: 'number' }),
   providerCallId: text('provider_call_id'),
 });
-
-export const routineResponses = pgTable(
-  'routine_responses',
-  {
-    agentId: uuid('agent_id')
-      .notNull()
-      .references(() => agents.id, { onDelete: 'cascade' }),
-    routineId: text('routine_id').notNull(),
-    sourceId: uuid('source_id').notNull(),
-    conversationKey: text('conversation_key').notNull(),
-    receivedAt: timestamp('received_at', { withTimezone: true }).notNull(),
-    occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull(),
-    eligibleAt: timestamp('eligible_at', { withTimezone: true }).notNull(),
-    runId: uuid('run_id').references(() => runs.id, { onDelete: 'set null' }),
-    supersededAt: timestamp('superseded_at', { withTimezone: true }),
-    sentAt: timestamp('sent_at', { withTimezone: true }),
-  },
-  (t) => [
-    primaryKey({ columns: [t.agentId, t.routineId, t.sourceId] }),
-    index('routine_responses_conversation').on(
-      t.agentId,
-      t.routineId,
-      t.conversationKey,
-      t.occurredAt.desc(),
-      t.receivedAt.desc(),
-    ),
-    index('routine_responses_run').on(t.runId),
-  ],
-);
 
 export const publicationMetrics = pgTable(
   'publication_metrics',

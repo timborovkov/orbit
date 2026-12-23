@@ -2,60 +2,51 @@ import 'server-only';
 
 import { isDeepStrictEqual } from 'node:util';
 
-import { and, desc, eq, isNotNull } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
 
 import { requireAdmin } from '@/lib/auth';
 import { configurationDiff } from '@/lib/configuration-diff';
 import { db, type Tx } from '@/lib/db';
 import { canAcceptBackgroundWork, type LifecycleState } from '@/lib/lifecycle';
 import { requirePrincipalScope } from '@/lib/principal';
-import { channelModelOptions, scheduleChannelWork } from '@/lib/runtime/channels/registry';
+import { scheduleChannelWork } from '@/lib/runtime/channels/registry';
 import { type ChatConfigChanges, reviewableChatConfig } from '@/lib/runtime/chat-config-proposal';
 import {
   type AgentConfig,
   configSchema,
   type ConfigSection,
   configSections,
-  type StoredAgentConfig,
 } from '@/lib/runtime/config';
 import { modelProfileIssueLabel, modelProfileIssues } from '@/lib/runtime/model-capabilities';
-import { modelProfiles } from '@/lib/runtime/model-profiles';
 import { environmentOpenRouterKey } from '@/lib/runtime/openrouter-key';
 import { encryptCredential } from '@/lib/runtime/secrets';
+import { activeConfig, configurationActivated } from '@/lib/runtime/sessions/mission';
+import { wakeAfterError } from '@/lib/runtime/sessions/store';
 import {
   agents,
   type ApprovalSettings,
   audit,
   configurations,
   credentials,
-  discoveryCursors,
   templates,
 } from '@/lib/schema';
 import { loadModelCatalog } from '@/lib/server/model-catalog';
 
-export async function validateModels(config: StoredAgentConfig, previous: StoredAgentConfig) {
-  const baseline = modelProfiles(previous);
-  const proposed = modelProfiles(config);
-  const channels = channelModelOptions();
+export async function validateModels(config: AgentConfig, previous: AgentConfig) {
+  const baseline = previous.models;
+  const proposed = config.models;
   const catalog =
     JSON.stringify(proposed) === JSON.stringify(baseline) ? undefined : await loadModelCatalog();
-  const issues = modelProfileIssues(
-    proposed,
-    baseline,
-    channels,
-    catalog?.available ? catalog.models : [],
-  );
+  const issues = modelProfileIssues(proposed, baseline, catalog?.available ? catalog.models : []);
   return issues.length
     ? [
-        ...new Set(
-          issues.map((issue) => `${modelProfileIssueLabel(issue, channels)} — ${issue.message}`),
-        ),
+        ...new Set(issues.map((issue) => `${modelProfileIssueLabel(issue)} — ${issue.message}`)),
       ].join(' ')
     : undefined;
 }
 
 // Internal mutations: callers must authenticate, validate inputs and supply the audit actor.
-const sectionValues = (config: StoredAgentConfig, section: ConfigSection) => {
+const sectionValues = (config: AgentConfig, section: ConfigSection) => {
   const parsed = configSchema.parse(config);
   return configSections[section].map((key) => parsed[key]);
 };
@@ -93,13 +84,10 @@ export async function persistConfigurationSection(
       )
     )
       return { changed: true as const };
-    await saveNextConfiguration(
-      tx,
-      actor,
-      current,
-      { ...configSchema.parse(current.config), ...values },
-      { resetDiscovery: section === 'discovery' },
-    );
+    await saveNextConfiguration(tx, actor, current, {
+      ...configSchema.parse(current.config),
+      ...values,
+    });
     return { version: current.version + 1 };
   });
 }
@@ -112,6 +100,11 @@ export async function lockConfiguration(tx: Tx, agentId: string) {
       pinnedConfigurationId: agents.pinnedConfigurationId,
       draftHold: agents.draftHold,
       enabledTools: agents.enabledTools,
+      approvalSettings: {
+        approvalTools: agents.approvalTools,
+        approvalExpiresAfterHours: agents.approvalExpiresAfterHours,
+        approvalSpendCents: agents.approvalSpendCents,
+      },
     })
     .from(agents)
     .where(eq(agents.id, agentId))
@@ -135,16 +128,26 @@ export async function saveNextConfiguration(
   tx: Tx,
   actor: string,
   current: NonNullable<Awaited<ReturnType<typeof lockConfiguration>>>,
-  config: StoredAgentConfig,
-  options: { resetDiscovery?: boolean; keepDraftHold?: boolean } = {},
+  config: AgentConfig,
+  options: {
+    keepDraftHold?: boolean;
+    /** Which actions ask first from this version on. Unchanged when left out. */
+    approvalTools?: string[];
+  } = {},
 ) {
   const { version, agent } = current;
   const agentId = agent.id;
+  const approvalSettings = options.approvalTools
+    ? {
+        ...(current.approvalSettings ?? agent.approvalSettings),
+        approvalTools: options.approvalTools,
+      }
+    : current.approvalSettings;
   await tx.insert(configurations).values({
     agentId,
     version: version + 1,
     config,
-    approvalSettings: current.approvalSettings,
+    approvalSettings,
     actor,
   });
   await tx
@@ -153,28 +156,18 @@ export async function saveNextConfiguration(
   // An administrator's own save ends a pin that only held an API client's draft
   // back; the new version builds on that draft, so both take effect.
   if (agent.draftHold && !options.keepDraftHold) {
-    await releaseDraftHold(tx, actor, agent, version + 1, config, current.approvalSettings);
+    await releaseDraftHold(tx, actor, agent, version + 1, config, approvalSettings);
     return;
   }
   if (agent.pinnedConfigurationId) return;
-  // A new query can match posts above the old window's descending boundary.
-  // Resume at the last completed cursor and let source-event deduplication
-  // handle already-consumed matches from the interrupted window.
-  if (options.resetDiscovery !== false) {
-    await tx
-      .update(discoveryCursors)
-      .set({ untilId: null, highWaterId: null })
-      .where(
-        and(
-          eq(discoveryCursors.agentId, agentId),
-          eq(discoveryCursors.provider, 'x'),
-          isNotNull(discoveryCursors.untilId),
-        ),
-      );
-  }
+  await configurationActivated(tx, agentId, current.config, config, version + 1);
   await tx
     .update(agents)
-    .set({ name: config.name, mission: config.mission })
+    .set({
+      name: config.name,
+      mission: config.mission,
+      ...(options.approvalTools && { approvalTools: options.approvalTools }),
+    })
     .where(eq(agents.id, agentId));
 
   if (canAcceptBackgroundWork(agent.lifecycle)) {
@@ -191,9 +184,10 @@ export async function releaseDraftHold(
   actor: string,
   agent: { id: string; lifecycle: LifecycleState },
   version: number,
-  config: StoredAgentConfig,
+  config: AgentConfig,
   approvalSettings: ApprovalSettings | null,
 ) {
+  const previous = await activeConfig(tx, agent.id);
   await tx
     .update(agents)
     .set({
@@ -204,14 +198,11 @@ export async function releaseDraftHold(
       ...approvalSettings,
     })
     .where(eq(agents.id, agent.id));
-  await tx
-    .update(discoveryCursors)
-    .set({ untilId: null, highWaterId: null })
-    .where(and(eq(discoveryCursors.agentId, agent.id), eq(discoveryCursors.provider, 'x')));
   await tx.insert(audit).values({
     actor,
     action: `${agent.id}: Following latest at v${version} after an administrator save ended the draft hold`,
   });
+  if (previous) await configurationActivated(tx, agent.id, previous, config, version);
   if (canAcceptBackgroundWork(agent.lifecycle))
     await scheduleChannelWork(tx, agent.id, configSchema.parse(config));
 }
@@ -232,7 +223,8 @@ export async function persistTemplate(
   return await db().transaction(async (tx) => {
     const rows = await tx
       .update(templates)
-      .set({ config: { ...config, name: '' }, revision: revision + 1 })
+      // What the form does not send, such as a time zone or routines, stays as it is.
+      .set({ config: { ...previous.config, ...config, name: '' }, revision: revision + 1 })
       .where(and(eq(templates.id, id), eq(templates.revision, revision)))
       .returning();
     if (!rows.length) return false;
@@ -260,7 +252,11 @@ export async function persistCredential(
   }
   await db().transaction(async (tx) => {
     const agent = (
-      await tx.select({ name: agents.name }).from(agents).where(eq(agents.id, agentId))
+      await tx
+        .select({ name: agents.name })
+        .from(agents)
+        .where(eq(agents.id, agentId))
+        .for('update')
     ).at(0);
     if (revoke) await tx.delete(credentials).where(eq(credentials.agentId, agentId));
     else
@@ -268,6 +264,8 @@ export async function persistCredential(
         .insert(credentials)
         .values({ agentId, encryptedKey })
         .onConflictDoUpdate({ target: credentials.agentId, set: { encryptedKey } });
+    // Without its own key the agent uses the shared one, which may be the one that works.
+    await wakeAfterError(tx, agentId);
     await tx.insert(audit).values({
       actor,
       action: `${revoke ? 'Revoked' : 'Replaced'} OpenRouter credential for ${agent?.name ?? 'agent'}`,
@@ -305,13 +303,10 @@ async function proposedConfiguration(
   return { base, proposed, modelError };
 }
 
-// These fields decide how much paid X API reading an agent does, so only admin
-// credentials may preview or save them.
+// These searches steer paid X API reading, so only admin credentials may preview or save them.
 export const spendFields: ReadonlySet<string> = new Set([
   'xDiscoveryPaused',
-  'xDiscoveryMaxPostsPerPoll',
   'xSearchQuerySettings',
-  'xDiscoveryFilters',
 ]);
 function requireChangeScope(changes: ChatConfigChanges) {
   requirePrincipalScope(changes.some(({ field }) => spendFields.has(field)) ? 'admin' : 'operate');

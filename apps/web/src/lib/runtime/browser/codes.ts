@@ -1,7 +1,7 @@
 import { and, desc, eq, gte, isNotNull } from 'drizzle-orm';
 
 import { type BrowserSiteKey, browserSites, isBrowserSite } from '@/lib/browser/sites';
-import { db, type Tx } from '@/lib/db';
+import { type Db, db, type Tx } from '@/lib/db';
 import { extractEmailAddress } from '@/lib/runtime/email/headers';
 import { browserAccounts, emailMessages } from '@/lib/schema';
 
@@ -71,25 +71,32 @@ export async function latestLoginCode(agentId: string, site: BrowserSiteKey, sin
   return null;
 }
 
+interface LoginMail {
+  sender: string;
+  subject: string;
+  body: string | null;
+}
+
 /**
  * Log-in mail for an agent's own site account is not a conversation to answer. X and Reddit
  * mail from their own mail domains; an added site's domain may also be where people write
  * from, so only its messages that carry a log-in code are skipped.
  */
-export async function browserLoginEmailSkip(
-  tx: Tx,
-  agentId: string,
-  message: { sender: string; subject: string; body: string | null },
-) {
+export async function loginMail(tx: Tx | Db, agentId: string) {
   const accounts = await tx
     .select({ site: browserAccounts.site })
     .from(browserAccounts)
     .where(eq(browserAccounts.agentId, agentId));
-  const account = accounts.find(
-    ({ site }) =>
-      fromSite(site, message.sender, message.subject) &&
-      (isBrowserSite(site) || labelledCode(mailText(message.subject, message.body ?? ''))),
-  );
+  return (message: LoginMail) =>
+    accounts.find(
+      ({ site }) =>
+        fromSite(site, message.sender, message.subject) &&
+        (isBrowserSite(site) || labelledCode(mailText(message.subject, message.body ?? ''))),
+    );
+}
+
+export async function browserLoginEmailSkip(tx: Tx, agentId: string, message: LoginMail) {
+  const account = (await loginMail(tx, agentId))(message);
   return account
     ? `Account email from ${isBrowserSite(account.site) ? browserSites[account.site].label : account.site} for the agent’s browser log-in.`
     : null;

@@ -1,18 +1,5 @@
-import type { RoutineSetting } from '@/lib/runtime/routines/settings';
-import { type EditorialPolicy, nextEditorialOpportunity } from '@/lib/runtime/x/editorial-policy';
-
-const hour = 3600_000;
-
-function amount(count: number, unit: string) {
-  return count === 1 ? `Every ${unit}` : `Every ${count} ${unit}s`;
-}
-
-export function everyMinutes(minutes: number) {
-  if (minutes >= 1440 && minutes % 1440 === 0) return amount(minutes / 1440, 'day');
-  return minutes >= 60 && minutes % 60 === 0
-    ? amount(minutes / 60, 'hour')
-    : amount(minutes, 'minute');
-}
+import type { AgentLimits } from '@/lib/runtime/config';
+import type { EditorialPolicy } from '@/lib/runtime/x/editorial-policy';
 
 export function waitText(seconds: number) {
   if (seconds === 0) return 'Right away';
@@ -25,47 +12,20 @@ export function waitText(seconds: number) {
   return `After ${count} ${unit}${count === 1 ? '' : 's'}`;
 }
 
-export type PostingRhythm = 'interval' | 'weekly' | 'none';
+type Weekly = Pick<EditorialPolicy, 'weeklyMinimum' | 'weeklyMaximum'>;
 
-/** What decides when the next post comes. A fixed interval wins over a weekly plan. */
-export function postingRhythm(
-  intervalHours: number | null | undefined,
-  policy?: EditorialPolicy,
-): PostingRhythm {
-  if (intervalHours) return 'interval';
-  return policy ? 'weekly' : 'none';
+/** How many posts a week were asked for, or nothing when the agent decides. */
+export function weeklyText({ weeklyMinimum: least, weeklyMaximum: most }: Weekly, posts = '') {
+  if (!least && most === undefined) return undefined;
+  if (most === undefined) return `at least ${least}${posts} a week`;
+  if (!least) return `up to ${most}${posts} a week`;
+  return `${least === most ? most : `${least} to ${most}`}${posts} a week`;
 }
 
-export function rhythmText(intervalHours: number | null | undefined, policy?: EditorialPolicy) {
-  if (intervalHours) return everyMinutes(intervalHours * 60);
-  if (!policy) return 'Only when it planned something itself';
-  const { weeklyMinimum: least, weeklyMaximum: most } = policy;
-  return least === most ? `${most} a week` : `${least} to ${most} a week`;
-}
-
-/** The recurring times that follow a known one. Only the first is certain. */
-export function laterPosts(
-  next: Date,
-  { intervalHours, editorialPolicy }: Pick<RoutineSetting, 'intervalHours' | 'editorialPolicy'>,
-  until: Date,
-) {
-  const later: Date[] = [];
-  let at = next;
-  while (later.length < 40) {
-    at = followingPost(at, { intervalHours, editorialPolicy }) ?? until;
-    if (at >= until) break;
-    later.push(at);
-  }
-  return later;
-}
-
-/** The time after `at` that the rhythm would pick, without its random spread. */
-export function followingPost(
-  at: Date,
-  { intervalHours, editorialPolicy }: Pick<RoutineSetting, 'intervalHours' | 'editorialPolicy'>,
-) {
-  if (intervalHours) return new Date(at.getTime() + intervalHours * hour);
-  if (editorialPolicy) return nextEditorialOpportunity(editorialPolicy, at, () => 0.5);
+export function rhythmText({ maxPostsPerDay }: AgentLimits, policy: Weekly = {}) {
+  const weekly = weeklyText(policy) ?? 'when it has something to say';
+  const text = weekly[0].toUpperCase() + weekly.slice(1);
+  return maxPostsPerDay ? `${text}, at most ${maxPostsPerDay} a day` : text;
 }
 
 /** What became of one thing the agent looked at. */

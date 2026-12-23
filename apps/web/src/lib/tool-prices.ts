@@ -30,8 +30,12 @@ const post: ToolPrice = {
   detail: '$0.20 if the post has a link. A thread is charged for each part.',
 };
 const reply: ToolPrice = {
-  label: 'From $0.01 a reply',
-  detail: '$0.015 if the person did not mention the account. Reading their post costs $0.005.',
+  label: '$0.01 a reply',
+  detail: 'Each mention or comment it reads costs up to $0.005, plus $0.01 for its author.',
+};
+const engagement: ToolPrice = {
+  label: '$0.015 a reply',
+  detail: 'Each post it reads costs $0.005, plus $0.01 for its author.',
 };
 const directMessage: ToolPrice = {
   label: '$0.015 a message',
@@ -54,6 +58,7 @@ const ownBrowser = free('Pages take many AI calls, so watch the AI spending limi
 const toolPrices: Record<string, ToolPrice> = {
   'x.post': post,
   'x.reply': reply,
+  'x.engage': engagement,
   'x_dm.reply': directMessage,
   'x.follow': { label: '$0.015 a follow', detail: 'Reading who it follows costs extra.' },
   'x.unfollow': { label: '$0.01 an unfollow', detail: 'Reading who it follows costs extra.' },
@@ -81,10 +86,7 @@ const routinePrices: Record<string, ToolPrice> = {
     label: '$0.005 a post read',
     detail: 'Looking up an author costs $0.01, and each reply it sends $0.015.',
   },
-  [X_REPLY_ROUTINE]: {
-    label: '$0.01 a reply',
-    detail: 'Each mention or comment it reads costs up to $0.005, plus $0.01 for its author.',
-  },
+  [X_REPLY_ROUTINE]: reply,
   [X_DM_ROUTINE]: directMessage,
   [followingRoutine]: {
     label: '$0.015 a follow',

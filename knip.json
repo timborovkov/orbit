@@ -5,14 +5,10 @@
     },
     "apps/web": {
       "ignoreBinaries": ["Xvfb"],
-      "entry": [
-        "public/theme.js",
-        "src/components/ui/**/*.{ts,tsx}",
-        "src/components/ai-elements/**/*.{ts,tsx}"
-      ]
+      "entry": ["public/theme.js"]
     },
     "apps/worker": {
-      "entry": ["src/index.ts", "src/instrument.ts"]
+      "entry": ["src/instrument.ts"]
     }
   }
 }

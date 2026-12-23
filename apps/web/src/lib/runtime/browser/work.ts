@@ -22,8 +22,8 @@ import {
   setBrowserAccountStatus,
 } from '@/lib/runtime/browser/store';
 import { configSchema } from '@/lib/runtime/config';
-import { resolveBrowserModelProfile } from '@/lib/runtime/model-profiles';
-import { openRouterInference, settleRejection } from '@/lib/runtime/openrouter';
+import { resolveModelProfile } from '@/lib/runtime/model-profiles';
+import { quoteOpenRouter } from '@/lib/runtime/openrouter';
 import { resolveOpenRouterApiKey } from '@/lib/runtime/openrouter-key';
 import { type BrowserAccountStatus, configurations, credentials, sourceEvents } from '@/lib/schema';
 
@@ -53,7 +53,7 @@ async function modelFor(agentId: string) {
       .where(eq(credentials.agentId, agentId)),
   ]);
   if (!config) throw new BrowserSessionError('The agent has no saved configuration.');
-  const profile = resolveBrowserModelProfile(configSchema.parse(config.config).models);
+  const profile = resolveModelProfile(configSchema.parse(config.config).models, 'browser');
   return { profile, apiKey: resolveOpenRouterApiKey(agentId, credential?.encryptedKey).apiKey };
 }
 
@@ -73,7 +73,6 @@ async function recordSeenPosts(
   agentId: string,
   site: BrowserSiteKey,
   posts: readonly ObservedSitePost[],
-  runId: string | null,
 ) {
   if (!posts.length) return;
   await db()
@@ -90,7 +89,6 @@ async function recordSeenPosts(
         authorUsername: post.authorHandle,
         authorName: post.authorName ?? null,
         providerCreatedAt: post.createdAt ? new Date(post.createdAt) : null,
-        runId,
       })),
     )
     .onConflictDoNothing();
@@ -109,11 +107,12 @@ export async function performBrowserWork(options: {
   approvedText?: string;
   /** Submit mode: the approved action; the session publishes only for its target. */
   submission?: BrowserSubmitPlan;
-  runId?: string | null;
+  /** The agent's session the work is for; the token when that session is waiting for it. */
+  agentSession?: { id: string; token?: string };
   intentId?: string | null;
   holder: string;
   /**
-   * Whether a full-control site may be changed: the run is a real one for a live agent. The
+   * Whether a full-control site may be changed: the work is real, not a test. The browser
    * session also checks the global outbound pause and the agent's lifecycle before each change.
    */
   mayWrite?: boolean;
@@ -153,24 +152,20 @@ export async function performBrowserWork(options: {
       ? {
           ...empty,
           status: 'challenge',
-          summary: `${site.label} asked for a check only an administrator can complete. It is waiting in the Browser tab.`,
+          summary: `${site.label} asked for a check only an administrator can complete. They can take over in the agent’s Activity, under Browser.`,
         }
       : // Typing a password the site did not accept again on every run can lock the account.
         status === 'rejected'
         ? {
             ...empty,
             status: 'needs_login',
-            summary: `Orbit stopped logging in to ${site.label}, because the last log-in failed after the password was entered. An administrator can check the log-in and save the password again under Channels, or sign in from the Browser tab.`,
+            summary: `Orbit stopped logging in to ${site.label}, because the last log-in failed after the password was entered. An administrator can check the log-in and save the password again under Abilities, or take over under Activity and sign in.`,
           }
         : undefined;
   const waiting = held(account?.status);
   if (waiting) return waiting;
   const { profile, apiKey } = await modelFor(agentId);
-  const quote = await openRouterInference(apiKey, options.fetchImpl).quote?.(
-    profile.modelId,
-    signal,
-    { requireTools: true, plannerLoop: true, profile },
-  );
+  const quote = await quoteOpenRouter(profile, signal, { requireTools: true }, options.fetchImpl);
   const budget = browserBudget({
     perCallMicros: quote?.upperBoundMicros,
     reserve: (upperBoundMicros, providerCalls) =>
@@ -178,6 +173,10 @@ export async function performBrowserWork(options: {
         providerCalls,
         signal,
         requiredTool: options.requiredTool,
+        ...(options.agentSession?.token && {
+          sessionId: options.agentSession.id,
+          token: options.agentSession.token,
+        }),
       }),
   });
   // Reserve the first calls before opening the browser, so a spent budget fails fast.
@@ -194,7 +193,7 @@ export async function performBrowserWork(options: {
       purpose: options.mode,
       holder: options.holder,
       signal,
-      runId: options.runId,
+      agentSessionId: options.agentSession?.id,
       intentId: options.intentId,
       submission: options.submission,
       mayWrite: options.mayWrite,
@@ -253,7 +252,7 @@ export async function performBrowserWork(options: {
           ...empty,
           status: challenged ? 'challenge' : 'needs_login',
           summary: challenged
-            ? `${site.label} asked for a human check. An administrator can take over in the Browser tab.`
+            ? `${site.label} asked for a human check. An administrator can take over in the agent’s Activity, under Browser.`
             : `Log-in did not complete: ${reason}`,
         };
       }
@@ -277,7 +276,7 @@ export async function performBrowserWork(options: {
     });
     if (result.status === 'challenge' && account)
       await setBrowserAccountStatus(account, 'challenge', result.summary);
-    await recordSeenPosts(agentId, site.key, result.posts, options.runId ?? null);
+    await recordSeenPosts(agentId, site.key, result.posts);
     const ready = result.readyRef;
     if (options.mode === 'submit' && ready === undefined && result.status === 'done')
       return { ...empty, status: 'failed', summary: 'The action was not prepared for publishing.' };
@@ -296,10 +295,6 @@ export async function performBrowserWork(options: {
       published: session.published,
     };
   } catch (error) {
-    await settleRejection(error, (micros, extra) => {
-      budget.add(micros, extra);
-      return Promise.resolve();
-    }).catch(() => undefined);
     if (error instanceof BrowserBusyError)
       return { ...empty, status: 'busy', summary: error.message };
     // A log-in cut off here may have sent a wrong password. One more try is safe; a second waits.

@@ -5,23 +5,22 @@ import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 
 import { checkOrigin, requireAdmin } from '@/lib/auth';
-import { consentScope, proposalTypes, recipientId } from '@/lib/policy/scopes';
-import { channelGrantOptions } from '@/lib/runtime/channels/registry';
+import { consentScope, recipientId } from '@/lib/policy/scopes';
 import { X_REPLY_ACTION, xRecipientId } from '@/lib/runtime/x/reply-input';
-import { persistApprovalTools } from '@/lib/server/lifecycle-mutations';
+import { persistActionMode } from '@/lib/server/action-mode';
+import { persistApprovalLimits } from '@/lib/server/lifecycle-mutations';
 import {
   persistBrowserTaskGrant,
   persistChannelGrant,
-  persistCommitmentGrant,
   persistConsentRequirements,
   persistFeedGrant,
   recordConsent,
   reviewProposedAction,
   reviewProposedActionsBulk,
 } from '@/lib/server/policy-mutations';
-import { isCatalogCapability } from '@/lib/treg';
 
-export async function saveApprovalTools(form: FormData) {
+/** From which amount on the agent must ask, and how long a request waits for an answer. */
+export async function saveApprovalLimits(form: FormData) {
   await checkOrigin();
   const actor = await requireAdmin();
   const fields = z
@@ -29,59 +28,40 @@ export async function saveApprovalTools(form: FormData) {
     .safeParse(Object.fromEntries(form));
   if (!fields.success) return { error: 'Choose a valid agent and configuration.' };
   const { agentId, configurationVersion } = fields.data;
-  const allowed = [
-    ...proposalTypes,
-    ...channelGrantOptions()
-      .filter((option) => !option.alwaysRequiresApproval)
-      .map(({ type }) => type),
-  ];
-  const tools = z
-    .array(
-      z
-        .string()
-        .refine(
-          (id) => allowed.includes(id) || (isCatalogCapability(id) && id.startsWith('treg.write.')),
-        ),
-    )
-    .max(500)
-    .safeParse(form.getAll('tool'));
-  if (!tools.success) return { error: 'Choose valid action types.' };
-
-  const expiresValue = form.get('approvalExpiresAfterHours');
-  const spendValue = form.get('approvalSpendDollars') ?? form.get('approvalSpendCents');
-  const expiresRaw = typeof expiresValue === 'string' ? expiresValue.trim() : '';
-  const spendRaw = typeof spendValue === 'string' ? spendValue.trim() : '';
-  const onReject = z
-    .enum(['continue', 'end'])
-    .safeParse(form.get('approvalOnReject') ?? 'continue');
-  if (!onReject.success) return { error: 'Choose how rejected proposals should affect the run.' };
-
-  let approvalExpiresAfterHours: number | null = null;
-  if (expiresRaw) {
-    const parsed = z.coerce.number().int().min(1).max(720).safeParse(expiresRaw);
-    if (!parsed.success) return { error: 'Expiry must be between 1 and 720 hours.' };
-    approvalExpiresAfterHours = parsed.data;
-  }
-
-  let approvalSpendCents: number | null = null;
-  if (spendRaw) {
-    if (form.has('approvalSpendDollars')) {
-      const dollars = z.coerce.number().min(0.01).max(1_000_000).safeParse(spendRaw);
-      if (!dollars.success) return { error: 'Spend threshold must be a positive dollar amount.' };
-      approvalSpendCents = Math.round(dollars.data * 100);
-    } else {
-      const parsed = z.coerce.number().int().min(1).max(100_000_000).safeParse(spendRaw);
-      if (!parsed.success) return { error: 'Spend threshold must be a positive cent amount.' };
-      approvalSpendCents = parsed.data;
-    }
-  }
-
-  const result = await persistApprovalTools(actor, agentId, configurationVersion, {
-    approvalTools: [...new Set(tools.data)],
-    approvalExpiresAfterHours,
-    approvalOnReject: onReject.data,
-    approvalSpendCents,
+  const optional = <T extends z.ZodType>(name: string, schema: T) =>
+    z
+      .preprocess((value) => (typeof value === 'string' && value.trim() ? value : null), schema)
+      .safeParse(form.get(name));
+  const hours = optional(
+    'approvalExpiresAfterHours',
+    z.coerce.number().int().min(1).max(720).nullable(),
+  );
+  if (!hours.success) return { error: 'Enter between 1 and 720 hours.' };
+  const dollars = optional(
+    'approvalSpendDollars',
+    z.coerce.number().min(0.01).max(1_000_000).nullable(),
+  );
+  if (!dollars.success) return { error: 'Enter an amount above zero.' };
+  const result = await persistApprovalLimits(actor, agentId, configurationVersion, {
+    approvalExpiresAfterHours: hours.data,
+    approvalSpendCents: dollars.data === null ? null : Math.round(dollars.data * 100),
   });
+  revalidatePath(`/agents/${agentId}`);
+  revalidatePath('/approvals');
+  return result;
+}
+
+/** How much the agent may do of one action that is not part of a routine. */
+export async function saveActionMode(form: FormData) {
+  await checkOrigin();
+  const actor = await requireAdmin();
+  const mode = z.enum(['off', 'ask', 'auto']);
+  const parsed = z
+    .object({ agentId: z.uuid(), type: z.string().max(80), choice: mode, was: mode })
+    .safeParse(Object.fromEntries(form));
+  if (!parsed.success) return { error: 'Choose what the agent may do.' };
+  const { agentId, ...change } = parsed.data;
+  const result = await persistActionMode(actor, agentId, change);
   revalidatePath(`/agents/${agentId}`);
   revalidatePath('/approvals');
   return result;
@@ -144,19 +124,6 @@ export async function saveBrowserTaskGrant(form: FormData) {
   if (!parsed.success) return { error: 'Choose a valid browsing permission.' };
   const { agentId, enabled } = parsed.data;
   const result = await persistBrowserTaskGrant(actor, agentId, enabled === 'true');
-  revalidatePath(`/agents/${agentId}`);
-  return result;
-}
-
-export async function saveCommitmentGrant(form: FormData) {
-  await checkOrigin();
-  const actor = await requireAdmin();
-  const parsed = z
-    .object({ agentId: z.uuid(), type: z.string().max(80), enabled: z.enum(['true', 'false']) })
-    .safeParse(Object.fromEntries(form));
-  if (!parsed.success) return { error: 'Choose a valid commitment tool.' };
-  const { agentId, type, enabled } = parsed.data;
-  const result = await persistCommitmentGrant(actor, agentId, type, enabled === 'true');
   revalidatePath(`/agents/${agentId}`);
   return result;
 }

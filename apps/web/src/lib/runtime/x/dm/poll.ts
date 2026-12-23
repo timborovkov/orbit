@@ -3,18 +3,17 @@ import { z } from 'zod';
 
 import { db, type Tx } from '@/lib/db';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
-import { recordOptOut } from '@/lib/policy/do-not-contact';
-import { enqueueJob } from '@/lib/queue/jobs';
+import { isDoNotContact, recordOptOut } from '@/lib/policy/do-not-contact';
 import type { JobRecord } from '@/lib/queue/types';
-import { inboundJobPriority, registerRoutineResponse } from '@/lib/runtime/routines/responses';
-import { X_DM_ROUTINE } from '@/lib/runtime/routines/settings';
+import { postToMission } from '@/lib/runtime/sessions/store';
 import { xFailure } from '@/lib/runtime/x/credits';
-import { DM_EVALUATE, dmOptOut, dmPeer, dmReady } from '@/lib/runtime/x/dm/input';
+import { DM_WAITING, dmOptOut, dmPeer, dmReady } from '@/lib/runtime/x/dm/input';
 import { dmPage } from '@/lib/runtime/x/dm/provider';
 import { reconcileDmDelivery } from '@/lib/runtime/x/dm/reconcile';
 import { getXUserToken } from '@/lib/runtime/x/oauth';
+import { xReader, XReadLimitError } from '@/lib/runtime/x/reads';
 import { xRetryAt } from '@/lib/runtime/x/reply-provider';
-import { lockXWork } from '@/lib/runtime/x/work';
+import { lockXWork, recordXPoll, xReadLimitResult } from '@/lib/runtime/x/work';
 import { xReplyCredentials } from '@/lib/schema';
 
 type Connection = typeof xReplyCredentials.$inferSelect;
@@ -67,42 +66,40 @@ async function persistPage(
   }
 }
 
-async function releaseEvaluations(tx: Tx, c: Connection, configurationId: string) {
+/** Tell the agent about messages it may answer, once the history around them is complete. */
+async function releaseMessages(tx: Tx, c: Connection) {
   const rows = await tx.execute<{
     id: string;
     eligible: boolean;
-    conversation_id: string;
+    thread_id: string;
     peer_id: string;
+    peer_handle: string | null;
     occurred_at: string;
-    ingested_at: string | null;
+    body: string;
   }>(sql`
-    SELECT m.id, m.occurred_at, m.ingested_at, t.conversation_id, t.peer_id, (t.opted_out_event_id IS NULL AND m.occurred_at >= ${c.dmRepliesSince?.toISOString() ?? null}::timestamptz) IS TRUE AS eligible
+    SELECT m.id, m.thread_id, m.occurred_at, m.body, t.peer_id, t.peer_handle,
+      (t.opted_out_event_id IS NULL AND m.occurred_at >= ${c.dmRepliesSince?.toISOString() ?? null}::timestamptz) IS TRUE AS eligible
     FROM x_dm_messages m JOIN x_dm_threads t ON t.id=m.thread_id
     WHERE m.agent_id=${c.agentId} AND m.connection_id=${c.connectionId} AND m.status='received'
     ORDER BY m.occurred_at,m.event_id::numeric`);
   for (const row of rows) {
-    const reason = row.eligible
-      ? await registerRoutineResponse(tx, {
-          agentId: c.agentId,
-          routineId: X_DM_ROUTINE,
-          sourceId: row.id,
-          receivedAt: row.ingested_at ? new Date(row.ingested_at) : new Date(),
-          occurredAt: new Date(row.occurred_at),
-          conversation: [c.userId, c.connectionId, row.conversation_id, row.peer_id],
-        })
-      : null;
-    const eligible = row.eligible && !reason;
-    await tx.execute(
-      sql`UPDATE x_dm_messages SET status=${eligible ? 'Queued for evaluation' : 'History'},
-        evaluation_configuration_id=${eligible ? configurationId : null} WHERE id=${row.id}`,
-    );
+    const eligible = row.eligible && !(await isDoNotContact(tx, `x:${row.peer_id}`));
     if (eligible)
-      await enqueueJob(tx, {
-        type: DM_EVALUATE,
-        priority: inboundJobPriority,
-        payload: { agentId: c.agentId, connectionId: c.connectionId, messageId: row.id },
-        idempotencyKey: DM_EVALUATE + ':' + row.id,
+      await postToMission(tx, c.agentId, {
+        key: `x_dm:${row.id}`,
+        source: 'external',
+        type: 'x direct message',
+        body: JSON.stringify({
+          messageId: row.id,
+          threadId: row.thread_id,
+          from: { id: row.peer_id, username: row.peer_handle ?? undefined },
+          sentAt: new Date(row.occurred_at).toISOString(),
+          text: row.body,
+        }),
       });
+    await tx.execute(
+      sql`UPDATE x_dm_messages SET status=${eligible ? DM_WAITING : 'History'} WHERE id=${row.id}`,
+    );
   }
 }
 
@@ -133,24 +130,32 @@ export async function processDmPoll(job: JobRecord, signal: AbortSignal, fetchIm
   const url = new URL('https://api.x.com/2/dm_events');
   url.search = new URLSearchParams({
     event_types: 'MessageCreate',
-    max_results: '100',
+    // X cannot be asked for newer events only, so a small page keeps the regular check cheap.
+    max_results: c.dmPageToken ? '100' : '10',
     'dm_event.fields': 'created_at,sender_id,dm_conversation_id',
     expansions: 'sender_id',
     ...(c.dmPageToken ? { pagination_token: c.dmPageToken } : {}),
   }).toString();
+  const read = xReader(c.agentId, undefined, fetchImpl);
   const lookup = () =>
-    fetchImpl(url, {
+    read(url, {
       headers: { Authorization: 'Bearer ' + snapshot.token },
       redirect: 'error',
       signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
-    }).catch(() => null);
+    }).catch((error: unknown) => (error instanceof XReadLimitError ? error : null));
+  const waitForReads = async (limit: XReadLimitError) => {
+    await recordXPoll(c, { dmPollResult: xReadLimitResult });
+    return { deferUntil: limit.renewsAt };
+  };
   let response = await lookup();
+  if (response instanceof XReadLimitError) return waitForReads(response);
   let body: unknown = response?.ok ? await response.json().catch(() => null) : null;
   // An unavailable sender expansion can produce partial data and errors together.
   // Refetch only the events before advancing the cursor or releasing any replies.
   if (partialPage.safeParse(body).success) {
     url.searchParams.delete('expansions');
     response = await lookup();
+    if (response instanceof XReadLimitError) return waitForReads(response);
     body = response?.ok ? await response.json().catch(() => null) : null;
   }
   const parsed = response?.ok && dmPage.safeParse(body);
@@ -203,7 +208,7 @@ export async function processDmPoll(job: JobRecord, signal: AbortSignal, fetchIm
       .toString();
     if (!next) {
       await reconcileDmDelivery(tx, c.agentId, c.userId, c.connectionId);
-      await releaseEvaluations(tx, current, work.configurationId);
+      await releaseMessages(tx, current);
     }
     const gap = c.dmPolledAt && Date.now() - c.dmPolledAt.getTime() > 30 * 86400_000;
     await tx

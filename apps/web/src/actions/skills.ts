@@ -25,7 +25,7 @@ export async function saveSkill(form: FormData) {
   });
   if (!parsed.success) {
     return {
-      error: 'Check the slug, title, description and Markdown body lengths.',
+      error: 'Check the names and that no text is empty or too long.',
     };
   }
   const skillIdRaw = form.get('skillId');

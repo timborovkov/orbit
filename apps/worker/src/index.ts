@@ -3,33 +3,18 @@ import { hostname } from 'node:os';
 import { migrateDatabase } from '@orbit/migrate';
 import * as Sentry from '@sentry/bun';
 
-import { closeDb } from '@/lib/db';
+import { BROWSER_SUBMIT } from '@/lib/browser/submit';
+import { closeDb, setPoolSize } from '@/lib/db';
 import { KNOWLEDGE_JOB_TYPE, SHARED_KNOWLEDGE_JOB_TYPE } from '@/lib/knowledge/types';
 import { registerErrorCapture } from '@/lib/observability/errors';
 import { sentryInitOptions } from '@/lib/observability/sentry-runtime';
 import type { JobRecord } from '@/lib/queue/types';
 import { startJobWorker } from '@/lib/queue/worker';
-import {
-  expireStaleApprovals,
-  expireStaleDiscoveryApprovals,
-  reconcileSuspendedApprovals,
-} from '@/lib/runtime/approval-work';
+import { expireStaleApprovals } from '@/lib/runtime/approval-work';
 import { handleBrowserLiveRequest, stopAllTakeovers } from '@/lib/runtime/browser/live';
 import { closeBrowser, saveOpenSessions } from '@/lib/runtime/browser/session';
 import { pruneBrowserScreenshots } from '@/lib/runtime/browser/store';
-import { CHANNEL_EVENT_JOB, processChannelEventJob } from '@/lib/runtime/channels/ingest';
-import {
-  channelJobs,
-  channelOutboundJobTypes,
-  channelRunJobTypes,
-} from '@/lib/runtime/channels/registry';
-import {
-  EVALUATION_REPLAY_JOB,
-  finalizeExhaustedEvaluationReplayJob,
-  processEvaluationReplayJob,
-  reconcileDeadEvaluationReplayJobs,
-} from '@/lib/runtime/evaluation';
-import { processSimulationJob } from '@/lib/runtime/execute';
+import { channelJobs, channelOutboundJobTypes } from '@/lib/runtime/channels/registry';
 import {
   finalizeFailedKnowledgeJob,
   processKnowledgeDocument,
@@ -49,15 +34,11 @@ import { MEMORY_EMBED_JOB } from '@/lib/runtime/memory/types';
 import {
   finalizeExhaustedOutboundJob,
   processOutboundJob,
-  reconcileDeadOutboundJobs,
+  reconcileOutboundJobs,
 } from '@/lib/runtime/outbound/process';
 import { pendingWork } from '@/lib/runtime/pending-work';
 import { processPublicationMetrics, PUBLICATION_METRICS_JOB } from '@/lib/runtime/routines/metrics';
-import {
-  finalizeExhaustedSimulationJob,
-  reconcileOrphanedSimulationRuns,
-} from '@/lib/runtime/run/reconcile';
-import { SIMULATION_JOB_TYPE } from '@/lib/runtime/simulation';
+import { SESSION_JOB_TYPE } from '@/lib/runtime/sessions/types';
 import { ensureTelemetryContext, reportFailure, shutdownTelemetry } from '@/lib/runtime/telemetry';
 import { workerEnvConfig } from '@/lib/worker-env';
 
@@ -104,20 +85,16 @@ console.info(`Orbit worker started (${workerId})`);
 function jobCorrelation(job: { id: string; payload: Record<string, unknown> }) {
   return {
     jobId: job.id,
-    runId: typeof job.payload.runId === 'string' ? job.payload.runId : undefined,
+    sessionId: typeof job.payload.sessionId === 'string' ? job.payload.sessionId : undefined,
     agentId: typeof job.payload.agentId === 'string' ? job.payload.agentId : undefined,
     documentId: typeof job.payload.documentId === 'string' ? job.payload.documentId : undefined,
   };
 }
 
-const runJobTypes = channelRunJobTypes(SIMULATION_JOB_TYPE);
 const outboundJobTypes = channelOutboundJobTypes();
 const providerJobs = channelJobs(workerId, [
-  ...runJobTypes,
   ...outboundJobTypes,
-  CHANNEL_EVENT_JOB,
   PUBLICATION_METRICS_JOB,
-  EVALUATION_REPLAY_JOB,
   MEMORY_EMBED_JOB,
   MEMORY_MAINTENANCE_JOB,
   KNOWLEDGE_JOB_TYPE,
@@ -152,43 +129,23 @@ async function runKnowledgeJob(job: JobRecord, signal: AbortSignal) {
   }
 }
 
+// Covers the slots below, a lease renewal for each, and the reconcile loop.
+setPoolSize(24);
+
 const worker = startJobWorker({
   workerId,
+  lanes: [
+    // Deliveries through an API never wait for one that first has to work its way through a site.
+    { types: outboundJobTypes.filter((type) => type !== BROWSER_SUBMIT), slots: 2 },
+    { types: [BROWSER_SUBMIT], slots: 1 },
+    { types: [SESSION_JOB_TYPE], slots: 3 },
+  ],
+  // Everything else, such as receiving email and reading X.
+  concurrency: 2,
   handlers: {
     ...providerJobs,
-    [CHANNEL_EVENT_JOB]: processChannelEventJob,
     [PUBLICATION_METRICS_JOB]: processPublicationMetrics,
     ...Object.fromEntries(outboundJobTypes.map((type) => [type, processOutboundJob])),
-    ...Object.fromEntries(
-      runJobTypes.map((type) => [
-        type,
-        async (job: JobRecord, signal: AbortSignal) => {
-          try {
-            await processSimulationJob(job.payload, undefined, signal, {
-              jobId: job.id,
-              workerId,
-              lease: job,
-              jobType: job.type,
-            });
-          } catch (error) {
-            reportFailure('worker.queue', jobCorrelation(job), error);
-            throw error;
-          }
-        },
-      ]),
-    ),
-    [EVALUATION_REPLAY_JOB]: async (job, signal) => {
-      try {
-        await processEvaluationReplayJob(job.payload, undefined, signal, {
-          jobId: job.id,
-          workerId,
-          jobType: EVALUATION_REPLAY_JOB,
-        });
-      } catch (error) {
-        reportFailure('worker.queue', jobCorrelation(job), error);
-        throw error;
-      }
-    },
     [MEMORY_MAINTENANCE_JOB]: async (job) => {
       if (typeof job.payload.agentId !== 'string')
         throw new Error('Memory maintenance job is missing its agent');
@@ -201,14 +158,6 @@ const worker = startJobWorker({
   },
   onDeadLetter: async (job, error) => {
     reportFailure('worker.dead_letter', jobCorrelation(job), error);
-    if (runJobTypes.includes(job.type)) {
-      await finalizeExhaustedSimulationJob(job.payload, error);
-      return;
-    }
-    if (job.type === EVALUATION_REPLAY_JOB) {
-      await finalizeExhaustedEvaluationReplayJob(job.payload, error);
-      return;
-    }
     if (outboundJobTypes.includes(job.type)) {
       await finalizeExhaustedOutboundJob(job.payload, error);
       return;
@@ -221,16 +170,12 @@ const worker = startJobWorker({
   },
   reconcileDeadLetters: async () => {
     await Promise.all([
-      reconcileOrphanedSimulationRuns(),
-      reconcileDeadEvaluationReplayJobs(),
       reconcileDeadKnowledgeJobs(),
       ...pendingWork.map(({ reconcile }) => reconcile()),
-      reconcileDeadOutboundJobs(),
+      reconcileOutboundJobs(),
       scheduleMemoryMaintenance(),
       expireStaleApprovals(),
       pruneBrowserScreenshots(),
-      expireStaleDiscoveryApprovals(),
-      reconcileSuspendedApprovals(),
     ]);
   },
   onError: (error) => {

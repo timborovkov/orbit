@@ -1,11 +1,11 @@
 import Link from 'next/link';
 
-import { Bot, ChevronRight } from 'lucide-react';
-
 import { AgentAvatar } from '@/app/agent-avatar';
+import { AgentNow, type AgentWork } from '@/app/agent-now';
+import { agentLinks } from '@/lib/agent-links';
 import { lifecycleLabels, type LifecycleState } from '@/lib/lifecycle';
 
-export type AgentSummary = {
+export interface AgentSummary {
   id: string;
   name: string;
   mission: string;
@@ -13,10 +13,14 @@ export type AgentSummary = {
   lifecycle: LifecycleState;
   pendingApprovals: number;
   recentFailures: number;
-  /** Formatted on the server so the first client render matches it. */
-  lastRun: string | null;
-};
+  /** Why its last step failed, until a later one works. */
+  problem: string | null;
+  /** The X account that no longer lets Orbit in. */
+  xReconnect: string | null;
+  work: AgentWork | null;
+}
 
+/** One line for each agent: who it is, what it is doing and whether it may send. */
 export function AgentRoster({
   agents,
   signals = true,
@@ -25,55 +29,39 @@ export function AgentRoster({
   /** Say on each row what waits on the administrator, where nothing else on the page does. */
   signals?: boolean;
 }) {
-  if (!agents.length)
-    return (
-      <div className="roster-empty">
-        <Bot size={26} aria-hidden="true" />
-        <h3>No agents yet</h3>
-        <p>
-          Create one and tell it what you want done. It practises first, so nothing goes out until
-          you say so.
-        </p>
-      </div>
-    );
   return (
-    <ul className="agent-roster">
-      {agents.map((agent) => (
-        <li key={agent.id}>
-          <AgentAvatar
-            id={agent.id}
-            name={agent.name}
-            pictureKey={agent.pictureKey}
-            className="roster-avatar"
-          />
-          <div className="roster-copy">
+    <ul className="agent-roster" role="list">
+      {agents.map((agent) => {
+        const waiting = signals ? agent.pendingApprovals : 0;
+        const troubled = signals && (agent.problem ?? agent.xReconnect ?? agent.recentFailures);
+        return (
+          <li key={agent.id}>
+            <AgentAvatar
+              id={agent.id}
+              name={agent.name}
+              pictureKey={agent.pictureKey}
+              className="roster-avatar"
+            />
             <h3>
-              <Link href={`/agents/${agent.id}`}>
+              <Link href={agentLinks.today(agent.id)}>
                 <bdi>{agent.name}</bdi>
               </Link>
             </h3>
-            <p>{agent.mission}</p>
-            <div className="roster-signals">
-              {signals && agent.pendingApprovals > 0 && (
-                <Link href={`/agents/${agent.id}?tab=approvals`} data-tone="attention">
-                  {agent.pendingApprovals} waiting for you
-                </Link>
-              )}
-              {signals && agent.recentFailures > 0 && (
-                <Link href={`/agents/${agent.id}?tab=history`} data-tone="danger">
-                  {agent.recentFailures} failed in the last 24 hours
-                </Link>
-              )}
-              <span>{agent.lastRun ? `Last worked ${agent.lastRun}` : 'Has not worked yet'}</span>
-            </div>
-          </div>
-          <span className="lifecycle-pill" data-state={agent.lifecycle}>
-            <i />
-            {lifecycleLabels[agent.lifecycle]}
-          </span>
-          <ChevronRight className="roster-chevron" size={15} aria-hidden="true" />
-        </li>
-      ))}
+            <p>
+              <AgentNow lifecycle={agent.lifecycle} work={agent.work} />
+            </p>
+            {(waiting > 0 || Boolean(troubled)) && (
+              <Link className="roster-signal" href={agentLinks.today(agent.id, 'needs-you')}>
+                {waiting > 0 ? `${waiting} waiting for you` : 'Needs fixing'}
+              </Link>
+            )}
+            <span className="lifecycle-pill" data-state={agent.lifecycle}>
+              <i />
+              {lifecycleLabels[agent.lifecycle]}
+            </span>
+          </li>
+        );
+      })}
     </ul>
   );
 }

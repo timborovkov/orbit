@@ -7,7 +7,8 @@ import postgres from 'postgres';
 
 import { DEMO_AGENTS, DEMO_CONFIGS, DEMO_RUNS, DEMO_SOURCE_EVENTS } from '@/lib/seed/ids';
 
-import { openAccessSection, openWorkspaceTab } from './workspace-nav';
+import { agentLinks } from '../apps/web/src/lib/agent-links';
+import { openAgentPlace } from './workspace-nav';
 
 const databaseUrl = 'postgres://orbit:orbit_dev@localhost:5432/orbit_test';
 
@@ -24,6 +25,20 @@ async function signIn(page: Page) {
   await page.getByLabel(/^Password/).fill('test-only-password-123456');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
+}
+
+/** Writes down in the panel of one participant that they agreed. */
+async function recordAnswer(page: Page, name: string, evidence: string) {
+  await page
+    .getByRole('region', { name, exact: true })
+    .getByRole('button', { name: 'Record decision' })
+    .click();
+  const panel = page.getByRole('dialog', { name: `What ${name} answered` });
+  await panel.getByLabel('How do you know?').fill(evidence);
+  await panel.getByRole('combobox', { name: 'Decision' }).click();
+  await page.getByRole('option', { name: 'Agreed', exact: true }).click();
+  await panel.getByRole('button', { name: 'Record decision' }).click();
+  await expect(panel).toBeHidden();
 }
 
 test('Scout setup, private opt-in and People linking continue the same proposal', async ({
@@ -43,19 +58,27 @@ test('Scout setup, private opt-in and People linking continue the same proposal'
   await signIn(page);
 
   await page.goto('/people');
-  await page.locator('summary').filter({ hasText: 'Add internal contact' }).click();
-  await page.getByLabel('Display name').fill('Tim Browser Fixture');
-  await page.getByRole('textbox', { name: 'Email address', exact: true }).fill(email);
-  await page.getByLabel('I confirm this email address belongs to this person.').check();
-  await page.getByRole('button', { name: 'Add internal contact', exact: true }).last().click();
+  await page.getByRole('button', { name: 'Add person' }).click();
+  const newPerson = page.getByRole('dialog', { name: 'Add a person' });
+  await newPerson.getByLabel(/^Name/).fill('Tim Browser Fixture');
+  await newPerson.getByLabel(/^Email address/).fill(email);
+  await newPerson.getByLabel('This address belongs to this person.').check();
+  await newPerson.getByRole('button', { name: 'Add', exact: true }).click();
   await expect(page.getByText(email, { exact: true })).toBeVisible();
 
-  await page.goto(`/agents/${scout}?tab=access&access=consent`);
-  const settings = page.getByRole('region', { name: 'Who it introduces people to' });
+  await page.goto(agentLinks.abilities(scout, 'people'));
+  // Introductions were never used here, so the place is one line until it is wanted.
+  const setUp = page.getByRole('button', { name: 'Set up People' });
+  await setUp.click();
+  const recipientRow = page.getByRole('button', { name: /^Who it introduces people to/ });
+  await expect(recipientRow).toContainText('Nobody chosen');
+  await recipientRow.click();
+  const settings = page.getByRole('dialog', { name: 'Who it introduces people to' });
   await settings.getByRole('combobox', { name: 'Person and confirmed email' }).click();
   await page.getByRole('option', { name: `Tim Browser Fixture · ${email}` }).click();
-  await settings.getByRole('button', { name: 'Assign recipient', exact: true }).click();
-  await expect(settings.getByRole('link', { name: 'Tim Browser Fixture' })).toBeVisible();
+  await settings.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(settings).toBeHidden();
+  await expect(recipientRow).toContainText(`Tim Browser Fixture · ${email}`);
   await expect(page.getByRole('switch', { name: 'Suggest introductions' })).not.toBeChecked();
 
   const store = postgres(databaseUrl);
@@ -118,9 +141,12 @@ test('Scout setup, private opt-in and People linking continue the same proposal'
     );
     await expect(page.getByText(rationale)).toBeVisible();
     const ada = page.getByRole('region', { name: 'Ada Founder' });
-    await ada.getByRole('combobox', { name: 'Decision' }).click();
+    await ada.getByRole('button', { name: 'Record decision' }).click();
+    await page.getByRole('combobox', { name: 'Decision' }).click();
+    await expect(page.getByRole('option', { name: 'Declined', exact: true })).toBeVisible();
     await expect(page.getByRole('option', { name: 'Agreed', exact: true })).toHaveCount(0);
     await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Cancel' }).click();
     await page.getByRole('button', { name: 'Copy private opt-in message' }).click();
     await expect(page.getByText('Copied', { exact: true })).toBeVisible();
     const message = await page.evaluate(() => navigator.clipboard.readText());
@@ -135,18 +161,20 @@ test('Scout setup, private opt-in and People linking continue the same proposal'
         .violations,
     ).toEqual([]);
 
-    await page.getByRole('link', { name: 'Link eligible email' }).click();
-    await page.getByLabel('Founder email address').fill(founderEmail);
-    await page
-      .getByLabel('Reason for linking')
+    await page.getByRole('button', { name: 'Add their email' }).click();
+    const founderPanel = page.getByRole('dialog');
+    await founderPanel.getByLabel(/^Email address/).fill(founderEmail);
+    await founderPanel
+      .getByLabel('How do you know?')
       .fill('Ada replied privately and sent email from this address.');
-    await page.getByRole('button', { name: 'Link email and return' }).click();
-    await expect(page.locator('form').getByRole('alert')).toContainText('matching inbound email');
+    await founderPanel.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(founderPanel.getByRole('alert')).toContainText('matching inbound email');
     const [thread] =
       await store`insert into email_threads (agent_id) values (${scout}) returning id`;
     await store`insert into email_messages (agent_id, resend_email_id, event, sender, subject, received_at, thread_id)
       values (${scout}, ${randomUUID()}, '{}', ${`Ada Founder <${founderEmail}>`}, 'Synthetic opt-in reply', now(), ${thread.id})`;
-    await page.getByRole('button', { name: 'Link email and return' }).click();
+    await founderPanel.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(founderPanel).toBeHidden();
     await expect(page).toHaveURL(new RegExp(`${proposalUrl}$`));
     await expect(page.getByText(`To ${founderEmail}, ${email}`)).toBeVisible();
     await expect(page.getByText('Waiting for consent', { exact: true })).toBeVisible();
@@ -154,47 +182,55 @@ test('Scout setup, private opt-in and People linking continue the same proposal'
 
     for (const name of ['Ada Founder', 'Tim Browser Fixture']) {
       const party = page.getByRole('region', { name });
-      await party
-        .getByLabel('Evidence reference')
-        .fill('Agreed to this exact email and both addresses.');
-      await party.getByRole('combobox', { name: 'Decision' }).click();
-      await page.getByRole('option', { name: 'Agreed', exact: true }).click();
-      await party.getByRole('button', { name: 'Record decision' }).click();
+      await recordAnswer(page, name, 'Agreed to this exact email and both addresses.');
       await expect(party.getByRole('button', { name: 'Record revocation' })).toBeVisible();
       await expect(party.getByText('Agreed', { exact: true })).toBeVisible();
     }
     await expect(page.getByText('Ready for review', { exact: true })).toBeVisible();
-    const accessUrl = `/agents/${scout}?tab=access&access=consent`;
+    const accessUrl = agentLinks.abilities(scout, 'people');
     await page.goto(accessUrl);
+    await recipientRow.click();
     const recipientLink = settings.getByRole('link', { name: 'Tim Browser Fixture' });
     const recipientPath = await recipientLink.getAttribute('href');
     expect(recipientPath).toMatch(/^\/people\/[a-f0-9-]{36}#person-identities$/);
     await page.goto(recipientPath!);
-    await page.getByRole('button', { name: 'Revoke email confirmation' }).click();
-    await expect(page.getByText('Confirmed internal email', { exact: true })).toHaveCount(0);
+    await page.getByRole('button', { name: `Actions for ${email}` }).click();
+    await page.getByRole('menuitem', { name: 'Withdraw confirmation' }).click();
+    await page.getByRole('button', { name: 'Withdraw', exact: true }).click();
+    await expect(page.getByRole('dialog')).toBeHidden();
+    await expect(page.getByText('You confirmed this address', { exact: true })).toHaveCount(0);
     await page.goto(accessUrl);
+    await expect(recipientRow).toContainText('Their email confirmation changed');
+    await recipientRow.click();
     await expect(settings.getByText(/selected email confirmation changed/)).toBeVisible();
 
     await expect(recipientLink).toHaveAttribute('href', recipientPath!);
     await page.goto(recipientPath!);
-    await page.locator('summary').filter({ hasText: 'Confirm internal email' }).click();
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
+    const newAddress = page.getByRole('dialog', { name: 'Add a way to reach them' });
     const replacement = `tim-replacement-${randomUUID()}@example.test`;
-    await page.getByRole('textbox', { name: 'Email address', exact: true }).fill(replacement);
-    await page.getByLabel('I confirm this email address belongs to this person.').check();
-    await page.getByRole('button', { name: 'Confirm email', exact: true }).click();
-    await expect(page.getByText('Confirmed internal email', { exact: true })).toBeVisible();
+    await newAddress.getByLabel(/^Email address/).fill(replacement);
+    await newAddress.getByLabel('This address belongs to this person.').check();
+    await newAddress.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(page.getByText('You confirmed this address', { exact: true })).toBeVisible();
     await page.goto(accessUrl);
+    await recipientRow.click();
     await settings.getByRole('combobox', { name: 'Person and confirmed email' }).click();
     await page.getByRole('option', { name: `Tim Browser Fixture · ${replacement}` }).click();
-    await settings.getByRole('button', { name: 'Save recipient change' }).click();
-    await expect(settings.getByText(replacement, { exact: true })).toBeVisible();
+    await settings.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(recipientRow).toContainText(replacement);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
     );
+    await recipientRow.click();
     await settings.getByRole('button', { name: 'Remove recipient' }).click();
-    await expect(
-      settings.getByRole('button', { name: 'Assign recipient', exact: true }),
-    ).toBeVisible();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Remove recipient' }).click();
+    await expect
+      .poll(async () => {
+        await page.goto(accessUrl);
+        return (await setUp.or(recipientRow).first().textContent()) ?? '';
+      })
+      .toMatch(/Set up People|Nobody chosen/);
     await page.goto(proposalUrl);
     await expect(page.getByText(/introduction recipient was removed or changed/)).toBeVisible();
     await page.getByRole('link', { name: 'View in Approvals' }).click();
@@ -213,7 +249,7 @@ test('Scout setup, private opt-in and People linking continue the same proposal'
     await expect(page.getByText(/Dismissed by admin@example.com/)).toBeVisible();
     await expect(ada.getByText('Agreed', { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Record revocation' })).toHaveCount(0);
-    await page.getByRole('link', { name: 'Back to Introductions' }).click();
+    await page.getByRole('link', { name: 'Introductions', exact: true }).click();
     await expect(
       page.getByRole('link', { name: /Ada Founder and Tim Browser Fixture.*Dismissed/ }),
     ).toBeVisible();
@@ -258,10 +294,7 @@ test('Maya’s introduction waits for both people and revocation blocks an appro
   const priya = page.getByRole('region', { name: 'Priya Patel' });
   await expect(alex.getByText('Would share with Priya Patel')).toBeVisible();
   await expect(priya.getByText('Would share with Alex Chen')).toBeVisible();
-  await alex.getByLabel('Evidence reference').fill('Alex agreed to the displayed disclosure.');
-  await alex.getByRole('combobox', { name: 'Decision' }).click();
-  await page.getByRole('option', { name: 'Agreed', exact: true }).click();
-  await alex.getByRole('button', { name: 'Record decision' }).click();
+  await recordAnswer(page, 'Alex Chen', 'Alex agreed to the displayed disclosure.');
   await expect(alex.getByRole('button', { name: 'Record revocation' })).toBeVisible();
   await expect(alex.getByText('Agreed', { exact: true })).toBeVisible();
   await expect(priya.getByText('Awaiting decision', { exact: true })).toBeVisible();
@@ -269,10 +302,7 @@ test('Maya’s introduction waits for both people and revocation blocks an appro
   await expect(page.getByRole('heading', { name: 'Introduction draft' })).toHaveCount(0);
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await priya.getByLabel('Evidence reference').fill('Priya agreed to the displayed disclosure.');
-  await priya.getByRole('combobox', { name: 'Decision' }).click();
-  await page.getByRole('option', { name: 'Agreed', exact: true }).click();
-  await priya.getByRole('button', { name: 'Record decision' }).click();
+  await recordAnswer(page, 'Priya Patel', 'Priya agreed to the displayed disclosure.');
   await expect(page.getByText('Ready for review', { exact: true })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Introduction draft' })).toContainText(
     'Hello Alex Chen and Priya Patel',
@@ -284,9 +314,7 @@ test('Maya’s introduction waits for both people and revocation blocks an appro
   ).toEqual([]);
 
   await page.getByRole('link', { name: 'View in Approvals' }).click();
-  const draft = page
-    .locator('li.approvals-card')
-    .filter({ hasText: 'Hello Alex Chen and Priya Patel' });
+  const draft = page.getByRole('article').filter({ hasText: 'Hello Alex Chen and Priya Patel' });
   await expect(
     draft.getByRole('heading', { name: 'Maya wants to introduce Alex Chen and Priya Patel' }),
   ).toBeVisible();
@@ -295,37 +323,42 @@ test('Maya’s introduction waits for both people and revocation blocks an appro
   await expect(draft.getByRole('link', originalPost)).toHaveAttribute('target', '_blank');
   await expect(draft.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
   await draft.getByRole('button', { name: 'Approve', exact: true }).click();
-  await expect(draft.getByText('Approved', { exact: true })).toBeVisible();
-  await draft.getByRole('link', { name: 'What each person agreed to' }).click();
+  await expect(draft).toHaveCount(0);
+  await page.getByRole('radio', { name: 'Decided' }).click();
+  const decided = page
+    .getByRole('list', { name: 'Decisions' })
+    .getByRole('listitem')
+    .filter({ hasText: 'Maya wanted to introduce Alex Chen and Priya Patel' });
+  await expect(decided.getByText('Approved', { exact: true })).toBeVisible();
+  await decided.locator('summary').first().click();
+  await decided.getByRole('link', { name: 'What each person agreed to' }).click();
   await expect(page.getByText('Approved draft', { exact: true })).toBeVisible();
 
-  await alex.getByLabel('Evidence reference').fill('Alex withdrew permission after approval.');
   await alex.getByRole('button', { name: 'Record revocation' }).click();
+  const revocation = page.getByRole('dialog', { name: 'Alex Chen changed their mind' });
+  await revocation.getByLabel('How do you know?').fill('Alex withdrew permission after approval.');
+  await revocation.getByRole('button', { name: 'Record revocation' }).click();
+  await expect(revocation).toBeHidden();
   await expect(page.getByText('Blocked', { exact: true })).toBeVisible();
   await expect(alex.getByText('Revoked', { exact: true })).toBeVisible();
   await expect(priya.getByText('Agreed', { exact: true })).toBeVisible();
-  await expect(page.getByText('Administrator approved the draft.')).toBeVisible();
+  await expect(page.getByText('You approved this draft.')).toBeVisible();
 
   const rationale = page.getByRole('region', { name: 'Why this match' });
-  await expect(rationale).toContainText('Proposed by Maya');
-  await rationale.getByRole('link', { name: 'View run', exact: true }).click();
-  await openWorkspaceTab(page, 'Settings');
-  await openAccessSection(page, 'People and introductions');
+  await expect(rationale).toContainText('Suggested by Maya');
+  await rationale.getByRole('link', { name: 'See how it got there', exact: true }).click();
+  await openAgentPlace(page, 'people');
   const grant = page.getByRole('switch', { name: 'Suggest introductions' });
   await grant.click();
   await expect(grant).not.toBeChecked();
   await expect(grant).toBeEnabled();
   await grant.click();
   await expect(grant).toBeChecked();
-  await page.goto(`/agents/${DEMO_AGENTS.maya}?tab=approvals`);
-  const proposalReview = page
-    .getByRole('region', { name: 'Approvals' })
-    .getByRole('listitem')
-    .filter({ has: page.getByRole('link', { name: 'What each person agreed to' }) });
-  await expect(proposalReview.getByRole('link', originalPost)).toHaveAttribute(
-    'href',
-    originalPostHref,
-  );
+  // What was decided keeps showing what it rested on.
+  await page.goto(`/approvals?agent=${DEMO_AGENTS.maya}`);
+  await page.getByRole('radio', { name: 'Decided' }).click();
+  await decided.locator('summary').first().click();
+  await expect(decided.getByRole('link', originalPost)).toHaveAttribute('href', originalPostHref);
 });
 
 test('the same visible addresses, subject and body appear in consent and read-only approval', async ({
@@ -372,17 +405,14 @@ test('the same visible addresses, subject and body appear in consent and read-on
 
   for (const name of ['Alex Chen', 'Priya Patel']) {
     const party = page.getByRole('region', { name });
-    await party.getByLabel('Evidence reference').fill(`${name} agreed to the email preview.`);
-    await party.getByRole('combobox', { name: 'Decision' }).click();
-    await page.getByRole('option', { name: 'Agreed', exact: true }).click();
-    await party.getByRole('button', { name: 'Record decision' }).click();
+    await recordAnswer(page, name, `${name} agreed to the email preview.`);
     await expect(party.getByRole('button', { name: 'Record revocation' })).toBeVisible();
     await expect(party.getByText('Agreed', { exact: true })).toBeVisible();
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.getByRole('link', { name: 'View in Approvals' }).click();
-  const draft = page.locator('li.approvals-card').filter({ hasText: to });
-  await expect(draft.getByText(subject, { exact: true })).toBeVisible();
+  const draft = page.getByRole('article').filter({ hasText: addresses.join(', ') });
+  await expect(draft.getByText(subject.replace('Subject ', ''), { exact: true })).toBeVisible();
   expect(await draft.locator('blockquote').textContent()).toBe(body);
   await expect(draft.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
   await expect(draft.getByRole('button', { name: 'Approve', exact: true })).toBeDisabled();

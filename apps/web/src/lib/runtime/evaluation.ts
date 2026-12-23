@@ -1,275 +1,250 @@
-import { and, eq, inArray, ne, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, like, lte, ne, or, sql } from 'drizzle-orm';
 
-import {
-  type BudgetSnapshot,
-  budgetViolationMessage,
-  checkRequestBudgets,
-  parseBudgets,
-} from '@/lib/budgets';
 import { db, type Tx } from '@/lib/db';
-import { canEnqueueSimulation } from '@/lib/lifecycle';
-import { enqueueJob } from '@/lib/queue/jobs';
-import { channelAdapter, channelForRun } from '@/lib/runtime/channels/registry';
-import { processSimulationRunForOrigin } from '@/lib/runtime/execute';
-import { openRouterInference } from '@/lib/runtime/openrouter';
-import { type SimulationJobClaim } from '@/lib/runtime/run/claim';
-import type { ModelCall, SimulationResult } from '@/lib/runtime/simulation';
+import { inOrder } from '@/lib/in-order';
+import { canStartSession } from '@/lib/lifecycle';
+import { redactValue } from '@/lib/observability/redact';
+import { channelForRun } from '@/lib/runtime/channels/registry';
+import { buildEmailDraftInput } from '@/lib/runtime/email/receive';
+import { DEEP_MEMORY_LIMIT, type RecalledMemory } from '@/lib/runtime/memory/types';
+import { createSession, endSession, postEvent } from '@/lib/runtime/sessions/store';
+import type { Session } from '@/lib/runtime/sessions/types';
+import { hashContract } from '@/lib/runtime/treg/catalog';
 import { loadXReplyTarget } from '@/lib/runtime/x/reply';
-import { snapshotReplyFeedback } from '@/lib/runtime/x/reply-feedback';
 import { X_PROVIDER } from '@/lib/runtime/x/types';
 import {
+  actionIntents,
   agents,
+  agentSessions,
   configurations,
+  emailMessages,
   evaluationCases,
   type EvaluationCaseSource,
   evaluationComparisons,
-  jobs,
+  type EvaluationEvent,
+  type RecordedResult,
   runs,
-  usageCounters,
+  sessionInbox,
+  sessionToolCalls,
 } from '@/lib/schema';
-import { defaultToolFlow, type ToolFlow } from '@/lib/tool-access';
 
-export const EVALUATION_REPLAY_JOB = 'evaluation.replay';
+const MAX_RECORDED = 20;
+const MAX_RECORDED_CHARS = 18_000;
+/** Tools that change only the agent's own mind have no outside result to record. */
+const OWN_TOOLS = ['update_plan', 'update_notes', 'search_history', 'sleep', 'finish', 'delegate'];
 
-function emptyUsageBucket() {
-  return { spendMicros: BigInt(0), requests: 0, outboundActions: 0 };
+/** The results a conversation got from outside, so that every version meets the same world. */
+async function recordedResults(tx: Tx, sessionId: string): Promise<RecordedResult[]> {
+  const calls = await tx
+    .select({
+      tool: sessionToolCalls.tool,
+      input: sessionToolCalls.input,
+      output: sessionToolCalls.output,
+    })
+    .from(sessionToolCalls)
+    .innerJoin(agentSessions, eq(agentSessions.id, sessionToolCalls.sessionId))
+    // A write was suppressed here and is suppressed again. What came of it is not a result.
+    .leftJoin(
+      actionIntents,
+      and(
+        eq(actionIntents.sessionId, sessionToolCalls.sessionId),
+        eq(
+          actionIntents.callKey,
+          sql`concat_ws(':', 'session', ${sessionToolCalls.sessionId}, ${sessionToolCalls.seq}, ${sessionToolCalls.position})`,
+        ),
+      ),
+    )
+    .where(
+      and(
+        or(eq(agentSessions.id, sessionId), eq(agentSessions.parentId, sessionId)),
+        eq(sessionToolCalls.status, 'done'),
+        isNull(actionIntents.id),
+      ),
+    )
+    .orderBy(
+      asc(agentSessions.createdAt),
+      asc(sessionToolCalls.seq),
+      asc(sessionToolCalls.position),
+    );
+  const recorded = new Map<string, RecordedResult>();
+  for (const { tool, input, output } of calls) {
+    const result = redactValue((output as { result?: unknown } | null)?.result ?? null, {
+      captureContent: true,
+    });
+    if (
+      OWN_TOOLS.includes(tool) ||
+      (result && typeof result === 'object' && 'error' in result) ||
+      JSON.stringify(result).length > MAX_RECORDED_CHARS
+    )
+      continue;
+    const inputHash = hashContract(input);
+    recorded.set(`${tool}:${inputHash}`, { tool, inputHash, input, output: result });
+  }
+  return [...recorded.values()].slice(0, MAX_RECORDED);
 }
 
-function evaluationClaim(claim?: SimulationJobClaim): SimulationJobClaim | undefined {
-  if (!claim) return undefined;
-  return { ...claim, jobType: claim.jobType ?? EVALUATION_REPLAY_JOB };
-}
+export type CaseSource =
+  { sessionId: string } | { runId: string } | { emailMessageId: string } | { text: string };
 
-/** Prove this worker still owns the comparison job before mutating state or rotating tokens. */
-async function assertEvaluationJobClaim(
+type Snapshot = {
+  sourceKind: EvaluationCaseSource;
+  sourceChannel?: string;
+  sourceRunId?: string | null;
+  sourceSessionId?: string;
+  sourceEmailMessageId?: string;
+  events: EvaluationEvent[];
+  recorded: RecordedResult[];
+};
+
+const outside = (type: string, body: string, recipients: string[] = []): EvaluationEvent => ({
+  source: 'external',
+  type: `${type}.event`,
+  body: recipients.length ? `With: ${recipients.join(', ')}\n\n${body}` : body,
+});
+
+/** Copy what the agent was given, so the case stays the same whatever happens to its source. */
+async function snapshot(
   tx: Tx,
-  claim: SimulationJobClaim | undefined,
-  comparisonJobId: string | null,
-): Promise<boolean> {
-  if (!claim) return true;
-  if (comparisonJobId && comparisonJobId !== claim.jobId) return false;
-  const jobRow = (
-    await tx
-      .select({ id: jobs.id })
-      .from(jobs)
+  agentId: string,
+  source: CaseSource,
+): Promise<Snapshot | { error: string }> {
+  if ('text' in source) {
+    const text = source.text.trim();
+    if (!text) return { error: 'The case needs something for the agent to read.' };
+    return { sourceKind: 'playground', events: [outside('test', text)], recorded: [] };
+  }
+  if ('sessionId' in source) {
+    const said = await tx
+      .select({ source: sessionInbox.source, type: sessionInbox.type, body: sessionInbox.body })
+      .from(sessionInbox)
+      .innerJoin(agentSessions, eq(agentSessions.id, sessionInbox.sessionId))
       .where(
         and(
-          eq(jobs.id, claim.jobId),
-          eq(jobs.type, claim.jobType ?? EVALUATION_REPLAY_JOB),
-          eq(jobs.claimedBy, claim.workerId),
-          eq(jobs.status, 'claimed'),
+          eq(agentSessions.id, source.sessionId),
+          eq(agentSessions.agentId, agentId),
+          eq(agentSessions.kind, 'playground'),
+          // Reports and other notices follow from what the agent does.
+          like(sessionInbox.key, 'test:%'),
+          ne(sessionInbox.source, 'orbit'),
         ),
       )
-      .for('update')
-  ).at(0);
-  return Boolean(jobRow);
-}
-
-/** Insert a replay-origin run without its own queue job — the comparison job owns execution. */
-async function admitReplayRun(
-  tx: Tx,
-  agent: typeof agents.$inferSelect,
-  {
-    actor,
-    configurationId,
-    input,
-    recipients,
-    channel,
-    toolFlow,
-    introductionWork,
-  }: {
-    actor: string;
-    configurationId: string;
-    input: string;
-    recipients: string[];
-    channel?: string | null;
-    toolFlow?: ToolFlow | null;
-    introductionWork?: boolean;
-  },
-): Promise<{ runId: string } | { error: string }> {
-  const budgets = parseBudgets(agent.budgets);
-  const active = (
-    await tx
-      .select({ id: runs.id })
-      .from(runs)
-      .where(
-        and(
-          eq(runs.agentId, agent.id),
-          inArray(runs.status, ['queued', 'running', 'awaiting_approval']),
-        ),
-      )
-  ).length;
-  if (active >= budgets.maxConcurrentRuns) {
-    return { error: budgetViolationMessage('concurrency') };
+      .orderBy(asc(sessionInbox.createdAt), asc(sessionInbox.id));
+    if (!said.length) return { error: 'Conversation not found for this agent.' };
+    return {
+      sourceKind: 'playground',
+      sourceSessionId: source.sessionId,
+      events: said as EvaluationEvent[],
+      recorded: await recordedResults(tx, source.sessionId),
+    };
   }
-
-  const today = new Date().toISOString().slice(0, 10);
-  const monthStart = `${today.slice(0, 7)}-01`;
-  const counters = await tx.select().from(usageCounters).where(eq(usageCounters.agentId, agent.id));
-  const day = counters.find((row) => row.period === 'day' && row.periodStart === today);
-  const month = counters.find((row) => row.period === 'month' && row.periodStart === monthStart);
-  const snapshot: BudgetSnapshot = {
-    budgets,
-    day: day
-      ? {
-          spendMicros: day.spendMicros,
-          requests: day.requests,
-          outboundActions: day.outboundActions,
-        }
-      : emptyUsageBucket(),
-    month: month
-      ? {
-          spendMicros: month.spendMicros,
-          requests: month.requests,
-          outboundActions: month.outboundActions,
-        }
-      : emptyUsageBucket(),
-    activeRuns: active,
-  };
-  const violation = checkRequestBudgets({ ...snapshot, activeRuns: 0 });
-  if (violation && violation !== 'concurrency') {
-    return { error: budgetViolationMessage(violation) };
-  }
-
-  const config = (
-    await tx
+  if ('runId' in source) {
+    const [run] = await tx
       .select()
-      .from(configurations)
-      .where(and(eq(configurations.id, configurationId), eq(configurations.agentId, agent.id)))
-  ).at(0);
-  if (!config) {
-    return { error: 'The configuration is unavailable. Refresh and try again.' };
+      .from(runs)
+      .where(and(eq(runs.id, source.runId), eq(runs.agentId, agentId), ne(runs.origin, 'replay')));
+    if (!run) return { error: 'Run not found for this agent.' };
+    const channel = channelForRun(run)?.id;
+    if (run.origin !== 'playground' && !channel)
+      return { error: 'The source channel is unavailable.' };
+    let { recipients } = run;
+    // Older X discovery runs did not record whom they were about.
+    if (!recipients.length && channel === X_PROVIDER) {
+      const target = await loadXReplyTarget(tx, agentId, { runId: run.id });
+      if (target) recipients = [target.recipient];
+    }
+    const [received] = await tx
+      .select({ id: emailMessages.id })
+      .from(emailMessages)
+      .where(and(eq(emailMessages.runId, run.id), eq(emailMessages.agentId, agentId)));
+    return {
+      sourceKind: channel ? 'channel' : 'playground',
+      sourceChannel: channel,
+      sourceRunId: run.id,
+      sourceEmailMessageId: received?.id,
+      events: [outside(channel ?? 'test', run.input, recipients)],
+      recorded: run.result.toolFixtures ?? [],
+    };
   }
-
-  const deadlineMs = budgets.runDeadlineSeconds * 1000;
-  const run = (
-    await tx
-      .insert(runs)
-      .values({
-        agentId: agent.id,
-        configurationId,
-        input,
-        origin: 'replay',
-        channel,
-        toolFlow,
-        introductionWork,
-        recipients,
-        actor,
-        status: 'queued',
-        result: { steps: [], actions: [], error: null },
-        expiresAt: new Date(Date.now() + deadlineMs),
-      })
-      .returning()
-  ).at(0);
-  if (!run) throw new Error('Replay run insert failed');
-  return { runId: run.id };
+  const [message] = await tx
+    .select()
+    .from(emailMessages)
+    .where(and(eq(emailMessages.id, source.emailMessageId), eq(emailMessages.agentId, agentId)));
+  if (!message) return { error: 'Inbound email message not found for this agent.' };
+  const [run] = message.runId
+    ? await tx
+        .select({ result: runs.result })
+        .from(runs)
+        .where(and(eq(runs.id, message.runId), eq(runs.agentId, agentId)))
+    : [];
+  return {
+    sourceKind: 'email',
+    sourceChannel: 'email',
+    sourceRunId: run ? message.runId : null,
+    sourceEmailMessageId: source.emailMessageId,
+    events: [outside('email', await buildEmailDraftInput(tx, message))],
+    recorded: run?.result.toolFixtures ?? [],
+  };
 }
 
 export async function saveEvaluationCase(input: {
   actor: string;
   agentId: string;
   title: string;
-  sourceKind: EvaluationCaseSource;
-  fixtures?: SimulationResult['toolFixtures'];
-  sourceRunId?: string | null;
-  sourceEmailMessageId?: string | null;
-  caseInput: string;
-  recipients?: string[];
+  source: CaseSource;
+  /** Written by the administrator. They come before the recorded ones. */
+  results?: RecordedResult[];
 }): Promise<{ caseId: string } | { error: string }> {
   const title = input.title.trim();
-  const caseInput = input.caseInput.trim();
   if (!title) return { error: 'Give this case a short title.' };
-  const emailFromMessage = input.sourceKind === 'email' && Boolean(input.sourceEmailMessageId);
-  if (!caseInput && !emailFromMessage && !input.sourceRunId) {
-    return { error: 'The case needs a non-empty input snapshot.' };
-  }
-
   return await db().transaction(async (tx) => {
-    const agent = (await tx.select().from(agents).where(eq(agents.id, input.agentId))).at(0);
-    if (!agent) return { error: 'Agent not found.' };
-
-    let toolFixtures: NonNullable<SimulationResult['toolFixtures']> = [];
-    let toolFlow: ToolFlow = input.sourceKind === 'playground' ? 'playground' : 'replies';
-    let introductionWork = false;
-    let sourceRunId = input.sourceRunId;
-    let sourceKind = input.sourceKind;
-    let sourceChannel = channelAdapter(sourceKind)?.id;
-    let persistedInput = caseInput;
-    let recipients = input.recipients ?? [];
-    if (input.sourceRunId) {
-      const [source] = await tx
-        .select()
-        .from(runs)
-        .where(
-          and(
-            eq(runs.id, input.sourceRunId),
-            eq(runs.agentId, input.agentId),
-            ne(runs.origin, 'replay'),
-          ),
-        );
-      if (!source) return { error: 'Run not found for this agent.' };
-      toolFixtures = source.result.toolFixtures ?? [];
-      toolFlow = source.toolFlow ?? defaultToolFlow(source.origin);
-      introductionWork = source.introductionWork;
-      sourceChannel = channelForRun(source)?.id;
-      if (source.origin !== 'playground' && !sourceChannel) {
-        return { error: 'The source channel is unavailable.' };
-      }
-      sourceKind = sourceChannel ? 'channel' : 'playground';
-      persistedInput = source.input;
-      recipients = source.recipients;
-      // Older X discovery runs left recipients empty; bind the recorded author so
-      // evaluation replay can judge consent without loading a live source target.
-      if (!recipients.length && sourceChannel === X_PROVIDER) {
-        const target = await loadXReplyTarget(tx, input.agentId, source.id);
-        if (target) recipients = [target.recipient];
-      }
-    } else if (input.sourceEmailMessageId) {
-      const snapshot = await channelAdapter(sourceKind)?.run.evaluationInput?.(
-        tx,
-        input.agentId,
-        input.sourceEmailMessageId,
-      );
-      if (!snapshot) return { error: 'Inbound email message not found for this agent.' };
-      persistedInput = snapshot.input;
-      if (snapshot.runId) {
-        const [source] = await tx
-          .select()
-          .from(runs)
-          .where(and(eq(runs.id, snapshot.runId), eq(runs.agentId, input.agentId)));
-        if (source) {
-          sourceRunId = source.id;
-          toolFixtures = source.result.toolFixtures ?? [];
-          toolFlow = source.toolFlow ?? defaultToolFlow(source.origin);
-          introductionWork = source.introductionWork;
-        }
-      }
-    } else if (sourceKind === 'channel') {
-      return { error: 'Select an originating run.' };
-    }
-
-    const row = (
-      await tx
-        .insert(evaluationCases)
-        .values({
-          agentId: input.agentId,
-          title,
-          sourceKind,
-          sourceChannel,
-          toolFixtures: [...(input.fixtures ?? []), ...toolFixtures].slice(0, 20),
-          toolFlow,
-          introductionWork,
-          sourceRunId: sourceRunId ?? null,
-          sourceEmailMessageId: input.sourceEmailMessageId ?? null,
-          input: persistedInput,
-          recipients,
-          actor: input.actor,
-        })
-        .returning({ id: evaluationCases.id })
-    ).at(0);
-    if (!row) throw new Error('Failed to save evaluation case');
+    const found = await snapshot(tx, input.agentId, input.source);
+    if ('error' in found) return found;
+    const { recorded, ...values } = found;
+    const [row] = await tx
+      .insert(evaluationCases)
+      .values({
+        ...values,
+        agentId: input.agentId,
+        title,
+        toolFixtures: [...(input.results ?? []), ...recorded].slice(0, MAX_RECORDED),
+        actor: input.actor,
+      })
+      .returning({ id: evaluationCases.id });
     return { caseId: row.id };
   });
+}
+
+/**
+ * What the agent remembers that bears on the case, read once so that both versions get the same.
+ * Facts about a person stay out. So does anything learned from one when the case is a message
+ * from someone else; an administrator's own try may use it.
+ */
+async function recallForCase(tx: Tx, agentId: string, text: string, ownTry: boolean) {
+  const rows = await tx.execute<Omit<RecalledMemory, 'learnedAt'> & { learnedAt: Date | string }>(
+    sql`
+    WITH terms AS (
+      SELECT string_agg(quote_literal(term), ' | ')::tsquery AS query
+      FROM unnest(tsvector_to_array(to_tsvector('english', ${text.slice(0, 2000)}))) AS term
+    )
+    SELECT id, revision, subject_kind AS "subjectKind", subject, topic, fact, note,
+      learned_at AS "learnedAt"
+    FROM agent_memories CROSS JOIN terms
+    WHERE agent_id = ${agentId} AND subject_kind <> 'person'
+      AND (expires_on IS NULL OR expires_on > (now() AT TIME ZONE 'UTC')::date)
+      AND search_vector @@ terms.query
+      AND EXISTS (SELECT 1 FROM memory_evidence evidence
+        WHERE evidence.agent_id = agent_memories.agent_id
+          AND evidence.source_kind = agent_memories.source_kind
+          AND evidence.source_id = agent_memories.source_id
+          AND (${ownTry} OR evidence.person_identity_id IS NULL))
+    ORDER BY ts_rank_cd(search_vector, terms.query) DESC, id
+    LIMIT ${DEEP_MEMORY_LIMIT}`,
+  );
+  return [...rows].map(({ note, learnedAt, ...memory }): RecalledMemory => ({
+    ...memory,
+    ...(note && { note }),
+    learnedAt: new Date(learnedAt).toISOString(),
+  }));
 }
 
 export async function startEvaluationComparison(input: {
@@ -280,495 +255,238 @@ export async function startEvaluationComparison(input: {
   leftTag?: string;
   rightConfigurationId: string;
   rightTag?: string;
-}): Promise<{ comparisonId: string; jobId: string } | { error: string }> {
-  if (input.leftConfigurationId === input.rightConfigurationId) {
+}): Promise<{ comparisonId: string } | { error: string }> {
+  const { actor, agentId } = input;
+  const versions = [input.leftConfigurationId, input.rightConfigurationId];
+  if (versions[0] === versions[1])
     return { error: 'Choose two different configuration versions to compare.' };
-  }
-
   return await db().transaction(async (tx) => {
-    const agent = (
-      await tx.select().from(agents).where(eq(agents.id, input.agentId)).for('update')
-    ).at(0);
+    const [agent] = await tx.select().from(agents).where(eq(agents.id, agentId)).for('update');
     if (!agent) return { error: 'Agent not found.' };
-    if (!canEnqueueSimulation(agent.lifecycle)) {
+    if (!canStartSession(agent.lifecycle))
       return {
         error:
           agent.lifecycle === 'paused'
             ? 'This agent is paused. Resume it before starting a comparison.'
             : 'This agent is stopped. Change its lifecycle before starting a comparison.',
       };
-    }
-
-    const evaluationCase = (
-      await tx
-        .select()
-        .from(evaluationCases)
-        .where(
-          and(eq(evaluationCases.id, input.caseId), eq(evaluationCases.agentId, input.agentId)),
-        )
-    ).at(0);
+    const [evaluationCase] = await tx
+      .select()
+      .from(evaluationCases)
+      .where(and(eq(evaluationCases.id, input.caseId), eq(evaluationCases.agentId, agentId)));
     if (!evaluationCase) return { error: 'Evaluation case not found.' };
+    const known = await tx
+      .select({ id: configurations.id })
+      .from(configurations)
+      .where(and(inArray(configurations.id, versions), eq(configurations.agentId, agentId)));
+    if (known.length !== 2) return { error: 'One of the selected configurations is unavailable.' };
 
-    for (const configurationId of [input.leftConfigurationId, input.rightConfigurationId]) {
-      const config = (
-        await tx
-          .select({ id: configurations.id })
-          .from(configurations)
-          .where(
-            and(eq(configurations.id, configurationId), eq(configurations.agentId, input.agentId)),
-          )
-      ).at(0);
-      if (!config) return { error: 'One of the selected configurations is unavailable.' };
-    }
-
-    const comparison = (
-      await tx
-        .insert(evaluationComparisons)
-        .values({
-          agentId: input.agentId,
-          caseId: input.caseId,
-          leftConfigurationId: input.leftConfigurationId,
-          leftTag: input.leftTag,
-          rightConfigurationId: input.rightConfigurationId,
-          rightTag: input.rightTag,
-          actor: input.actor,
-          status: 'queued',
-        })
-        .returning()
-    ).at(0);
-    if (!comparison) throw new Error('Failed to create comparison');
-
-    const job = await enqueueJob(tx, {
-      type: EVALUATION_REPLAY_JOB,
-      payload: {
-        comparisonId: comparison.id,
-        agentId: input.agentId,
-        actor: input.actor,
-      },
-      idempotencyKey: `evaluation.replay:${comparison.id}`,
-      maxAttempts: 3,
+    const { events } = evaluationCase;
+    const memorySnapshot = await recallForCase(
+      tx,
+      agentId,
+      events.map(({ body }) => body).join('\n'),
+      evaluationCase.sourceKind === 'playground',
+    );
+    const sides = await inOrder(versions, async (configurationId) => {
+      const sessionId = await createSession(tx, {
+        agentId,
+        configurationId,
+        kind: 'evaluation',
+        simulated: true,
+        objective: '',
+        actor,
+        memorySnapshot,
+      });
+      await postCaseEvent(tx, sessionId, events, 0);
+      return sessionId;
     });
-
-    await tx
-      .update(evaluationComparisons)
-      .set({ jobId: job.id })
-      .where(eq(evaluationComparisons.id, comparison.id));
-
-    return { comparisonId: comparison.id, jobId: job.id };
+    const [comparison] = await tx
+      .insert(evaluationComparisons)
+      .values({
+        ...input,
+        leftSessionId: sides[0],
+        rightSessionId: sides[1],
+        status: 'running',
+      })
+      .returning({ id: evaluationComparisons.id });
+    return { comparisonId: comparison.id };
   });
 }
 
-async function runReplaySide(
-  comparisonId: string,
-  side: 'left' | 'right',
-  configurationId: string,
-  inference: (key: string) => ModelCall,
-  signal?: AbortSignal,
-  claim?: SimulationJobClaim,
-): Promise<{ runId: string } | { error: string } | { skipped: true }> {
-  const ownedClaim = evaluationClaim(claim);
-  const admitted = await db().transaction(async (tx) => {
-    // Lock order matches lifecycle cancellation: agent → job → comparison (→ run).
-    const peek = (
-      await tx
-        .select()
-        .from(evaluationComparisons)
-        .where(eq(evaluationComparisons.id, comparisonId))
-    ).at(0);
-    if (!peek) return { error: 'Comparison not found.' as const };
-
-    const agent = (
-      await tx.select().from(agents).where(eq(agents.id, peek.agentId)).for('update')
-    ).at(0);
-    if (!agent) return { error: 'Agent not found.' as const };
-    if (!canEnqueueSimulation(agent.lifecycle)) {
-      return { error: `Agent lifecycle ${agent.lifecycle} cannot run replay.` as const };
-    }
-    if (!(await assertEvaluationJobClaim(tx, ownedClaim, peek.jobId))) {
-      return { skipped: true as const };
-    }
-
-    const comparison = (
-      await tx
-        .select()
-        .from(evaluationComparisons)
-        .where(eq(evaluationComparisons.id, comparisonId))
-        .for('update')
-    ).at(0);
-    if (!comparison) return { error: 'Comparison not found.' as const };
-    // Job row already locked above — only re-check linkage under the comparison lock.
-    if (ownedClaim && comparison.jobId && comparison.jobId !== ownedClaim.jobId) {
-      return { skipped: true as const };
-    }
-    if (comparison.status === 'completed' || comparison.status === 'failed') {
-      return { skipped: true as const };
-    }
-
-    const evaluationCase = (
-      await tx.select().from(evaluationCases).where(eq(evaluationCases.id, comparison.caseId))
-    ).at(0);
-    if (!evaluationCase) return { error: 'Evaluation case not found.' as const };
-
-    const channelId = evaluationCase.sourceChannel ?? channelAdapter(evaluationCase.sourceKind)?.id;
-    const adapter = channelAdapter(channelId);
-    if (channelId && !adapter) return { error: 'The source channel is unavailable.' as const };
-    const recallQuery = adapter?.run.recallQuery?.(evaluationCase.input) ?? evaluationCase.input;
-    const xReplyFeedback =
-      channelId === X_PROVIDER
-        ? (comparison.xReplyFeedbackSnapshot ??
-          (await snapshotReplyFeedback(tx, agent.id, recallQuery)))
-        : undefined;
-    if (xReplyFeedback && !comparison.xReplyFeedbackSnapshot) {
-      await tx
-        .update(evaluationComparisons)
-        .set({ xReplyFeedbackSnapshot: xReplyFeedback })
-        .where(eq(evaluationComparisons.id, comparison.id));
-    }
-    const existingRunId = side === 'left' ? comparison.leftRunId : comparison.rightRunId;
-    if (existingRunId) {
-      const existing = (
-        await tx.select().from(runs).where(eq(runs.id, existingRunId)).for('update')
-      ).at(0);
-      if (existing?.origin === 'replay' && existing.configurationId === configurationId) {
-        if (existing.status === 'completed') {
-          return { runId: existing.id, skipProcess: true as const };
-        }
-        // Resume the same run so checkpoints and paid-step burns stay effective across retries.
-        if (existing.status === 'failed' || existing.status === 'interrupted') {
-          await tx
-            .update(runs)
-            .set({
-              status: 'queued',
-              finishedAt: null,
-              deferReason: null,
-              result: {
-                ...existing.result,
-                error: null,
-              },
-            })
-            .where(eq(runs.id, existing.id));
-        }
-        return {
-          runId: existing.id,
-          channel: adapter?.id,
-          recallQuery,
-          xReplyFeedback,
-          fixtures: evaluationCase.toolFixtures,
-          skipProcess: false as const,
-        };
-      }
-    }
-
-    const result = await admitReplayRun(tx, agent, {
-      actor: comparison.actor,
-      configurationId,
-      input: evaluationCase.input,
-      recipients: evaluationCase.recipients,
-      toolFlow: evaluationCase.toolFlow,
-      introductionWork: evaluationCase.introductionWork,
-      channel: adapter?.id,
-    });
-    if ('error' in result) return result;
-
-    await tx
-      .update(evaluationComparisons)
-      .set(side === 'left' ? { leftRunId: result.runId } : { rightRunId: result.runId })
-      .where(eq(evaluationComparisons.id, comparisonId));
-
-    return {
-      ...result,
-      channel: adapter?.id,
-      recallQuery,
-      xReplyFeedback,
-      fixtures: evaluationCase.toolFixtures,
-      skipProcess: false as const,
-    };
-  });
-
-  if ('error' in admitted) return admitted;
-  if ('skipped' in admitted) return admitted;
-  if (!admitted.skipProcess) {
-    await processSimulationRunForOrigin(admitted.runId, 'replay', inference, signal, ownedClaim, {
-      channel: admitted.channel,
-      recallQuery: admitted.recallQuery,
-      xReplyFeedback: admitted.xReplyFeedback,
-      fixtures: admitted.fixtures,
-    });
-  }
-  return { runId: admitted.runId };
-}
+const postCaseEvent = (tx: Tx, sessionId: string, events: EvaluationEvent[], index: number) =>
+  postEvent(tx, sessionId, { key: `case:${index}`, ...events[index] });
 
 /**
- * Worker entry: replay the saved case input against both configuration versions
- * sequentially through the shared simulation runtime (origin=replay).
+ * Give one side its next event once it has finished with the one before. Going to sleep is the
+ * end of an answer, whether or not the agent plans to wake up. True when the side is done.
  */
-export async function processEvaluationReplayJob(
-  payload: Record<string, unknown>,
-  inference: (key: string) => ModelCall = openRouterInference,
-  signal?: AbortSignal,
-  claim?: SimulationJobClaim,
-) {
-  const comparisonId = typeof payload.comparisonId === 'string' ? payload.comparisonId : null;
-  if (!comparisonId) throw new Error('evaluation.replay payload missing comparisonId');
-  const ownedClaim = evaluationClaim(claim);
-
-  const comparison = await db().transaction(async (tx) => {
-    // Lock order matches lifecycle cancellation: agent → job → comparison.
-    const peek = (
-      await tx
-        .select()
-        .from(evaluationComparisons)
-        .where(eq(evaluationComparisons.id, comparisonId))
-    ).at(0);
-    if (!peek) return null;
-    if (peek.status === 'completed' || peek.status === 'failed') {
-      return { ...peek, skip: true as const };
-    }
-
-    const agent = (
-      await tx.select().from(agents).where(eq(agents.id, peek.agentId)).for('update')
-    ).at(0);
-    if (!agent) return null;
-    if (!(await assertEvaluationJobClaim(tx, ownedClaim, peek.jobId))) {
-      return { ...peek, skip: true as const };
-    }
-
-    const row = (
-      await tx
-        .select()
-        .from(evaluationComparisons)
-        .where(eq(evaluationComparisons.id, comparisonId))
-        .for('update')
-    ).at(0);
-    if (!row) return null;
-    if (row.status === 'completed' || row.status === 'failed') {
-      return { ...row, skip: true as const };
-    }
-    await tx
-      .update(evaluationComparisons)
-      .set({ status: 'running', error: null })
-      .where(eq(evaluationComparisons.id, comparisonId));
-    return { ...row, skip: false as const };
-  });
-  if (!comparison || comparison.skip) return;
-
-  try {
-    const left = await runReplaySide(
-      comparisonId,
-      'left',
-      comparison.leftConfigurationId,
-      inference,
-      signal,
-      ownedClaim,
-    );
-    if ('skipped' in left) return;
-    if ('error' in left) throw new Error(left.error);
-
-    const right = await runReplaySide(
-      comparisonId,
-      'right',
-      comparison.rightConfigurationId,
-      inference,
-      signal,
-      ownedClaim,
-    );
-    if ('skipped' in right) return;
-    if ('error' in right) throw new Error(right.error);
-
-    const completed = await db().transaction(async (tx) => {
-      await tx.select().from(agents).where(eq(agents.id, comparison.agentId)).for('update');
-      if (!(await assertEvaluationJobClaim(tx, ownedClaim, comparison.jobId))) return false;
-      await tx
-        .select()
-        .from(evaluationComparisons)
-        .where(eq(evaluationComparisons.id, comparisonId))
-        .for('update');
-      await tx
-        .update(evaluationComparisons)
-        .set({
-          status: 'completed',
-          memorySnapshot: null,
-          xReplyFeedbackSnapshot: null,
-          finishedAt: new Date(),
-          error: null,
-          leftRunId: left.runId,
-          rightRunId: right.runId,
-        })
-        .where(eq(evaluationComparisons.id, comparisonId));
-      return true;
-    });
-    if (!completed) return;
-  } catch (error) {
-    const message = error instanceof Error ? error.message : 'Comparison failed.';
-    await db().transaction(async (tx) => {
-      await tx.select().from(agents).where(eq(agents.id, comparison.agentId)).for('update');
-      if (!(await assertEvaluationJobClaim(tx, ownedClaim, comparison.jobId))) return;
-      await tx
-        .select()
-        .from(evaluationComparisons)
-        .where(eq(evaluationComparisons.id, comparisonId))
-        .for('update');
-      // Keep status running so a still-owned job retry can re-enter; terminal failed is
-      // reserved for lifecycle cancel and exhausted finalize (skipped above).
-      await tx
-        .update(evaluationComparisons)
-        .set({
-          error: message.slice(0, 500),
-        })
-        .where(eq(evaluationComparisons.id, comparisonId));
-    });
-    throw error;
-  }
-}
-
-/**
- * When lifecycle pause/stop cancels evaluation.replay jobs, mark the linked comparisons
- * (and any admitted side runs) failed so the UI stops refreshing and concurrency frees.
- */
-export async function finalizeCancelledEvaluationComparisons(
-  tx: Tx,
-  cancelledJobIds: string[],
-  reason: string,
-) {
-  if (!cancelledJobIds.length) return;
-  const inspectable = reason.trim().slice(0, 500) || 'Comparison cancelled.';
-  const open = await tx
-    .select({
-      id: evaluationComparisons.id,
-      leftRunId: evaluationComparisons.leftRunId,
-      rightRunId: evaluationComparisons.rightRunId,
-    })
-    .from(evaluationComparisons)
+async function advanceSide(tx: Tx, sessionId: string | null, events: EvaluationEvent[]) {
+  const [session] = sessionId
+    ? await tx.select().from(agentSessions).where(eq(agentSessions.id, sessionId)).for('update')
+    : [];
+  if (!session) return { error: 'The session of one version is gone.' };
+  if (session.status === 'awake') return false;
+  // A failed attempt at the model is tried again by the engine.
+  if (session.status === 'sleeping' && session.failures) return false;
+  if (session.lastError) return { error: session.lastError };
+  if (session.status === 'ended') return true;
+  const [open] = await tx
+    .select({ id: agentSessions.id })
+    .from(agentSessions)
     .where(
       and(
-        inArray(evaluationComparisons.jobId, cancelledJobIds),
-        inArray(evaluationComparisons.status, ['queued', 'running']),
+        eq(agentSessions.parentId, session.id),
+        inArray(agentSessions.status, ['awake', 'sleeping']),
       ),
-    );
-  if (!open.length) return;
-
-  await tx
-    .update(evaluationComparisons)
-    .set({
-      status: 'failed',
-      memorySnapshot: null,
-      xReplyFeedbackSnapshot: null,
-      finishedAt: new Date(),
-      error: inspectable,
-    })
-    .where(
-      inArray(
-        evaluationComparisons.id,
-        open.map((row) => row.id),
-      ),
-    );
-
-  const sideRunIds = open.flatMap((row) =>
-    [row.leftRunId, row.rightRunId].filter((runId): runId is string => Boolean(runId)),
-  );
-  if (sideRunIds.length === 0) return;
-  await tx
-    .update(runs)
-    .set({
-      status: 'failed',
-      finishedAt: new Date(),
-      deferReason: inspectable,
-      result: sql`jsonb_set(coalesce(${runs.result}, '{"steps":[],"actions":[],"error":null}'::jsonb), '{error}', to_jsonb(${inspectable}::text))`,
-    })
-    .where(and(inArray(runs.id, sideRunIds), inArray(runs.status, ['queued', 'running'])));
+    )
+    .limit(1);
+  if (open) return false;
+  const given = await tx
+    .select({ key: sessionInbox.key, deliveredSeq: sessionInbox.deliveredSeq })
+    .from(sessionInbox)
+    .where(eq(sessionInbox.sessionId, session.id));
+  if (given.some(({ deliveredSeq }) => deliveredSeq === null)) return false;
+  const next = given.filter(({ key }) => key.startsWith('case:')).length;
+  if (next < events.length) {
+    await postCaseEvent(tx, session.id, events, next);
+    return false;
+  }
+  await endSession(tx, session.id);
+  return true;
 }
 
-export async function finalizeExhaustedEvaluationReplayJob(
-  payload: Record<string, unknown>,
-  reason: string,
-) {
-  const comparisonId = typeof payload.comparisonId === 'string' ? payload.comparisonId : null;
-  if (!comparisonId) return;
-  const detail = reason.trim().slice(0, 200);
-  const inspectable = detail
-    ? `Job retries exhausted (${detail}).`
-    : 'Job retries exhausted after infrastructure failures.';
-
+async function advanceComparison(comparisonId: string) {
   await db().transaction(async (tx) => {
-    // Lock order matches lifecycle cancellation: agent → job → comparison.
-    const peek = (
-      await tx
-        .select()
-        .from(evaluationComparisons)
-        .where(eq(evaluationComparisons.id, comparisonId))
-    ).at(0);
-    if (!peek) return;
-    if (peek.status !== 'queued' && peek.status !== 'running') return;
-
-    await tx.select().from(agents).where(eq(agents.id, peek.agentId)).for('update');
-    if (peek.jobId) {
-      await tx.select({ id: jobs.id }).from(jobs).where(eq(jobs.id, peek.jobId)).for('update');
-    }
-
-    const comparison = (
-      await tx
-        .select()
-        .from(evaluationComparisons)
-        .where(eq(evaluationComparisons.id, comparisonId))
-        .for('update')
-    ).at(0);
+    // The agent comes first, as in a lifecycle change.
+    await tx.execute(sql`SELECT 1 FROM agents WHERE id =
+      (SELECT agent_id FROM evaluation_comparisons WHERE id = ${comparisonId}) FOR KEY SHARE`);
+    const [comparison] = await tx
+      .select()
+      .from(evaluationComparisons)
+      .where(
+        and(
+          eq(evaluationComparisons.id, comparisonId),
+          eq(evaluationComparisons.status, 'running'),
+        ),
+      )
+      .for('update');
     if (!comparison) return;
-    if (comparison.status !== 'queued' && comparison.status !== 'running') return;
-
+    const [{ events }] = await tx
+      .select({ events: evaluationCases.events })
+      .from(evaluationCases)
+      .where(eq(evaluationCases.id, comparison.caseId));
+    const sides = [comparison.leftSessionId, comparison.rightSessionId];
+    const states = await inOrder(sides, (side) => advanceSide(tx, side, events));
+    const failed = states.find((state) => typeof state === 'object');
+    if (!failed && states.includes(false)) return;
+    if (failed)
+      await inOrder(
+        sides.filter((side) => side !== null),
+        (side) => endSession(tx, side),
+      );
     await tx
       .update(evaluationComparisons)
       .set({
-        status: 'failed',
-        memorySnapshot: null,
-        xReplyFeedbackSnapshot: null,
+        status: failed ? 'failed' : 'completed',
+        error: failed?.error ?? null,
         finishedAt: new Date(),
-        error: inspectable,
       })
       .where(eq(evaluationComparisons.id, comparisonId));
-
-    // Replay sides have no jobId, so orphan reconciliation cannot clear them — finalize here.
-    const sideRunIds = [comparison.leftRunId, comparison.rightRunId].filter(
-      (runId): runId is string => Boolean(runId),
-    );
-    if (sideRunIds.length > 0) {
-      await tx
-        .update(runs)
-        .set({
-          status: 'failed',
-          finishedAt: new Date(),
-          deferReason: inspectable,
-          result: sql`jsonb_set(coalesce(${runs.result}, '{"steps":[],"actions":[],"error":null}'::jsonb), '{error}', to_jsonb(${inspectable}::text))`,
-        })
-        .where(and(inArray(runs.id, sideRunIds), inArray(runs.status, ['queued', 'running'])));
-    }
   });
 }
 
-/**
- * Durable reconcile for dead evaluation.replay jobs whose onDeadLetter callback failed
- * (or never ran). Replay side runs have no jobId, so simulation orphan reconcile cannot
- * free their concurrency — finalize open comparisons (and linked side runs) here.
- */
-export async function reconcileDeadEvaluationReplayJobs() {
-  const orphaned = await db()
-    .select({
-      comparisonId: evaluationComparisons.id,
-      lastError: jobs.lastError,
-    })
+const comparisonOf = (sessionId: string) =>
+  or(
+    eq(evaluationComparisons.leftSessionId, sessionId),
+    eq(evaluationComparisons.rightSessionId, sessionId),
+  );
+
+/** Called after a session's turn. Does nothing for sessions that are not being compared. */
+export async function continueEvaluation(sessionId: string) {
+  const [comparison] = await db()
+    .select({ id: evaluationComparisons.id })
     .from(evaluationComparisons)
-    .innerJoin(jobs, eq(evaluationComparisons.jobId, jobs.id))
+    .where(and(comparisonOf(sessionId), eq(evaluationComparisons.status, 'running')));
+  if (comparison) await advanceComparison(comparison.id);
+}
+
+/** Catches comparisons whose worker stopped between a turn and its follow-up. */
+export async function reconcileEvaluations() {
+  const open = await db()
+    .select({ id: evaluationComparisons.id })
+    .from(evaluationComparisons)
     .where(
       and(
-        eq(jobs.type, EVALUATION_REPLAY_JOB),
-        eq(jobs.status, 'dead'),
-        inArray(evaluationComparisons.status, ['queued', 'running']),
+        eq(evaluationComparisons.status, 'running'),
+        isNotNull(evaluationComparisons.leftSessionId),
       ),
-    );
+    )
+    .limit(100);
+  for (const { id } of open) await advanceComparison(id);
+}
 
-  for (const row of orphaned) {
-    await finalizeExhaustedEvaluationReplayJob(
-      { comparisonId: row.comparisonId },
-      row.lastError?.trim() ?? 'reconciled after dead-letter callback failure',
+/** Called with the agent locked, after a stop has ended its sessions. */
+export async function failEvaluationsForStop(tx: Tx, agentId: string) {
+  await tx
+    .update(evaluationComparisons)
+    .set({ status: 'failed', error: 'The agent was stopped.', finishedAt: new Date() })
+    .where(
+      and(eq(evaluationComparisons.agentId, agentId), eq(evaluationComparisons.status, 'running')),
     );
-  }
+}
+
+/** The case a session answers, or null when it is not part of an evaluation. */
+async function evaluatedCase({ id, kind, parentId }: Session) {
+  const root = kind === 'child' ? parentId : kind === 'evaluation' ? id : null;
+  if (!root) return null;
+  const [found] = await db()
+    .select({
+      kind: agentSessions.kind,
+      recorded: evaluationCases.toolFixtures,
+      createdAt: evaluationCases.createdAt,
+      emailMessageId: evaluationCases.sourceEmailMessageId,
+    })
+    .from(agentSessions)
+    .leftJoin(evaluationComparisons, comparisonOf(root))
+    .leftJoin(evaluationCases, eq(evaluationCases.id, evaluationComparisons.caseId))
+    .where(eq(agentSessions.id, root));
+  return found?.kind === 'evaluation' ? found : null;
+}
+
+/** The recorded results a session may use, or null when it is not part of an evaluation. */
+export async function evaluationResults(session: Session) {
+  const found = await evaluatedCase(session);
+  return found && (found.recorded ?? []);
+}
+
+/** When the case of an evaluation happened. Undefined for any other session. */
+export async function evaluationMoment(session: Session) {
+  const found = await evaluatedCase(session);
+  if (!found) return;
+  return found.emailMessageId
+    ? sql`(select coalesce(ingested_at, received_at) from email_messages where id = ${found.emailMessageId})`
+    : (found.createdAt ?? session.createdAt);
+}
+
+/**
+ * The part of the mailbox an evaluation may see: what was there when the case happened. Later
+ * messages, and the answer the agent really gave, would tell a version what to write.
+ */
+export async function evaluationMailbox(session: Session) {
+  const found = await evaluatedCase(session);
+  if (!found) return;
+  const { emailMessageId, createdAt } = found;
+  if (emailMessageId)
+    return {
+      messages: sql`(${emailMessages.receivedAt}, ${emailMessages.id}) <= (
+        select received_at, id from email_messages where id = ${emailMessageId})`,
+      answers: sql`${actionIntents.createdAt} < (
+        select coalesce(ingested_at, received_at) from email_messages where id = ${emailMessageId})`,
+    };
+  const at = createdAt ?? session.createdAt;
+  return {
+    messages: lte(sql`coalesce(${emailMessages.ingestedAt}, ${emailMessages.receivedAt})`, at),
+    answers: lte(actionIntents.createdAt, at),
+  };
 }

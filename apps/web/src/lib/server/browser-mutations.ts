@@ -119,10 +119,13 @@ export type BrowserSiteInput = {
   agentId: string;
   /** A domain or URL; stored as the bare domain. */
   domain: string;
+  /** Empty means the site's own front page. What is left out stays as it was saved. */
   homeUrl?: string;
   loginUrl?: string;
-  writeMode: BrowserWriteMode;
-  writesPerHour: number;
+  writeMode?: BrowserWriteMode;
+  writesPerHour?: number;
+  /** The site is new. Without this a site that was removed meanwhile is not brought back. */
+  add: boolean;
 };
 
 /** An https page on the site, or the error to show. */
@@ -157,28 +160,25 @@ export async function saveBrowserSite(actor: string, input: BrowserSiteInput) {
       .for('update');
     if (!agent) return { error: 'Agent unavailable.' };
     const existing = await tx
-      .select({
-        domain: agentBrowserSites.domain,
-        homeUrl: agentBrowserSites.homeUrl,
-        loginUrl: agentBrowserSites.loginUrl,
-      })
+      .select()
       .from(agentBrowserSites)
       .where(eq(agentBrowserSites.agentId, input.agentId));
+    const saved = existing.find((site) => site.domain === domain);
+    if (!saved && !input.add) return { error: 'This site was already removed.' };
     const overlap = existing.find(
       (site) => site.domain !== domain && domainsOverlap(site.domain, domain),
     );
     if (overlap) return { error: `${overlap.domain} already covers ${domain}.` };
     const values = {
-      homeUrl: home.url ?? `https://${domain}/`,
-      loginUrl: login.url,
-      writeMode: input.writeMode,
-      writesPerHour: input.writesPerHour,
+      homeUrl:
+        saved && input.homeUrl === undefined ? saved.homeUrl : (home.url ?? `https://${domain}/`),
+      loginUrl: saved && input.loginUrl === undefined ? saved.loginUrl : login.url,
+      writeMode: input.writeMode ?? saved?.writeMode ?? 'read',
+      writesPerHour: input.writesPerHour ?? saved?.writesPerHour ?? 10,
       updatedAt: new Date(),
     };
-    const previous = existing.find((site) => site.domain === domain);
-    const added = !previous;
     // A wrong page can be why the log-in failed.
-    if (previous && (previous.homeUrl !== values.homeUrl || previous.loginUrl !== values.loginUrl))
+    if (saved && (saved.homeUrl !== values.homeUrl || saved.loginUrl !== values.loginUrl))
       await tx
         .update(browserAccounts)
         .set({ status: 'unknown', statusDetail: null })
@@ -198,9 +198,9 @@ export async function saveBrowserSite(actor: string, input: BrowserSiteInput) {
       });
     await tx.insert(audit).values({
       actor,
-      action: `${added ? 'Added' : 'Updated'} browser site ${domain} (${input.writeMode}, ${input.writesPerHour} writes per hour) for agent ${input.agentId}`,
+      action: `${saved ? 'Updated' : 'Added'} browser site ${domain} (${values.writeMode}, ${values.writesPerHour} writes per hour) for agent ${input.agentId}`,
     });
-    return { message: `${domain} ${added ? 'added' : 'saved'}.` };
+    return { message: `${domain} ${saved ? 'saved' : 'added'}.` };
   });
 }
 

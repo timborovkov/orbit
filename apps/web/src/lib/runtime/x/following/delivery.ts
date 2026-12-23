@@ -18,6 +18,8 @@ import {
   relationshipCount,
 } from '@/lib/runtime/x/following/store';
 import { getXUserToken, refreshXOutboundCredential } from '@/lib/runtime/x/oauth';
+import { xReader, XReadLimitError } from '@/lib/runtime/x/reads';
+import { OTHER_AGENT_ACCOUNT, runByAnotherAgent } from '@/lib/runtime/x/reply';
 
 const binding = z.object({
   accountId: xId,
@@ -31,7 +33,7 @@ async function validate(tx: Tx, intent: ActionIntent) {
   if (!p.success) return 'Invalid following proposal.';
   const { accountId, targetId, connectionId, username } = p.data;
   const current = await currentFollowing(tx, intent.agentId);
-  if (!current || targetId === accountId) return 'Following routine is unavailable.';
+  if (targetId === accountId) return 'An account cannot follow itself.';
   const [sync] =
     await tx.execute(sql`select s.synced_at from x_following_sync s join x_reply_credentials c using(agent_id)
     where c.agent_id=${intent.agentId} and c.connection_id=${connectionId} and c.user_id=s.account_id and c.user_id=${accountId}
@@ -42,19 +44,20 @@ async function validate(tx: Tx, intent: ActionIntent) {
   );
   if (intent.actionType === 'x.follow') {
     if (row) return 'This account is already followed or pending.';
-    if ((await occupiedSlots(tx, intent.agentId, accountId, intent.id)) >= current.settings.cap)
+    if (await runByAnotherAgent(tx, intent.agentId, targetId)) return OTHER_AGENT_ACCOUNT;
+    if ((await occupiedSlots(tx, intent.agentId, accountId, intent.id)) >= current.cap)
       return 'The following cap has been reached.';
   } else if (
     !row?.managed ||
     row.relationship_revision !== intent.payload.followedAt ||
     row.pinned ||
-    current.settings.pins.includes(username) ||
-    current.settings.pins.includes(String(row.username))
+    current.pins.includes(username) ||
+    current.pins.includes(String(row.username))
   )
     return 'Only unpinned agent-managed accounts can be removed.';
   if (
     intent.actionType === 'x.unfollow' &&
-    (await relationshipCount(tx, intent.agentId, accountId)) <= current.settings.target
+    (await relationshipCount(tx, intent.agentId, accountId)) <= current.target
   )
     return 'The following list is already within its target.';
   return undefined;
@@ -84,8 +87,8 @@ export function followingAction(type: 'x.follow' | 'x.unfollow'): ChannelAction 
       const p = binding.parse(intent.payload);
       const credential = await getXUserToken(tx, row.agentId, false);
       if (!credential.token) return { error: 'Reconnect the X account.' };
-      const token = credential.token;
-      const settings = (await currentFollowing(tx, row.agentId))!.settings;
+      const access = { token: credential.token, fetch: xReader(row.agentId, tx) };
+      const settings = await currentFollowing(tx, row.agentId);
       const pins = settings.pins;
       return {
         recipients: intent.recipients,
@@ -94,13 +97,7 @@ export function followingAction(type: 'x.follow' | 'x.unfollow'): ChannelAction 
             tx.execute(sql`delete from x_following_dispatch where intent_id=${row.intentId}`);
           let attempted = false;
           try {
-            const live = await relationshipStatus(
-              token,
-              p.accountId,
-              p.targetId,
-              signal,
-              intent.payload.evidence === 'Verified new follower',
-            );
+            const live = await relationshipStatus(access, p.accountId, p.targetId, signal);
             if (type === 'x.follow' && live.state !== 'removed') {
               await release();
               return {
@@ -109,24 +106,12 @@ export function followingAction(type: 'x.follow' | 'x.unfollow'): ChannelAction 
                 error: 'Already followed or pending on X. Refresh the following list.',
               };
             }
-            if (
-              type === 'x.follow' &&
-              intent.payload.evidence === 'Verified new follower' &&
-              !live.followsAgent
-            ) {
-              await release();
-              return {
-                ok: false,
-                retryable: false,
-                error: 'This account no longer follows the agent.',
-              };
-            }
             if (type === 'x.unfollow' && pins.includes(live.username)) {
               await release();
               return { ok: false, retryable: false, error: 'This account is now pinned.' };
             }
             if (type === 'x.follow') {
-              const remoteCount = await remoteFollowingCount(token, p.accountId, signal);
+              const remoteCount = await remoteFollowingCount(access, p.accountId, signal);
               const [confirmed] = await tx.execute<{ count: number }>(
                 sql`select count(*)::int as count from x_following where agent_id=${row.agentId} and account_id=${p.accountId} and state='following'`,
               );
@@ -142,9 +127,15 @@ export function followingAction(type: 'x.follow' | 'x.unfollow'): ChannelAction 
             }
             attempted = true;
             const state =
-              type === 'x.unfollow' && live.state === 'removed'
+              type === 'x.unfollow' && live.state === 'removed' && live.certain
                 ? 'removed'
-                : await writeFollowing(token, p.accountId, p.targetId, type === 'x.follow', signal);
+                : await writeFollowing(
+                    access,
+                    p.accountId,
+                    p.targetId,
+                    type === 'x.follow',
+                    signal,
+                  );
             if (state === 'removed')
               await tx.execute(
                 sql`delete from x_following where agent_id=${row.agentId} and account_id=${p.accountId} and target_id=${p.targetId}`,
@@ -155,6 +146,10 @@ export function followingAction(type: 'x.follow' | 'x.unfollow'): ChannelAction 
             await release();
             return { ok: true, id: p.targetId, raw: { state } };
           } catch (e) {
+            if (e instanceof XReadLimitError) {
+              await release();
+              return { ok: false, retryable: true, retryAt: e.renewsAt, error: e.message };
+            }
             if (!attempted || (e instanceof XFollowingError && e.status < 500)) await release();
             return {
               ok: false,

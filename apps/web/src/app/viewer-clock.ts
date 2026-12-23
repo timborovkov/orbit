@@ -57,12 +57,6 @@ export function dayName(at: number, now: number, timeZone: string, within: boole
   }).format(at);
 }
 
-export function shortDay(at: number, timeZone: string) {
-  return new Intl.DateTimeFormat('en-GB', { timeZone, weekday: 'short', day: 'numeric' }).format(
-    at,
-  );
-}
-
 export function fullTime(at: number, timeZone: string) {
   const time = new Intl.DateTimeFormat('en-GB', {
     timeZone,

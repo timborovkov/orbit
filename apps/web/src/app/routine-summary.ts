@@ -1,5 +1,6 @@
+import { type ActivityMode, routinePermissions } from '@/lib/routine-permissions';
 import { channelAction, type channelRoutines } from '@/lib/runtime/channels/registry';
-import type { StoredAgentConfig } from '@/lib/runtime/config';
+import type { AgentConfig } from '@/lib/runtime/config';
 import {
   configuredRoutine,
   EMAIL_REPLY_ROUTINE,
@@ -9,13 +10,7 @@ import {
   X_REPLY_ROUTINE,
 } from '@/lib/runtime/routines/settings';
 import { followingRoutine } from '@/lib/runtime/x/following/settings';
-import { X_POST_ACTION } from '@/lib/runtime/x/publication-input';
-import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
-import { configuredXQueries } from '@/lib/runtime/x/search-query';
 import type { getXReplyConnection } from '@/lib/server/x-reply-connection';
-
-/** The one choice an administrator makes about an activity. */
-export type ActivityMode = 'off' | 'read' | 'ask' | 'auto';
 
 type Routine = ReturnType<typeof channelRoutines>[number];
 type XAccount = Pick<
@@ -39,7 +34,7 @@ const activities: Record<string, { title: string; description: string }> = {
   },
   [X_PUBLISH_ROUTINE]: {
     title: 'Publish posts',
-    description: 'Writes its own posts on a schedule you set.',
+    description: 'Writes its own posts when it has something worth saying.',
   },
   [X_DM_ROUTINE]: {
     title: 'Answer direct messages',
@@ -51,112 +46,87 @@ const activities: Record<string, { title: string; description: string }> = {
   },
 };
 
-function missing(
-  routine: string,
-  sends: boolean,
-  { connection, manualXReplyReview }: XAccount,
-  enabledTools: ReadonlySet<string>,
-) {
+export const outOfCredits = 'X API credits have run out';
+
+function missing(routine: string, sends: boolean, { connection, manualXReplyReview }: XAccount) {
   if (routine === EMAIL_REPLY_ROUTINE) return undefined;
-  // Searching uses the workspace's own access to X. Only answering needs the account.
   if (!connection) return 'Needs an X account';
   if (connection.revokedAt) return 'Reconnect the X account';
+  if (connection.outOfCredits) return outOfCredits;
   if (routine === X_DM_ROUTINE && !connection.dmScopes)
     return 'Reconnect X to allow direct messages';
-  if (routine === followingRoutine) {
-    if (!connection.followScopes) return 'Reconnect X to allow following';
-    return enabledTools.has('x.follow') || enabledTools.has('x.unfollow')
-      ? undefined
-      : 'Not allowed to follow yet';
-  }
+  if (routine === followingRoutine && !connection.followScopes)
+    return 'Reconnect X to allow following';
   if (!sends || manualXReplyReview) return undefined;
-  if (routine === X_PUBLISH_ROUTINE)
-    return enabledTools.has(X_POST_ACTION) ? undefined : 'Not allowed to post yet';
-  if (routine === X_REPLY_ROUTINE || routine === X_DISCOVERY_ROUTINE) {
-    if (!enabledTools.has(X_REPLY_ACTION)) return 'Not allowed to reply yet';
-    if (!connection.aiReplyApprovedAt) return 'Needs X’s approval for AI replies';
-  }
-  return undefined;
+  return (routine === X_REPLY_ROUTINE || routine === X_DISCOVERY_ROUTINE) &&
+    !connection.aiReplyApprovedAt
+    ? 'Needs X’s approval for AI replies'
+    : undefined;
 }
 
-/** The saved state of a routine, falling back to the channel settings it predates. */
+/** Whether what comes in reaches the agent at all, and whether it may go looking itself. */
+function watched(
+  routine: Routine,
+  config: AgentConfig,
+  { connection }: XAccount,
+  emailEnabled: boolean,
+) {
+  if (routine.id === EMAIL_REPLY_ROUTINE) return emailEnabled;
+  if (routine.id === X_DM_ROUTINE) return Boolean(connection?.dmEnabledAt);
+  if (routine.id === X_REPLY_ROUTINE)
+    return configuredRoutine(config, routine.id).enabled ?? Boolean(connection?.mentionsEnabled);
+  if (routine.id === X_DISCOVERY_ROUTINE) return !config.xDiscoveryPaused;
+  return true;
+}
+
+/** How much the agent may do of a kind of work, and what still stands in the way. */
 export function routineState(
   routine: Routine,
-  config: StoredAgentConfig,
+  config: AgentConfig,
   xAccount: XAccount,
   emailEnabled: boolean,
-  approvals: ReadonlySet<string>,
+  approvals: { own: ReadonlySet<string>; workspace: ReadonlySet<string> },
   enabledTools: ReadonlySet<string>,
 ) {
-  const { connection } = xAccount;
-  const settings = configuredRoutine(config, routine.id);
-  const enabled =
-    routine.id === X_DISCOVERY_ROUTINE
-      ? !config.xDiscoveryPaused && configuredXQueries(config).length > 0
-      : (settings.enabled ??
-        (routine.id === EMAIL_REPLY_ROUTINE
-          ? emailEnabled
-          : routine.id === X_DM_ROUTINE
-            ? Boolean(connection?.dmEnabledAt)
-            : routine.id === X_REPLY_ROUTINE
-              ? Boolean(connection?.mentionsEnabled)
-              : routine.id === X_PUBLISH_ROUTINE && Boolean(connection?.postIntervalHours)));
-  const action = routine.id === X_DISCOVERY_ROUTINE ? X_REPLY_ACTION : routine.action;
-  // Settings can hold every action of a kind for approval, whatever the activity says.
-  const held =
-    action !== undefined &&
-    (approvals.has(action) ||
-      (routine.id !== EMAIL_REPLY_ROUTINE &&
-        channelAction(action)?.action.alwaysRequiresApproval === true));
-  const mode =
-    settings.mode ??
-    (routine.id === X_DM_ROUTINE
-      ? (connection?.dmReplyMode ?? 'disabled')
-      : routine.id === X_PUBLISH_ROUTINE
-        ? connection?.postAutomatic
-          ? 'automatic'
-          : 'approval'
-        : held ||
-            // Nothing was chosen and nothing is allowed, so allowing it starts with asking.
-            (action === X_REPLY_ACTION && !enabledTools.has(X_REPLY_ACTION)) ||
-            (action !== undefined && channelAction(action)?.action.alwaysRequiresApproval === true)
-          ? 'approval'
-          : 'automatic');
-  const choice: ActivityMode =
-    !enabled || (mode === 'disabled' && routine.publication)
-      ? 'off'
-      : mode === 'disabled'
+  const permissions = routinePermissions[routine.id] ?? [];
+  const replies = routine.id === X_REPLY_ROUTINE || routine.id === X_DISCOVERY_ROUTINE;
+  // An administrator who posts the replies by hand needs no permission for the agent to write them.
+  const byHand = replies && xAccount.manualXReplyReview;
+  const allowed = byHand || permissions.some((permission) => enabledTools.has(permission));
+  const asks =
+    byHand ||
+    permissions.some(
+      (permission) =>
+        approvals.own.has(permission) ||
+        channelAction(permission)?.action.alwaysRequiresApproval === true,
+    );
+  const choice: ActivityMode = !watched(routine, config, xAccount, emailEnabled)
+    ? 'off'
+    : allowed
+      ? asks
+        ? 'ask'
+        : 'auto'
+      : routine.trigger === 'inbound'
         ? 'read'
-        : mode === 'approval' || routine.id === followingRoutine
-          ? 'ask'
-          : 'auto';
-  const problem = !enabled
-    ? undefined
-    : routine.id === EMAIL_REPLY_ROUTINE && !emailEnabled
-      ? 'Needs an email address'
-      : missing(routine.id, mode !== 'disabled', xAccount, enabledTools);
-  const replies = action === X_REPLY_ACTION;
-  const summary =
-    choice === 'ask' || choice === 'auto'
-      ? replies && xAccount.manualXReplyReview
-        ? 'You post the replies'
-        : choice === 'ask' || held
-          ? 'Asks you first'
-          : 'Works by itself'
-      : choice === 'read'
-        ? 'Only reads'
-        : 'Off';
+        : 'off';
+  /** Chosen to work by itself, but every such action in the workspace asks first. */
+  const held =
+    choice === 'auto' && permissions.some((permission) => approvals.workspace.has(permission));
+  const summary = {
+    off: 'Off',
+    read: 'Only reads',
+    ask: byHand ? 'You post the replies' : 'Asks you first',
+    auto: held ? 'Asks you first' : 'Works by itself',
+  }[choice];
   const activity = activities[routine.id] ?? { title: routine.label, description: '' };
   return {
     ...activity,
-    settings,
-    enabled,
-    mode,
+    settings: configuredRoutine(config, routine.id),
     choice,
     summary,
-    problem,
-    /** Asked for by the activity itself, but held for approval by a rule in Settings. */
-    held: held && choice === 'auto',
+    problem: choice === 'off' ? undefined : missing(routine.id, choice !== 'read', xAccount),
+    held,
+    byHand,
   };
 }
 export type RoutineState = ReturnType<typeof routineState>;

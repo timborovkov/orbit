@@ -3,7 +3,8 @@ import { randomUUID } from 'node:crypto';
 
 import postgres from 'postgres';
 
-import { completeRun } from './completed-run';
+import { completeTry } from './completed-try';
+import { heldMission } from './session-harness';
 import './shim-server-only';
 
 import { db } from '@/lib/db';
@@ -13,11 +14,10 @@ import { runAsPrincipal } from '@/lib/principal';
 import { pruneBrowserScreenshots } from '@/lib/runtime/browser/store';
 import { bindBrowserSubmit, browserFollowExists } from '@/lib/runtime/browser/submit';
 import { pinMcpTools } from '@/lib/runtime/mcp';
-import { routineActionPolicy } from '@/lib/runtime/routines/responses';
 import { X_DISCOVERY_ROUTINE } from '@/lib/runtime/routines/settings';
-import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
+import { X_ENGAGE_GRANT, X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 import { addDoNotContact, removeDoNotContact } from '@/lib/server/do-not-contact';
-import { persistLifecycle } from '@/lib/server/lifecycle-mutations';
+import { liveBlocker, persistLifecycle } from '@/lib/server/lifecycle-mutations';
 import { persistMcpConnection } from '@/lib/server/mcp-mutations';
 import { persistRoutineSetting } from '@/lib/server/routine-mutations';
 import { persistConfigurationSection } from '@/lib/server/workspace-mutations';
@@ -65,7 +65,7 @@ async function agent(lifecycle = 'shadow') {
   const id = randomUUID();
   agents.push(id);
   await sql`insert into agents (id, name, mission, lifecycle, enabled_tools)
-    values (${id}, ${`Go-live fixture ${id}`}, 'Test safety.', ${lifecycle}, '["reply"]')`;
+    values (${id}, ${`Go-live fixture ${id}`}, 'Test safety.', ${lifecycle}, '["x.post"]')`;
   await sql`insert into agent_configurations (agent_id, version, config, actor)
     select ${id}, 1, config || '{"name":"Go-live fixture"}', ${actor} from templates where id = 'support'`;
   return id;
@@ -76,20 +76,24 @@ const audits = async () =>
     ({ action }) => action,
   );
 
-test('an agent goes live only once the version it would run has finished a run', async () => {
+test('an agent goes live only once the version it would run has been tried to the end', async () => {
   const id = await agent();
-  const refused = { error: expect.stringContaining('has not completed a run') };
+  const refused = { error: expect.stringContaining('has not been checked') };
   expect(await persistLifecycle(actor, id, 'live')).toEqual(refused);
-  const checked = await completeRun(sql, id);
-  await sql`update simulation_runs set status = 'failed' where id = ${checked}`;
+  const checked = await completeTry(sql, id);
+  // A try that stopped in the middle of a step shows nothing, whatever its status.
+  await sql`insert into session_tool_calls (session_id, seq, position, call_id, tool, input, status)
+    values (${checked}, 1, 0, 'call_0', 'web_read', '{}', 'done')`;
   expect(await persistLifecycle(actor, id, 'live')).toEqual(refused);
-  await sql`update simulation_runs set status = 'completed' where id = ${checked}`;
+  // Choosing to wait is an end.
+  await sql`update session_tool_calls set tool = 'sleep' where session_id = ${checked}`;
+  expect(await liveBlocker(db(), id)).toBeNull();
 
   // A newer version starts unchecked.
   await sql`insert into agent_configurations (agent_id, version, config, actor)
     select agent_id, 2, config, actor from agent_configurations where agent_id = ${id}`;
   expect(await persistLifecycle(actor, id, 'live')).toEqual(refused);
-  await completeRun(sql, id);
+  await completeTry(sql, id);
   expect(await persistLifecycle(actor, id, 'live')).toHaveProperty('message');
   const [row] = await sql`select lifecycle from agents where id = ${id}`;
   expect(row.lifecycle).toBe('live');
@@ -120,8 +124,15 @@ test('contacts are added once, audited, and removed only by an administrator', a
 test('a refusal ends with its cause, but a person’s rejection stays', async () => {
   const id = await agent('paused');
   const idempotencyKey = `go-live:${randomUUID()}`;
-  const action = { type: 'reply', idempotencyKey, payload: { draft: 'Hello' } };
-  const attempt = async () => authorizeAction((await loadPolicyContext(id, actor))!, action);
+  const { sessionId, executionToken } = await heldMission(sql, id);
+  const action = {
+    type: 'x.post',
+    idempotencyKey,
+    executionToken,
+    payload: { segments: [{ text: 'Hello' }] },
+  };
+  const attempt = async () =>
+    authorizeAction((await loadPolicyContext(id, actor, { sessionId }))!, action);
   const first = await attempt();
   expect(first.decision).toBe('deny');
   await sql`update agents set lifecycle = 'shadow' where id = ${id}`;
@@ -142,11 +153,7 @@ test('a follow through the X API and one through the browser are the same follow
     values (${id}, 'x', ${`${tag}@example.test`}, ${`own_${tag}`}, 'unused', true)`;
   const follow = () =>
     db().transaction((tx) =>
-      bindBrowserSubmit(
-        tx,
-        { agentId: id, runId: randomUUID() } as Parameters<typeof bindBrowserSubmit>[1],
-        { site: 'x', kind: 'follow', target: `@${handle}` },
-      ),
+      bindBrowserSubmit(tx, id, { site: 'x', kind: 'follow', target: `@${handle}` }, randomUUID()),
     );
   const proposed = await follow();
   if ('error' in proposed) throw new Error(proposed.error);
@@ -159,7 +166,7 @@ test('a follow through the X API and one through the browser are the same follow
   const exists = () => db().transaction((tx) => browserFollowExists(tx, id, handle.toUpperCase()));
   expect(await exists()).toBe(false);
   await sql`insert into action_intents (agent_id, action_type, payload, idempotency_key, decision)
-    values (${id}, 'browser.submit', '{}', ${proposed.candidate.idempotencyKey}, 'allow')`;
+    values (${id}, 'browser.submit', '{}', ${proposed.candidate.idempotencyKey!}, 'allow')`;
   expect(await exists()).toBe(true);
 });
 
@@ -255,43 +262,34 @@ test('searching asks first or not by its own choice, saved with its searches and
   const id = randomUUID();
   await sql`INSERT INTO agents(id,name,mission,budgets) VALUES(${id},'Searches','Find people','{}')`;
   agents.push(id);
-  const [configuration] = await sql`INSERT INTO agent_configurations(agent_id,version,config,actor)
-    SELECT ${id},1,config || '{"name":"Searches"}'::jsonb,'fixture' FROM templates WHERE id='support' RETURNING id`;
-  const [searched, inbound] = [randomUUID(), randomUUID()];
-  await sql`INSERT INTO simulation_runs(id,agent_id,configuration_id,input,actor,origin,channel,result,expires_at) VALUES
-    (${searched},${id},${configuration!.id},'A found post','fixture','discovery','x','{}',now()),
-    (${inbound},${id},${configuration!.id},'A mention','fixture','channel','x','{}',now())`;
-  const choose = (version: number, mode: 'approval' | 'automatic', query: string) =>
+  await sql`INSERT INTO agent_configurations(agent_id,version,config,actor)
+    SELECT ${id},1,config || '{"name":"Searches"}'::jsonb,'fixture' FROM templates WHERE id='support'`;
+  const choose = (version: number, choice: 'ask' | 'auto', query: string) =>
     persistRoutineSetting(
       actor,
       id,
       version,
       X_DISCOVERY_ROUTINE,
-      { enabled: true, mode },
-      {
-        permissions: { [X_REPLY_ACTION]: true },
-        discovery: { xSearchQueries: [query], xSearchQuery: query },
-      },
+      {},
+      { choice, shared: { xSearchQueries: [query], xSearchQuery: query, xDiscoveryPaused: false } },
     );
-  const waits = async (runId: string) =>
-    (
-      await db().transaction((tx) =>
-        routineActionPolicy(tx, { agentId: id, type: X_REPLY_ACTION, runId }),
-      )
-    ).requiresApproval;
+  const now = async () => {
+    const [agent] = await sql`SELECT enabled_tools, approval_tools FROM agents WHERE id=${id}`;
+    return { may: agent!.enabled_tools, asks: agent!.approval_tools };
+  };
 
-  expect(await choose(1, 'approval', 'audit trail')).toHaveProperty('message');
-  const [agent] = await sql`SELECT enabled_tools FROM agents WHERE id=${id}`;
-  expect(agent!.enabled_tools).toContain(X_REPLY_ACTION);
+  expect(await choose(1, 'ask', 'audit trail')).toHaveProperty('message');
+  expect((await now()).may).toContain(X_ENGAGE_GRANT);
+  // Answering people who wrote to it is a choice of its own.
+  expect((await now()).may).not.toContain(X_REPLY_ACTION);
+  expect((await now()).asks).toContain(X_ENGAGE_GRANT);
   const [saved] =
-    await sql`SELECT config FROM agent_configurations WHERE agent_id=${id} AND version=2`;
+    await sql`SELECT config, approval_settings FROM agent_configurations WHERE agent_id=${id} AND version=2`;
   expect(saved!.config).toMatchObject({ xSearchQueries: ['audit trail'], xDiscoveryPaused: false });
-  expect(await waits(searched)).toBe(true);
-  // Mentions have a choice of their own.
-  expect(await waits(inbound)).toBe(false);
+  expect(saved!.approval_settings.approvalTools).toContain(X_ENGAGE_GRANT);
 
   // A form opened before that save must not replace the newer searches.
-  expect(await choose(1, 'automatic', 'stale query')).toHaveProperty('error');
-  expect(await choose(2, 'automatic', 'audit trail')).toHaveProperty('message');
-  expect(await waits(searched)).toBe(false);
+  expect(await choose(1, 'auto', 'stale query')).toHaveProperty('error');
+  expect(await choose(2, 'auto', 'audit trail')).toHaveProperty('message');
+  expect((await now()).asks).not.toContain(X_ENGAGE_GRANT);
 });

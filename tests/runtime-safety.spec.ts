@@ -1,10 +1,17 @@
 import { expect, type Page, test } from '@playwright/test';
 import postgres from 'postgres';
 
-import { completeRun } from './completed-run';
+import { completeTry } from './completed-try';
 import { truncateWorkspaceFixtures } from './fixture-cleanup';
 import { capturePage } from './screenshot';
-import { openAccessSection, openWorkspaceTab } from './workspace-nav';
+import {
+  chooseMode,
+  openAgentPlace,
+  openNewAgent,
+  openRoutine,
+  openSetting,
+  saveSetting,
+} from './workspace-nav';
 
 const sql = postgres('postgres://orbit:orbit_dev@localhost:5432/orbit_test');
 const email = 'admin@example.com';
@@ -19,9 +26,11 @@ async function signIn(page: Page) {
 }
 
 async function createAgent(page: Page, name: string) {
-  await page.getByRole('button', { name: 'Create agent', exact: true }).click();
+  await openNewAgent(page);
   await page.getByLabel(/^Name/).fill(name);
-  await page.getByLabel(/^Mission/).fill('Operate within budgets and lifecycle controls.');
+  await page
+    .getByLabel('What should it do?')
+    .fill('Operate within budgets and lifecycle controls.');
   await page.getByRole('button', { name: 'Create agent', exact: true }).click();
   await expect(page.getByRole('dialog')).not.toBeVisible();
   await page.waitForURL(/\/agents\//);
@@ -31,7 +40,7 @@ async function createAgent(page: Page, name: string) {
 test.beforeEach(async () => {
   await truncateWorkspaceFixtures(
     sql,
-    'web_citations, web_crawls, agent_firecrawl_credentials, agent_memory_evidence_revisions, agent_memories, person_relationship_notes, person_identity_changes, person_link_rejections, person_contacts, person_identities, people, evaluation_comparisons, evaluation_cases, agent_activity_events, follow_ups, outbound_actions, source_events, discovery_cursors, email_messages, email_threads, email_mailboxes, knowledge_chunks, knowledge_documents, knowledge_library_grants, knowledge_libraries, recipient_consents, introduction_proposals, policy_decisions, action_intents, usage_counters, simulation_runs, jobs, agent_credentials, x_reply_credentials, agent_configurations, agent_skills, agent_mcp_connections, skills, mcp_connections, sessions, agents, audit, login_attempts',
+    'web_citations, web_crawls, agent_firecrawl_credentials, agent_memory_evidence_revisions, agent_memories, person_relationship_notes, person_identity_changes, person_link_rejections, person_contacts, person_identities, people, evaluation_comparisons, evaluation_cases, agent_activity_events, follow_ups, outbound_actions, source_events, email_messages, email_threads, email_mailboxes, knowledge_chunks, knowledge_documents, knowledge_library_grants, knowledge_libraries, recipient_consents, introduction_proposals, policy_decisions, action_intents, usage_counters, simulation_runs, jobs, agent_credentials, x_reply_credentials, agent_configurations, agent_skills, agent_mcp_connections, skills, mcp_connections, sessions, agents, audit, login_attempts',
   );
   await sql`UPDATE controls SET paused=true`;
 });
@@ -44,64 +53,56 @@ test('lifecycle controls, budgets and run states on desktop and mobile', async (
   test.setTimeout(120000);
   await signIn(page);
   await createAgent(page, 'Runtime');
-  await page.getByRole('link', { name: 'Runtime' }).click();
+  await page.getByRole('link', { name: 'Runtime', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Runtime', exact: true })).toBeVisible();
   await expect(page.getByText('Practice', { exact: true }).first()).toBeVisible();
 
-  await openWorkspaceTab(page, 'Settings');
-  await openAccessSection(page, 'On, off and practice');
-  await expect(
-    page.getByRole('heading', { name: 'On, off and practice', exact: true }),
-  ).toBeVisible();
-  await expect(
-    page.getByText('It can send through the channels you allowed', { exact: false }),
-  ).toBeVisible();
-  const lifecycle = page.getByRole('list', { name: 'Modes' });
-  const pause = lifecycle.getByRole('button', { name: 'Pause', exact: true });
-  await pause.focus();
-  await expect(pause).toBeFocused();
+  const status = page.getByRole('button', { name: /^Status:/ });
+  await status.focus();
   await page.keyboard.press('Enter');
-  // Lifecycle form unmounts on success (Current replaces the button), so assert durable UI.
-  await expect(page.locator('.agent-name-line')).toContainText('Paused');
-  await expect(page.locator('#lifecycle .lifecycle-card.is-selected h3')).toHaveText('Paused');
+  const live = page.getByRole('menuitemradio', { name: /^Live/ });
+  await expect(live).toContainText('It can send through the channels you allowed');
+  await page.getByRole('menuitemradio', { name: /^Paused/ }).press('Enter');
+  await expect(status).toHaveAccessibleName(/Paused/);
 
   const agentId = new URL(page.url()).pathname.split('/')[2]!;
-  await page.getByRole('button', { name: 'Go live', exact: true }).click();
-  await expect(
-    page
-      .getByRole('list', { name: 'Modes' })
-      .getByText('This version has not completed a run yet', { exact: false }),
-  ).toBeVisible();
-  const checked = await completeRun(sql, agentId);
-  await page.getByRole('button', { name: 'Go live', exact: true }).click();
-  await expect(page.locator('.agent-name-line')).toContainText('Live');
-  await expect(page.locator('#lifecycle .lifecycle-card.is-selected h3')).toHaveText('Live');
-  await expect(
-    page.getByText('It can send through the channels you allowed', { exact: false }),
-  ).toBeVisible();
+  await status.click();
+  await live.click();
+  const confirm = page.getByRole('alertdialog');
+  await confirm.getByRole('button', { name: 'Go live', exact: true }).click();
+  await expect(confirm.getByRole('alert')).toContainText('This version has not been checked yet');
+  await confirm.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(status).toHaveAccessibleName(/Paused/);
+  const checked = await completeTry(sql, agentId);
+  await status.click();
+  await live.click();
+  await confirm.getByRole('button', { name: 'Go live', exact: true }).click();
+  await expect(confirm).toBeHidden();
+  await expect(status).toHaveAccessibleName(/Live/);
+  await page.reload();
+  await expect(status).toHaveAccessibleName(/Live/);
 
-  await sql`DELETE FROM simulation_runs WHERE id=${checked}`;
+  await sql`DELETE FROM agent_sessions WHERE id=${checked}`;
 
-  await openAccessSection(page, 'Spending limits');
-  await expect(page.getByRole('heading', { name: 'Spending limits', exact: true })).toBeVisible();
-  await page.getByText('More limits', { exact: false }).click();
-  await page.getByLabel('Steps, at most', { exact: true }).fill('8');
-  await page.getByRole('button', { name: 'Save limits', exact: true }).click();
-  await expect(page.getByText('Limits saved.', { exact: false })).toBeVisible();
+  await openAgentPlace(page, 'spending');
+  const limits = await openSetting(page.getByRole('main'), 'Spending limits');
+  await limits.locator('summary', { hasText: 'More options' }).click();
+  await limits.getByLabel('Sent or published a day', { exact: true }).fill('8');
+  await saveSetting(limits);
 
-  await openWorkspaceTab(page, 'Try it out');
+  await openAgentPlace(page, 'try it out');
   await expect(page.getByLabel(/^Message or post/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Submit', exact: true })).toBeVisible();
 
   await page.setViewportSize({ width: 1440, height: 900 });
-  await openWorkspaceTab(page, 'Settings');
+  await openAgentPlace(page, 'settings');
   await capturePage(page, 'test-results/runtime-access-desktop.png');
   await page.setViewportSize({ width: 390, height: 844 });
   await capturePage(page, 'test-results/runtime-access-mobile.png');
 
-  await openWorkspaceTab(page, 'History');
-  await expect(page.getByRole('heading', { name: 'History', level: 2, exact: true })).toBeVisible();
-  await expect(page.getByText('Nothing yet.', { exact: false })).toBeVisible();
+  await openAgentPlace(page, 'history');
+  await expect(page.getByRole('heading', { name: 'Older work', exact: true })).toBeVisible();
+  await expect(page.getByText('No earlier work.', { exact: false })).toBeVisible();
   await page.setViewportSize({ width: 1440, height: 900 });
   await capturePage(page, 'test-results/runtime-history-desktop.png');
   await page.setViewportSize({ width: 390, height: 844 });
@@ -113,59 +114,79 @@ test('administrators control independent spend caps, consent and proposal review
 }) => {
   await signIn(page);
   await createAgent(page, 'Review Agent');
-  await page.getByRole('link', { name: 'Review Agent' }).click();
-  await openWorkspaceTab(page, 'Settings');
-  await openAccessSection(page, 'Spending limits');
+  await page.getByRole('link', { name: 'Review Agent', exact: true }).click();
+  await openAgentPlace(page, 'spending');
+  const spending = page.getByRole('main');
+  const limits = await openSetting(spending, 'Spending limits');
   const dailyCap = page.getByRole('switch', { name: /No limit for daily/ });
   await dailyCap.click();
   await expect(dailyCap).toHaveAttribute('aria-checked', 'true');
-  await page.getByLabel('Per month', { exact: true }).fill('4.50');
-  await page.getByRole('button', { name: 'Save limits', exact: true }).click();
-  await expect(page.getByText('Limits saved.')).toBeVisible();
+  await limits.getByLabel('A month, in dollars', { exact: true }).fill('4.50');
+  await saveSetting(limits);
+  await openSetting(spending, 'Spending limits');
   await expect(dailyCap).toBeChecked();
-  await expect(page.getByLabel('Per day', { exact: true })).toBeDisabled();
-  await expect(page.locator('#budgets').getByText('All changes saved')).toBeVisible();
+  await expect(limits.getByLabel('A day, in dollars', { exact: true })).toBeDisabled();
+  await limits.getByRole('button', { name: 'Cancel', exact: true }).click();
   const [agent] = await sql`SELECT id, budgets FROM agents WHERE name='Review Agent'`;
   expect(agent.budgets).toMatchObject({ dailySpendCents: null, monthlySpendCents: 450 });
 
-  await openAccessSection(page, 'People and introductions');
-  const introductionConsent = page.getByRole('checkbox', { name: 'Introductions', exact: true });
-  await expect(introductionConsent).toBeChecked();
-  await introductionConsent.uncheck();
-  await page.getByRole('button', { name: 'Save consent requirements', exact: true }).click();
-  await expect(page.getByText('Consent requirements saved.')).toBeVisible();
-  await expect(introductionConsent).not.toBeChecked();
-  await expect(page.getByRole('checkbox', { name: 'Escalations', exact: true })).toBeChecked();
+  await openAgentPlace(page, 'people');
+  await page.getByRole('button', { name: 'Set up People' }).click();
+  const consentRow = page.getByRole('button', { name: /^Get their consent first/ });
+  await expect(consentRow).toContainText('For introductions and escalations');
+  await consentRow.click();
+  const requirements = page.getByRole('dialog', { name: 'Get their consent first' });
+  await requirements.getByRole('checkbox', { name: 'Introductions', exact: true }).uncheck();
+  await saveSetting(requirements);
+  await expect(consentRow).toContainText('For escalations');
   const [consentPolicy] = await sql`SELECT consent_required_tools FROM agents WHERE id=${agent.id}`;
   expect(consentPolicy.consent_required_tools).toEqual(['escalate']);
-  await page.getByLabel('Person', { exact: false }).filter({ visible: true }).fill('fixture-a');
-  await page
+  const answersRow = page.getByRole('button', { name: /^Who said yes or no/ });
+  const answers = page.getByRole('dialog', { name: 'Who said yes or no' });
+  await answersRow.click();
+  await answers.getByLabel('Person', { exact: false }).fill('fixture-a');
+  await answers
     .getByLabel('Where they said it', { exact: false })
     .fill('Synthetic conversation record');
-  await page.getByRole('button', { name: 'Save answer', exact: true }).click();
-  await expect(page.getByText('Consent recorded.')).toBeVisible();
-  await expect(page.getByRole('list', { name: 'Recent consent records' })).toContainText('· Yes');
-  await page.getByLabel('Their answer').click();
+  await answers.getByRole('button', { name: 'Save answer', exact: true }).click();
+  await expect(answers).toBeHidden();
+  await expect(answersRow).toContainText('1 recorded');
+  await answersRow.click();
+  const records = page.getByRole('list', { name: 'Recent consent records' });
+  await expect(records).toContainText('· Yes');
+  await answers.getByLabel('Person', { exact: false }).fill('fixture-a');
+  await answers.getByLabel('Where they said it', { exact: false }).fill('Changed their mind');
+  await answers.getByLabel('Their answer').click();
   await page.getByRole('option', { name: 'No', exact: true }).click();
-  await page.getByRole('button', { name: 'Save answer', exact: true }).click();
-  await expect(page.getByRole('list', { name: 'Recent consent records' })).toContainText('· No');
+  await answers.getByRole('button', { name: 'Save answer', exact: true }).click();
+  await expect(answers).toBeHidden();
+  await answersRow.click();
+  await expect(records).toContainText('· No');
 
-  await openAccessSection(page, 'Ask me first');
-  const replyApproval = page.getByRole('switch', { name: 'Answer someone', exact: true });
-  await replyApproval.click();
-  await expect(replyApproval).toHaveAttribute('aria-checked', 'true');
-  const introduceApproval = page.getByRole('switch', { name: 'Introduce two people', exact: true });
-  await expect(introduceApproval).toHaveAttribute('aria-checked', 'false');
-  await introduceApproval.click();
-  await expect(
-    page.getByRole('switch', { name: 'Hand over to a person', exact: true }),
-  ).toHaveAttribute('aria-checked', 'false');
-  await page.getByRole('button', { name: 'Save rules', exact: true }).click();
-  await expect(page.getByText('Approval requirements saved.')).toBeVisible();
-  await expect(replyApproval).toBeChecked();
-  await expect(introduceApproval).toBeChecked();
-  const [approvalPolicy] = await sql`SELECT approval_tools FROM agents WHERE id=${agent.id}`;
-  expect(approvalPolicy.approval_tools).toEqual(['reply', 'introduce']);
+  // Whether an action asks first is chosen on its own row, and leaves the others as they were.
+  const replies = await openRoutine(page, 'Reply to mentions and comments');
+  await chooseMode(replies, 'Ask me first');
+  const posting = await openRoutine(page, 'Post on X and Reddit');
+  await chooseMode(posting, 'Ask me first');
+  await page.reload();
+  await expect(posting.getByRole('radio', { name: 'Ask me first' })).toBeChecked();
+  const [approvalPolicy] =
+    await sql`SELECT approval_tools, enabled_tools FROM agents WHERE id=${agent.id}`;
+  // What a new agent sends under its own name asks first from the start.
+  expect(approvalPolicy.approval_tools.toSorted()).toEqual([
+    'browser.submit',
+    'email.send',
+    'x.post',
+    'x.reply',
+    'x_dm.reply',
+  ]);
+  // Answering email came with the template and stays.
+  expect(approvalPolicy.enabled_tools.toSorted()).toEqual([
+    'browser.submit',
+    'browser.task',
+    'email.send',
+    'x.reply',
+  ]);
   await sql`UPDATE controls SET paused=false`;
   await sql`
     INSERT INTO action_intents(agent_id, action_type, payload, idempotency_key, decision, review_status)
@@ -175,12 +196,23 @@ test('administrators control independent spend caps, consent and proposal review
   `;
 
   await page.reload();
-  await openWorkspaceTab(page, /Approvals/);
-  const proposals = page.getByRole('list', { name: 'Requests, waiting ones first' });
-  const toApprove = proposals.getByRole('listitem').filter({ hasText: 'First fixture' });
+  await openAgentPlace(page, 'needs you');
+  const needsYou = page.getByRole('region', { name: 'Needs you' });
+  const toApprove = needsYou.getByRole('article').filter({ hasText: 'First fixture' });
   await toApprove.getByRole('button', { name: 'Approve', exact: true }).click();
-  await expect(toApprove.getByText('Approved', { exact: true })).toBeVisible();
-  const toReject = proposals.getByRole('listitem').filter({ hasText: 'Second fixture' });
+  await expect(toApprove).toHaveCount(0);
+  const toReject = needsYou.getByRole('article').filter({ hasText: 'Second fixture' });
   await toReject.getByRole('button', { name: 'Reject', exact: true }).click();
-  await expect(toReject.getByText('Rejected', { exact: true })).toBeVisible();
+  await expect(toReject).toHaveCount(0);
+  expect(
+    await sql`SELECT idempotency_key AS key, review_status AS status FROM action_intents ORDER BY key`,
+  ).toEqual([
+    { key: 'accept-fixture', status: 'approved' },
+    { key: 'reject-fixture', status: 'rejected' },
+  ]);
+  await page.goto('/approvals');
+  await page.getByRole('radio', { name: 'Decided' }).click();
+  const decided = page.getByRole('list', { name: 'Decisions' }).getByRole('listitem');
+  await expect(decided.filter({ hasText: 'Approved' })).toHaveCount(1);
+  await expect(decided.filter({ hasText: 'Rejected' })).toHaveCount(1);
 });

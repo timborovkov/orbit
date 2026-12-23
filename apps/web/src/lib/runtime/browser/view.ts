@@ -42,6 +42,8 @@ const drawListsInPage = () => {
   document.adoptedStyleSheets.push(sheet);
 };
 
+const MAX_AGENT_TABS = 5;
+
 /** What an administrator sees of a session: its tabs, and Chromium's own frames of the open one. */
 export class BrowserView {
   /** The latest frame, as base64 JPEG. */
@@ -59,8 +61,9 @@ export class BrowserView {
   constructor(
     private readonly context: BrowserContext,
     private page: Page,
-    /** A takeover follows the tabs sites open; an agent works in its one page. */
+    /** Browsing and a takeover follow the tabs sites open; an approved action stays on its page. */
     private readonly followsTabs: boolean,
+    private readonly takeover: boolean,
     private readonly onChange: () => void,
   ) {
     this.track(page);
@@ -68,7 +71,17 @@ export class BrowserView {
       context.on('page', (opened) => {
         this.track(opened);
         this.select(opened);
+        if (takeover) return;
+        // A site that keeps opening tabs must not use up the worker's memory.
+        const tabs = context.pages().filter((tab) => tab !== opened);
+        for (const tab of tabs.slice(0, Math.max(0, tabs.length + 1 - MAX_AGENT_TABS)))
+          void tab.close().catch(() => undefined);
       });
+  }
+
+  /** The open tab. */
+  get current() {
+    return this.page;
   }
 
   private track(page: Page) {
@@ -93,7 +106,7 @@ export class BrowserView {
 
   /** Prepare pages for an administrator to use; call before the first one loads. */
   async prepare() {
-    if (this.followsTabs) await this.context.addInitScript(drawListsInPage);
+    if (this.takeover) await this.context.addInitScript(drawListsInPage);
   }
 
   /** Chromium sends frames only while someone watches. */

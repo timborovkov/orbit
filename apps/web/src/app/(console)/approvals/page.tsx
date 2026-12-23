@@ -1,11 +1,11 @@
-import Link from 'next/link';
-
 import { z } from 'zod';
 
-import { ApprovalsFilter } from '@/app/approvals-filter';
 import { ApprovalsInbox } from '@/app/approvals-inbox';
+import { Clock } from '@/app/moment';
+import { SendingNotice } from '@/app/sending-notice';
+import { PageHeading } from '@/components/page-heading';
 import { requireAdmin } from '@/lib/auth';
-import { getApprovalsInbox } from '@/lib/server/workspace-queries';
+import { getApprovalsInbox } from '@/lib/server/approval-queries';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,58 +16,25 @@ export default async function ApprovalsPage({
 }) {
   await requireAdmin();
   const params = await searchParams;
-  const filter = z.uuid().safeParse(params.agent);
-  const run = z.uuid().safeParse(params.run);
-  const filterAgentId = filter.success ? filter.data : undefined;
-  const filterRunId = run.success ? run.data : undefined;
-  const { team, items, pendingCount, globalPaused, agentStates } = await getApprovalsInbox(
-    filterAgentId,
-    filterRunId,
-  );
-  const renderedAt = new Date().toISOString();
-  const pending = items.filter((item) => item.status === 'pending');
-  const resolved = items.filter((item) => item.status !== 'pending');
-
+  const agentId = z.uuid().safeParse(params.agent).data;
+  const runId = z.uuid().safeParse(params.run).data;
+  const { team, items, pendingCount, globalPaused } = await getApprovalsInbox(agentId, runId);
+  const now = new Date().toISOString();
   return (
-    <main
-      id="main"
-      tabIndex={-1}
-      className="workspace-main approvals-dashboard"
-      data-testid="approvals-page"
-    >
-      <div className="page-heading">
-        <h1>Approvals</h1>
-        <span className="runtime-status" aria-live="polite">
-          {pendingCount} waiting
-        </span>
-      </div>
-
-      <ApprovalsFilter
-        agents={team}
-        filterAgentId={filterAgentId ?? null}
-        filterRunId={filterRunId}
-      />
-      {resolved.length > 0 && (
-        <a className="person-source-link decision-history-link" href="#approval-history-title">
-          Earlier decisions ({resolved.length})
-        </a>
-      )}
-      {filterRunId && (
-        <p className="muted">
-          Showing requests from one piece of work.{' '}
-          <Link href={filterAgentId ? `/approvals?agent=${filterAgentId}` : '/approvals'}>
-            Show all
-          </Link>
-        </p>
-      )}
-      <ApprovalsInbox
-        key={`${filterAgentId ?? ''}:${filterRunId ?? ''}`}
-        pending={pending}
-        resolved={resolved}
-        renderedAt={renderedAt}
-        globalPaused={globalPaused}
-        agentStates={agentStates}
-      />
+    <main id="main" tabIndex={-1} className="workspace-main">
+      <PageHeading title="Approvals" />
+      <Clock now={now}>
+        {globalPaused && pendingCount > 0 && <SendingNotice />}
+        <ApprovalsInbox
+          key={`${agentId ?? ''}:${runId ?? ''}`}
+          items={items}
+          pendingCount={pendingCount}
+          globalPaused={globalPaused}
+          agents={team}
+          agentId={agentId}
+          runId={runId}
+        />
+      </Clock>
     </main>
   );
 }

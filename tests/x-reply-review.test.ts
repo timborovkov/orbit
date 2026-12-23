@@ -4,12 +4,6 @@ import { randomUUID } from 'node:crypto';
 import postgres from 'postgres';
 
 import { budgetDefaults } from '@/lib/budgets';
-import { loadPolicyContext } from '@/lib/policy/gateway';
-import { processSimulationRunForOrigin } from '@/lib/runtime/execute';
-import type { ModelCall } from '@/lib/runtime/simulation';
-import { createToolStepGate } from '@/lib/runtime/tool-steps';
-import { channelActionTools } from '@/lib/runtime/tools/channel-actions';
-import { loadReplyFeedback } from '@/lib/runtime/x/reply-feedback';
 import { setManualXReplyReview } from '@/lib/server/manual-x-reply-cutover';
 import { reviewXReply, reviewXReplyInput } from '@/lib/server/manual-x-reply-reviews';
 import { applyXReplyPreference } from '@/lib/server/x-reply-preferences';
@@ -22,7 +16,6 @@ const sql = postgres(databaseUrl);
 const actor = 'manual-x-fixture@example.test';
 const ids: string[] = [];
 const fixtureBudgets = { ...budgetDefaults, dailySpendCents: null, monthlySpendCents: null };
-const blank = { steps: [], actions: [], error: null };
 
 async function agent(lifecycle: 'paused' | 'live') {
   const id = randomUUID();
@@ -54,7 +47,7 @@ afterAll(async () => {
 const submit = (input: Record<string, unknown>) =>
   reviewXReply(actor, reviewXReplyInput.parse(input));
 
-test('imports 76 written drafts across 70 posts while paused and learns only from deliberate outcomes', async () => {
+test('imports 76 written drafts across 70 posts while paused and records each outcome once', async () => {
   const agentId = await agent('paused');
   const second = await agent('paused');
   await sql`
@@ -112,7 +105,6 @@ test('imports 76 written drafts across 70 posts while paused and learns only fro
   expect(new URL(opened.href!).searchParams.get('text')).toBe(
     'Audit opening 1. One supporting fact.',
   );
-  expect(await loadReplyFeedback(agentId, 'main', 'audit')).toEqual([]);
 
   const posted = {
     ...base,
@@ -165,14 +157,6 @@ test('imports 76 written drafts across 70 posts while paused and learns only fro
       }),
     ).toHaveProperty('message');
   }
-  const voice = await loadReplyFeedback(agentId, 'main', 'audit');
-  expect(voice).toMatchObject([
-    { id: one!.id, kind: 'edited', original: one!.original_draft, final: 'Audit opening 1.' },
-  ]);
-  const evaluator = await loadReplyFeedback(agentId, 'evaluator', 'work history audit');
-  expect(evaluator).toHaveLength(3);
-  expect(evaluator[0]).not.toHaveProperty('original');
-  expect(await loadReplyFeedback(second, 'main', 'audit', [one!.id])).toEqual([]);
   expect(
     await applyXReplyPreference(actor, {
       agentId,
@@ -181,7 +165,6 @@ test('imports 76 written drafts across 70 posts while paused and learns only fro
       targets: [agentId + ':1', second + ':1'],
     }),
   ).toHaveProperty('message');
-  expect(await loadReplyFeedback(second, 'evaluator', 'work history audit')).toEqual([]);
   expect(
     (
       await sql`select version, config->>'engagementCriteria' as criteria
@@ -214,125 +197,6 @@ test('imports 76 written drafts across 70 posts while paused and learns only fro
   ]);
   expect(raced.filter((result) => result.message)).toHaveLength(1);
   expect(raced.filter((result) => result.error)).toHaveLength(1);
-
-  // A replay still verifies the owner of referenced examples before showing them to inference.
-  const replayAgent = await agent('live');
-  const [row] =
-    await sql`insert into simulation_runs (agent_id, configuration_id, origin, status, input, actor, expires_at, result)
-    select ${replayAgent}, id, 'replay', 'queued', 'Work history audit', ${actor}, now(), ${sql.json(blank)}
-    from agent_configurations where agent_id = ${replayAgent} returning id`;
-  const call: ModelCall = async (request) => {
-    expect(JSON.parse(request.input).untrustedXReplyReviews).toBeUndefined();
-    return {
-      decision: { relevant: false, priority: 0, reason: 'Skip.', actions: [] },
-      inputTokens: 0,
-      outputTokens: 0,
-    };
-  };
-  const previous = process.env.OPENROUTER_API_KEY;
-  process.env.OPENROUTER_API_KEY = 'fixture-manual-x';
-  try {
-    await processSimulationRunForOrigin(row!.id, 'replay', () => call, undefined, undefined, {
-      channel: 'x',
-      recallQuery: 'Work history audit',
-      xReplyFeedback: { evaluator: [one!.id], main: [one!.id] },
-    });
-  } finally {
-    if (previous === undefined) delete process.env.OPENROUTER_API_KEY;
-    else process.env.OPENROUTER_API_KEY = previous;
-  }
-  expect((await sql`select status from simulation_runs where id = ${row!.id}`)[0]).toEqual({
-    status: 'completed',
-  });
-});
-
-test('response planning and the named X tool persist manual drafts and report simulated feedback', async () => {
-  const agentId = await agent('live');
-  expect(await setManualXReplyReview(actor, agentId, true)).toEqual({});
-  const previous = process.env.OPENROUTER_API_KEY;
-  process.env.OPENROUTER_API_KEY = 'fixture-manual-x';
-  try {
-    const runIds = [];
-    for (const postId of ['5100', '5101']) {
-      const [row] = await sql`insert into simulation_runs
-        (agent_id, configuration_id, origin, channel, status, input, actor, expires_at, result)
-        select ${agentId}, id, 'channel', 'x', 'queued', 'Work history audit', ${actor}, now(), ${sql.json(blank)}
-        from agent_configurations where agent_id = ${agentId} returning id`;
-      runIds.push(row!.id);
-      await sql`insert into source_events (agent_id, provider, provider_event_id, payload, text, author_id, run_id)
-        values (${agentId}, 'x', ${postId}, '{}', 'Work history audit', '5102', ${row!.id})`;
-    }
-    const inference: ModelCall = async (request) => ({
-      decision: {
-        relevant: true,
-        priority: 0.9,
-        reason: 'The author asks about an audit.',
-        replyFeedbackCitations: [1, 3],
-        needsPublicSearch: false,
-        answer: null,
-        citations: [],
-        memoryCitations: [],
-        actions: [
-          {
-            type: 'x.reply',
-            draft: request.stage === 'main' ? 'Keep an audit trail.' : null,
-            reason: 'The author asks about an audit.',
-          },
-        ],
-      },
-      inputTokens: 0,
-      outputTokens: 0,
-    });
-    await processSimulationRunForOrigin(runIds[0]!, 'channel', () => inference);
-    const [review] = await sql`select id from x_reply_reviews where run_id = ${runIds[0]!}`;
-    expect(review).toBeDefined();
-    await submit({
-      agentId,
-      reviewId: review!.id,
-      revision: 0,
-      operation: 'posted',
-      text: 'Keep an audit trail.',
-      url: '',
-    });
-    await processSimulationRunForOrigin(runIds[1]!, 'channel', () => inference);
-    const [completed] =
-      await sql`select status, result from simulation_runs where id = ${runIds[1]!}`;
-    expect(completed).toMatchObject({ status: 'completed' });
-    expect(
-      completed?.result.steps.map((step: { replyFeedback?: unknown }) => step.replyFeedback),
-    ).toEqual([
-      [{ id: review!.id, kind: 'posted', cited: true }],
-      [{ id: review!.id, kind: 'posted', cited: true }],
-    ]);
-    const token = randomUUID();
-    await sql`update simulation_runs set status='running', execution_token=${token},
-      expires_at=now()+interval '1 minute' where id=${runIds[1]!}`;
-    const policy = await loadPolicyContext(agentId, actor, runIds[1]!);
-    const tools = await channelActionTools({
-      policy: policy!,
-      gate: createToolStepGate(2),
-      executionToken: token,
-      calls: [],
-    });
-    const result = await tools.x_reply!.execute!(
-      { draft: 'Keep one clear record.', reason: 'Useful audit discussion.' },
-      { toolCallId: 'fixture-call', messages: [], context: {} },
-    );
-    expect(result).toMatchObject({ status: 'manual-review' });
-    expect(
-      (await sql`select count(*)::int as count from outbound_actions where agent_id=${agentId}`)[0]
-        ?.count,
-    ).toBe(0);
-    expect(
-      (
-        await sql`select count(*)::int as count from jobs where type='channel.outbound'
-      and payload->>'agentId'=${agentId}`
-      )[0]?.count,
-    ).toBe(0);
-  } finally {
-    if (previous === undefined) delete process.env.OPENROUTER_API_KEY;
-    else process.env.OPENROUTER_API_KEY = previous;
-  }
 });
 
 test('cutover preserves a later draft that reused a sent intent and disables an allowed intent before enqueue', async () => {

@@ -23,6 +23,8 @@ export class FirecrawlError extends Error {
 
 const operationUnavailable = 'The configured Firecrawl endpoint does not support this operation.';
 const invalidResponse = 'Firecrawl returned an invalid response.';
+/** What an agent gets of one page. */
+const readableChars = 32_000;
 const maxResponseBytes = 16 * 1024 * 1024;
 const jobIdSchema = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/);
 const envelope = z.object({
@@ -180,7 +182,11 @@ export function firecrawlClient(
     return { envelope: parsed.data, payload };
   };
 
-  function page(raw: unknown, rank: number, requireFinalUrl = false): ResearchPage | undefined {
+  function page(
+    raw: unknown,
+    rank: number,
+    { requireFinalUrl = false, maxChars = readableChars } = {},
+  ): ResearchPage | undefined {
     const parsed = scrapedPage.safeParse(raw);
     if (!parsed.success) return undefined;
     const { markdown, metadata, blocked } = parsed.data;
@@ -189,7 +195,7 @@ export function firecrawlClient(
     // The original requested URL cannot establish crawl scope after a redirect.
     const url = source(metadata.url ?? (requireFinalUrl ? '' : (metadata.sourceURL ?? '')));
     if (!url) return undefined;
-    const content = clean(markdown).slice(0, 32_000);
+    const content = clean(markdown).slice(0, maxChars);
     return {
       url,
       title: clean(metadata.title || url).slice(0, 300),
@@ -241,13 +247,14 @@ export function firecrawlClient(
         ];
       });
     },
-    async read(url: URL, signal: AbortSignal) {
+    /** An agent reads the start of a long page. Pass `whole` to keep all of it. */
+    async read(url: URL, signal: AbortSignal, whole = false) {
       const { envelope } = await request('/v2/scrape', 'POST', signal, {
         url: url.href,
         formats: ['markdown'],
         onlyMainContent: true,
       });
-      const result = page(envelope.data, 1);
+      const result = page(envelope.data, 1, whole ? { maxChars: Infinity } : undefined);
       if (!result)
         throw new FirecrawlError(
           'not-found',
@@ -284,7 +291,7 @@ export function firecrawlClient(
         next: getNext(next, path, skip),
         rawCount: data.length,
         pages: data.slice(0, pageLimit).flatMap((raw, index) => {
-          const result = page(raw, skip + index + 1, true);
+          const result = page(raw, skip + index + 1, { requireFinalUrl: true });
           return result ? [result] : [];
         }),
       };

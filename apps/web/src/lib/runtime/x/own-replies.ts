@@ -2,28 +2,22 @@ import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { db } from '@/lib/db';
+import { inOrder } from '@/lib/in-order';
 import { canAcceptBackgroundWork } from '@/lib/lifecycle';
-import { enqueueJob } from '@/lib/queue/jobs';
 import type { JobRecord } from '@/lib/queue/types';
-import { enqueueChannelEvent } from '@/lib/runtime/channels/ingest';
-import { latestRoutineSetting } from '@/lib/runtime/routines/responses';
-import { X_REPLY_ROUTINE } from '@/lib/runtime/routines/settings';
+import { type ArrivalKind, arrivalWindowMs, recordXArrival } from '@/lib/runtime/x/arrivals';
 import { xFailure } from '@/lib/runtime/x/credits';
-import { compareSnowflake } from '@/lib/runtime/x/fixture';
-import { createLiveXSearchAdapter, XSearchRequestError } from '@/lib/runtime/x/live';
+import { searchRecentXPosts, XSearchRequestError } from '@/lib/runtime/x/live';
 import { recentXPublications } from '@/lib/runtime/x/mention-context';
-import { X_REPLY_ACTION, xPostId } from '@/lib/runtime/x/reply-input';
-import {
-  X_ENGAGEMENT_JOB,
-  X_PROVIDER,
-  type XSearchAdapter,
-  type XSearchResult,
-} from '@/lib/runtime/x/types';
-import { lockXWork } from '@/lib/runtime/x/work';
+import { xReader, XReadLimitError } from '@/lib/runtime/x/reads';
+import { xPostId } from '@/lib/runtime/x/reply-input';
+import { resolveXBearerToken } from '@/lib/runtime/x/settings';
+import { compareSnowflake } from '@/lib/runtime/x/snowflake';
+import type { XSearchPost } from '@/lib/runtime/x/types';
+import { lockXWork, recordXPoll, xReadLimitResult } from '@/lib/runtime/x/work';
 import { xReplyCredentials } from '@/lib/schema';
 
-const pollInterval = 60_000;
-const threadWindow = 24 * 3600_000;
+const pollInterval = 15 * 60_000;
 const refs = z.array(z.object({ id: xPostId, type: z.string() }));
 const entities = z.object({
   mentions: z.array(z.object({ id: xPostId.optional() })).optional(),
@@ -31,136 +25,252 @@ const entities = z.object({
 
 const defer = (ms = pollInterval) => ({ deferUntil: new Date(Date.now() + ms) });
 
-export async function availableXReplyWork(tx: Parameters<typeof lockXWork>[0], job: JobRecord) {
-  const work = await lockXWork(tx, job);
-  if (
-    !work ||
-    work.connection.revokedAt ||
-    !canAcceptBackgroundWork(work.agent.lifecycle) ||
-    !work.agent.enabledTools.includes(X_REPLY_ACTION)
-  )
-    return;
-  const settings = await latestRoutineSetting(tx, work.agent.id, X_REPLY_ROUTINE);
-  if (!(settings.enabled ?? work.connection.mentionsEnabled) || settings.mode === 'disabled')
-    return;
-  return { ...work, monitorEngagement: settings.monitorEngagement };
+type Connection = typeof xReplyCredentials.$inferSelect;
+type Publication = Awaited<ReturnType<typeof recentXPublications>>[number];
+interface Position {
+  sinceId: string | null;
+  untilId: string | null;
+  highWaterId: string | null;
 }
 
-export async function processXOwnReplies(
+/** One search for what people wrote about the agent's recent posts, and where it got to. */
+interface OwnPostCheck {
+  enabled: (work: { repliesEnabled: boolean; quotesEnabled: boolean }) => boolean;
+  posts: (publications: Publication[]) => Publication[];
+  query: (posts: Publication[], username: string) => string;
+  position: (connection: Connection) => Position;
+  /** The columns that hold the position and how the check went. */
+  columns: (result: string, position?: Position) => Partial<Connection>;
+  /** What the check is about, for the administrator. */
+  subject: string;
+  /** How a post concerns one of the agent's own, or nothing when it does not. */
+  relate: (
+    post: XSearchPost,
+    context: { texts: Map<string, string>; known: Map<string, XSearchPost>; account: Connection },
+  ) => (Record<string, unknown> & { kind: ArrivalKind }) | undefined;
+}
+
+const references = (post: { raw: Record<string, unknown> }) =>
+  refs.safeParse(post.raw.referenced_tweets).data ?? [];
+
+async function availableWork(
+  tx: Parameters<typeof lockXWork>[0],
   job: JobRecord,
-  signal: AbortSignal,
-  search: XSearchAdapter = createLiveXSearchAdapter(),
+  { enabled }: OwnPostCheck,
 ) {
+  const work = await lockXWork(tx, job);
+  return work &&
+    !work.connection.revokedAt &&
+    canAcceptBackgroundWork(work.agent.lifecycle) &&
+    enabled(work)
+    ? work
+    : undefined;
+}
+
+/** X only accepts an API reply to a post that mentions the account or quotes one of its posts. */
+export function xReplyRestriction(
+  post: { raw: Record<string, unknown> },
+  accountId: string | undefined,
+) {
+  const mentions = entities.safeParse(post.raw.entities).data?.mentions ?? [];
+  return accountId &&
+    (mentions.some(({ id }) => id === accountId) || post.raw.quotedAuthorId === accountId)
+    ? null
+    : 'X requires the original author to mention this account or quote one of its posts.';
+}
+
+/**
+ * Comments deeper in the threads under the agent's own posts. One that names the account already
+ * arrives with its mentions, so it is left out here instead of paid for twice.
+ */
+const replies: OwnPostCheck = {
+  enabled: ({ repliesEnabled }) => repliesEnabled,
+  posts: (publications) => publications.filter(({ root }) => root),
+  query: (posts, username) =>
+    `(${posts.map(({ id }) => `conversation_id:${id}`).join(' OR ')}) is:reply -@${username} -from:${username}`,
+  position: (connection) => ({
+    sinceId: connection.ownRepliesSinceId,
+    untilId: connection.ownRepliesUntilId,
+    highWaterId: connection.ownRepliesHighWaterId,
+  }),
+  columns: (result, position) => ({
+    ownRepliesPolledAt: new Date(),
+    ownRepliesPollResult: result,
+    ...(position && {
+      ownRepliesSinceId: position.sinceId,
+      ownRepliesUntilId: position.untilId,
+      ownRepliesHighWaterId: position.highWaterId,
+    }),
+  }),
+  subject: 'replies to own posts',
+  relate(post, { texts, known, account }) {
+    const root = post.conversationId;
+    const earlier = root ? texts.get(root) : undefined;
+    const parent = references(post).find(({ type }) => type === 'replied_to')?.id;
+    if (!root || !earlier || !parent) return;
+    const parentPost = known.get(parent);
+    return {
+      kind: 'own-post-reply',
+      threadParent: { id: root, author: account.username, text: earlier },
+      ...(parentPost && parent !== root && parentPost.authorId
+        ? {
+            discoveryThread: {
+              notes: [],
+              posts: [
+                {
+                  id: root,
+                  role: 'Root',
+                  author: account.userId,
+                  text: earlier.slice(0, 1000),
+                },
+                {
+                  id: parent,
+                  role: 'Parent',
+                  author: parentPost.authorId,
+                  text: parentPost.text.slice(0, 1000),
+                },
+              ],
+            },
+          }
+        : {}),
+    };
+  },
+};
+
+/** X accepts queries of 512 characters, which is about eleven posts and the account's name. */
+const quotedPosts = 10;
+
+const quotes: OwnPostCheck = {
+  enabled: ({ repliesEnabled, quotesEnabled }) => repliesEnabled && quotesEnabled,
+  posts: (publications) =>
+    publications.toSorted((a, b) => Number(b.root) - Number(a.root)).slice(0, quotedPosts),
+  query: (posts, username) =>
+    `(${posts.map(({ id }) => `quotes_of_tweet_id:${id}`).join(' OR ')}) -@${username} -from:${username}`,
+  position: (connection) => ({
+    sinceId: connection.quotesSinceId,
+    untilId: connection.quotesUntilId,
+    highWaterId: connection.quotesHighWaterId,
+  }),
+  columns: (result, position) => ({
+    quotesPolledAt: new Date(),
+    quotesPollResult: result,
+    ...(position && {
+      quotesSinceId: position.sinceId,
+      quotesUntilId: position.untilId,
+      quotesHighWaterId: position.highWaterId,
+    }),
+  }),
+  subject: 'quotes of own posts',
+  relate(post, { texts, account }) {
+    const quoted = references(post).find(({ type }) => type === 'quoted')?.id;
+    const text = quoted && texts.get(quoted);
+    if (!text) return;
+    return {
+      kind: 'own-post-quote',
+      discoveryThread: {
+        notes: [],
+        posts: [
+          {
+            id: quoted,
+            role: 'Quoted original',
+            author: account.userId,
+            text: text.slice(0, 1000),
+          },
+        ],
+      },
+    };
+  },
+};
+
+export const processXOwnReplies = (job: JobRecord, signal: AbortSignal) =>
+  checkOwnPosts(replies, job, signal);
+export const processXQuotes = (job: JobRecord, signal: AbortSignal) =>
+  checkOwnPosts(quotes, job, signal);
+
+async function checkOwnPosts(check: OwnPostCheck, job: JobRecord, signal: AbortSignal) {
   const snapshot = await db().transaction(async (tx) => {
-    const work = await availableXReplyWork(tx, job);
+    const work = await availableWork(tx, job, check);
     if (!work) return;
     const { connection } = work;
     const publications = await recentXPublications(
       tx,
       work.agent.id,
       connection.userId,
-      new Date(Date.now() - threadWindow),
+      new Date(Date.now() - arrivalWindowMs),
     );
-    if (work.monitorEngagement) {
-      const bucket = Math.floor(Date.now() / (15 * pollInterval));
-      await Promise.all(
-        publications.flatMap((post) => {
-          if (!post.id || !xPostId.safeParse(post.id).success) return [];
-          return ['quote_tweets', 'retweeted_by'].map((feed) =>
-            enqueueJob(tx, {
-              type: X_ENGAGEMENT_JOB,
-              payload: {
-                agentId: work.agent.id,
-                connectionId: connection.connectionId,
-                postId: post.id,
-                feed,
-              },
-              idempotencyKey: [
-                X_ENGAGEMENT_JOB,
-                connection.connectionId,
-                post.id,
-                feed,
-                bucket,
-              ].join(':'),
-            }),
-          );
-        }),
-      );
-    }
-    return {
-      connection,
-      roots: publications.filter((post) => post.root),
-    };
+    return { connection, posts: check.posts(publications) };
   });
-  if (!snapshot) return defer();
-  if (!snapshot.roots.length) return defer();
-  const { connection, roots } = snapshot;
-  const availability = search.availability();
-  let result: XSearchResult | undefined;
+  if (!snapshot?.posts.length) return defer();
+  const { connection, posts } = snapshot;
+  const start = check.position(connection);
+  const token = resolveXBearerToken();
+  let result: Awaited<ReturnType<typeof searchRecentXPosts>> | undefined;
   let failure: unknown;
-  if (availability.available) {
+  if (token) {
     try {
-      result = await search.searchRecent({
-        query: '(' + roots.map(({ id }) => 'conversation_id:' + id).join(' OR ') + ')',
-        sinceId: connection.ownRepliesSinceId,
-        untilId: connection.ownRepliesUntilId ?? undefined,
-        startTime: new Date(Date.now() - threadWindow).toISOString(),
-        postType: 'reply',
-        maxPages: 2,
-        maxResults: 100,
-        signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
-      });
+      result = await searchRecentXPosts(
+        {
+          query: check.query(posts, connection.username),
+          sinceId: start.sinceId,
+          untilId: start.untilId ?? undefined,
+          startTime: new Date(Date.now() - arrivalWindowMs).toISOString(),
+          maxResults: 25,
+        },
+        {
+          token,
+          fetch: xReader(connection.agentId),
+          signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
+        },
+      );
     } catch (error) {
+      if (error instanceof XReadLimitError) {
+        await recordXPoll(connection, check.columns(xReadLimitResult));
+        return { deferUntil: error.renewsAt };
+      }
       failure = error;
     }
     signal.throwIfAborted();
   }
   return db().transaction(async (tx) => {
-    const work = await availableXReplyWork(tx, job);
+    const work = await availableWork(tx, job, check);
     if (!work) return defer();
     const current = work.connection;
-    if (
-      current.ownRepliesSinceId !== connection.ownRepliesSinceId ||
-      current.ownRepliesUntilId !== connection.ownRepliesUntilId
-    )
-      return defer();
-    const match = and(
-      eq(xReplyCredentials.agentId, connection.agentId),
-      eq(xReplyCredentials.connectionId, connection.connectionId),
-    );
-    const observed = { ownRepliesPolledAt: new Date() };
-    if (!result) {
-      await tx
+    const at = check.position(current);
+    if (at.sinceId !== start.sinceId || at.untilId !== start.untilId) return defer();
+    const record = (columns: Partial<Connection>) =>
+      tx
         .update(xReplyCredentials)
-        .set({
-          ...observed,
-          ownRepliesPollResult: availability.available
+        .set(columns)
+        .where(
+          and(
+            eq(xReplyCredentials.agentId, connection.agentId),
+            eq(xReplyCredentials.connectionId, connection.connectionId),
+          ),
+        );
+    if (!result) {
+      await record(
+        check.columns(
+          token
             ? xFailure(
                 failure instanceof XSearchRequestError ? failure.status : undefined,
-                'X recent search could not check replies. Orbit will retry.',
+                `X recent search could not check ${check.subject}. Orbit will retry.`,
               )
-            : 'X recent search access is unavailable for replies to own posts.',
-        })
-        .where(match);
-      if (!availability.available) return defer(15 * pollInterval);
-      if (failure instanceof XSearchRequestError) {
-        if (failure.retryAt) return { deferUntil: failure.retryAt };
-        if (failure.status >= 400 && failure.status < 500 && failure.status !== 408)
-          return defer(15 * pollInterval);
-      }
-      return defer();
+            : `X recent search access is unavailable for ${check.subject}.`,
+        ),
+      );
+      const retryAt = failure instanceof XSearchRequestError ? failure.retryAt : undefined;
+      return { deferUntil: retryAt ?? defer().deferUntil };
     }
-    const texts = new Map(roots.map(({ id, text }) => [id, text]));
-    const threadWork = new Map<string, Promise<unknown>>();
-    const known = new Map(result.posts.map((post) => [post.id, post]));
-    for (const post of [...result.posts].sort((a, b) => compareSnowflake(a.id, b.id))) {
-      const root = post.conversationId;
+    const context = {
+      texts: new Map(posts.map(({ id, text }) => [id, text])),
+      known: new Map(result.posts.map((post) => [post.id, post])),
+      account: current,
+    };
+    const oldestFirst = [...result.posts].sort((a, b) => compareSnowflake(a.id, b.id));
+    await inOrder(oldestFirst, async (post) => {
       const author = post.authorId;
-      const earlier = root ? texts.get(root) : undefined;
       const occurredAt = post.createdAt && new Date(post.createdAt);
       if (
-        !root ||
-        !earlier ||
         !author ||
         author === current.userId ||
         !xPostId.safeParse(post.id).success ||
@@ -169,87 +279,38 @@ export async function processXOwnReplies(
         !Number.isFinite(occurredAt.getTime()) ||
         !post.text.trim()
       )
-        continue;
-      const references = refs.safeParse(post.raw.referenced_tweets).data ?? [];
-      const parent = references.find(({ type }) => type === 'replied_to')?.id;
-      if (!parent) continue;
-      const mentions = entities.safeParse(post.raw.entities).data?.mentions ?? [];
-      const parentPost = known.get(parent);
-      const previous = threadWork.get(root) ?? Promise.resolve();
-      threadWork.set(
-        root,
-        previous.then(() =>
-          enqueueChannelEvent(
-            tx,
-            {
-              agentId: current.agentId,
-              accountId: current.userId,
-              channel: X_PROVIDER,
-              externalId: post.id,
-              authorId: author,
-              authorUsername: post.authorUsername,
-              authorName: post.authorName,
-              recipients: ['x:' + author],
-              occurredAt,
-              text: post.text.slice(0, 16000),
-              isReply: true,
-              threadId: root,
-              responseBranch: parent,
-              payload: {
-                kind: 'own-post-reply',
-                mediaContext: post.raw.mediaContext,
-                connectionId: current.connectionId,
-                threadParent: { id: root, author: current.username, text: earlier },
-                ...(parentPost && parent !== root && parentPost.authorId
-                  ? {
-                      discoveryThread: {
-                        notes: [],
-                        posts: [
-                          {
-                            id: root,
-                            role: 'Root',
-                            author: current.userId,
-                            text: earlier.slice(0, 1000),
-                          },
-                          {
-                            id: parent,
-                            role: 'Parent',
-                            author: parentPost.authorId,
-                            text: parentPost.text.slice(0, 1000),
-                          },
-                        ],
-                      },
-                    }
-                  : {}),
-                replyRestriction:
-                  mentions.some(({ id }) => id === current.userId) ||
-                  references.some(({ type }) => type === 'quoted')
-                    ? null
-                    : 'X requires the original author to mention this account or quote one of its posts.',
-              },
-            },
-            work.configurationId,
-          ),
-        ),
-      );
-    }
-    await Promise.all(threadWork.values());
-    const highWater = current.ownRepliesHighWaterId ?? result.newestId;
-    const oldest = result.posts.at(0)?.id;
-    const more =
-      result.hasMore && xPostId.safeParse(oldest).success && oldest !== current.ownRepliesUntilId;
-    await tx
-      .update(xReplyCredentials)
-      .set({
-        ...observed,
-        ownRepliesSinceId: more
-          ? current.ownRepliesSinceId
-          : (highWater ?? current.ownRepliesSinceId),
-        ownRepliesUntilId: more ? oldest : null,
-        ownRepliesHighWaterId: more ? highWater : null,
-        ownRepliesPollResult: 'Replies to own posts checked.',
-      })
-      .where(match);
-    return defer(more ? 250 : pollInterval);
+        return;
+      const relation = check.relate(post, context);
+      if (!relation) return;
+      await recordXArrival(tx, {
+        agentId: current.agentId,
+        accountId: current.userId,
+        providerEventId: post.id,
+        authorId: author,
+        authorUsername: post.authorUsername,
+        authorName: post.authorName,
+        providerCreatedAt: occurredAt,
+        text: post.text.slice(0, 16000),
+        threadId: post.conversationId,
+        payload: {
+          ...relation,
+          connectionId: current.connectionId,
+          replyRestriction:
+            relation.kind === 'own-post-quote' ? null : xReplyRestriction(post, current.userId),
+        },
+      });
+    });
+    const highWaterId = at.highWaterId ?? result.posts.at(0)?.id ?? null;
+    const oldest = result.posts.at(-1)?.id;
+    const more = result.hasMore && xPostId.safeParse(oldest).success && oldest !== at.untilId;
+    await record(
+      check.columns(
+        `${check.subject[0].toUpperCase()}${check.subject.slice(1)} checked.`,
+        more
+          ? { sinceId: at.sinceId, untilId: oldest ?? null, highWaterId }
+          : { sinceId: highWaterId ?? at.sinceId, untilId: null, highWaterId: null },
+      ),
+    );
+    return defer();
   });
 }

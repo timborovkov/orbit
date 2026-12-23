@@ -6,9 +6,7 @@ import {
   cancelPendingJobsForAgent,
   claimJobs,
   completeJob,
-  deadLetterJob,
   enqueueJob,
-  enqueueJobInTransaction,
   failJob,
   heartbeatJob,
   recoverExpiredLeases,
@@ -80,7 +78,6 @@ test('expired and replaced leases cannot acknowledge, renew, or reschedule work'
   await completeJob(first.id, workerId, undefined, first);
   expect(await heartbeatJob(first.id, workerId, 30_000, undefined, first)).toBe(false);
   expect(await failJob(first.id, workerId, 'late error', undefined, first)).toBeNull();
-  expect(await deadLetterJob(first.id, workerId, 'late error', undefined, first)).toBeNull();
   expect(await releaseClaim(first.id, workerId, undefined, new Date(), first)).toBeNull();
   const [second] = await claimJobs({ workerId, types: [type] });
   expect(second.attempts).toBe(first.attempts + 1);
@@ -137,14 +134,11 @@ test('retries with backoff and dead-letter after max attempts', async () => {
 });
 
 test('idempotency keys reuse the same job row', async () => {
-  const first = await enqueueJobInTransaction(
-    {
-      type: `${prefix}.idem`,
-      payload: { a: 1 },
-      idempotencyKey: `${prefix}:idem`,
-    },
-    async () => {},
-  );
+  const first = await enqueueJob(db(), {
+    type: `${prefix}.idem`,
+    payload: { a: 1 },
+    idempotencyKey: `${prefix}:idem`,
+  });
   const second = await enqueueJob(db(), {
     type: `${prefix}.idem`,
     payload: { a: 2 },
@@ -174,26 +168,6 @@ test('releaseClaim returns unexecuted work to pending without burning attempts',
   expect(row.status).toBe('pending');
   expect(row.attempts).toBe(0);
   expect(row.claimed_by).toBeNull();
-});
-
-test('deadLetterJob force-deads a claimed job before max attempts', async () => {
-  const job = await enqueueJob(db(), {
-    type: `${prefix}.force-dead`,
-    payload: {},
-    idempotencyKey: `${prefix}:force-dead`,
-    maxAttempts: 5,
-  });
-  const [claimed] = await claimJobs({
-    workerId: `${prefix}-force-dead`,
-    types: [`${prefix}.force-dead`],
-  });
-  expect(claimed.attempts).toBe(1);
-  const dead = await deadLetterJob(claimed.id, `${prefix}-force-dead`, 'paid step burn');
-  expect(dead?.status).toBe('dead');
-  expect(dead?.lastError).toContain('paid step burn');
-  const [row] = await sqlClient()`SELECT status, attempts FROM jobs WHERE id = ${job.id}`;
-  expect(row.status).toBe('dead');
-  expect(row.attempts).toBe(1);
 });
 
 test('failJob does not overwrite a cancelled or reclaimed claim', async () => {
@@ -296,4 +270,79 @@ test('worker drains in-flight work on shutdown', async () => {
   await new Promise((resolve) => setTimeout(resolve, 120));
   await worker.stop();
   expect(finished).toBe(true);
+});
+
+test('each lane has its own slots, and a full one holds up no other', async () => {
+  const [session, delivery, other] = ['session', 'delivery', 'other'].map(
+    (name) => `${prefix}.lane.${name}`,
+  );
+  const leaseMs = 400;
+  const running = new Map<string, number>();
+  const peak = new Map<string, number>();
+  let finished = 0;
+  let release = () => undefined as void;
+  const held = new Promise<void>((resolve) => {
+    release = () => {
+      resolve();
+    };
+  });
+  const track = (type: string, work: () => Promise<unknown>) => async () => {
+    running.set(type, (running.get(type) ?? 0) + 1);
+    peak.set(type, Math.max(peak.get(type) ?? 0, running.get(type)!));
+    await work();
+    running.set(type, running.get(type)! - 1);
+    finished++;
+  };
+  for (let index = 0; index < 5; index++) await enqueueJob(db(), { type: session, payload: {} });
+  const worker = startJobWorker({
+    workerId: `${prefix}-lanes`,
+    pollMs: 20,
+    recoveryMs: 50,
+    leaseMs,
+    heartbeatIntervalMs: 50,
+    lanes: [
+      { types: [delivery], slots: 2 },
+      { types: [session], slots: 3 },
+    ],
+    handlers: {
+      [session]: track(session, () => held),
+      [delivery]: track(delivery, () => Bun.sleep(10)),
+      [other]: track(other, () => Bun.sleep(10)),
+    },
+  });
+  const until = async (done: () => boolean) => {
+    for (let attempt = 0; attempt < 200 && !done(); attempt++) await Bun.sleep(10);
+    expect(done()).toBe(true);
+  };
+  await until(() => running.get(session) === 3);
+  for (let index = 0; index < 3; index++) {
+    await enqueueJob(db(), { type: delivery, payload: {} });
+    await enqueueJob(db(), { type: other, payload: {} });
+  }
+  await until(() => finished === 6);
+  expect(peak.get(session)).toBe(3);
+  expect(peak.get(delivery)).toBeLessThanOrEqual(2);
+  expect(peak.get(other)).toBe(1);
+
+  // Longer than a lease: every running job is renewed, so none is taken back.
+  await Bun.sleep(leaseMs * 2);
+  const jobs = await sqlClient()<{ status: string; attempts: number }[]>`
+    SELECT status, attempts FROM jobs WHERE type=${session}`;
+  expect(jobs.filter(({ status }) => status === 'claimed')).toHaveLength(3);
+  expect(jobs.every(({ attempts }) => attempts <= 1)).toBe(true);
+
+  const stopping = worker.stop();
+  await Bun.sleep(50);
+  release();
+  await stopping;
+  expect(finished).toBe(9);
+  const after = await sqlClient()<{ status: string }[]>`
+    SELECT status FROM jobs WHERE type=${session} ORDER BY status`;
+  expect(after.map(({ status }) => status)).toEqual([
+    'completed',
+    'completed',
+    'completed',
+    'pending',
+    'pending',
+  ]);
 });

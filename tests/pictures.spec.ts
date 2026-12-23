@@ -1,18 +1,28 @@
 import { execFileSync } from 'node:child_process';
 
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 import postgres from 'postgres';
 
 import { getPicture } from '@/lib/storage/objects';
 
 import { truncateWorkspaceFixtures } from './fixture-cleanup';
-import { openWorkspaceTab } from './workspace-nav';
+import { chooseTheme, openAgentPlace, openNewAgent } from './workspace-nav';
 
 const sql = postgres('postgres://orbit:orbit_dev@localhost:5432/orbit_test');
 test.afterAll(async () => {
   await sql.end();
 });
+/** The panel with the name, the picture and the time zone. */
+async function openIdentity(page: Page) {
+  const row = page.getByRole('button', { name: /^Who it is/ });
+  await expect(row).toBeEnabled();
+  await row.click();
+  const panel = page.getByRole('dialog', { name: 'Name, picture and time zone' });
+  await expect(panel).toBeVisible();
+  return panel;
+}
+
 test('private agent pictures survive RustFS restart, preserve edits and support replacement and removal', async ({
   page,
   browser,
@@ -26,21 +36,20 @@ test('private agent pictures survive RustFS restart, preserve edits and support 
   });
   await truncateWorkspaceFixtures(
     sql,
-    'web_citations, web_crawls, agent_firecrawl_credentials, agent_memory_evidence_revisions, agent_memories, person_relationship_notes, person_identity_changes, person_link_rejections, person_contacts, person_identities, people, evaluation_comparisons, evaluation_cases, agent_activity_events, follow_ups, outbound_actions, source_events, discovery_cursors, email_messages, email_threads, email_mailboxes, knowledge_chunks, knowledge_documents, knowledge_library_grants, knowledge_libraries, recipient_consents, introduction_proposals, policy_decisions, action_intents, usage_counters, simulation_runs, jobs, agent_credentials, x_reply_credentials, agent_configurations, agent_skills, agent_mcp_connections, skills, mcp_connections, sessions, agents, audit, login_attempts',
+    'web_citations, web_crawls, agent_firecrawl_credentials, agent_memory_evidence_revisions, agent_memories, person_relationship_notes, person_identity_changes, person_link_rejections, person_contacts, person_identities, people, evaluation_comparisons, evaluation_cases, agent_activity_events, follow_ups, outbound_actions, source_events, email_messages, email_threads, email_mailboxes, knowledge_chunks, knowledge_documents, knowledge_library_grants, knowledge_libraries, recipient_consents, introduction_proposals, policy_decisions, action_intents, usage_counters, simulation_runs, jobs, agent_credentials, x_reply_credentials, agent_configurations, agent_skills, agent_mcp_connections, skills, mcp_connections, sessions, agents, audit, login_attempts',
   );
   await page.goto('/login');
   await page.getByLabel(/^Email/).fill('admin@example.com');
   await page.getByLabel(/^Password/).fill('test-only-password-123456');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   for (const name of ['John', 'Sarah']) {
-    await page.getByRole('button', { name: 'Create agent', exact: true }).click();
-    await page.getByLabel('Template', { exact: true }).click();
+    await openNewAgent(page);
     await page
-      .getByRole('option', {
+      .getByRole('radio', {
         name: name === 'John' ? 'Sales and GTM' : 'Customer Support',
         exact: true,
       })
-      .click();
+      .check();
     await page.getByLabel(/^Name/).fill(name);
     await page.getByRole('button', { name: 'Create agent', exact: true }).click();
     await expect(page.getByRole('dialog')).not.toBeVisible();
@@ -49,18 +58,16 @@ test('private agent pictures survive RustFS restart, preserve edits and support 
   }
   await page.getByRole('link', { name: 'John', exact: true }).click();
   await expect(page).toHaveURL(/\/agents\//);
-  await openWorkspaceTab(page, 'Brief');
+  await openAgentPlace(page, 'brief');
+  const identity = await openIdentity(page);
   await expect(page.getByRole('button', { name: 'Upload picture' })).toBeEnabled();
-  await page
-    .getByLabel('Personality', { exact: true })
-    .fill('Unsaved personality survives picture upload');
+  const role = identity.getByLabel('Role', { exact: true });
+  await role.fill('Unsaved role survives picture upload');
   await page
     .getByLabel('Profile picture', { exact: true })
     .setInputFiles('tests/fixtures/profile.png');
   await expect(page.getByText('Picture saved.', { exact: true })).toBeVisible();
-  await expect(page.getByLabel('Personality', { exact: true })).toHaveValue(
-    'Unsaved personality survives picture upload',
-  );
+  await expect(role).toHaveValue('Unsaved role survives picture upload');
   const [john] = await sql`SELECT id,picture_key FROM agents WHERE name='John'`;
   expect(john.picture_key).toMatch(new RegExp(`^agents/${john.id}/pictures/.*\\.webp$`));
   const [sarah] = await sql`SELECT picture_key FROM agents WHERE name='Sarah'`;
@@ -101,9 +108,14 @@ test('private agent pictures survive RustFS restart, preserve edits and support 
     .toBe(200);
   expect(await (await page.request.get(picturePath)).body()).toEqual(original);
   await page.reload();
+  await openIdentity(page);
+  await expect(
+    page.locator('.picture-editor').getByRole('img', { name: 'John profile picture' }),
+  ).toBeVisible();
+  await page.keyboard.press('Escape');
   await expect(page.getByRole('img', { name: 'John profile picture' })).toHaveCount(2);
   for (const mode of ['Light', 'Dark']) {
-    await page.getByRole('radio', { name: mode, exact: true }).check();
+    await chooseTheme(page, mode);
     for (const width of [1440, 390, 320]) {
       await page.setViewportSize({ width, height: 1000 });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
@@ -117,6 +129,8 @@ test('private agent pictures survive RustFS restart, preserve edits and support 
         });
     }
   }
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await openIdentity(page);
   await page
     .getByLabel('Profile picture', { exact: true })
     .setInputFiles({ name: 'bad.png', mimeType: 'image/png', buffer: Buffer.from('<svg/>') });
@@ -134,14 +148,18 @@ test('private agent pictures survive RustFS restart, preserve edits and support 
   expect(replaced.picture_key).not.toBe(john.picture_key);
   await expect(getPicture(john.picture_key)).rejects.toThrow();
   await page.goto('/');
-  await expect(page.getByRole('img', { name: 'John profile picture' })).toBeVisible();
-  await page.getByRole('link', { name: 'John', exact: true }).click();
-  await openWorkspaceTab(page, 'Brief');
+  await expect(
+    page.getByRole('main').getByRole('img', { name: 'John profile picture' }),
+  ).toBeVisible();
+  await page.goto(`/agents/${john.id}`);
+  await openAgentPlace(page, 'brief');
+  await openIdentity(page);
   await page.getByRole('button', { name: 'Remove picture' }).click();
   await expect(page.getByText('Picture removed.', { exact: true })).toBeVisible();
   expect((await page.request.get(picturePath)).status()).toBe(404);
   await expect(getPicture(replaced.picture_key)).rejects.toThrow();
   expect((await sql`SELECT picture_key FROM agents WHERE id=${john.id}`)[0].picture_key).toBeNull();
   await page.reload();
+  await openIdentity(page);
   await expect(page.getByRole('button', { name: 'Upload picture' })).toBeVisible();
 });

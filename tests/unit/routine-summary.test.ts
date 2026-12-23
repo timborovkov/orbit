@@ -2,78 +2,111 @@ import { expect, test } from 'bun:test';
 
 import { routineState } from '@/app/routine-summary';
 import { channelRoutines } from '@/lib/runtime/channels/registry';
+import { EMAIL_SEND_ACTION } from '@/lib/runtime/outbound/types';
 import {
   EMAIL_REPLY_ROUTINE,
   X_DISCOVERY_ROUTINE,
   X_PUBLISH_ROUTINE,
+  X_REPLY_ROUTINE,
 } from '@/lib/runtime/routines/settings';
 import { X_POST_ACTION } from '@/lib/runtime/x/publication-input';
-import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
+import { X_ENGAGE_GRANT, X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 
 type Arguments = Parameters<typeof routineState>;
 
 function state(
   id: string,
-  config: object,
   {
+    config = {},
     connection = null,
-    approvals = [],
-    tools = [],
-  }: { connection?: object | null; approvals?: string[]; tools?: string[] } = {},
+    byHand = false,
+    mailbox = true,
+    asks = [],
+    workspaceAsks = [],
+    may = [],
+  }: {
+    config?: object;
+    connection?: object | null;
+    byHand?: boolean;
+    mailbox?: boolean;
+    asks?: string[];
+    workspaceAsks?: string[];
+    may?: string[];
+  } = {},
 ) {
   const routine = channelRoutines().find((row) => row.id === id)!;
   return routineState(
     routine,
     config as Arguments[1],
-    { connection, manualXReplyReview: false } as Arguments[2],
-    true,
-    new Set(approvals),
-    new Set(tools),
+    { connection, manualXReplyReview: byHand } as Arguments[2],
+    mailbox,
+    { own: new Set(asks), workspace: new Set(workspaceAsks) },
+    new Set(may),
   );
 }
 const connected = { username: 'orbit', aiReplyApprovedAt: new Date(), dmScopes: true };
 
-test('one choice covers whether an activity runs and whether it asks', () => {
-  const email = (setting: object) =>
-    state(EMAIL_REPLY_ROUTINE, { routines: { [EMAIL_REPLY_ROUTINE]: setting } }).choice;
-  expect(email({ enabled: false, mode: 'automatic' })).toBe('off');
-  expect(email({ enabled: true, mode: 'disabled' })).toBe('read');
-  expect(email({ enabled: true, mode: 'approval' })).toBe('ask');
-  expect(email({ enabled: true, mode: 'automatic' })).toBe('auto');
+test('one choice covers whether the agent may do something and whether it asks', () => {
+  const email = (options: Parameters<typeof state>[1]) =>
+    state(EMAIL_REPLY_ROUTINE, options).choice;
+  const may = [EMAIL_SEND_ACTION];
+  expect(email({ may, mailbox: false })).toBe('off');
+  expect(email({})).toBe('read');
+  expect(email({ may, asks: may })).toBe('ask');
+  expect(email({ may })).toBe('auto');
+});
+
+test('an old routine mode has no say any more', () => {
+  const config = { routines: { [X_PUBLISH_ROUTINE]: { enabled: true, mode: 'automatic' } } };
+  expect(state(X_PUBLISH_ROUTINE, { config, connection: connected }).choice).toBe('off');
 });
 
 test('an activity that is on names the one thing it still needs', () => {
-  const config = { routines: { [X_PUBLISH_ROUTINE]: { enabled: true, mode: 'automatic' } } };
-  expect(state(X_PUBLISH_ROUTINE, config).problem).toBe('Needs an X account');
-  expect(state(X_PUBLISH_ROUTINE, config, { connection: connected }).problem).toBe(
-    'Not allowed to post yet',
-  );
+  const may = [X_POST_ACTION];
+  expect(state(X_PUBLISH_ROUTINE, { may }).problem).toBe('Needs an X account');
+  expect(state(X_PUBLISH_ROUTINE, { may, connection: connected })).toMatchObject({
+    problem: undefined,
+    summary: 'Works by itself',
+  });
   expect(
-    state(X_PUBLISH_ROUTINE, config, { connection: connected, tools: [X_POST_ACTION] }),
-  ).toMatchObject({ problem: undefined, summary: 'Works by itself' });
-  expect(state(X_PUBLISH_ROUTINE, {}, {}).problem).toBeUndefined();
+    state(X_REPLY_ROUTINE, {
+      may: [X_REPLY_ACTION],
+      config: { routines: { [X_REPLY_ROUTINE]: { enabled: true } } },
+      connection: { ...connected, aiReplyApprovedAt: null },
+    }).problem,
+  ).toBe('Needs X’s approval for AI replies');
+  expect(state(X_PUBLISH_ROUTINE).problem).toBeUndefined();
 });
 
-test('searching is on only while there is something to search for', () => {
-  const settings = { connection: connected, tools: [X_REPLY_ACTION] };
-  const routines = { [X_DISCOVERY_ROUTINE]: { mode: 'approval' } };
-  expect(state(X_DISCOVERY_ROUTINE, { routines, xDiscoveryPaused: false }, settings).choice).toBe(
+test('joining conversations and answering people are allowed separately', () => {
+  const settings = { connection: connected, may: [X_ENGAGE_GRANT], asks: [X_ENGAGE_GRANT] };
+  const config = { routines: { [X_REPLY_ROUTINE]: { enabled: true } } };
+  expect(state(X_DISCOVERY_ROUTINE, { ...settings, config }).choice).toBe('ask');
+  expect(state(X_REPLY_ROUTINE, { ...settings, config }).choice).toBe('read');
+});
+
+test('looking for conversations that was switched off shows as off whatever is allowed', () => {
+  const paused = { config: { xDiscoveryPaused: true }, connection: connected };
+  expect(state(X_DISCOVERY_ROUTINE, { ...paused, may: [X_ENGAGE_GRANT] }).choice).toBe('off');
+});
+
+test('replies the administrator posts by hand count as asking', () => {
+  const byHand = { byHand: true, connection: connected };
+  expect(state(X_DISCOVERY_ROUTINE, byHand)).toMatchObject({
+    choice: 'ask',
+    summary: 'You post the replies',
+  });
+  expect(state(X_DISCOVERY_ROUTINE, { ...byHand, config: { xDiscoveryPaused: true } }).choice).toBe(
     'off',
   );
-  const searching = { routines, xDiscoveryPaused: false, xSearchQueries: ['audit trail'] };
-  expect(state(X_DISCOVERY_ROUTINE, searching, settings).choice).toBe('ask');
-  expect(
-    state(X_DISCOVERY_ROUTINE, { ...searching, xDiscoveryPaused: true }, settings).choice,
-  ).toBe('off');
 });
 
-test('a rule that holds every post shows on an activity set to work by itself', () => {
-  const config = { routines: { [X_PUBLISH_ROUTINE]: { enabled: true, mode: 'automatic' } } };
+test('a workspace rule that holds every post shows on an activity set to work by itself', () => {
   expect(
-    state(X_PUBLISH_ROUTINE, config, {
+    state(X_PUBLISH_ROUTINE, {
       connection: connected,
-      approvals: [X_POST_ACTION],
-      tools: [X_POST_ACTION],
+      workspaceAsks: [X_POST_ACTION],
+      may: [X_POST_ACTION],
     }),
-  ).toMatchObject({ held: true, summary: 'Asks you first' });
+  ).toMatchObject({ choice: 'auto', held: true, summary: 'Asks you first' });
 });

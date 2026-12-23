@@ -1,40 +1,22 @@
 import { type AgentBudgets, budgetDefaults } from '@/lib/budgets';
 import { KNOWLEDGE_SEARCH_TOOL, type KnowledgeContentKind } from '@/lib/knowledge/types';
 import type { LifecycleState } from '@/lib/lifecycle';
-import { actionIdempotencyKey } from '@/lib/runtime/action-idempotency';
-import type { AgentConfig, StoredAgentConfig } from '@/lib/runtime/config';
+import type { AgentConfig } from '@/lib/runtime/config';
 import { PEOPLE_INTRODUCE, PEOPLE_SEARCH } from '@/lib/runtime/introductions/types';
-import type { SimulationResult } from '@/lib/runtime/simulation';
-import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
-import type { ApprovalOnReject, ApprovalSettings, RunStatus } from '@/lib/schema';
+import { defaultOutputTokens } from '@/lib/runtime/model-profiles';
+import { EMAIL_SEND_ACTION } from '@/lib/runtime/outbound/types';
+import type { RunResult } from '@/lib/runtime/run-history';
+import { X_ENGAGE_GRANT, X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
+import type { ApprovalSettings, RunStatus } from '@/lib/schema';
 import { demoTime, utcDay, utcMonthStart } from '@/lib/seed/clock';
 import {
   DEMO_AGENTS,
   DEMO_CONFIGS,
-  DEMO_JOBS,
   DEMO_KNOWLEDGE_CHUNKS,
   DEMO_KNOWLEDGE_DOCS,
   DEMO_KNOWLEDGE_REVISIONS,
   DEMO_RUNS,
 } from '@/lib/seed/ids';
-
-/** Main-stage escalate on Sarah’s awaiting_approval run — seed intent key must match. */
-export const DEMO_SARAH_SUSPENDED_ESCALATE = {
-  stage: 'main' as const,
-  actionType: 'escalate' as const,
-  index: 0,
-  reason: 'Duplicate billing dispute needs human review of account ledger.',
-};
-
-export function demoSarahSuspendedEscalateKey(): string {
-  return actionIdempotencyKey({
-    runId: DEMO_RUNS.sarahAwaitingApproval,
-    stage: DEMO_SARAH_SUSPENDED_ESCALATE.stage,
-    actionType: DEMO_SARAH_SUSPENDED_ESCALATE.actionType,
-    index: DEMO_SARAH_SUSPENDED_ESCALATE.index,
-    reason: DEMO_SARAH_SUSPENDED_ESCALATE.reason,
-  });
-}
 
 export interface DemoAgentSpec {
   id: string;
@@ -46,7 +28,6 @@ export interface DemoAgentSpec {
   budgets: AgentBudgets;
   approvalTools: string[];
   approvalExpiresAfterHours: number | null;
-  approvalOnReject: ApprovalOnReject;
   approvalSpendCents: number | null;
   enabledTools: string[];
   /** Fake OpenRouter key plaintext when encryption is configured; omitted otherwise. */
@@ -57,24 +38,21 @@ export interface DemoConfigSpec {
   id: string;
   agentId: string;
   version: number;
-  config: StoredAgentConfig;
+  config: AgentConfig;
   approvalSettings: ApprovalSettings;
   createdOffsetMs: number;
 }
 
 export interface DemoRunSpec {
   id: string;
-  jobId: string;
   agentId: string;
   configurationId: string;
   input: string;
   recipients: string[];
-  status: Extract<RunStatus, 'completed' | 'failed' | 'interrupted' | 'awaiting_approval'>;
-  result: SimulationResult;
+  status: Extract<RunStatus, 'completed' | 'failed' | 'interrupted'>;
+  result: RunResult;
   createdOffsetMs: number;
-  finishedOffsetMs: number | null;
-  expiresOffsetMs: number;
-  deferReason: string | null;
+  finishedOffsetMs: number;
 }
 
 interface DemoKnowledgeChunkSpec {
@@ -105,47 +83,34 @@ export interface DemoKnowledgeDocumentSpec {
   chunks: DemoKnowledgeChunkSpec[];
 }
 
+const demoModel = {
+  modelId: 'deepseek/deepseek-v4.1-flash-1017',
+  maxOutputTokens: defaultOutputTokens,
+};
+
 function baseConfig(
   name: string,
   template: Omit<
     AgentConfig,
-    | 'name'
-    | 'models'
-    | 'mission'
-    | 'xSearchQuery'
-    | 'xSearchQueries'
-    | 'xDiscoveryPaused'
-    | 'xDiscoveryMaxPostsPerPoll'
-    | 'xDiscoveryFilters'
+    'name' | 'models' | 'mission' | 'xSearchQuery' | 'xSearchQueries' | 'xDiscoveryPaused'
   > & {
     mission: string;
-    mainModel: string;
-    evaluatorModel: string;
     xSearchQuery?: string;
     xSearchQueries?: string[];
-    xDiscoveryPaused?: boolean;
-    xDiscoveryMaxPostsPerPoll?: number;
-    xDiscoveryFilters?: AgentConfig['xDiscoveryFilters'];
   },
-): StoredAgentConfig {
+): AgentConfig {
   const queries =
     template.xSearchQueries ??
     (template.xSearchQuery?.trim() ? [template.xSearchQuery.trim()] : []);
-  const { xDiscoveryFilters: filters, ...rest } = template;
   return {
-    ...rest,
+    ...template,
     name,
+    models: {
+      defaults: { main: demoModel, reading: demoModel },
+    },
     xSearchQueries: queries,
     xSearchQuery: queries[0] ?? '',
-    xDiscoveryPaused: template.xDiscoveryPaused ?? false,
-    xDiscoveryMaxPostsPerPoll: template.xDiscoveryMaxPostsPerPoll ?? 10,
-    xDiscoveryFilters: filters ?? {
-      version: 1,
-      maxPostAgeHours: 2,
-      skipRecentlyEngagedAuthors: false,
-      recentlyEngagedWithinHours: 24,
-      rules: [{ field: 'post.lang', op: 'eq', value: 'en' }],
-    },
+    xDiscoveryPaused: false,
   };
 }
 
@@ -169,11 +134,10 @@ export function demoAgents(): DemoAgentSpec[] {
         dailySpendCents: 800,
         monthlySpendCents: 8000,
       },
-      approvalTools: [],
+      approvalTools: [X_REPLY_ACTION, X_ENGAGE_GRANT],
       approvalExpiresAfterHours: null,
-      approvalOnReject: 'continue',
       approvalSpendCents: null,
-      enabledTools: [KNOWLEDGE_SEARCH_TOOL, X_REPLY_ACTION],
+      enabledTools: [KNOWLEDGE_SEARCH_TOOL, X_REPLY_ACTION, X_ENGAGE_GRANT, 'browser.task'],
       fakeOpenRouterKey: 'sk-or-demo-john-not-a-real-key',
     },
     {
@@ -184,11 +148,10 @@ export function demoAgents(): DemoAgentSpec[] {
       templateId: 'support',
       lifecycle: 'live',
       budgets: { ...budgetDefaults },
-      approvalTools: ['escalate'],
+      approvalTools: ['escalate', EMAIL_SEND_ACTION],
       approvalExpiresAfterHours: 48,
-      approvalOnReject: 'continue',
       approvalSpendCents: 2_500,
-      enabledTools: [KNOWLEDGE_SEARCH_TOOL],
+      enabledTools: [KNOWLEDGE_SEARCH_TOOL, EMAIL_SEND_ACTION, 'browser.task'],
     },
     {
       id: DEMO_AGENTS.maya,
@@ -205,9 +168,8 @@ export function demoAgents(): DemoAgentSpec[] {
       },
       approvalTools: ['introduce'],
       approvalExpiresAfterHours: 72,
-      approvalOnReject: 'end',
       approvalSpendCents: 1_500,
-      enabledTools: [PEOPLE_SEARCH, PEOPLE_INTRODUCE],
+      enabledTools: [PEOPLE_SEARCH, PEOPLE_INTRODUCE, 'browser.task'],
     },
   ];
 }
@@ -223,8 +185,6 @@ export function demoConfigurations(): DemoConfigSpec[] {
     engagementCriteria:
       'Engage with explicit buying intent, relevant business problems and product questions.',
     xSearchQuery: 'work history OR audit trail OR "timeline" (product OR SaaS) -is:retweet lang:en',
-    mainModel: 'deepseek/deepseek-v4.1-flash-1017',
-    evaluatorModel: 'deepseek/deepseek-v4.1-flash-1017',
   };
   const sarahBase = {
     role: 'Customer support specialist',
@@ -233,8 +193,6 @@ export function demoConfigurations(): DemoConfigSpec[] {
     instructions:
       'Clarify symptoms, suggest safe troubleshooting and acknowledge uncertainty. Escalate account-specific issues. Never request passwords.',
     engagementCriteria: 'Engage with help requests, product problems and customer frustration.',
-    mainModel: 'deepseek/deepseek-v4.1-flash-1017',
-    evaluatorModel: 'deepseek/deepseek-v4.1-flash-1017',
   };
   const mayaBase = {
     role: 'Relationship facilitator',
@@ -245,25 +203,20 @@ export function demoConfigurations(): DemoConfigSpec[] {
       'Explain the mutual benefit. Obtain consent from all parties before sharing private information. Never invent contacts.',
     engagementCriteria:
       'Engage where a clear need and a complementary offer suggest a useful connection.',
-    mainModel: 'deepseek/deepseek-v4.1-flash-1017',
-    evaluatorModel: 'deepseek/deepseek-v4.1-flash-1017',
   };
   const johnApproval: ApprovalSettings = {
-    approvalTools: [],
+    approvalTools: [X_REPLY_ACTION, X_ENGAGE_GRANT],
     approvalExpiresAfterHours: null,
-    approvalOnReject: 'continue',
     approvalSpendCents: null,
   };
   const sarahApproval: ApprovalSettings = {
-    approvalTools: ['escalate'],
+    approvalTools: ['escalate', EMAIL_SEND_ACTION],
     approvalExpiresAfterHours: 48,
-    approvalOnReject: 'continue',
     approvalSpendCents: 2_500,
   };
   const mayaApproval: ApprovalSettings = {
     approvalTools: ['introduce'],
     approvalExpiresAfterHours: 72,
-    approvalOnReject: 'end',
     approvalSpendCents: 1_500,
   };
   return [
@@ -316,7 +269,7 @@ export function demoConfigurations(): DemoConfigSpec[] {
   ];
 }
 
-function succeededResult(overrides?: Partial<SimulationResult>): SimulationResult {
+function succeededResult(overrides?: Partial<RunResult>): RunResult {
   return {
     steps: [
       {
@@ -374,7 +327,7 @@ function succeededResult(overrides?: Partial<SimulationResult>): SimulationResul
   };
 }
 
-function failedResult(): SimulationResult {
+function failedResult(): RunResult {
   return {
     steps: [
       {
@@ -403,7 +356,7 @@ function failedResult(): SimulationResult {
   };
 }
 
-function interruptedResult(): SimulationResult {
+function interruptedResult(): RunResult {
   return {
     steps: [
       {
@@ -428,8 +381,6 @@ function interruptedResult(): SimulationResult {
     ],
     actions: [],
     error: null,
-    reservedStages: ['evaluator', 'main'],
-    dispatchedStages: ['evaluator'],
   };
 }
 
@@ -437,7 +388,6 @@ export function demoRuns(): DemoRunSpec[] {
   return [
     {
       id: DEMO_RUNS.johnSucceeded,
-      jobId: DEMO_JOBS.johnSucceeded,
       agentId: DEMO_AGENTS.john,
       configurationId: DEMO_CONFIGS.johnV2,
       input:
@@ -447,12 +397,9 @@ export function demoRuns(): DemoRunSpec[] {
       result: succeededResult(),
       createdOffsetMs: -36 * 60 * 60 * 1000,
       finishedOffsetMs: -36 * 60 * 60 * 1000 + 12_000,
-      expiresOffsetMs: -35 * 60 * 60 * 1000,
-      deferReason: null,
     },
     {
       id: DEMO_RUNS.johnFailed,
-      jobId: DEMO_JOBS.johnFailed,
       agentId: DEMO_AGENTS.john,
       configurationId: DEMO_CONFIGS.johnV2,
       input: 'What pricing tiers do you offer for five seats?',
@@ -461,12 +408,9 @@ export function demoRuns(): DemoRunSpec[] {
       result: failedResult(),
       createdOffsetMs: -20 * 60 * 60 * 1000,
       finishedOffsetMs: -20 * 60 * 60 * 1000 + 4_000,
-      expiresOffsetMs: -19 * 60 * 60 * 1000,
-      deferReason: null,
     },
     {
       id: DEMO_RUNS.johnInterrupted,
-      jobId: DEMO_JOBS.johnInterrupted,
       agentId: DEMO_AGENTS.john,
       configurationId: DEMO_CONFIGS.johnV1,
       input: 'Can John follow up with our VP of Sales on LinkedIn?',
@@ -474,16 +418,13 @@ export function demoRuns(): DemoRunSpec[] {
       status: 'interrupted',
       result: interruptedResult(),
       createdOffsetMs: -6 * 60 * 60 * 1000,
-      finishedOffsetMs: null,
-      expiresOffsetMs: -5 * 60 * 60 * 1000,
-      deferReason: null,
+      finishedOffsetMs: -5 * 60 * 60 * 1000,
     },
     {
       id: DEMO_RUNS.sarahSucceeded,
-      jobId: DEMO_JOBS.sarahSucceeded,
       agentId: DEMO_AGENTS.sarah,
       configurationId: DEMO_CONFIGS.sarahV2,
-      input: 'Our simulation stays queued for several minutes. How do we check worker health?',
+      input: 'Our test session stays queued for several minutes. How do we check worker health?',
       recipients: [],
       status: 'completed',
       result: succeededResult({
@@ -553,91 +494,9 @@ export function demoRuns(): DemoRunSpec[] {
       }),
       createdOffsetMs: -28 * 60 * 60 * 1000,
       finishedOffsetMs: -28 * 60 * 60 * 1000 + 9_000,
-      expiresOffsetMs: -27 * 60 * 60 * 1000,
-      deferReason: null,
-    },
-    {
-      id: DEMO_RUNS.sarahFailed,
-      jobId: DEMO_JOBS.sarahFailed,
-      agentId: DEMO_AGENTS.sarah,
-      configurationId: DEMO_CONFIGS.sarahV1,
-      input: 'Please reset my production OpenRouter key immediately.',
-      recipients: ['acct-support-42'],
-      status: 'failed',
-      result: failedResult(),
-      createdOffsetMs: -12 * 60 * 60 * 1000,
-      finishedOffsetMs: -12 * 60 * 60 * 1000 + 3_000,
-      expiresOffsetMs: -11 * 60 * 60 * 1000,
-      deferReason: null,
-    },
-    {
-      id: DEMO_RUNS.sarahAwaitingApproval,
-      jobId: DEMO_JOBS.sarahAwaitingApproval,
-      agentId: DEMO_AGENTS.sarah,
-      configurationId: DEMO_CONFIGS.sarahV2,
-      input:
-        'Billing says we were charged twice for March. Please escalate to a human with account details.',
-      recipients: ['acct-support-42'],
-      status: 'awaiting_approval',
-      result: succeededResult({
-        actions: [
-          {
-            type: 'escalate',
-            reason: DEMO_SARAH_SUSPENDED_ESCALATE.reason,
-            draft: null,
-            policy: 'needs-approval',
-            effect: 'Held for administrator review.',
-          },
-        ],
-        steps: [
-          {
-            stage: 'evaluator',
-            model: 'deepseek/deepseek-v4.1-flash-1017',
-            inputTokens: 380,
-            outputTokens: 70,
-            costMicros: 1000,
-            decision: {
-              relevant: true,
-              priority: 0.85,
-              reason: 'Billing dispute with account-specific risk.',
-              actions: [
-                {
-                  type: 'escalate',
-                  reason: 'Needs human review of ledger.',
-                  draft: null,
-                },
-              ],
-            },
-          },
-          {
-            stage: 'main',
-            model: 'deepseek/deepseek-v4.1-flash-1017',
-            inputTokens: 860,
-            outputTokens: 140,
-            costMicros: 3600,
-            decision: {
-              relevant: true,
-              priority: 0.9,
-              reason: 'Escalate before promising a refund.',
-              actions: [
-                {
-                  type: DEMO_SARAH_SUSPENDED_ESCALATE.actionType,
-                  reason: DEMO_SARAH_SUSPENDED_ESCALATE.reason,
-                  draft: null,
-                },
-              ],
-            },
-          },
-        ],
-      }),
-      createdOffsetMs: -90 * 60 * 1000,
-      finishedOffsetMs: null,
-      expiresOffsetMs: 47 * 60 * 60 * 1000,
-      deferReason: 'Awaiting administrator approval.',
     },
     {
       id: DEMO_RUNS.mayaSucceeded,
-      jobId: DEMO_JOBS.mayaSucceeded,
       agentId: DEMO_AGENTS.maya,
       configurationId: DEMO_CONFIGS.mayaV1,
       input:
@@ -699,8 +558,6 @@ export function demoRuns(): DemoRunSpec[] {
       }),
       createdOffsetMs: -48 * 60 * 60 * 1000,
       finishedOffsetMs: -48 * 60 * 60 * 1000 + 11_000,
-      expiresOffsetMs: -47 * 60 * 60 * 1000,
-      deferReason: null,
     },
   ];
 }
@@ -809,7 +666,7 @@ export function demoConsents(): DemoConsentSpec[] {
 
 export function demoKnowledgeDocuments(): DemoKnowledgeDocumentSpec[] {
   const sarahFaq0 =
-    'Orbit queues playground simulations as jobs. If a run stays queued, confirm the worker process is running and that job claim leases are renewing.';
+    'Orbit queues sessions as jobs. If one stays queued, confirm the worker process is running and that job claim leases are renewing.';
   const sarahFaq1 =
     'Escalate account-specific billing, credential or data-deletion requests. Never ask for passwords or paste secrets into chat.';
   const john0 =
@@ -917,7 +774,6 @@ export function demoPlanFingerprint(now: Date): string {
     lifecycle: agent.lifecycle,
     templateId: agent.templateId,
     approvalExpiresAfterHours: agent.approvalExpiresAfterHours,
-    approvalOnReject: agent.approvalOnReject,
     enabledTools: agent.enabledTools,
   }));
   const configs = demoConfigurations().map((row) => ({

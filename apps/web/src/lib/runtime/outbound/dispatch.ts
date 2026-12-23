@@ -1,14 +1,42 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 
 import { db, type Tx } from '@/lib/db';
+import { inOrder } from '@/lib/in-order';
 import { enqueueJob } from '@/lib/queue/jobs';
 import { channelAction } from '@/lib/runtime/channels/registry';
 import type { ActionIntent } from '@/lib/runtime/channels/types';
 import { INTRODUCTION_REVIEW } from '@/lib/runtime/introductions/types';
-import { CHANNEL_OUTBOUND_JOB, type OutboundActionStatus } from '@/lib/runtime/outbound/types';
-import { inboundJobPriority, routineActionPolicy } from '@/lib/runtime/routines/responses';
+import { limitDelay } from '@/lib/runtime/outbound/limits';
+import {
+  CHANNEL_OUTBOUND_JOB,
+  EMAIL_INTRODUCTION_ACTION,
+  inboundJobPriority,
+  type OutboundActionStatus,
+} from '@/lib/runtime/outbound/types';
+import { freeTarget, neverSent } from '@/lib/runtime/outbound/withdraw';
+import { reportAction } from '@/lib/runtime/sessions/store';
 import { manualXReplyBlocksDelivery } from '@/lib/runtime/x/manual-reply-review';
-import { actionIntents, outboundActions } from '@/lib/schema';
+import { actionIntents, jobs, outboundActions } from '@/lib/schema';
+
+/** When an action may leave: after the response delay, and within the administrator's limits. */
+export async function deliveryTiming(
+  tx: Tx,
+  intent: ActionIntent,
+  outbound?: Pick<typeof outboundActions.$inferSelect, 'id' | 'threadStartedAt'>,
+): Promise<{ eligibleAt?: Date; waitingFor?: string }> {
+  // A thread that has begun is finished.
+  if (outbound?.threadStartedAt) return {};
+  const now = new Date();
+  const due = intent.notBefore && intent.notBefore > now ? intent.notBefore : undefined;
+  const held = await limitDelay(
+    tx,
+    intent.agentId,
+    { type: intent.actionType, payload: intent.payload },
+    outbound?.id,
+    due,
+  );
+  return { eligibleAt: held?.until ?? due, waitingFor: held?.reason };
+}
 
 /** Queue a policy-approved intent while holding the agent lock. */
 export async function enqueueOutbound(
@@ -20,19 +48,8 @@ export async function enqueueOutbound(
   if (!adapter || intent.actionType === INTRODUCTION_REVIEW || intent.decision !== 'allow')
     return null;
   if (await manualXReplyBlocksDelivery(tx, intent)) return null;
-  const timing = await routineActionPolicy(tx, {
-    agentId: intent.agentId,
-    type: intent.actionType,
-    runId: intent.runId,
-    targetRunId: intent.toolTargetRunId,
-    payload: intent.payload,
-  });
-  if (
-    timing.error ||
-    (intent.reviewStatus !== 'approved' &&
-      (timing.requiresApproval || (adapter.alwaysRequiresApproval && !timing.automatic)))
-  )
-    return null;
+  if (adapter.alwaysRequiresApproval && intent.reviewStatus !== 'approved') return null;
+  const timing = await deliveryTiming(tx, intent);
   const body = typeof intent.payload.draft === 'string' ? intent.payload.draft.trim() : '';
 
   const existing = (
@@ -84,8 +101,8 @@ export async function enqueueOutbound(
 
   const job = await enqueueJob(tx, {
     type: adapter.jobType ?? CHANNEL_OUTBOUND_JOB,
-    availableAt: timing.response?.eligibleAt,
-    priority: timing.response ? inboundJobPriority : undefined,
+    availableAt: timing.eligibleAt,
+    priority: timing.eligibleAt || intent.notBefore ? inboundJobPriority : undefined,
     payload: {
       outboundId: outbound.id,
       intentId: intent.id,
@@ -135,6 +152,40 @@ export async function markOutboundStatus(
       ...(update.completedAt !== undefined ? { completedAt: update.completedAt } : {}),
     })
     .where(eq(outboundActions.id, outboundId));
+  if (['sent', 'blocked', 'failed'].includes(update.status))
+    await reportOutcomes(store, [outboundId]);
+}
+
+/**
+ * Tell the agent what became of its finished deliveries. One that was blocked before it reached
+ * the provider gives up its target, which the agent may then propose again.
+ */
+export async function reportOutcomes(store: Tx, outboundIds: string[]) {
+  if (!outboundIds.length) return;
+  const rows = await store
+    .select({ intent: actionIntents, outbound: outboundActions, job: jobs })
+    .from(outboundActions)
+    .leftJoin(jobs, eq(jobs.id, outboundActions.jobId))
+    .innerJoin(actionIntents, eq(actionIntents.id, outboundActions.intentId))
+    .where(inArray(outboundActions.id, outboundIds));
+  await inOrder(rows, async ({ intent, outbound, job }) => {
+    // While its job is claimed, the current attempt is the one that blocked it.
+    const attempts = job?.status === 'claimed' ? job.attempts - 1 : job?.attempts;
+    // An introduction is its own target, whose agreements and draft stay on record.
+    const reusable = outbound.actionType !== EMAIL_INTRODUCTION_ACTION;
+    if (reusable && outbound.status === 'blocked' && neverSent(outbound, attempts))
+      await freeTarget(store, intent.id, outbound, outbound.reason ?? 'Not delivered.');
+    await reportAction(
+      store,
+      intent,
+      outbound.status === 'sent'
+        ? {
+            type: 'action.sent',
+            text: `Delivered.${outbound.providerMessageId ? ` Provider ID: ${outbound.providerMessageId}.` : ''}`,
+          }
+        : { type: 'action.not_sent', text: `Not delivered. ${outbound.reason ?? ''}` },
+    );
+  });
 }
 
 export async function loadOutboundForDispatch(outboundId: string, store = db()) {

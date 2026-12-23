@@ -9,14 +9,12 @@ import { recipientConsentFailure } from '@/lib/policy/consent';
 import { authorizeAction, loadPolicyContext } from '@/lib/policy/gateway';
 import { claimJobs, completeJob, failJob } from '@/lib/queue/jobs';
 import { lockApprovalAgent } from '@/lib/runtime/approval-work';
-import { admitChannelEvent } from '@/lib/runtime/channels/ingest';
 import {
   introductionEmailDisclosure,
   introductionEmailState,
   prepareIntroductionDelivery,
 } from '@/lib/runtime/email/introduction';
 import { createStubEmailTransport, type EmailTransport } from '@/lib/runtime/email/transport';
-import { processSimulationJob } from '@/lib/runtime/execute';
 import { introductionDisclosureFailure } from '@/lib/runtime/introductions/disclosure';
 import {
   INTRODUCTION_REVIEW,
@@ -28,9 +26,7 @@ import { enqueueOutbound } from '@/lib/runtime/outbound/dispatch';
 import { processOutboundJob } from '@/lib/runtime/outbound/process';
 import { CHANNEL_OUTBOUND_JOB, EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
 import { getPersonContextForAgent } from '@/lib/runtime/people/history';
-import { enqueueSimulation } from '@/lib/runtime/run-admission';
-import type { ModelCall } from '@/lib/runtime/simulation';
-import { type actionIntents, introductionProposals, sourceEvents } from '@/lib/schema';
+import { type actionIntents, introductionProposals } from '@/lib/schema';
 import {
   dismissIntroduction,
   persistPeopleGrant,
@@ -49,6 +45,8 @@ import {
   recordConsent,
   reviewProposedAction,
 } from '@/lib/server/policy-mutations';
+
+import { act, heldMission, inbox, mission } from './session-harness';
 
 const databaseUrl =
   process.env.TEST_DATABASE_URL ??
@@ -147,74 +145,33 @@ async function propose(
   expectTools = true,
   legacy = true,
 ) {
-  const { runId } = await enqueueSimulation({
-    actor,
-    agentId: agent.id,
-    configurationId: agent.configurationId,
-    input: 'Find an introduction to help a team design its agent evaluations.',
-  });
-  if (!runId) throw new Error('Expected a queued run');
-  let introductionId: string | undefined;
-  let search: unknown;
-  const requests: string[] = [];
-  const model: ModelCall = async (request) => {
-    requests.push(request.input);
-    if (request.stage === 'main') {
-      const opts = { toolCallId: 'fixture', messages: [], context: undefined };
-      const find = request.tools?.search_people.execute;
-      const create = request.tools?.propose_introduction.execute;
-      expect(Boolean(find && create)).toBe(expectTools);
-      if (find && create) {
-        search = await find({ query: '' }, opts);
-        const scope = {
-          first: { personId: first.personId, blurb: 'Can help design agent evaluations.' },
-          second: { personId: second.personId, blurb: 'Is setting up support evaluations.' },
-          rationale: 'Their evaluation work is complementary.',
-        };
-        const result = await create(scope, opts);
-        expect(result).toHaveProperty(expectAccess ? 'introductionId' : 'error');
-        if (
-          result &&
-          typeof result === 'object' &&
-          'introductionId' in result &&
-          typeof result.introductionId === 'string'
-        ) {
-          introductionId = result.introductionId;
-          expect(await create(scope, opts)).toEqual(result);
-        }
-      }
-    }
-    return {
-      decision: {
-        relevant: true,
-        priority: 1,
-        reason: 'An introduction fits.',
-        actions:
-          request.stage === 'main' && expectTools
-            ? [{ type: 'introduce', reason: 'A redundant legacy candidate', draft: null }]
-            : [],
-      },
-      inputTokens: 3,
-      outputTokens: 3,
-      costMicros: 0,
-    };
+  const sessionId = await mission(agent.id);
+  const scope = {
+    first: { person: first.personId, blurb: 'Can help design agent evaluations.' },
+    second: { person: second.personId, blurb: 'Is setting up support evaluations.' },
+    rationale: 'Their evaluation work is complementary.',
   };
-  await processSimulationJob({ runId }, () => model);
-  const [run] = await sql<{ status: string; result: { error: string | null } }[]>`
-    select status, result from simulation_runs where id = ${runId}
-  `;
-  expect(run.result.error).toBeNull();
-  expect(run.status).toBe('completed');
-  if (expectTools) {
-    const [legacy] = await sql`select decision, review_status from action_intents
-      where run_id = ${runId} and action_type = 'introduce'`;
-    expect(legacy).toMatchObject({ decision: 'deny', review_status: null });
-  }
+  const { results, requests, tools } = await act(
+    sql,
+    sessionId,
+    expectTools
+      ? [
+          ['search_people', { query: '' }],
+          ['propose_introduction', scope],
+        ]
+      : [],
+  );
+  expect(tools.includes('search_people') && tools.includes('propose_introduction')).toBe(
+    expectTools,
+  );
+  const [search, proposed] = results;
+  if (expectTools) expect(proposed).toHaveProperty(expectAccess ? 'introductionId' : 'error');
+  const introductionId = proposed?.introductionId as string | undefined;
   expect(Boolean(introductionId)).toBe(expectAccess);
   if (legacy && introductionId) {
     await sql`update introduction_proposals set disclosure_version = 1 where id = ${introductionId}`;
   }
-  return { introductionId, search, requests, runId };
+  return { introductionId, search, requests: requests.map((request) => JSON.stringify(request)) };
 }
 
 function consent(
@@ -430,46 +387,26 @@ test('linked identities preserve agent-owned observations and private history bo
   await propose(sarah, sarahAlex, sarahPartner);
   await propose(observer, sarahAlex, sarahPartner, false, false);
 
-  const ungrantedRun = randomUUID();
-  const token = randomUUID();
-  await sql`insert into simulation_runs (id, agent_id, configuration_id, origin, input, status, actor, result, expires_at, execution_token)
-    values (${ungrantedRun}, ${observer.id}, ${observer.configurationId}, 'playground', 'Fixture', 'running',
-      ${actor}, '{"steps":[],"actions":[],"error":null}', now() + interval '1 minute', ${token})`;
-  const policy = await loadPolicyContext(observer.id, actor, ungrantedRun);
-  if (!policy) throw new Error('Missing policy context');
-  expect(
-    await authorizeAction(policy, {
-      type: PEOPLE_INTRODUCE,
-      executionToken: token,
-      idempotencyKey: ungrantedRun,
-    }),
-  ).toHaveProperty('decision', 'deny');
-
+  const held = await heldMission(sql, observer.id);
+  const attempt = async (type: string, readOnly = false) =>
+    await authorizeAction((await loadPolicyContext(observer.id, actor, held))!, {
+      type,
+      readOnly,
+      executionToken: held.executionToken,
+      idempotencyKey: randomUUID(),
+    });
+  expect(await attempt(PEOPLE_INTRODUCE)).toHaveProperty('decision', 'deny');
   expect(await persistPeopleGrant(actor, observer.id, PEOPLE_INTRODUCE, true)).toHaveProperty(
     'message',
   );
-  await sql`update simulation_runs set origin = 'replay' where id = ${ungrantedRun}`;
-  const replay = await loadPolicyContext(observer.id, actor, ungrantedRun);
-  if (!replay) throw new Error('Missing replay context');
-  expect(
-    await authorizeAction(replay, {
-      type: PEOPLE_INTRODUCE,
-      executionToken: token,
-      idempotencyKey: `${ungrantedRun}:replay`,
-    }),
-  ).toHaveProperty('decision', 'deny');
-
+  expect(await attempt(PEOPLE_INTRODUCE)).toHaveProperty('decision', 'allow');
+  await sql`update agent_sessions set kind = 'evaluation' where id = ${held.sessionId}`;
+  expect(await attempt(PEOPLE_INTRODUCE)).toHaveProperty('decision', 'deny');
   expect(await persistPeopleGrant(actor, observer.id, PEOPLE_SEARCH, true)).toHaveProperty(
     'message',
   );
-  expect(
-    await authorizeAction(replay, {
-      type: PEOPLE_SEARCH,
-      readOnly: true,
-      executionToken: token,
-      idempotencyKey: `${ungrantedRun}:replay-search`,
-    }),
-  ).toHaveProperty('decision', 'deny');
+  expect(await attempt(PEOPLE_SEARCH, true)).toHaveProperty('decision', 'deny');
+  await sql`update agent_sessions set kind = 'mission' where id = ${held.sessionId}`;
 
   if (!proposal.introductionId) throw new Error('Missing Maya proposal');
   expect(await consent(proposal.introductionId, linkedAlex.personId, 'agreed')).toHaveProperty(
@@ -687,7 +624,7 @@ test('dispatch blocks revoked or changed disclosure and current policy or sender
         [
           'paused agent',
           ({ agent }) => sql`update agents set lifecycle = 'paused' where id = ${agent.id}`,
-          /paused/,
+          /Waiting for the agent/,
         ],
         [
           'budget',
@@ -710,7 +647,7 @@ test('dispatch blocks revoked or changed disclosure and current policy or sender
         [
           'global pause',
           () => sql`update controls set paused = true where id = 1`,
-          /Global outbound pause/,
+          /Waiting for the global outbound pause/,
         ],
       ];
     for (const [name, change, reason] of cases) {
@@ -731,7 +668,8 @@ test('dispatch blocks revoked or changed disclosure and current policy or sender
       const [delivery] =
         await sql`select status, reason from outbound_actions where intent_id = ${intentId}`;
       expect(delivery, name).toMatchObject({
-        status: 'blocked',
+        // A pause only holds a delivery up.
+        status: /pause/.test(name) ? 'queued' : 'blocked',
         reason: expect.stringMatching(reason),
       });
       expect((await reviewIntent(intentId)).reviewStatus).toBe('approved');
@@ -865,69 +803,38 @@ async function proposeFromSavedPost(
   founder: Observed,
   mode: 'assigned' | 'disabled' | 'removed' = 'assigned',
 ) {
-  const runId = await db().transaction(async (tx) => {
-    const current = await lockApprovalAgent(tx, agent.id);
-    const source = (await tx.select().from(sourceEvents)).find(({ id }) => id === founder.sourceId);
-    if (!current || !source) throw new Error('Missing Scout or saved event');
-    const run = await admitChannelEvent(tx, current, source, {
-      configurationId: agent.configurationId,
-      input: source.text,
-      actor,
-    });
-    if (!('runId' in run) || !run.runId) throw new Error('Saved X event was not admitted');
-    return run.runId;
-  });
-
-  let mainCalled = false;
-  let proposalId: string | undefined;
-  const model: ModelCall = async (request) => {
-    if (request.stage === 'main') {
-      mainCalled = true;
-      const tool = request.tools?.propose_introduction;
-      if (mode === 'disabled') {
-        expect(tool).toBeUndefined();
-      } else {
-        expect(tool?.description).toContain('Tim Fixture');
-        expect(request.tools?.search_people).toBeUndefined();
-        if (!tool?.execute) throw new Error('Missing fixed-recipient tool');
-        if (mode === 'removed') {
-          expect(await persistIntroductionRecipient(actor, agent.id, null)).toHaveProperty(
-            'message',
-          );
-        }
-        const result = await tool.execute(
-          {
-            personBlurb: 'Builds an agent evaluation platform in Helsinki.',
-            recipientBlurb: 'Connects Nordic agent builders.',
-            rationale: scoutRationale,
-          },
-          { toolCallId: 'saved-x-event', messages: [], context: undefined },
-        );
-        if (mode === 'removed') {
-          expect(result).toHaveProperty('error', expect.stringMatching(/assignment changed/));
-        } else if (
-          result &&
-          typeof result === 'object' &&
-          'introductionId' in result &&
-          typeof result.introductionId === 'string'
-        ) {
-          proposalId = result.introductionId;
-        }
-      }
-    }
-    return {
-      decision: { relevant: true, priority: 1, reason: 'Nordic agent founder.', actions: [] },
-      inputTokens: 3,
-      outputTokens: 3,
-      costMicros: 0,
-    };
-  };
-  await processSimulationJob({ runId }, () => model);
-  const [run] = await sql`select status from simulation_runs where id = ${runId}`;
-  expect(run.status).toBe('completed');
-  expect(mainCalled).toBe(mode !== 'disabled');
+  const sessionId = await mission(agent.id);
+  const { results, requests, tools } = await act(
+    sql,
+    sessionId,
+    mode === 'disabled'
+      ? []
+      : async () => {
+          if (mode === 'removed')
+            expect(await persistIntroductionRecipient(actor, agent.id, null)).toHaveProperty(
+              'message',
+            );
+          return [
+            [
+              'propose_introduction',
+              {
+                person: founder.sourceId,
+                personBlurb: 'Builds an agent evaluation platform in Helsinki.',
+                recipientBlurb: 'Connects Nordic agent builders.',
+                rationale: scoutRationale,
+              },
+            ],
+          ];
+        },
+  );
+  expect(tools).not.toContain('search_people');
+  expect(tools.includes('propose_introduction')).toBe(mode !== 'disabled');
+  if (mode !== 'disabled') expect(JSON.stringify(requests[0].tools)).toContain('Tim Fixture');
+  if (mode === 'removed')
+    expect(results[0]).toHaveProperty('reasons', [expect.stringMatching(/assignment changed/)]);
+  const proposalId = results[0]?.introductionId as string | undefined;
   expect(Boolean(proposalId)).toBe(mode === 'assigned');
-  return { runId, proposalId };
+  return { sessionId, proposalId };
 }
 
 async function readProposal(id: string | undefined) {
@@ -951,10 +858,11 @@ test('a saved X-only founder resumes the same Scout introduction to Tim with the
   try {
     const { agent, tim, from } = await fixtureScout();
     const founder = await observe(agent.id, 'Ada Founder', founderPost);
-    const { proposalId, runId } = await proposeFromSavedPost(agent, founder);
+    const { proposalId, sessionId } = await proposeFromSavedPost(agent, founder);
     const proposal = await readProposal(proposalId);
     expect(proposal).toMatchObject({
-      runId,
+      runId: null,
+      sessionId,
       firstPersonId: founder.personId,
       secondPersonId: tim.personId,
       rationale: scoutRationale,
@@ -986,10 +894,22 @@ test('a saved X-only founder resumes the same Scout introduction to Tim with the
     await observeEmail(agent.id, 'Ada Founder', address);
     expect(await linkFounder(proposal.id, founder.personId, address)).toHaveProperty('message');
     expect(await readProposal(proposal.id)).toEqual(proposal);
-    expect(await sql`select id from simulation_runs where agent_id = ${agent.id}`).toHaveLength(1);
     const preview = await introductionEmailDisclosure(db(), proposal);
     if (!preview) throw new Error('Expected a complete email disclosure');
     expect(preview.to).toEqual([address, tim.address]);
+    // The agent sees the exact words to agree to, but never the address of the person it was given.
+    const progress = await act(sql, sessionId, [
+      ['check_introductions', { introductionId: proposal.id }],
+    ]);
+    expect(progress.results[0]).toEqual({
+      untrustedResults: [
+        expect.objectContaining({
+          status: 'waiting for both people to agree',
+          email: { subject: preview.subject, text: preview.draft },
+        }),
+      ],
+    });
+    expect(JSON.stringify(progress.requests)).not.toContain(tim.address);
 
     const intentId = await agreeEmail({
       id: proposal.id,
@@ -1019,12 +939,22 @@ test('a saved X-only founder resumes the same Scout introduction to Tim with the
         idempotencyKey: `email-introduction:${proposal.id}`,
       },
     ]);
+    // Every step an administrator or the provider took reaches the agent's inbox.
+    const events = await inbox(sql, sessionId);
+    expect(events.map(({ type }) => type).filter((type) => type !== 'message')).toEqual([
+      'introduction.recipient',
+      'introduction.consent',
+      'introduction.consent',
+      'action.approved',
+      'action.sent',
+    ]);
+    expect(events.every(({ source }) => source !== 'external')).toBe(true);
   } finally {
     await restore();
   }
 });
 
-test('removing Tim ends fixed-recipient permission in the current and subsequent runs', async () => {
+test('removing Tim ends fixed-recipient permission in the current and subsequent turns', async () => {
   const { agent, tim } = await fixtureScout();
   const other = await fixtureAgent('superconnector', false);
   await proposeFromSavedPost(

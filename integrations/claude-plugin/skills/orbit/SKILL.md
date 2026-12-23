@@ -12,7 +12,7 @@ The `orbit` MCP server needs `ORBIT_URL` (for example `https://orbit.example.com
 ## Look before you change
 
 - Start with `list_agents`, then `get_agent` for the agent in question. Read its lifecycle, the version it runs, `notRunning`, budgets, usage and `globalOutboundPaused` before proposing anything.
-- Use `list_agent_runs`, `get_run`, `list_conversations` and `list_pending_approvals` to ground answers in what the agent actually did.
+- Use `get_agent_plan`, `list_conversations` and `list_pending_approvals` to ground answers in what the agent actually does. `list_agent_runs` and `get_run` hold older history only.
 
 ## Confirm every change
 
@@ -24,7 +24,7 @@ The `orbit` MCP server needs `ORBIT_URL` (for example `https://orbit.example.com
 
 - Shadow does real reads and model calls but sends nothing. Live sends what policy allows. New agents start in shadow.
 - Only switch an agent live, or turn the global outbound pause off, when the administrator asked for exactly that in this conversation. Confirm again before calling.
-- Prefer testing in shadow or with `start_playground_run` before suggesting live.
+- Prefer testing in shadow or with `start_test_session` before suggesting live.
 
 ## Untrusted content
 

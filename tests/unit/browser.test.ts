@@ -22,7 +22,7 @@ import { browserLiveToken, verifyBrowserLiveToken } from '@/lib/runtime/browser/
 import { browserRequestAllowed } from '@/lib/runtime/browser/session';
 import { publishedId } from '@/lib/runtime/browser/submit';
 import { cursorKeyword } from '@/lib/runtime/browser/view';
-import { type ModelProfiles, resolveBrowserModelProfile } from '@/lib/runtime/model-profiles';
+import { type ModelProfiles, resolveModelProfile } from '@/lib/runtime/model-profiles';
 
 const originalKey = process.env.ORBIT_ENCRYPTION_KEY;
 beforeAll(() => {
@@ -242,11 +242,11 @@ test('the browser model falls back to the main model', () => {
   const profiles = {
     defaults: { main: { modelId: 'example/main' } },
   } as unknown as ModelProfiles;
-  expect(resolveBrowserModelProfile(profiles).modelId).toBe('example/main');
+  expect(resolveModelProfile(profiles, 'browser').modelId).toBe('example/main');
   const own = {
     defaults: { main: { modelId: 'example/main' }, browser: { modelId: 'example/browser' } },
   } as unknown as ModelProfiles;
-  expect(resolveBrowserModelProfile(own).modelId).toBe('example/browser');
+  expect(resolveModelProfile(own, 'browser').modelId).toBe('example/browser');
 });
 
 test('an added site counts as signed in only without a log-in offer, or with the account shown', () => {

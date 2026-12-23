@@ -2,21 +2,16 @@
 
 import { useId, useRef, useState } from 'react';
 
+import { MoreOptions } from '@/app/more-options';
 import { Button } from '@/components/ui/button';
 import { ChoiceSelect } from '@/components/ui/choice-select';
 import { Input } from '@/components/ui/input';
 import { type ModelCapability, modelProfileIssues } from '@/lib/runtime/model-capabilities';
 import {
-  describeReasoning,
   minimumReasoningTokens,
-  type ModelChannel,
-  type ModelOverride,
   type ModelProfile,
   type ModelProfiles,
   type ModelStage,
-  modelStageLabels,
-  modelStages,
-  resolveBrowserModelProfile,
   type ResolvedModelProfile,
   resolveModelProfile,
   type SamplingField,
@@ -26,15 +21,13 @@ import {
 
 export type ModelEditorOptions = {
   models: ModelCapability[];
-  channels: ModelChannel[];
   available: boolean;
 };
 
-type ModelRow = { stage: ModelStage; channel?: string };
+type Stage = ModelStage | 'browser';
 
-function reasoningValue(value: ModelOverride['reasoning']) {
-  if (value === undefined) return 'inherit';
-  if (value === null) return 'default';
+function reasoningValue(value: ModelProfile['reasoning']) {
+  if (!value) return 'default';
   if (value.mode === 'budget') return 'budget';
   if (value.mode === 'toggle') return value.enabled ? 'on' : 'off';
   return value.effort;
@@ -51,44 +44,30 @@ const parameterDefaults = {
 function NumberSetting({
   field,
   value,
-  effective,
-  allowInherit,
-  inheritedLabel,
   onChange,
 }: {
   field: SamplingField;
-  value: number | null | undefined;
-  effective: number | undefined;
-  allowInherit: boolean;
-  inheritedLabel: string;
-  onChange: (value: number | null | undefined) => void;
+  value: number | undefined;
+  onChange: (value: number | undefined) => void;
 }) {
   const { label, min, max } = samplingFields[field];
-  const explicit = typeof value === 'number';
   return (
     <div className="model-setting">
       <label>
         <span>{label}</span>
         <ChoiceSelect
           className="model-input"
-          value={explicit ? 'value' : allowInherit && value === undefined ? 'inherit' : 'default'}
-          onValueChange={(choice) => {
-            onChange(
-              choice === 'value'
-                ? (effective ?? parameterDefaults[field])
-                : choice === 'default' && allowInherit
-                  ? null
-                  : undefined,
-            );
-          }}
+          value={value === undefined ? 'default' : 'value'}
+          onValueChange={(choice) =>
+            onChange(choice === 'value' ? parameterDefaults[field] : undefined)
+          }
           options={[
-            ...(allowInherit ? [{ value: 'inherit', label: 'Inherit' }] : []),
             { value: 'default', label: 'Provider default' },
             { value: 'value', label: 'Set value' },
           ]}
         />
       </label>
-      {explicit && (
+      {value !== undefined && (
         <Input
           key={`${label}-value`}
           className="model-input"
@@ -104,10 +83,6 @@ function NumberSetting({
           }}
         />
       )}
-      <small className="muted">
-        Effective {effective ?? 'Provider default'}
-        {allowInherit && value === undefined ? inheritedLabel : ''}
-      </small>
     </div>
   );
 }
@@ -115,12 +90,10 @@ function NumberSetting({
 function reasoningChoices(
   capability: ModelCapability['reasoning'],
   effective: ResolvedModelProfile,
-  allowInherit: boolean,
 ) {
-  type Reasoning = ModelOverride['reasoning'];
+  type Reasoning = ModelProfile['reasoning'];
   const choices = new Map<string, { label: string; setting: Reasoning }>();
-  if (allowInherit) choices.set('inherit', { label: 'Inherit', setting: undefined });
-  choices.set('default', { label: 'Provider default', setting: allowInherit ? null : undefined });
+  choices.set('default', { label: 'Provider default', setting: undefined });
   if (!capability) return choices;
   for (const effort of capability.efforts) {
     choices.set(effort, { label: effort, setting: { mode: 'effort', effort } });
@@ -149,20 +122,16 @@ function ReasoningSetting({
   value,
   effective,
   capability,
-  allowInherit,
-  inheritedLabel,
   onChange,
 }: {
-  value: ModelOverride['reasoning'];
+  value: ModelProfile['reasoning'];
   effective: ResolvedModelProfile;
   capability: ModelCapability['reasoning'];
-  allowInherit: boolean;
-  inheritedLabel: string;
-  onChange: (value: ModelOverride['reasoning']) => void;
+  onChange: (value: ModelProfile['reasoning']) => void;
 }) {
-  if (!capability && value === undefined && !effective.reasoning) return null;
-  const selected = value === undefined && !allowInherit ? 'default' : reasoningValue(value);
-  const choices = reasoningChoices(capability, effective, allowInherit);
+  if (!capability && !value) return null;
+  const selected = reasoningValue(value);
+  const choices = reasoningChoices(capability, effective);
   return (
     <div className="model-setting">
       <label>
@@ -196,10 +165,6 @@ function ReasoningSetting({
           />
         </label>
       )}
-      <small className="muted">
-        Effective {describeReasoning(effective.reasoning)}
-        {selected === 'inherit' ? inheritedLabel : ''}
-      </small>
     </div>
   );
 }
@@ -209,66 +174,46 @@ function ProfileFields({
   effective,
   model,
   listId,
-  allowInherit,
-  inheritedLabel,
+  part = 'all',
   onChange,
 }: {
-  draft: ModelOverride;
+  draft: ModelProfile;
   effective: ResolvedModelProfile;
   model: ModelCapability | undefined;
   listId: string;
-  allowInherit: boolean;
-  inheritedLabel: string;
-  onChange: (draft: ModelOverride) => void;
+  /** The model on its own, how it is used, or both. */
+  part?: 'model' | 'details' | 'all';
+  onChange: (draft: ModelProfile) => void;
 }) {
   const supported = new Set(model?.sampling);
   const visibleSampling = samplingKeys.filter(
-    (key) => supported.has(key) || draft[key] !== undefined || effective[key] !== undefined,
+    (key) => supported.has(key) || draft[key] !== undefined,
   );
-  const advanced = visibleSampling.filter((key) => key !== 'temperature');
-  const renderSetting = (key: SamplingField) => (
-    <NumberSetting
-      key={key}
-      field={key}
-      value={draft[key]}
-      effective={effective[key]}
-      allowInherit={allowInherit}
-      inheritedLabel={inheritedLabel}
-      onChange={(next) => onChange({ ...draft, [key]: next })}
-    />
+  const modelField = (
+    <label>
+      <span>Model</span>
+      <Input
+        className="model-input"
+        type="text"
+        list={listId}
+        autoComplete="off"
+        value={draft.modelId}
+        placeholder="provider/model"
+        required
+        maxLength={160}
+        pattern={String.raw`\s*[\w.\/:@+~\-]+\s*`}
+        onChange={(event) =>
+          onChange({ modelId: event.target.value, maxOutputTokens: draft.maxOutputTokens })
+        }
+      />
+    </label>
   );
+  if (part === 'model') return <div className="model-profile-fields">{modelField}</div>;
   return (
     <div className="model-profile-fields">
+      {part === 'all' && modelField}
       <label>
-        <span>Model ID</span>
-        <Input
-          className="model-input"
-          aria-label="Model ID"
-          type="text"
-          list={listId}
-          autoComplete="off"
-          value={draft.modelId ?? ''}
-          placeholder={allowInherit ? effective.modelId : 'provider/model'}
-          required={!allowInherit}
-          maxLength={160}
-          pattern={String.raw`\s*[\w.\/:@+~\-]+\s*`}
-          onChange={(event) => {
-            const modelId = event.target.value;
-            onChange({
-              modelId: allowInherit && modelId === '' ? undefined : modelId,
-              maxOutputTokens: draft.maxOutputTokens,
-            });
-          }}
-        />
-        {allowInherit && (
-          <small className="muted">
-            Effective {effective.modelId}
-            {draft.modelId === undefined ? ' · Inherited' : ''}
-          </small>
-        )}
-      </label>
-      <label>
-        <span>Total output cap (tokens)</span>
+        <span>Longest answer, in tokens</span>
         <Input
           className="model-input"
           type="number"
@@ -282,53 +227,38 @@ function ProfileFields({
             });
           }}
         />
-        <small className="muted">
-          Effective {effective.maxOutputTokens.toLocaleString()} tokens
-          {draft.maxOutputTokens === undefined
-            ? allowInherit
-              ? ' · Inherited'
-              : ' · Orbit default'
-            : ''}
-        </small>
       </label>
       <ReasoningSetting
         value={draft.reasoning}
         effective={effective}
         capability={model?.reasoning}
-        allowInherit={allowInherit}
-        inheritedLabel={inheritedLabel}
         onChange={(reasoning) => onChange({ ...draft, reasoning })}
       />
-      {visibleSampling.includes('temperature') && renderSetting('temperature')}
-      {advanced.length > 0 && (
-        <details className="model-sampling">
-          <summary>Advanced sampling</summary>
-          {advanced.map(renderSetting)}
-        </details>
-      )}
+      {visibleSampling.map((key) => (
+        <NumberSetting
+          key={key}
+          field={key}
+          value={draft[key]}
+          onChange={(next) => onChange({ ...draft, [key]: next })}
+        />
+      ))}
     </div>
   );
 }
 
-function profileSummary(row: ModelOverride) {
-  return [
-    row.modelId,
-    row.maxOutputTokens === undefined
-      ? undefined
-      : `${row.maxOutputTokens.toLocaleString()} tokens`,
-    row.reasoning === undefined
-      ? undefined
-      : `Reasoning ${describeReasoning(row.reasoning ?? undefined)}`,
-    ...samplingKeys.flatMap((key) => {
-      const value = row[key];
-      return value === undefined
-        ? []
-        : [`${samplingFields[key].label} ${value ?? 'Provider default'}`];
-    }),
-  ]
-    .filter(Boolean)
-    .join(' · ');
-}
+const rows: { stage: Stage; title: string; hint: string }[] = [
+  { stage: 'main', title: 'Its own work', hint: 'How the model above is used.' },
+  {
+    stage: 'reading',
+    title: 'Reading and research',
+    hint: 'Reads long material for it and reports back. A cheaper model fits here.',
+  },
+  {
+    stage: 'browser',
+    title: 'Browser',
+    hint: 'Works in its own browser. Needs a model that can use tools.',
+  },
+];
 
 export function ModelProfilesEditor({
   initial,
@@ -340,186 +270,38 @@ export function ModelProfilesEditor({
   const listId = useId();
   const serialized = useRef<HTMLInputElement>(null);
   const [profiles, setProfiles] = useState(initial);
-  const [adding, setAdding] = useState(false);
-  const [channelId, setChannelId] = useState('');
-  const [stage, setStage] = useState<ModelStage | ''>('');
-  const [newRow, setNewRow] = useState('');
-  const addButton = useRef<HTMLButtonElement>(null);
-  const issues = modelProfileIssues(
-    profiles,
-    initial,
-    options.channels,
-    options.available ? options.models : [],
-  );
-  const addable = options.channels.filter((channel) =>
-    channel.stages.some((item) => !profiles.overrides[channel.id]?.[item]),
-  );
+  const catalog = options.available ? options.models : [];
+  const issues = modelProfileIssues(profiles, initial, catalog);
 
-  function commit(next: ModelProfiles) {
-    setProfiles(next);
+  function commit(defaults: ModelProfiles['defaults']) {
+    setProfiles({ defaults });
     serialized.current?.dispatchEvent(new Event('input', { bubbles: true }));
   }
 
-  function update(row: ModelRow, draft?: ModelOverride) {
-    if (!row.channel) {
-      if (draft)
-        commit({
-          ...profiles,
-          defaults: { ...profiles.defaults, [row.stage]: draft as ModelProfile },
-        });
-      return;
-    }
-    const rows = { ...profiles.overrides[row.channel] };
-    if (draft) rows[row.stage] = draft;
-    else delete rows[row.stage];
-    const overrides = { ...profiles.overrides };
-    if (Object.keys(rows).length) overrides[row.channel] = rows;
-    else delete overrides[row.channel];
-    commit({ ...profiles, overrides });
-  }
-
-  function renderRow(row: ModelRow) {
-    const { channel, stage: currentStage } = row;
-    const key = `${channel ?? 'default'}-${currentStage}`;
-    const draft = channel
-      ? profiles.overrides[channel]?.[currentStage]
-      : profiles.defaults[currentStage];
+  const fields = (stage: Stage, part: 'model' | 'details' | 'all') => {
+    const draft = profiles.defaults[stage];
     if (!draft) return null;
-    const effective = resolveModelProfile(profiles, currentStage, channel);
-    const capability = options.available
-      ? options.models.find(({ id }) => id === effective.modelId.trim())
-      : undefined;
-    const label = modelStageLabels[currentStage];
-    const title = channel
-      ? `${options.channels.find(({ id }) => id === channel)?.label ?? channel} · ${label}`
-      : label;
-    const rowIssues = issues.filter(
-      (issue) => issue.channel === channel && issue.stage === currentStage,
-    );
+    const effective = resolveModelProfile(profiles, stage);
     return (
-      <details
-        key={key}
-        className="model-profile-row"
-        data-model-row={key}
-        open={newRow === key ? true : undefined}
-      >
-        <summary>
-          <strong>{title}</strong>
-          <span className="muted">
-            {channel ? profileSummary(draft) || 'Inherited' : profileSummary(effective)}
-          </span>
-          {rowIssues.length > 0 && (
-            <span className="model-profile-error" role="status">
-              {rowIssues[0].message}
-            </span>
-          )}
-        </summary>
-        <ProfileFields
-          draft={draft}
-          effective={effective}
-          model={capability}
-          listId={listId}
-          allowInherit={Boolean(channel)}
-          inheritedLabel={
-            effective.modelId === profiles.defaults[currentStage].modelId
-              ? ' · Inherited'
-              : ' · Model default'
-          }
-          onChange={(value) => update(row, value)}
-        />
-        {rowIssues.length > 1 && (
-          <ul className="model-profile-error">
-            {rowIssues.slice(1).map(({ message }) => (
-              <li key={message}>{message}</li>
-            ))}
-          </ul>
-        )}
-        {channel && (
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => {
-              update(row);
-              requestAnimationFrame(() => addButton.current?.focus());
-            }}
-          >
-            Remove override <span className="sr-only">{title}</span>
-          </Button>
-        )}
-      </details>
+      <ProfileFields
+        part={part}
+        draft={draft}
+        effective={effective}
+        model={catalog.find(({ id }) => id === effective.modelId.trim())}
+        listId={listId}
+        onChange={(value) => commit({ ...profiles.defaults, [stage]: value })}
+      />
     );
-  }
-
-  function renderBrowserRow() {
-    const browser = profiles.defaults.browser;
-    const effective = resolveBrowserModelProfile(profiles);
-    const capability = options.available
-      ? options.models.find(({ id }) => id === effective.modelId.trim())
-      : undefined;
-    const browserIssue = issues.find((issue) => issue.stage === 'browser');
-    return (
-      <details className="model-profile-row" data-model-row="default-browser">
-        <summary>
-          <strong>Browser</strong>
-          <span className="muted">
-            {browser ? profileSummary(effective) : 'Uses the Main model'}
-          </span>
-          {browserIssue && (
-            <span className="model-profile-error" role="status">
-              {browserIssue.message}
-            </span>
-          )}
-        </summary>
-        <p className="field-hint">
-          Drives the agent’s own browser. Pick a model that supports tool calling.
+  };
+  const problems = (stage: Stage) =>
+    issues
+      .filter((issue) => issue.stage === stage)
+      .map(({ message }) => (
+        <p key={message} className="model-profile-error" role="status">
+          {message}
         </p>
-        {browser ? (
-          <>
-            <ProfileFields
-              draft={browser}
-              effective={effective}
-              model={capability}
-              listId={listId}
-              allowInherit={false}
-              inheritedLabel=""
-              onChange={(value) =>
-                commit({
-                  ...profiles,
-                  defaults: { ...profiles.defaults, browser: value as ModelProfile },
-                })
-              }
-            />
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                const { browser: _removed, ...defaults } = profiles.defaults;
-                commit({ ...profiles, defaults });
-              }}
-            >
-              Use the Main model
-            </Button>
-          </>
-        ) : (
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() =>
-              commit({
-                ...profiles,
-                defaults: { ...profiles.defaults, browser: { ...profiles.defaults.main } },
-              })
-            }
-          >
-            Choose a browser model
-          </Button>
-        )}
-      </details>
-    );
-  }
+      ));
+  const { browser, ...withoutBrowser } = profiles.defaults;
 
   return (
     <div className="model-editor">
@@ -529,92 +311,39 @@ export function ModelProfilesEditor({
           <option key={id} value={id} label={name} />
         ))}
       </datalist>
+      {fields('main', 'model')}
+      {problems('main')}
       {!options.available && (
         <p className="field-hint">
-          The OpenRouter catalog is temporarily unavailable. Saved settings are still available.
+          The list of models could not be loaded. What was saved still works.
         </p>
       )}
-      {modelStages.map((item) => renderRow({ stage: item }))}
-      {renderBrowserRow()}
-      <div className="model-override-heading">
-        <h3>A different model for one channel</h3>
-        {addable.length > 0 && (
-          <Button
-            ref={addButton}
-            type="button"
-            variant="outline"
-            size="sm"
-            aria-expanded={adding}
-            onClick={() => setAdding(!adding)}
-          >
-            Add override
-          </Button>
-        )}
-      </div>
-      {adding && addable.length > 0 && (
-        <div className="model-add-controls">
-          <label>
-            <span>Channel</span>
-            <ChoiceSelect
-              className="model-input"
-              aria-label="Channel"
-              value={channelId}
-              onValueChange={(value) => {
-                setChannelId(value);
-                setStage('');
-              }}
-              options={[
-                { value: '', label: 'Choose channel' },
-                ...addable.map(({ id, label }) => ({ value: id, label })),
-              ]}
-            />
-          </label>
-          {channelId && (
-            <label>
-              <span>Stage</span>
-              <ChoiceSelect
-                className="model-input"
-                aria-label="Stage"
-                value={stage}
-                onValueChange={(value) => {
-                  setStage(modelStages.find((item) => item === value) ?? '');
+      <MoreOptions>
+        {rows.map(({ stage, title, hint }) => (
+          <section key={stage} className="model-use" data-model-row={stage}>
+            <h3>{title}</h3>
+            <p className="field-hint">{hint}</p>
+            {fields(stage, stage === 'main' ? 'details' : 'all')}
+            {stage !== 'main' && problems(stage)}
+            {stage === 'browser' && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  commit(
+                    browser
+                      ? withoutBrowser
+                      : { ...withoutBrowser, browser: { ...withoutBrowser.main } },
+                  );
                 }}
-                options={[
-                  { value: '', label: 'Choose stage' },
-                  ...(
-                    addable
-                      .find(({ id }) => id === channelId)
-                      ?.stages.filter((item) => !profiles.overrides[channelId]?.[item]) ?? []
-                  ).map((item) => ({ value: item, label: modelStageLabels[item] })),
-                ]}
-              />
-            </label>
-          )}
-          <Button
-            type="button"
-            size="sm"
-            disabled={!channelId || !stage}
-            onClick={() => {
-              if (!channelId || !stage) return;
-              update({ channel: channelId, stage }, {});
-              setNewRow(`${channelId}-${stage}`);
-              setAdding(false);
-              setChannelId('');
-              setStage('');
-              requestAnimationFrame(() =>
-                serialized.current?.parentElement
-                  ?.querySelector<HTMLElement>(`[data-model-row="${channelId}-${stage}"] > summary`)
-                  ?.focus(),
-              );
-            }}
-          >
-            Add
-          </Button>
-        </div>
-      )}
-      {Object.entries(profiles.overrides).flatMap(([channel, rows]) =>
-        modelStages.filter((item) => rows[item]).map((item) => renderRow({ channel, stage: item })),
-      )}
+              >
+                {browser ? 'Use the same model as its own work' : 'Choose another model'}
+              </Button>
+            )}
+          </section>
+        ))}
+      </MoreOptions>
     </div>
   );
 }

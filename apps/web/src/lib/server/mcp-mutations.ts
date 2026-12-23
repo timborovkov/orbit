@@ -254,7 +254,7 @@ export async function persistAgentMcpConnections(
   agentId: string,
   selections:
     | (AgentMcpSelection & { revision: string })[]
-    | ((current: AgentMcpSelection[]) => AgentMcpSelection[]),
+    | ((current: AgentMcpSelection[]) => (AgentMcpSelection & { revision?: string })[]),
 ) {
   requirePrincipalScope('admin');
   return await db().transaction(async (tx) => {
