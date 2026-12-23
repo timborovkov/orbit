@@ -23,6 +23,7 @@ import { db } from '@/lib/db';
 import { browserDisplay, closeBrowserDisplay } from '@/lib/runtime/browser/display';
 import { egressProxy } from '@/lib/runtime/browser/egress';
 import { pageLoadFailure } from '@/lib/runtime/browser/page-error';
+import { guardSockets, isWorkerScript, loadWorkerScript } from '@/lib/runtime/browser/sockets';
 import {
   acquireBrowserLease,
   loadAgentBrowserSites,
@@ -780,9 +781,17 @@ export class BrowserSession {
         locale: 'en-US',
         acceptDownloads: false,
         serviceWorkers: 'block',
+        // Orbit fetches worker scripts itself, which the browser's own flag does not cover.
+        ignoreHTTPSErrors: Boolean(testNetwork),
         // The open web starts without the agent's sign-ins, so public pages cannot use them.
         storageState: site.key === OPEN_WEB ? undefined : state,
       });
+      // An administrator drives a takeover, so its sockets are left alone.
+      if (purpose !== 'takeover')
+        await guardSockets(context, {
+          mayOpen: (url) => session?.socketMayOpen(url) ?? false,
+          maySend: async (url) => (await session?.socketMaySend(url)) ?? false,
+        });
       const page = await context.newPage();
       const opened = new BrowserSession(
         agentId,
@@ -889,6 +898,7 @@ export class BrowserSession {
       } else if (write && !this.builtInWriteAllowed(id, request))
         return route.abort('blockedbyclient');
     } else if (write && !(await this.writeAllowed(request))) return refuse();
+    if (isWorkerScript(url)) return loadWorkerScript(route);
     return route.continue();
   }
 
@@ -959,26 +969,7 @@ export class BrowserSession {
       if (!own) return true;
       // A beacon reports what the page saw. Refusing it keeps analytics from using up the limit.
       if (request.resourceType() === 'ping') return false;
-      // Orbit cannot tell a change the agent caused from one the page makes by itself, so each
-      // counts, and each is checked against the pause and the limits as it leaves.
-      const state = await this.writeState().catch(() => null);
-      const reason = state
-        ? state.reason
-        : 'Orbit could not check whether changes are allowed. Finish with what you found.';
-      if (reason || this.closed) {
-        this.blockedWrites++;
-        this.budgetReason = reason ?? '';
-        return false;
-      }
-      // Changes this session sent while the check ran count too: nothing awaits from here on.
-      if (this.recentWrites() >= state!.left) {
-        this.blockedWrites++;
-        this.budgetReason = state!.spent;
-        return false;
-      }
-      this.writes++;
-      this.writeTimes.push(Date.now());
-      return true;
+      return this.countWrite();
     }
     if (this.site.writeMode === 'ask' && this.purpose === 'submit' && this.armed) {
       if (!own) return true;
@@ -1002,6 +993,58 @@ export class BrowserSession {
       return true;
     }
     return false;
+  }
+
+  /**
+   * Let one full-control change through and count it. Orbit cannot tell a change the agent
+   * caused from one the page makes by itself, so each counts, and each is checked against the
+   * pause and the limits as it leaves.
+   */
+  private async countWrite() {
+    const state = await this.writeState().catch(() => null);
+    const reason = state
+      ? state.reason
+      : 'Orbit could not check whether changes are allowed. Finish with what you found.';
+    if (reason || this.closed) {
+      this.blockedWrites++;
+      this.budgetReason = reason ?? '';
+      return false;
+    }
+    // Changes this session sent while the check ran count too: nothing awaits from here on.
+    if (this.recentWrites() >= state!.left) {
+      this.blockedWrites++;
+      this.budgetReason = state!.spent;
+      return false;
+    }
+    this.writes++;
+    this.writeTimes.push(Date.now());
+    return true;
+  }
+
+  /**
+   * WebSockets work only where writing is free: during an added site's log-in and in full
+   * control. Orbit cannot tell which message is an approved action, so Ask first has none.
+   */
+  socketMayOpen(url: string) {
+    if (this.closed || this.site.builtIn || this.site.key === OPEN_WEB || this.isOtherSite(url))
+      return false;
+    if (this.logInWrites()) return true;
+    // A socket does not say which tab opened it, so all of them have to be the site's own.
+    return (
+      this.fullControl &&
+      this.context
+        .pages()
+        .map((tab) => tab.url())
+        .every(
+          (tab) =>
+            !/^https?:/.test(tab) || (onRulesDomain(this.site, tab) && !this.onOtherAgentPage(tab)),
+        )
+    );
+  }
+
+  async socketMaySend(url: string) {
+    if (!this.socketMayOpen(url)) return false;
+    return this.logInWrites() || !onRulesDomain(this.site, url) || this.countWrite();
   }
 
   /**

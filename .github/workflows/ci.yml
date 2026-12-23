@@ -161,6 +161,8 @@ jobs:
         run: |
           docker compose up -d --wait rustfs
           bun run storage:setup
+      - name: Install Chromium for browser channel tests
+        run: bunx playwright install --with-deps chromium
       - name: Test queue, sessions, worker and approvals
         run: bun run test:integration
         env:
@@ -170,8 +172,6 @@ jobs:
           ORBIT_ADMIN_EMAIL: admin@example.com
           ORBIT_ADMIN_PASSWORD: test-only-password-123456
           ORBIT_ENCRYPTION_KEY: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-      - name: Install Chromium for browser channel tests
-        run: bunx playwright install --with-deps chromium
       - name: Test browser channels in Chromium
         run: bun run test:browser
         env:

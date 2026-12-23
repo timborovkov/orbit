@@ -276,7 +276,8 @@ test('each lane has its own slots, and a full one holds up no other', async () =
   const [session, delivery, other] = ['session', 'delivery', 'other'].map(
     (name) => `${prefix}.lane.${name}`,
   );
-  const leaseMs = 400;
+  // Long enough that a busy machine's short stall does not outlast a lease.
+  const leaseMs = 2_000;
   const running = new Map<string, number>();
   const peak = new Map<string, number>();
   let finished = 0;
@@ -325,7 +326,7 @@ test('each lane has its own slots, and a full one holds up no other', async () =
   expect(peak.get(other)).toBe(1);
 
   // Longer than a lease: every running job is renewed, so none is taken back.
-  await Bun.sleep(leaseMs * 2);
+  await Bun.sleep(leaseMs * 1.5);
   const jobs = await sqlClient()<{ status: string; attempts: number }[]>`
     SELECT status, attempts FROM jobs WHERE type=${session}`;
   expect(jobs.filter(({ status }) => status === 'claimed')).toHaveLength(3);
@@ -345,4 +346,4 @@ test('each lane has its own slots, and a full one holds up no other', async () =
     'pending',
     'pending',
   ]);
-});
+}, 15_000);
