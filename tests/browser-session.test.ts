@@ -120,8 +120,46 @@ const forumPage = (title: string) => `<!doctype html><title>${title}</title>
 <input aria-label="Reply text" name="text"><button>Reply</button></form>
 <script>document.cookie = 'forum_session=1; path=/; max-age=3600';</script>`;
 
+/** A chat that sends over WebSockets, from the page and from every kind of worker. */
+const socketScript = (from: string) => `
+const socket = new WebSocket('wss://example.com/socket');
+socket.onopen = () => { socket.send('ping'); socket.send('${from}'); };`;
+const workerScript = (from: string) =>
+  `fetch('/alive?from=${from}'); fetch('/vote', { method: 'POST', body: '${from}' }); try { ${socketScript(from)} } catch {}`;
+const chatPage = `<!doctype html><title>Chat</title><iframe src="/chat-frame"></iframe>
+<button onclick="chat()">Send</button><script>
+function chat() { ${socketScript('click')} }
+function workers() {
+  new Worker('/worker.js');
+  new Worker('/module.js?v=1', { type: 'module' });
+  if (self.SharedWorker) new SharedWorker('/shared.js');
+  const blob = URL.createObjectURL(new Blob([${JSON.stringify(
+    workerScript('blob').replaceAll("fetch('/", "fetch('https://example.com/") +
+      "if (self.Worker) new Worker('https://example.com/nested.js');",
+  )}]));
+  new Worker(blob);
+  new Worker(URL.createObjectURL(new Blob([${JSON.stringify(
+    "import 'https://example.com/imported.js?blob';" +
+      workerScript('blob-module').replaceAll("fetch('/", "fetch('https://example.com/"),
+  )}])), { type: 'module' });
+  URL.revokeObjectURL(blob);
+}
+</script>`;
+const scripts: Record<string, string> = {
+  '/worker.js': workerScript('worker'),
+  '/module.js': "import '/imported.js';" + workerScript('module'),
+  '/imported.js': workerScript('imported'),
+  '/shared.js': workerScript('shared'),
+  '/nested.js': workerScript('nested'),
+};
+const socketMessages: string[] = [];
+/** Workers that ran, whether or not they had sockets. */
+const socketAlive = new Set<string>();
+
 const pages: Record<string, Record<string, string>> = {
   'example.com': {
+    '/chat': chatPage,
+    '/chat-frame': `<script>${socketScript('frame')}</script>`,
     '/rejects': '<!doctype html><input type="password" aria-label="Password">',
     '/': forumPage('Forum'),
     '/u/other_agent': forumPage('Another agent'),
@@ -282,8 +320,22 @@ beforeAll(async () => {
       cert: readFileSync(join(certDir, 'cert.pem'), 'utf8'),
       key: readFileSync(join(certDir, 'key.pem'), 'utf8'),
     },
-    async fetch(request) {
+    websocket: {
+      message(_socket, message) {
+        socketMessages.push(String(message));
+      },
+    },
+    async fetch(request, server) {
       const url = new URL(request.url);
+      if (url.pathname === '/socket' && server.upgrade(request, { data: undefined })) return;
+      const script = scripts[url.pathname];
+      if (script) {
+        received.push({ method: 'GET', host: '', path: url.pathname + url.search, body: '' });
+        return new Response(script, {
+          headers: { 'content-type': 'text/javascript', 'access-control-allow-origin': '*' },
+        });
+      }
+      if (url.pathname === '/alive') socketAlive.add(url.searchParams.get('from') ?? '');
       const host = (request.headers.get('host') ?? '').replace(/:\d+$/, '');
       received.push({
         method: request.method,
@@ -368,7 +420,7 @@ async function account(agentId: string, site: 'x' | 'reddit') {
 async function open(
   agentId: string,
   key: string,
-  purpose: 'task' | 'submit',
+  purpose: 'task' | 'submit' | 'login' | 'takeover',
   submission?: Parameters<typeof BrowserSession.open>[0]['submission'],
   mayWrite = true,
 ) {
@@ -1660,6 +1712,104 @@ test('full control only reads while outbound actions are paused or the run may n
     await session.close();
   }
 });
+
+for (const mode of ['read', 'ask', 'full'] as const)
+  test(`WebSockets follow the write rules of a site set to ${mode}`, async () => {
+    const agentId = await agent();
+    await addedSite(agentId, 'example.com', mode);
+    const session = await open(agentId, 'example.com', 'task');
+    try {
+      socketMessages.length = 0;
+      socketAlive.clear();
+      received.length = 0;
+      await session.goto('https://example.com/chat');
+      await session.click(await control(session, 'Send'));
+      await session.page.evaluate('workers()');
+      const all = ['blob', 'blob-module', 'imported', 'module', 'worker'];
+      for (let wait = 0; wait < 50 && socketAlive.size < all.length; wait++) await Bun.sleep(100);
+      await Bun.sleep(500);
+      // Workers run and load data as before, from the address the page gave, but have no sockets.
+      // Shared workers and workers of workers are left out: routing misses what they send.
+      expect([...socketAlive].sort()).toEqual(all);
+      expect(received.some(({ path }) => path === '/module.js?v=1')).toBe(true);
+      const sent = socketMessages.filter((message) => message !== 'ping').sort();
+      expect(sent).toEqual(mode === 'full' ? ['click', 'frame'] : []);
+      // Keeping a connection open is not a change. What workers post counts with the rest.
+      const posted = writes('/vote').length;
+      expect(posted > 0).toBe(mode === 'full');
+      expect(session.takeWrites()).toBe(sent.length + posted);
+      if (mode !== 'full') return;
+      for (let left = 10 - sent.length - posted + 2; left > 0; left--)
+        await session.page.evaluate('chat()');
+      await Bun.sleep(700);
+      const messages = socketMessages.filter((message) => message !== 'ping').length;
+      expect(messages + posted).toBe(10);
+    } finally {
+      await session.close();
+    }
+  }, 30_000);
+
+test('the open web and an approved action have no WebSockets, and a pause stops them', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.org', 'full');
+  const web = await open(agentId, 'web', 'task');
+  try {
+    socketMessages.length = 0;
+    await web.goto('https://example.com/chat');
+    await web.page.evaluate('chat()');
+    await Bun.sleep(300);
+  } finally {
+    await web.close();
+  }
+  const asking = await agent();
+  await addedSite(asking, 'example.com', 'ask');
+  const submit = await open(asking, 'example.com', 'submit');
+  try {
+    await submit.goto('https://example.com/chat');
+    await submit.page.evaluate('chat()');
+    await Bun.sleep(300);
+  } finally {
+    await submit.close();
+  }
+  expect(socketMessages).toEqual([]);
+  const writing = await agent();
+  await addedSite(writing, 'example.com', 'full');
+  const session = await open(writing, 'example.com', 'task');
+  try {
+    await session.goto('https://example.com/');
+    await session.page.evaluate(`new Promise((done) => {
+      window.socket = new WebSocket('wss://example.com/socket');
+      socket.onopen = () => { socket.send('before'); done(); };
+    })`);
+    await Bun.sleep(300);
+    await sql`update agents set lifecycle = 'paused' where id = ${writing}`;
+    await session.page.evaluate(`socket.send('after')`).catch(() => undefined);
+    await Bun.sleep(300);
+    expect(socketMessages).toEqual(['before']);
+  } finally {
+    await session.close();
+  }
+}, 30_000);
+
+test('log-in on an added site and an administrator’s takeover keep their WebSockets', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'read');
+  for (const purpose of ['login', 'takeover'] as const) {
+    const session = await open(agentId, 'example.com', purpose);
+    try {
+      socketMessages.length = 0;
+      await session.goto('https://example.com/');
+      await session.page.evaluate(`(() => {
+        const socket = new WebSocket('wss://example.com/socket');
+        socket.onopen = () => socket.send('${purpose}');
+      })()`);
+      await Bun.sleep(300);
+      expect(socketMessages).toEqual([purpose]);
+    } finally {
+      await session.close();
+    }
+  }
+}, 30_000);
 
 test('ask first sends exactly one write, for the approved page, when Orbit clicks', async () => {
   const agentId = await agent();
