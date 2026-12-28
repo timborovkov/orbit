@@ -32,6 +32,9 @@ const agentSummary = z.object({
   id: z.uuid(),
   name: z.string(),
   lifecycle: z.enum(lifecycleStates),
+  archived: z
+    .boolean()
+    .describe('Stopped and out of the lists. An administrator restores it in Orbit.'),
   mission: z.string(),
 });
 const fieldChange = z.object({ field: z.string(), before: z.string(), after: z.string() });
@@ -148,9 +151,15 @@ export const readOperations = [
     output: z.object({ agents: z.array(agentSummary) }),
     input: z.object({}),
     async handler() {
-      const { team } = await getAgentDirectory();
+      const { team, archived } = await getAgentDirectory();
       return {
-        agents: team.map(({ id, name, lifecycle, mission }) => ({ id, name, lifecycle, mission })),
+        agents: [...team, ...archived].map((agent) => ({
+          id: agent.id,
+          name: agent.name,
+          lifecycle: agent.lifecycle,
+          archived: agent.archived,
+          mission: agent.mission,
+        })),
       };
     },
   }),
@@ -180,6 +189,7 @@ export const readOperations = [
           id: agent.id,
           name: agent.name,
           lifecycle: agent.lifecycle,
+          archived: agent.archivedAt !== null,
           mission: agent.mission,
           createdAt: agent.createdAt,
         },

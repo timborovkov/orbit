@@ -29,14 +29,23 @@ export async function getConsoleHeader() {
         name: agents.name,
         pictureKey: agents.pictureKey,
         lifecycle: agents.lifecycle,
+        archived: sql<boolean>`${agents.archivedAt} IS NOT NULL`,
       })
       .from(agents)
       .orderBy(asc(agents.name), asc(agents.id)),
   ]);
-  return { email, pendingApprovalCount, agents: team };
+  return {
+    email,
+    pendingApprovalCount,
+    agents: team.filter(({ archived }) => !archived),
+    hasAgents: team.length > 0,
+  };
 }
 
-/** Every agent with what it is doing, what waits on the administrator, and the templates. */
+/**
+ * Every agent with what it is doing and what waits on the administrator, the archived ones apart,
+ * and the templates.
+ */
 export async function getAgentDirectory() {
   await requireAdmin();
   const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
@@ -47,6 +56,7 @@ export async function getAgentDirectory() {
         name: agents.name,
         lifecycle: agents.lifecycle,
         mission: agents.mission,
+        archived: sql<boolean>`${agents.archivedAt} IS NOT NULL`,
         pictureKey: agents.pictureKey,
       })
       .from(agents)
@@ -80,29 +90,31 @@ export async function getAgentDirectory() {
   ]);
   const pendingByAgent = new Map(approvals.map((row) => [row.agentId, row.count]));
   const activityByAgent = new Map([...activity].map((row) => [row.agent_id, row]));
+  const everyone = team.map((agent) => {
+    const work = activityByAgent.get(agent.id);
+    return {
+      ...agent,
+      pendingApprovals: pendingByAgent.get(agent.id) ?? 0,
+      recentFailures: Number(work?.recent_failures ?? 0),
+      /** Why its last step failed, until a later one works. */
+      problem: work?.problem ?? null,
+      /** The X account that no longer lets Orbit in. */
+      xReconnect: work?.x_reconnect ?? null,
+      /** X refuses its calls, because the API balance is empty. */
+      xUnpaid: work?.x_unpaid ?? false,
+      /** What it is doing, once it has started. */
+      work: work?.status
+        ? {
+            status: work.status,
+            wakeAt: work.wake_at ? new Date(work.wake_at) : null,
+            wakeReason: work.wake_reason,
+          }
+        : null,
+    };
+  });
   return {
-    team: team.map((agent) => {
-      const work = activityByAgent.get(agent.id);
-      return {
-        ...agent,
-        pendingApprovals: pendingByAgent.get(agent.id) ?? 0,
-        recentFailures: Number(work?.recent_failures ?? 0),
-        /** Why its last step failed, until a later one works. */
-        problem: work?.problem ?? null,
-        /** The X account that no longer lets Orbit in. */
-        xReconnect: work?.x_reconnect ?? null,
-        /** X refuses its calls, because the API balance is empty. */
-        xUnpaid: work?.x_unpaid ?? false,
-        /** What it is doing, once it has started. */
-        work: work?.status
-          ? {
-              status: work.status,
-              wakeAt: work.wake_at ? new Date(work.wake_at) : null,
-              wakeReason: work.wake_reason,
-            }
-          : null,
-      };
-    }),
+    team: everyone.filter(({ archived }) => !archived),
+    archived: everyone.filter(({ archived }) => archived),
     presets: presets.map(({ id, title, config }) => ({
       id,
       title,

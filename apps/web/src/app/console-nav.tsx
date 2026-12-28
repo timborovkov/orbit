@@ -36,6 +36,8 @@ export interface ConsoleNavInput {
   authDisabled: boolean;
   pendingApprovalCount: number;
   agents: { id: string; name: string; pictureKey: string | null; lifecycle: LifecycleState }[];
+  /** Whether there is any agent at all, also when every one is archived. */
+  hasAgents: boolean;
 }
 
 function Brand() {
@@ -73,9 +75,12 @@ function PlaceLink({
 /** Everything the administrator can go to. The same list is the rail and the menu on phones. */
 function Navigation({
   agents,
+  hasAgents,
   pendingApprovalCount,
   onNavigate,
-}: Pick<ConsoleNavInput, 'agents' | 'pendingApprovalCount'> & { onNavigate?: () => void }) {
+}: Pick<ConsoleNavInput, 'agents' | 'hasAgents' | 'pendingApprovalCount'> & {
+  onNavigate?: () => void;
+}) {
   const pathname = usePathname();
   const current = consolePlace(pathname);
   const openId = consoleAgentId(pathname);
@@ -140,7 +145,7 @@ function Navigation({
             <span className="sr-only">, {lifecycleLabels[lifecycle]}</span>
           </Link>
         ))}
-        {agents.length > 0 && (
+        {hasAgents && (
           <PlaceLink
             place="agents"
             href="/agents"
@@ -188,7 +193,11 @@ export function ConsoleNav({ pendingApprovalCount, ...input }: ConsoleNavInput) 
     <>
       <aside className="console-rail">
         <Brand />
-        <Navigation agents={input.agents} pendingApprovalCount={count} />
+        <Navigation
+          agents={input.agents}
+          hasAgents={input.hasAgents}
+          pendingApprovalCount={count}
+        />
         {account}
       </aside>
       <header className="console-bar">
@@ -204,6 +213,7 @@ export function ConsoleNav({ pendingApprovalCount, ...input }: ConsoleNavInput) 
             <div className="sheet-body">
               <Navigation
                 agents={input.agents}
+                hasAgents={input.hasAgents}
                 pendingApprovalCount={count}
                 onNavigate={() => {
                   setMenuOpen(false);

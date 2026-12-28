@@ -68,7 +68,9 @@ export default async function AdminChatPage({
       </Clock>
       {!older && !enabled && (
         <p className="run-notice">
-          {chat.name} is {chat.lifecycle}. Resume it from its status to go on talking.
+          {chat.archivedAt
+            ? `${chat.name} is archived. Restore it to go on talking.`
+            : `${chat.name} is ${chat.lifecycle}. Resume it from its status to go on talking.`}
         </p>
       )}
     </main>

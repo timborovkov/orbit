@@ -35,6 +35,8 @@ export function externalWritesPermitted(lifecycle: LifecycleState): boolean {
   return lifecycle === 'live';
 }
 
-export function shouldCancelPendingJobs(lifecycle: LifecycleState): boolean {
+export function shouldCancelPendingJobs(
+  lifecycle: LifecycleState,
+): lifecycle is 'paused' | 'stopped' {
   return lifecycle === 'stopped' || lifecycle === 'paused';
 }

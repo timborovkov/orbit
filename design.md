@@ -241,6 +241,11 @@ Filters live in the address, and bulk decisions stop at 50.
 where nothing leaves Orbit. There is no wizard: Today carries the setup steps until the agent
 has been tried, showing only the next one open.
 
+An archived agent is stopped and leaves the navigation, Home and the list on All agents, where an
+**Archived** group below keeps it reachable. Its pages stay readable: the header says **Archived**
+in place of the status menu and the ways to talk to it, and a notice carries **Restore**. A restored
+agent stays stopped.
+
 ## Agent pages
 
 The header holds the picture, the name, a status menu, **Try it out** and **Message {name}**. The status menu says in a sentence what each choice does, and is where the agent is started, paused
@@ -260,7 +265,7 @@ route of its own that loads only what it shows.
   which proposes a card with the text before and after.
 - **Abilities**: see below.
 - **Settings**: spending limits, what things cost, model and key, approval rules, memory and
-  versions, one row each.
+  versions, one row each. **Archive** is the last row and asks first.
 
 Word states the same everywhere. Never word an ability as if it ran on a clock: the agent
 decides when work is worth doing.
