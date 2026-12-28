@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { readTextBody } from '@/lib/runtime/read-text-body';
 import { verifyContract } from '@/lib/runtime/treg/catalog';
+import { callFreeFirst, type OnTregCost } from '@/lib/runtime/treg/free-calls';
 import { atPath, storeTregMedia, type TregOutput } from '@/lib/runtime/treg/results';
 import type { TregContract } from '@/lib/treg';
 
@@ -77,33 +78,44 @@ export async function callOperation(
   intentId: string,
   signal: AbortSignal,
   ceiling: number | null,
-  onCost: (charge: string | null, callId: string | null) => Promise<void>,
+  onCost: OnTregCost,
 ): Promise<TregOutput> {
+  let current: TregContract;
   try {
     const invalid = operationInputError(contract, input);
     if (invalid) throw new Error(invalid);
-    await verifyContract(contract, key);
+    current = await verifyContract(contract, key);
   } catch (error) {
     await onCost('0', null);
     throw error;
   }
-  const url = new URL(
-    'https://treg.to/call/' + contract.endpoint + (contract.privateBinding ? contract.path : ''),
-  );
-  for (const [name, value] of Object.entries(input.query ?? {}))
-    url.searchParams.append(name, String(value));
-  const response = await fetch(url, {
-    method: contract.method,
-    redirect: 'error',
-    signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
-    headers: {
-      'X-Treg-Token': key,
-      'Idempotency-Key': intentId,
-      'Content-Type': 'application/json',
-      ...(ceiling === null ? {} : { 'X-Treg-Route-Max-Cost': String(ceiling / 1_000_000) }),
+  const { response, charge } = await callFreeFirst(
+    contract.endpoint,
+    contract.effect === 'lookup' && Boolean(current.free),
+    ceiling,
+    (endpoint, free) => {
+      const url = new URL(
+        'https://treg.to/call/' + endpoint + (contract.privateBinding ? contract.path : ''),
+      );
+      for (const [name, value] of Object.entries(input.query ?? {}))
+        url.searchParams.append(name, String(value));
+      return fetch(url, {
+        method: contract.method,
+        redirect: 'error',
+        signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
+        headers: {
+          'X-Treg-Token': key,
+          'Idempotency-Key': free ? intentId + ':free' : intentId,
+          'Content-Type': 'application/json',
+          ...(free || ceiling === null
+            ? {}
+            : { 'X-Treg-Route-Max-Cost': String(ceiling / 1_000_000) }),
+        },
+        body: input.body === undefined ? undefined : JSON.stringify(input.body),
+      });
     },
-    body: input.body === undefined ? undefined : JSON.stringify(input.body),
-  });
+    onCost,
+  );
   const callId = response.headers.get('X-Treg-Call-Id');
   const pending = response.headers.has('X-Treg-Async') && contract.async;
   const held = response.headers.get('X-Treg-Cost-Micro');
@@ -111,15 +123,7 @@ export async function callOperation(
     pending && held && /^\d+$/.test(held) && Number.isSafeInteger(Number(held))
       ? Number(held)
       : undefined;
-  await onCost(
-    pending
-      ? null
-      : (response.headers.get('X-Treg-Cost-Micro') ??
-          (response.status >= 400 && response.status < 500 && ![409, 410].includes(response.status)
-            ? '0'
-            : null)),
-    callId,
-  );
+  await onCost(pending ? null : charge, callId);
   if (!response.ok) {
     await response.body?.cancel();
     throw new Error('Treg operation failed.');

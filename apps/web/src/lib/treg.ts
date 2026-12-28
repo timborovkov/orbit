@@ -23,6 +23,8 @@ export type TregContract = {
   parameters: Record<string, unknown>;
   effect: 'lookup' | 'write';
   price: string;
+  /** Treg serves it free up to a daily limit. */
+  free?: true;
   async: boolean;
   continuation?: {
     id_from: string;

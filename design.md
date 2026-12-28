@@ -280,8 +280,9 @@ saved choice that the account cannot use now is kept, not shown.
 
 A price is quiet text beside the name, for one use, or the plan or balance that pays. **Free** means
 nothing beyond the AI model. Show no price when Orbit does not know one, so that nothing looks free by
-mistake. When a whole group costs the same, say it once in the group header. All prices, their
-sources and the date they were checked are under **What things cost** on the agent’s Settings.
+mistake. Something free only up to a limit says what pays after it. When a whole group costs the same,
+say it once in the group header. All prices, their sources and the date they were checked are under
+**What things cost** on the agent’s Settings.
 
 When X refuses calls because the API credits ran out, say that before anything else that is missing,
 and link to X’s console.

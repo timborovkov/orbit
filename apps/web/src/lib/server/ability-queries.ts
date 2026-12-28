@@ -41,7 +41,7 @@ export async function listAgentMcpSelections(id: string) {
     .where(eq(agentMcpConnections.agentId, id));
 }
 
-/** Paid lookups: whose key pays, which ones are allowed and what they were used for lately. */
+/** Lookups: whose key pays, which ones are allowed and what they were used for lately. */
 export async function getTregAccess(id: string, enabledTools: string[]) {
   await requireAdmin();
   const [keys, activity, grants] = await Promise.all([

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { readTextBody } from '@/lib/runtime/read-text-body';
+import { callFreeFirst, type OnTregCost } from '@/lib/runtime/treg/free-calls';
 import { isTregOperation, type TregOperation } from '@/lib/treg';
 
 const query = z.string().trim().min(1).max(500);
@@ -50,33 +51,34 @@ export async function callTreg(
   fetchRequest: typeof fetch = fetch,
   usage?: {
     ceiling: number | null;
-    onCost: (charge: string | null, callId: string | null) => Promise<void>;
+    onCost: OnTregCost;
   },
 ) {
   if (!isTregOperation(operation)) throw new Error('Unknown Treg operation.');
   const body = tregInputs[operation].parse(input);
-  const response = await fetchRequest('https://treg.to/call/' + operation, {
-    method: 'POST',
-    headers: {
-      'X-Treg-Token': key,
-      ...(typeof usage?.ceiling === 'number'
-        ? { 'X-Treg-Route-Max-Cost': String(usage.ceiling / 1_000_000) }
-        : {}),
-      'Idempotency-Key': intentId,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(body),
-    redirect: 'error',
-    signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
-  });
+  const { response, charge } = await callFreeFirst(
+    operation,
+    true,
+    usage?.ceiling ?? null,
+    (endpoint, free) =>
+      fetchRequest('https://treg.to/call/' + endpoint, {
+        method: 'POST',
+        headers: {
+          'X-Treg-Token': key,
+          ...(!free && typeof usage?.ceiling === 'number'
+            ? { 'X-Treg-Route-Max-Cost': String(usage.ceiling / 1_000_000) }
+            : {}),
+          'Idempotency-Key': free ? intentId + ':free' : intentId,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(body),
+        redirect: 'error',
+        signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
+      }),
+    usage?.onCost,
+  );
   if (usage && !response.headers.has('X-Treg-Async'))
-    await usage.onCost(
-      response.headers.get('X-Treg-Cost-Micro') ??
-        (response.status >= 400 && response.status < 500 && ![409, 410].includes(response.status)
-          ? '0'
-          : null),
-      response.headers.get('X-Treg-Call-Id'),
-    );
+    await usage.onCost(charge, response.headers.get('X-Treg-Call-Id'));
   if (!response.ok) {
     await response.body?.cancel();
     throw new Error('Treg request failed.');

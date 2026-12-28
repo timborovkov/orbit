@@ -40,7 +40,7 @@ function capsLine({ day, month }: Caps) {
   return caps.length ? caps.join(', ') : 'No limit';
 }
 
-/** Lookups that cost money each time, and what the agent may spend on them. */
+/** Lookups that are free up to a daily limit, and what the agent may spend beyond it. */
 export function LookupsPlace({
   agentId,
   activity,
@@ -76,8 +76,8 @@ export function LookupsPlace({
   return (
     <AbilityPlace
       id="lookups"
-      title="Paid lookups"
-      unused={unused ? 'Company and people data, paid per lookup' : undefined}
+      title="Lookups"
+      unused={unused ? 'Company and people data, with free lookups each day' : undefined}
       panels={['lookups-key']}
       status={
         <>
@@ -218,7 +218,7 @@ function CapsRow({ caps, access }: { caps: Caps; access: FormValues }) {
       label="Spending limit"
       value={capsLine(caps)}
       unset={caps.day === null && caps.month === null}
-      description="For these lookups only. Leave it empty for no limit."
+      description="For lookups beyond the free ones. Leave it empty for no limit, or enter 0 to use only free ones."
       values={access}
       action={saveTregCaps}
     >

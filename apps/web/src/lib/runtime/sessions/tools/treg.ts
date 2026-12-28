@@ -11,6 +11,7 @@ import {
 } from '@/lib/runtime/sessions/types';
 import { agentTregKey, hashContract } from '@/lib/runtime/treg/catalog';
 import { callTreg, tregInputs } from '@/lib/runtime/treg/client';
+import { TregLimitError } from '@/lib/runtime/treg/free-calls';
 import {
   callOperation,
   operationInput,
@@ -35,22 +36,22 @@ async function keyOf(tx: Tx, agentId: string) {
 }
 
 /** What the gateway needs to know about the agent's Treg account. */
-async function readiness(tx: Tx, agentId: string) {
+async function readiness(tx: Tx, agentId: string, free = false) {
   const allowance = await tregAllowance(tx, agentId);
   return {
     tregCredentialReady: Boolean(await keyOf(tx, agentId)),
-    tregBudgetBlocked: allowance === 0,
+    // A reached limit still leaves the free calls.
+    tregBudgetBlocked: !free && allowance === 0,
   };
 }
 
-const ready = (agentId: string) => db().transaction((tx) => readiness(tx, agentId));
-
 /**
- * Reserve, call and settle one paid lookup. A call repeated after a crash is never paid for
+ * Reserve, call and settle one lookup. A call repeated after a crash is never paid for
  * twice: it returns what the first attempt saved, or says that the outcome is unknown.
  */
 async function lookUp(
   { session, intentId, signal }: AuthorizedRun,
+  free: boolean,
   call: (key: string, ceiling: number | null) => Promise<Record<string, unknown>>,
 ): Promise<ToolOutcome> {
   const { agentId } = session;
@@ -62,7 +63,8 @@ async function lookUp(
     ]);
     if (usage) return { usage };
     const key = await keyOf(tx, agentId);
-    if (!key || ceiling === 0) return { error: 'Treg is unavailable or its limit is reached.' };
+    if (!key || (ceiling === 0 && !free))
+      return { error: 'Treg is unavailable or its limit is reached.' };
     await tx
       .insert(tregUsage)
       .values({ intentId, agentId, reservedMicro: ceiling ?? UNLIMITED_RESERVE_MICRO });
@@ -80,7 +82,7 @@ async function lookUp(
   }
   try {
     return { result: await call(reserved.key!, reserved.ceiling!) };
-  } catch {
+  } catch (error) {
     await db()
       .update(tregUsage)
       .set({ status: 'unconfirmed' })
@@ -88,7 +90,10 @@ async function lookUp(
     signal.throwIfAborted();
     return {
       result: {
-        error: 'Treg could not complete the lookup. Check the connection, grant and Treg balance.',
+        error:
+          error instanceof TregLimitError
+            ? error.message
+            : 'Treg could not complete the lookup. Check the connection, grant and Treg balance.',
       },
     };
   }
@@ -97,12 +102,15 @@ async function lookUp(
 const named = (agentId: string, operation: TregOperation) =>
   sessionTool<Record<string, unknown>>({
     name: operation.replaceAll('.', '_'),
-    description: `${tregOperations[operation]} using Treg. Each call is paid for.`,
+    description: `${tregOperations[operation]} using Treg. Free up to a daily limit, then each call is paid for.`,
     effect: 'read',
     input: tregInputs[operation],
-    action: async () => ({ type: operation, ...(await ready(agentId)) }),
+    action: async () => ({
+      type: operation,
+      ...(await db().transaction((tx) => readiness(tx, agentId, true))),
+    }),
     execute: (input, run) =>
-      lookUp(run, async (key, ceiling) => {
+      lookUp(run, true, async (key, ceiling) => {
         const { intentId, signal } = run;
         const found = await callTreg(operation, input, key, intentId, signal, fetch, {
           ceiling,
@@ -177,7 +185,7 @@ function catalogueTools(agentId: string, grants: string[]) {
   const lookup = sessionTool({
     name: 'treg_lookup',
     description:
-      'Call one Treg lookup. Each call is paid for. A slow one returns pending, and its result arrives in your inbox.',
+      'Call one Treg lookup at the price treg_find shows. A slow one returns pending, and its result arrives in your inbox.',
     effect: 'read',
     input: z.object({ id, input: operationInput }),
     action: ({ id, input }) =>
@@ -185,13 +193,13 @@ function catalogueTools(agentId: string, grants: string[]) {
         const contract = await operation(tx, id, 'lookup');
         if (!contract) return unavailable;
         const error = operationInputError(contract, input);
-        return error ? { error } : { type: id, ...(await readiness(tx, agentId)) };
+        return error ? { error } : { type: id, ...(await readiness(tx, agentId, contract.free)) };
       }),
-    execute: ({ id, input }, run) =>
-      lookUp(run, async (key, ceiling) => {
+    execute: async ({ id, input }, run) => {
+      const contract = await db().transaction((tx) => operation(tx, id, 'lookup'));
+      if (!contract) return { result: unavailable };
+      return lookUp(run, Boolean(contract.free), async (key, ceiling) => {
         const { intentId, signal } = run;
-        const contract = await db().transaction((tx) => operation(tx, id, 'lookup'));
-        if (!contract) throw new Error('The operation was withdrawn.');
         const output = await callOperation(
           contract,
           input,
@@ -209,7 +217,8 @@ function catalogueTools(agentId: string, grants: string[]) {
           untrustedResult,
           truncated,
         };
-      }),
+      });
+    },
   });
 
   const write = sessionTool({

@@ -24,7 +24,7 @@ test('grouping keeps every tool once, and one badge covers a group only when all
   const groups = groupTools(ids);
   expect(groups.flatMap(({ tools }) => tools).toSorted()).toEqual(ids.toSorted());
   const shared = Object.fromEntries(groups.map((g) => [g.title, sharedPrice(g.tools)?.label]));
-  expect(shared['Company and people data']).toBe('Treg balance');
+  expect(shared['Company and people data']).toBe('Free each day, then Treg balance');
   expect(shared['In Orbit']).toBe('Free');
   expect(shared.X).toBeUndefined();
   expect(shared.Skills).toBeUndefined();

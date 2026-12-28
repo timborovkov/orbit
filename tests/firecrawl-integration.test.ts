@@ -417,7 +417,7 @@ test('Treg grants are agent-scoped and rechecked on dispatch, separately from ke
   const operation = 'treg.companies.enrich';
   const keys: string[] = [];
   const fetchRequest = ((url: string, init: RequestInit) => {
-    expect(url).toBe('https://treg.to/call/' + operation);
+    expect(url).toBe('https://treg.to/call/' + operation + ':free');
     keys.push(new Headers(init.headers).get('x-treg-token')!);
     return Promise.resolve(Response.json({ output: { name: 'Fixture company' } }));
   }) as typeof fetch;
@@ -455,11 +455,19 @@ test('Treg grants are agent-scoped and rechecked on dispatch, separately from ke
   expect(await lookup()).toHaveProperty('untrustedResult');
   await persistResearchCredential('Treg', actor, scope.agentId, null);
   expect(await lookup()).toHaveProperty('untrustedResult');
+  // A spending limit of nothing leaves the free calls.
+  await sql`update agents set treg_daily_cents = 0 where id = ${scope.agentId}`;
+  expect(await lookup()).toHaveProperty('untrustedResult');
   await persistTregGrants(actor, scope.agentId, []);
   expect(await lookup()).toHaveProperty('error');
   const current = await loadPolicyContext(scope.agentId, actor);
   expect(current?.enabledTools).toEqual([WEB_READ]);
-  expect(keys).toEqual(['fixture-treg-default', 'fixture-treg-agent', 'fixture-treg-default']);
+  expect(keys).toEqual([
+    'fixture-treg-default',
+    'fixture-treg-agent',
+    'fixture-treg-default',
+    'fixture-treg-default',
+  ]);
 });
 
 test('a granted catalog job validates its contract, reserves cost, resumes once and returns its saved result', async () => {
@@ -601,6 +609,60 @@ test('a granted catalog job validates its contract, reserves cost, resumes once 
     const outcomes = await inbox(sql, scope.sessionId, TREG_RESULT_JOB);
     expect(outcomes).toHaveLength(2);
     expect(outcomes[1].body).toContain('unconfirmed');
+  } finally {
+    globalThis.fetch = previous;
+    await sql`delete from treg_operations where contract->>'endpoint'=${endpoint}`;
+  }
+});
+
+test('a catalog lookup that Treg offers free is called free first, then paid within the limit', async () => {
+  const scope = await setup([]);
+  const endpoint = 'fixture.free.' + scope.agentId;
+  const row = {
+    id: endpoint,
+    provider: 'fixture',
+    name: 'Free data',
+    method: 'GET',
+    path: '/free',
+  };
+  let offered = false;
+  let left = 1;
+  const calls: string[] = [];
+  const previous = globalThis.fetch;
+  process.env.TREG_API_KEY = 'fixture-free';
+  const provider = (async (input: string | URL) => {
+    const { pathname } = new URL(String(input));
+    if (pathname.startsWith('/catalog/'))
+      return Response.json({ endpoint: { ...row, ...(offered && { daily_free: { limit: 30 } }) } });
+    calls.push(pathname.replace('/call/' + endpoint, ''));
+    if (pathname.endsWith(':free') && left-- < 1) return new Response('{}', { status: 429 });
+    return Response.json(
+      { answer: 1 },
+      { headers: { 'X-Treg-Cost-Micro': pathname.endsWith(':free') ? '0' : '900' } },
+    );
+  }) as typeof fetch;
+  globalThis.fetch = provider;
+  try {
+    // Granted before Treg made it free, so the stored contract does not say so.
+    await grantTregOperation(actor, {
+      agentId: scope.agentId,
+      revision: 1,
+      source: 'catalog',
+      endpoint,
+      effect: 'lookup',
+      method: 'GET',
+      path: '/free',
+    });
+    offered = true;
+    const [id] = (await loadPolicyContext(scope.agentId, actor))!.enabledTools;
+    for (let n = 0; n < 2; n++)
+      expect(
+        (await act(sql, scope.sessionId, [['treg_lookup', { id, input: {} }]])).results[0],
+      ).toMatchObject({ status: 'completed' });
+    expect(calls).toEqual([':free', ':free', '']);
+    const charges =
+      await sql`select charged_micro from treg_usage where agent_id=${scope.agentId} order by created_at`;
+    expect(charges.map((charge) => charge.charged_micro)).toEqual(['0', '900']);
   } finally {
     globalThis.fetch = previous;
     await sql`delete from treg_operations where contract->>'endpoint'=${endpoint}`;

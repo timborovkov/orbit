@@ -68,7 +68,7 @@ export function ToolPricesRow({ research }: { research: ResearchKeySource }) {
             {pricesCheckedOn}. See the current{' '}
             {priceSources.map(({ name, href }, index) => (
               <span key={href}>
-                {index > 0 && ' and '}
+                {index > 0 && (index === priceSources.length - 1 ? ' and ' : ', ')}
                 <ExternalLink className="person-source-link" href={href}>
                   {name}
                 </ExternalLink>

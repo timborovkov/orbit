@@ -49,6 +49,7 @@ const catalogRow = z.object({
     })
     .nullish(),
   async: z.unknown().optional(),
+  daily_free: z.unknown().optional(),
 });
 async function metadata(path: string, key?: string) {
   const response = await fetch('https://treg.to' + path, {
@@ -76,6 +77,13 @@ function publicContract(
   effect: TregContract['effect'],
 ): TregContract {
   const cost = row.cost;
+  // A free call that finishes later has no settled price to check, so only direct ones count.
+  const free = Boolean(row.daily_free) && !row.async;
+  const price =
+    cost?.note?.slice(0, 500) ||
+    (typeof cost?.usd === 'number'
+      ? '$' + cost.usd + ' per ' + (cost.unit ?? 'call')
+      : 'Variable price');
   return {
     endpoint: row.id,
     title: row.name.slice(0, 250),
@@ -83,11 +91,8 @@ function publicContract(
     kind: row.kind ?? 'data',
     method: row.method,
     path: row.path,
-    price:
-      cost?.note?.slice(0, 500) ||
-      (typeof cost?.usd === 'number'
-        ? '$' + cost.usd + ' per ' + (cost.unit ?? 'call')
-        : 'Variable price'),
+    price: free ? 'Lookups are free up to a daily limit, then: ' + price : price,
+    ...(free ? { free } : {}),
     async: Boolean(row.async),
     ...(row.async && continuation.safeParse(row.async).success
       ? { continuation: continuation.parse(row.async) }
@@ -144,7 +149,7 @@ export function hashContract(value: unknown): string {
   return createHash('sha256').update(canonical).digest('hex');
 }
 export function capabilityFor(contract: TregContract) {
-  const { title, price, ...bound } = contract;
+  const { title, price, free, ...bound } = contract;
   return 'treg.' + contract.effect + '.' + hashContract(bound).slice(0, 32);
 }
 export async function bindTeamTool(
@@ -173,12 +178,14 @@ export async function bindTeamTool(
     privateBinding: hashContract([key, row.id, row.base_url]),
   };
 }
+/** The operation as Treg offers it now, once it is known to be the one that was granted. */
 export async function verifyContract(contract: TregContract, key: string) {
   const current = contract.privateBinding
     ? await bindTeamTool(key, contract.endpoint, contract.path, contract.method, contract.effect)
     : await getCatalogOperation(contract.endpoint, contract.effect);
   if (capabilityFor(current) !== capabilityFor(contract))
     throw new Error(
-      'The Treg operation changed. Remove it under Paid lookups on Abilities and add it again.',
+      'The Treg operation changed. Remove it under Lookups on Abilities and add it again.',
     );
+  return current;
 }
