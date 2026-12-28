@@ -1,7 +1,16 @@
 import { eq, sql } from 'drizzle-orm';
 
 import { type Db, db, type Tx } from '@/lib/db';
+import { agentTregKey } from '@/lib/runtime/treg/catalog';
 import { agents, tregUsage } from '@/lib/schema';
+
+/** Reserved for one call when the agent has no Treg limit, until the real charge is known. */
+const UNLIMITED_RESERVE_MICRO = 1_000_000;
+
+export async function tregKeyOf(store: Db | Tx, agentId: string) {
+  // A key that cannot be decrypted counts as missing.
+  return await agentTregKey(store, agentId).catch(() => undefined);
+}
 
 // Caller holds the agent lock through admission and reservation.
 export async function tregAllowance(tx: Tx, agentId: string, exceptIntent?: string) {
@@ -23,6 +32,34 @@ export async function tregAllowance(tx: Tx, agentId: string, exceptIntent?: stri
       agent.month === null ? Infinity : agent.month * 10000 - Number(usage?.month),
     ),
   );
+}
+/** Hold money for one call. `earlier` is the call this action already made, before a crash. */
+export async function reserveTregCall(agentId: string, intentId: string, free: boolean) {
+  return await db().transaction(async (tx) => {
+    // The first takes the agent's lock, and a transaction runs its queries in this order.
+    const [ceiling, [earlier]] = await Promise.all([
+      tregAllowance(tx, agentId),
+      tx.select().from(tregUsage).where(eq(tregUsage.intentId, intentId)),
+    ]);
+    if (earlier) return { earlier };
+    const key = await tregKeyOf(tx, agentId);
+    if (!key || (ceiling === 0 && !free)) return {};
+    await tx
+      .insert(tregUsage)
+      .values({ intentId, agentId, reservedMicro: ceiling ?? UNLIMITED_RESERVE_MICRO });
+    return { held: { key, ceiling } };
+  });
+}
+
+export async function finishTregCall(
+  intentId: string,
+  status: 'completed' | 'unconfirmed',
+  excerpt?: string,
+) {
+  await db()
+    .update(tregUsage)
+    .set({ status, excerpt: excerpt?.slice(0, 2000) })
+    .where(eq(tregUsage.intentId, intentId));
 }
 export async function settleTreg(
   intentId: string,

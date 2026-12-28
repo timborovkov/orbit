@@ -14,6 +14,7 @@ import { Field, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import type { FormValues } from '@/lib/form-values';
 import type { assignedCatalog, recentTregActivity } from '@/lib/server/treg-catalog';
+import { startingTools } from '@/lib/starting-tools';
 import { sharedPrice } from '@/lib/tool-prices';
 import { isTregOperation, type TregKeySource, tregOperations } from '@/lib/treg';
 
@@ -218,7 +219,7 @@ function CapsRow({ caps, access }: { caps: Caps; access: FormValues }) {
       label="Spending limit"
       value={capsLine(caps)}
       unset={caps.day === null && caps.month === null}
-      description="For lookups beyond the free ones. Leave it empty for no limit, or enter 0 to use only free ones."
+      description="For what Treg charges beyond its free calls, web searches and page reads included. Leave it empty for no limit, or enter 0 to use only free calls."
       values={access}
       action={saveTregCaps}
     >
@@ -264,9 +265,7 @@ function RecentRow({ agentId, activity }: { agentId: string; activity: Activity 
         {activity.map((call) => (
           <li key={call.id}>
             <p>
-              <strong>
-                {isTregOperation(call.operation) ? tregOperations[call.operation] : call.operation}
-              </strong>{' '}
+              <strong>{startingTools[call.operation] ?? call.operation}</strong>{' '}
               <span className="muted">
                 {call.status} ·{' '}
                 {call.charged === null

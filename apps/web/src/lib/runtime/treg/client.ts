@@ -8,7 +8,6 @@ const query = z.string().trim().min(1).max(500);
 const search = z.object({ q: query, limit: z.number().int().positive().optional() });
 
 export const tregInputs = {
-  'treg.web.search': search.extend({ contents: z.boolean().optional() }),
   'treg.google.serp.organic': search.extend({
     country: z.string().length(2).optional(),
     language: query.optional(),
@@ -42,26 +41,27 @@ export const tregInputs = {
   'treg.people.email.verify': z.object({ email: z.email().max(254) }),
 } satisfies Record<TregOperation, z.ZodType>;
 
-export async function callTreg(
-  operation: TregOperation,
-  input: unknown,
+export type TregUsage = { ceiling: number | null; onCost: OnTregCost };
+
+/** Treg looked, and what was asked for does not exist. */
+export class TregNotFoundError extends Error {}
+
+/** Calls one endpoint that Treg also offers free, and returns its `output` as JSON text. */
+export async function callTregEndpoint(
+  endpoint: string,
+  body: unknown,
   key: string,
   intentId: string,
   signal: AbortSignal,
   fetchRequest: typeof fetch = fetch,
-  usage?: {
-    ceiling: number | null;
-    onCost: OnTregCost;
-  },
+  usage?: TregUsage,
 ) {
-  if (!isTregOperation(operation)) throw new Error('Unknown Treg operation.');
-  const body = tregInputs[operation].parse(input);
   const { response, charge } = await callFreeFirst(
-    operation,
+    endpoint,
     true,
     usage?.ceiling ?? null,
-    (endpoint, free) =>
-      fetchRequest('https://treg.to/call/' + endpoint, {
+    (id, free) =>
+      fetchRequest('https://treg.to/call/' + id, {
         method: 'POST',
         headers: {
           'X-Treg-Token': key,
@@ -81,13 +81,29 @@ export async function callTreg(
     await usage.onCost(charge, response.headers.get('X-Treg-Call-Id'));
   if (!response.ok) {
     await response.body?.cancel();
+    if (response.headers.get('X-Treg-Error-Code') === 'route_not_found')
+      throw new TregNotFoundError('Treg found nothing there.');
     throw new Error('Treg request failed.');
   }
   const payload = z
     .object({ output: z.json().nonoptional() })
     .parse(JSON.parse(await readTextBody(response.body, 2_000_000, 'Treg response')));
-  const text = JSON.stringify(payload.output)
+  return JSON.stringify(payload.output)
     .replaceAll(JSON.stringify(key).slice(1, -1), '[redacted]')
     .replaceAll(encodeURIComponent(key), '[redacted]');
+}
+
+export async function callTreg(
+  operation: TregOperation,
+  input: unknown,
+  key: string,
+  intentId: string,
+  signal: AbortSignal,
+  fetchRequest: typeof fetch = fetch,
+  usage?: TregUsage,
+) {
+  if (!isTregOperation(operation)) throw new Error('Unknown Treg operation.');
+  const body = tregInputs[operation].parse(input);
+  const text = await callTregEndpoint(operation, body, key, intentId, signal, fetchRequest, usage);
   return { untrustedResult: text.slice(0, 16_000), truncated: text.length > 16_000 };
 }

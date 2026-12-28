@@ -9,7 +9,7 @@ import {
   type ToolOutcome,
   type ToolSource,
 } from '@/lib/runtime/sessions/types';
-import { agentTregKey, hashContract } from '@/lib/runtime/treg/catalog';
+import { hashContract } from '@/lib/runtime/treg/catalog';
 import { callTreg, tregInputs } from '@/lib/runtime/treg/client';
 import { TregLimitError } from '@/lib/runtime/treg/free-calls';
 import {
@@ -18,7 +18,13 @@ import {
   operationInputError,
 } from '@/lib/runtime/treg/operation-call';
 import { saveTregResult } from '@/lib/runtime/treg/results';
-import { settleTreg, tregAllowance } from '@/lib/runtime/treg/usage';
+import {
+  finishTregCall,
+  reserveTregCall,
+  settleTreg,
+  tregAllowance,
+  tregKeyOf,
+} from '@/lib/runtime/treg/usage';
 import { actionIntents, tregCatalog, tregUsage } from '@/lib/schema';
 import {
   isCatalogCapability,
@@ -27,19 +33,11 @@ import {
   tregOperations,
 } from '@/lib/treg';
 
-/** Reserved for one call when the agent has no Treg limit, until the real charge is known. */
-const UNLIMITED_RESERVE_MICRO = 1_000_000;
-
-async function keyOf(tx: Tx, agentId: string) {
-  // A key that cannot be decrypted counts as missing.
-  return await agentTregKey(tx, agentId).catch(() => undefined);
-}
-
 /** What the gateway needs to know about the agent's Treg account. */
 async function readiness(tx: Tx, agentId: string, free = false) {
   const allowance = await tregAllowance(tx, agentId);
   return {
-    tregCredentialReady: Boolean(await keyOf(tx, agentId)),
+    tregCredentialReady: Boolean(await tregKeyOf(tx, agentId)),
     // A reached limit still leaves the free calls.
     tregBudgetBlocked: !free && allowance === 0,
   };
@@ -55,24 +53,9 @@ async function lookUp(
   call: (key: string, ceiling: number | null) => Promise<Record<string, unknown>>,
 ): Promise<ToolOutcome> {
   const { agentId } = session;
-  const reserved = await db().transaction(async (tx) => {
-    // The first takes the agent's lock, and a transaction runs its queries in this order.
-    const [ceiling, [usage]] = await Promise.all([
-      tregAllowance(tx, agentId),
-      tx.select().from(tregUsage).where(eq(tregUsage.intentId, intentId)),
-    ]);
-    if (usage) return { usage };
-    const key = await keyOf(tx, agentId);
-    if (!key || (ceiling === 0 && !free))
-      return { error: 'Treg is unavailable or its limit is reached.' };
-    await tx
-      .insert(tregUsage)
-      .values({ intentId, agentId, reservedMicro: ceiling ?? UNLIMITED_RESERVE_MICRO });
-    return { key, ceiling };
-  });
-  if (reserved.error) return { result: { error: reserved.error } };
-  if (reserved.usage) {
-    const { status, excerpt } = reserved.usage;
+  const { earlier, held } = await reserveTregCall(agentId, intentId, free);
+  if (earlier) {
+    const { status, excerpt } = earlier;
     return {
       result:
         status === 'submitted'
@@ -80,13 +63,11 @@ async function lookUp(
           : { status, actionId: intentId, untrustedResult: excerpt ?? '' },
     };
   }
+  if (!held) return { result: { error: 'Treg is unavailable or its limit is reached.' } };
   try {
-    return { result: await call(reserved.key!, reserved.ceiling!) };
+    return { result: await call(held.key, held.ceiling) };
   } catch (error) {
-    await db()
-      .update(tregUsage)
-      .set({ status: 'unconfirmed' })
-      .where(eq(tregUsage.intentId, intentId));
+    await finishTregCall(intentId, 'unconfirmed');
     signal.throwIfAborted();
     return {
       result: {
@@ -116,10 +97,7 @@ const named = (agentId: string, operation: TregOperation) =>
           ceiling,
           onCost: (charge, id) => settleTreg(intentId, charge, id),
         });
-        await db()
-          .update(tregUsage)
-          .set({ status: 'completed', excerpt: found.untrustedResult.slice(0, 2000) })
-          .where(eq(tregUsage.intentId, intentId));
+        await finishTregCall(intentId, 'completed', found.untrustedResult);
         return found;
       }),
   });
@@ -132,7 +110,7 @@ async function available(store: Tx, agentId: string, grants: string[]) {
     .where(inArray(tregCatalog.id, grants))
     .orderBy(tregCatalog.id);
   if (!rows.some(({ contract }) => contract.privateBinding)) return rows;
-  const key = await keyOf(store, agentId);
+  const key = await tregKeyOf(store, agentId);
   return rows.filter(
     ({ contract }) =>
       !contract.privateBinding || (key && hashContract(key) === contract.credentialBinding),

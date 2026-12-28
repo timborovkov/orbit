@@ -247,13 +247,14 @@ test('the consent rule for X replies survives a change to the others', async () 
 test('paid lookups and their limits are saved apart, in dollars', async () => {
   const revision = async () => String((await stored()).agent.tool_access_revision);
   expect(
-    (await saveTregAccess(form({ revision: await revision(), tools: ['treg.web.search'] }))).error,
+    (await saveTregAccess(form({ revision: await revision(), tools: ['treg.people.search'] })))
+      .error,
   ).toBeUndefined();
   expect(
     (await saveTregCaps(form({ revision: await revision(), day: '2.50', month: '' }))).error,
   ).toBeUndefined();
   const { agent, tools } = await stored();
   expect(agent).toMatchObject({ treg_daily_cents: 250, treg_monthly_cents: null });
-  expect(tools).toEqual([...otherTools, 'treg.web.search'].toSorted());
+  expect(tools).toEqual([...otherTools, 'treg.people.search'].toSorted());
   expect((await saveTregAccess(form({ revision: '9999', tools: [] }))).error).toBeDefined();
 });

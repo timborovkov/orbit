@@ -221,7 +221,12 @@ Resend, so only such a check proves real delivery.
 To stop email in an incident, disable webhook delivery in Resend first, then pause the
 agents that use it.
 
-## Firecrawl web research
+## Web research
+
+With a Treg key (`TREG_API_KEY` on web and worker, or one saved for the agent), searches
+and page reads go to Treg first and Firecrawl is the backup. That includes a Firecrawl
+Local deployment: leave Treg unset to keep queries on your own server. Crawls, and pages
+added to Knowledge by link, always use Firecrawl.
 
 `FIRECRAWL_API_ORIGIN` is optional and defaults to `https://api.firecrawl.dev`.
 For Firecrawl Local or another custom endpoint, set it to the same trusted

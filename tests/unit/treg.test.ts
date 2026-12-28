@@ -45,7 +45,7 @@ test('rejects unknown capabilities, invalid keys and oversized or malformed prov
   ]) {
     await expect(
       callTreg(
-        'treg.web.search',
+        'treg.people.search',
         { q: 'example' },
         'test-key',
         'intent',

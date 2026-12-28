@@ -28,7 +28,7 @@ const connections: Record<ResearchKeySource, { status: string; detail: string }>
   keyless: { status: 'Connected', detail: 'Your own Firecrawl server needs no key.' },
   missing: {
     status: 'Not connected',
-    detail: 'Web research needs a key from your Firecrawl account.',
+    detail: 'Web research needs a Firecrawl key here, or a Treg key under Lookups.',
   },
 };
 
@@ -37,6 +37,31 @@ const summary = (items: string[], none: string) =>
     ? `${plainTextSnippet(items[0], 60)}${items.length > 1 ? ` and ${items.length - 1} more` : ''}`
     : none;
 
+/** Treg answers searches and page reads. Firecrawl backs it up and reads whole sites. */
+function accountOf(keySource: ResearchKeySource, treg: boolean) {
+  const missing = keySource === 'missing';
+  if (!treg)
+    return { ...connections[keySource], label: missing ? 'Connect' : 'Key', problem: missing };
+  return {
+    status: missing ? 'Connected through Treg' : 'Connected through Treg, then Firecrawl',
+    detail: 'Reads whole sites, and is the backup when Treg cannot search or read a page.',
+    label: missing ? 'Add Firecrawl' : 'Key',
+    problem: false,
+  };
+}
+
+/** What stops the agent from reading whole sites, if it may. */
+function crawlObstacle({
+  tools,
+  scopes,
+  keySource,
+  treg,
+}: Pick<Parameters<typeof ResearchPlace>[0], 'tools' | 'scopes' | 'keySource' | 'treg'>) {
+  if (!tools.includes(WEB_CRAWL)) return undefined;
+  if (treg && keySource === 'missing') return 'Needs a Firecrawl key';
+  return scopes.length ? undefined : 'Needs the sites it may read';
+}
+
 /** What the agent may look up on the public web. */
 export function ResearchPlace({
   agentId,
@@ -44,14 +69,18 @@ export function ResearchPlace({
   scopes,
   seeds,
   keySource,
+  treg,
 }: {
   agentId: string;
   tools: WebTool[];
   scopes: string[];
   seeds: WebResearchSeeds;
   keySource: ResearchKeySource;
+  /** Treg answers searches and page reads first, and Firecrawl is the backup. */
+  treg: boolean;
 }) {
-  const missing = keySource === 'missing';
+  const account = accountOf(keySource, treg);
+  const crawlBlock = crawlObstacle({ tools, scopes, keySource, treg });
   const unused =
     !tools.length &&
     !scopes.length &&
@@ -64,7 +93,7 @@ export function ResearchPlace({
   ];
   const row = (tool: WebTool) => ({
     id: tool,
-    price: toolPrice(tool, keySource),
+    price: toolPrice(tool, { keySource, treg }),
     choice: {
       value: String(tools.includes(tool)),
       options: [
@@ -84,16 +113,16 @@ export function ResearchPlace({
       unused={unused ? 'Search the web and read pages while it works' : undefined}
       panels={[WEB_SEARCH, WEB_READ, WEB_CRAWL, 'research-key']}
       status={
-        <span data-problem={(missing && tools.length > 0) || undefined}>
-          {connections[keySource].status}
+        <span data-problem={(account.problem && tools.length > 0) || undefined}>
+          {account.status}
         </span>
       }
       action={
         <AccountPanel
           id="research-key"
-          label={missing ? 'Connect' : 'Key'}
+          label={account.label}
           title="Firecrawl key"
-          description={connections[keySource].detail}
+          description={account.detail}
         >
           <AccessCredentialForms
             agentId={agentId}
@@ -158,8 +187,8 @@ export function ResearchPlace({
         {...row(WEB_CRAWL)}
         title="Read a whole site"
         description="Follows links and reads many pages, only on the sites you list."
-        line={noSites ? 'Needs the sites it may read' : undefined}
-        problem={noSites}
+        line={crawlBlock}
+        problem={Boolean(crawlBlock)}
       >
         <div className="group-surface">
           <EditRow

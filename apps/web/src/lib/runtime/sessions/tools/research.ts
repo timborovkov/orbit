@@ -13,6 +13,8 @@ import {
   type ResearchPage,
 } from '@/lib/runtime/research/firecrawl';
 import { parseWebResearchSeeds, webResearchSeedGuidance } from '@/lib/runtime/research/seeds';
+import { DEFAULT_FIRECRAWL_ORIGIN } from '@/lib/runtime/research/settings';
+import { tregWebClient } from '@/lib/runtime/research/treg';
 import { isPublicPage, publicPageUrl } from '@/lib/runtime/research/urls';
 import {
   type AuthorizedRun,
@@ -21,22 +23,67 @@ import {
   type ToolOutcome,
   type ToolSource,
 } from '@/lib/runtime/sessions/types';
+import { TregNotFoundError } from '@/lib/runtime/treg/client';
+import { TregLimitError } from '@/lib/runtime/treg/free-calls';
+import { finishTregCall, reserveTregCall, settleTreg } from '@/lib/runtime/treg/usage';
 import { webCitations } from '@/lib/schema';
 
 const PAGE_CHARS = 15_000;
 const url = z.string().trim().min(1).max(2048);
 
+type WebClient = Pick<ReturnType<typeof firecrawlClient>, 'search' | 'read'>;
+type Find = (client: WebClient) => Promise<ResearchPage[] | string>;
+
+/** Undefined when the agent has no Treg key. A failure leaves the work to Firecrawl. */
+async function fromTreg({ session, intentId, signal }: AuthorizedRun, find: Find) {
+  const { earlier, held } = await reserveTregCall(session.agentId, intentId, true);
+  // A crash lost the answer of a call that may have been paid for, so it is not made again.
+  if (earlier) return { failure: 'This lookup was interrupted. Try again.' };
+  if (!held) return undefined;
+  const usage = {
+    ceiling: held.ceiling,
+    onCost: (charge: string | null, id: string | null) => settleTreg(intentId, charge, id),
+  };
+  try {
+    const found = await find(tregWebClient(held.key, intentId, usage));
+    await finishTregCall(
+      intentId,
+      'completed',
+      typeof found === 'string' ? found : found.map(({ url }) => url).join('\n'),
+    );
+    return { found };
+  } catch (error) {
+    await finishTregCall(intentId, 'unconfirmed');
+    signal.throwIfAborted();
+    if (error instanceof TregNotFoundError) return { found: 'This page does not exist.' };
+    return {
+      failure:
+        error instanceof TregLimitError ? error.message : 'Treg could not complete this lookup.',
+    };
+  }
+}
+
+async function findOnline(run: AuthorizedRun, find: Find) {
+  const treg = await fromTreg(run, find);
+  if (treg?.found) return treg.found;
+  const config = await loadFirecrawlConfig(run.session.agentId);
+  if (treg?.failure && !config.key && config.origin === DEFAULT_FIRECRAWL_ORIGIN)
+    return treg.failure;
+  return await find(firecrawlClient(config));
+}
+
 /** Fetch once and save the sources. A call repeated after a crash returns what it saved. */
 async function lookUp(
-  { session, intentId }: AuthorizedRun,
+  run: AuthorizedRun,
   tool: typeof WEB_SEARCH | typeof WEB_READ,
-  find: (client: ReturnType<typeof firecrawlClient>) => Promise<ResearchPage[] | string>,
+  find: Find,
 ): Promise<ToolOutcome> {
+  const { session, intentId } = run;
   const owner = { agentId: session.agentId, sessionId: session.id, intentId, tool };
   let saved = await webCitationsForTool(owner);
   if (!saved.length) {
     try {
-      const pages = await find(firecrawlClient(await loadFirecrawlConfig(session.agentId)));
+      const pages = await findOnline(run, find);
       if (typeof pages === 'string') return { result: { error: pages } };
       await db().transaction((tx) => saveWebCitations(tx, owner, pages));
     } catch (error) {
@@ -85,17 +132,18 @@ const read = sessionTool({
   effect: 'read',
   input: z.object({ url }),
   action: () => ({ type: WEB_READ }),
-  execute: ({ url }, run) =>
-    lookUp(run, WEB_READ, async (client) => {
-      const target = publicPageUrl(url);
-      if (!target || !(await isPublicPage(target, run.signal)))
-        return 'Enter a public HTTP(S) page URL.';
+  execute: async ({ url }, run) => {
+    const target = publicPageUrl(url);
+    if (!target || !(await isPublicPage(target, run.signal)))
+      return { result: { error: 'Enter a public HTTP(S) page URL.' } };
+    return await lookUp(run, WEB_READ, async (client) => {
       const page = await client.read(target, run.signal);
       const final = publicPageUrl(page.url);
       return final && (await isPublicPage(final, run.signal))
         ? [page]
         : 'The page redirected to an unavailable public URL.';
-    }),
+    });
+  },
 });
 
 const crawl = (guidance: string) =>

@@ -10,9 +10,9 @@ test('every tool and routine an administrator can turn on shows what it costs', 
 });
 
 test('web research is free only on the administrator’s own Firecrawl server', () => {
-  expect(toolPrice('web.read', 'keyless')?.free).toBe(true);
-  expect(toolPrice('web.read', 'agent')?.free).toBeUndefined();
-  expect(toolPrice('x.post', 'keyless')?.free).toBeUndefined();
+  expect(toolPrice('web.read', { keySource: 'keyless', treg: false })?.free).toBe(true);
+  expect(toolPrice('web.read', { keySource: 'agent', treg: false })?.free).toBeUndefined();
+  expect(toolPrice('x.post', { keySource: 'keyless', treg: false })?.free).toBeUndefined();
 });
 
 test('a tool Orbit has no price for shows none instead of looking free', () => {

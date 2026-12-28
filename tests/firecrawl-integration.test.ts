@@ -13,6 +13,7 @@ import { CHANNEL_OUTBOUND_JOB } from '@/lib/runtime/outbound/types';
 import { loadFirecrawlConfig } from '@/lib/runtime/research/connection';
 import { processWebCrawl, reconcileDeadWebCrawls } from '@/lib/runtime/research/crawls';
 import { loadSession } from '@/lib/runtime/sessions/store';
+import { researchTools } from '@/lib/runtime/sessions/tools/research';
 import { tregTools } from '@/lib/runtime/sessions/tools/treg';
 import type { AuthorizedRun, SessionTool, ToolContext } from '@/lib/runtime/sessions/types';
 import {
@@ -47,6 +48,7 @@ process.env.DATABASE_URL =
   'postgres://orbit:orbit_dev@127.0.0.1:5432/orbit_test';
 process.env.FIRECRAWL_API_ORIGIN = testOrigin;
 process.env.FIRECRAWL_API_KEY = '';
+process.env.TREG_API_KEY = '';
 process.env.ORBIT_ENCRYPTION_KEY = 'b'.repeat(64);
 process.env.OPENROUTER_API_KEY = 'fixture-key';
 
@@ -409,6 +411,92 @@ test('caps distinct crawl citations across repeated and reordered provider polls
     'https://1.1.1.1/docs/first',
     'https://1.1.1.1/docs/second',
   ]);
+});
+
+test('searches and page reads go to Treg first and fall back to Firecrawl', async () => {
+  const scope = await setup([WEB_SEARCH, WEB_READ]);
+  const page = 'https://1.1.1.1/docs';
+  let treg: (path: string) => Response;
+  const calls: string[] = [];
+  const firecrawl = mockProvider(calls, 'complete');
+  const provider = (async (input: string | URL, init: RequestInit) => {
+    const url = new URL(String(input));
+    if (url.origin !== 'https://treg.to') return firecrawl(url, init);
+    calls.push(url.pathname.replace('/call/', ''));
+    return treg(url.pathname);
+  }) as typeof fetch;
+  const run = async (call: Call) => {
+    calls.length = 0;
+    const { results } = await use(scope, provider, call);
+    return { result: results[0], calls: [...calls] };
+  };
+  const read: Call = ['web_read', { url: page }];
+  process.env.TREG_API_KEY = 'fixture-treg-web';
+  try {
+    treg = (path) =>
+      Response.json({
+        output: path.includes('search')
+          ? { results: [{ title: 'Hit', url: page, snippet: 'From Treg' }] }
+          : { pages: [{ markdown: 'Read by Treg' }] },
+      });
+    expect(await run(['web_search', { query: 'public documentation' }])).toMatchObject({
+      result: { untrustedResults: [{ url: page, excerpt: 'From Treg' }] },
+      calls: ['treg.web.search:free'],
+    });
+    expect(await run(read)).toMatchObject({
+      result: { untrustedResults: [{ url: page, content: 'Read by Treg' }] },
+      calls: ['treg.web.extract:free'],
+    });
+    const usage =
+      await sql`select result_status, charged_micro from treg_usage where agent_id = ${scope.agentId}`;
+    expect([...usage]).toEqual([
+      { result_status: 'completed', charged_micro: '0' },
+      { result_status: 'completed', charged_micro: '0' },
+    ]);
+
+    // A call whose answer a crash lost is not made at Treg again.
+    const [{ intentId }] = await sql<{ intentId: string }[]>`
+      select intent_id as "intentId" from web_citations
+      where agent_id = ${scope.agentId} and tool = ${WEB_READ}`;
+    await sql`delete from web_citations where intent_id = ${intentId}`;
+    const { session } = await loadSession(scope.sessionId);
+    const context = { session, agent: { id: scope.agentId, enabledTools: [WEB_READ] } };
+    const [tool] = (await researchTools(context as unknown as ToolContext)) as SessionTool[];
+    if (tool.effect !== 'read') throw new Error('Expected a lookup');
+    calls.length = 0;
+    const repeat = { session, signal, intentId } as AuthorizedRun;
+    await withProvider(provider, () => tool.execute({ url: page }, repeat));
+    expect(calls).toEqual(['POST /v2/scrape']);
+
+    treg = () => new Response(null, { status: 502 });
+    expect(await run(read)).toMatchObject({
+      result: { untrustedResults: [{ content: 'Documentation for a public topic.' }] },
+      calls: ['treg.web.extract:free', 'POST /v2/scrape'],
+    });
+
+    // Without money to spend, the paid endpoint is never tried.
+    treg = () => new Response('{}', { status: 429 });
+    await sql`update agents set treg_daily_cents = 0 where id = ${scope.agentId}`;
+    expect((await run(read)).calls).toEqual(['treg.web.extract:free', 'POST /v2/scrape']);
+
+    // With no Firecrawl to turn to, the agent hears why Treg could not help.
+    process.env.FIRECRAWL_API_ORIGIN = '';
+    expect(await run(read)).toMatchObject({
+      result: { error: expect.stringContaining('no free calls left') },
+      calls: ['treg.web.extract:free'],
+    });
+    process.env.FIRECRAWL_API_ORIGIN = testOrigin;
+
+    treg = () =>
+      new Response('{}', { status: 404, headers: { 'X-Treg-Error-Code': 'route_not_found' } });
+    expect(await run(read)).toMatchObject({
+      result: { error: 'This page does not exist.' },
+      calls: ['treg.web.extract:free'],
+    });
+  } finally {
+    process.env.FIRECRAWL_API_ORIGIN = testOrigin;
+    process.env.TREG_API_KEY = '';
+  }
 });
 
 test('Treg grants are agent-scoped and rechecked on dispatch, separately from key selection', async () => {

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { decryptSecret } from '@/lib/runtime/secrets';
+import type { TregKeySource } from '@/lib/treg';
 
 export const tregKeySchema = z
   .string()
@@ -14,6 +15,11 @@ export function environmentTregKey(value: string | undefined) {
   const key = tregKeySchema.safeParse(value);
   if (!key.success) throw new Error('TREG_API_KEY must be a valid team token.');
   return key.data;
+}
+
+export function tregKeySource(hasOverride: boolean): TregKeySource {
+  if (hasOverride) return 'agent';
+  return environmentTregKey(process.env.TREG_API_KEY) ? 'environment' : 'missing';
 }
 
 export function tregCredentialSubject(agentId: string) {
