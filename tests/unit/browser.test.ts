@@ -290,6 +290,20 @@ test('an added site counts as signed in only without a log-in offer, or with the
   ).toBe(false);
 });
 
+test('an embedded frame never counts as the page’s signed-in account', () => {
+  const page = {
+    url: 'https://x.com/home',
+    title: 'X',
+    text: '',
+    posts: [],
+    challenge: false,
+  };
+  const marker = { ref: 1, role: 'link', label: 'Profile', testId: 'AppTabBar_Profile_Link' };
+  const x = builtInSiteRules('x');
+  expect(looksLoggedIn(x, { ...page, elements: [marker] })).toBe(true);
+  expect(looksLoggedIn(x, { ...page, elements: [{ ...marker, embedded: true }] })).toBe(false);
+});
+
 test('X counts as signed in by its markers, or by its session cookie without a log-in offer', () => {
   const x = builtInSiteRules('x');
   const page = (label: string, hasSession: boolean, testId?: string) => ({

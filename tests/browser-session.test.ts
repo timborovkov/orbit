@@ -9,7 +9,7 @@ import postgres from 'postgres';
 import { planBrowserSubmit } from '@/lib/browser/submit';
 import { budgetDefaults, BudgetError } from '@/lib/budgets';
 import { reserveRequestQuota } from '@/lib/policy/gateway';
-import { runBrowserAgent } from '@/lib/runtime/browser/agent';
+import { describeObservation, runBrowserAgent } from '@/lib/runtime/browser/agent';
 import { browserBudget } from '@/lib/runtime/browser/budget';
 import { startEgressProxy } from '@/lib/runtime/browser/egress';
 import { handleBrowserLiveRequest, stopAllTakeovers } from '@/lib/runtime/browser/live';
@@ -173,6 +173,27 @@ const pages: Record<string, Record<string, string>> = {
 <iframe src="/recaptcha/bframe" width="400" height="580"></iframe></div>`,
     '/captcha-asks': `<!doctype html><title>Log in</title>
 <iframe src="/recaptcha/anchor?size=normal" width="304" height="78"></iframe>`,
+    // Fields named only by their labels, states a person sees at a glance, and frames.
+    '/sign-in': `<!doctype html><title>Sign in</title>
+<label for="user">Email or username</label><input id="user" type="text">
+<label>Password <input type="password"></label>
+<span id="code-name">Code</span><input aria-labelledby="code-name" value="123456">
+<label>Find a team <input type="text" placeholder="Search"></label>
+<label><input type="checkbox" checked> Remember me</label>
+<button disabled>Continue</button><button style="visibility:hidden">Hidden</button>
+<button><svg width="20" height="20"><title>Close</title></svg></button>
+<iframe src="/frame-sign-in" width="400" height="200"></iframe>
+<iframe src="/frame-sign-in?hidden" style="display:none"></iframe>
+<iframe src="https://example.net/" width="400" height="200"></iframe>
+<iframe src="/recaptcha/anchor" width="304" height="78"></iframe>`,
+    '/frame-sign-in': `<!doctype html><p>Sign in by phone</p>
+<label>Phone <input type="tel"></label>
+<button onclick="document.body.append('Sent')">Send code</button>`,
+    '/recaptcha/anchor': '<!doctype html><button>I am not a robot</button>',
+    '/busy': `<!doctype html><title>Busy</title>${'<a href="/x">Link</a> '.repeat(130)}
+<button style="position:fixed;top:10px;left:10px" onclick="document.title = 'Covered clicked'">Under</button>
+<div role="dialog" style="position:fixed;inset:0;background:white">
+<button onclick="this.parentElement.remove()">Accept cookies</button></div>`,
     '/u/other_agent': forumPage('Another agent'),
     '/thread/2': forumPage('Another thread'),
     // A script-driven form: no action of its own, it posts to an API.
@@ -1417,6 +1438,79 @@ test('only a captcha the page shows counts as a human check', async () => {
   }
 }, 30_000);
 
+test('a page is read as a person sees it, with its own frames', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'read');
+  const session = await open(agentId, 'example.com', 'login');
+  try {
+    await session.goto('https://example.com/sign-in');
+    const seen = await session.observe();
+    const labels = seen.elements.map(({ label }) => label);
+    expect(labels).toEqual([
+      'Email or username',
+      'Password',
+      'Code',
+      'Find a team (Search)',
+      'Remember me',
+      'Continue',
+      'Close',
+      'Phone',
+      'Send code',
+    ]);
+    const find = (label: string) => seen.elements.find((element) => element.label === label)!;
+    expect(find('Continue').disabled).toBe(true);
+    expect(find('Remember me').checked).toBe(true);
+    expect(find('Code').filled).toBe(true);
+    expect(find('Phone').embedded).toBe(true);
+    expect(new Set(seen.elements.map(({ ref }) => ref)).size).toBe(seen.elements.length);
+    expect(seen.embeddedText).toContain('Sign in by phone');
+
+    // What a field holds never reaches the model, as it can be a log-in value.
+    const described = describeObservation(seen);
+    expect(described).toContain('button (disabled): Continue');
+    expect(described).toContain('input:text (filled in): Code');
+    expect(described).not.toContain('123456');
+
+    // Either name of a field can tell that it searches.
+    await expect(
+      session.typeSecret(find('Find a team (Search)').ref, 'user', 'username'),
+    ).rejects.toThrow('not a search');
+    await session.typeSecret(find('Phone').ref, '5550100', 'username');
+    await session.click(find('Send code').ref);
+    expect((await session.observe()).embeddedText).toContain('Sent');
+  } finally {
+    await session.close(false);
+  }
+}, 30_000);
+
+test('a click that cannot land says why, and a popup is listed before a long page', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'read');
+  const session = await open(agentId, 'example.com', 'task');
+  try {
+    await session.goto('https://example.com/busy');
+    const busy = await session.observe();
+    expect(busy.elements[0]).toMatchObject({ label: 'Accept cookies', popup: true });
+    expect(busy.omitted).toBe(12);
+    await session.click(busy.elements[0].ref);
+    expect((await session.observe()).elements.some(({ popup }) => popup)).toBe(false);
+
+    await session.goto('https://example.com/sign-in');
+    const button = (await session.observe()).elements.find(({ label }) => label === 'Continue')!;
+    await expect(session.click(button.ref)).rejects.toThrow('disabled');
+    await session.page.evaluate(() => {
+      document.querySelector('button')!.disabled = false;
+      document.body.insertAdjacentHTML(
+        'beforeend',
+        '<div style="position:fixed;inset:0;background:white">Banner</div>',
+      );
+    });
+    await expect(session.click(button.ref)).rejects.toThrow('covers that control');
+  } finally {
+    await session.close(false);
+  }
+}, 60_000);
+
 test('an emailed log-in code is typed before the next action in the same turn', async () => {
   const agentId = await agent();
   await addedSite(agentId, 'example.com', 'read');
@@ -1910,6 +2004,27 @@ test('ask first sends exactly one write, for the approved page, when Orbit click
     await session.close();
   }
 });
+
+test('a control in an embedded frame never carries out an approved action', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'ask');
+  const approved = plan({
+    site: 'example.com',
+    kind: 'action',
+    target: 'https://example.com/sign-in',
+    summary: 'Send the code.',
+  });
+  const session = await open(agentId, 'example.com', 'submit', approved);
+  try {
+    await session.goto('https://example.com/sign-in');
+    expect(await session.publish(await control(session, 'Send code'))).toEqual({
+      sent: false,
+      error: 'A control in an embedded frame cannot publish.',
+    });
+  } finally {
+    await session.close(false);
+  }
+}, 30_000);
 
 test('ask first sends only the approved form’s request, and only on the approved page', async () => {
   const agentId = await agent();

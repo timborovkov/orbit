@@ -21,6 +21,7 @@ import {
   type BrowserSession,
   BrowserSessionError,
   type ObservedSitePost,
+  type PageElement,
   type PageObservation,
 } from '@/lib/runtime/browser/session';
 import {
@@ -94,31 +95,49 @@ function withoutStalePages(messages: ModelMessage[]): ModelMessage[] {
     .toReversed();
 }
 
-function describeObservation(observation: PageObservation) {
+function describeState(element: PageElement) {
+  const state = [
+    element.disabled && 'disabled',
+    element.checked !== undefined && (element.checked ? 'ticked' : 'not ticked'),
+    element.filled && 'filled in',
+    element.popup && 'in a popup',
+    element.embedded && 'in an embedded frame',
+  ].filter(Boolean);
+  return state.length ? ` (${state.join(', ')})` : '';
+}
+
+export function describeObservation(observation: PageObservation) {
   const elements = observation.elements
     .map(
       (element) =>
-        `[${element.ref}] ${element.role}: ${element.label || '(no label)'}${element.testId ? ` {${element.testId}}` : ''}${element.href ? ` -> ${element.href}` : ''}`,
+        `[${element.ref}] ${element.role}${describeState(element)}: ${element.label || '(no label)'}${element.testId ? ` {${element.testId}}` : ''}${element.href ? ` -> ${element.href}` : ''}`,
     )
     .join('\n');
   return [
     `URL: ${observation.url}`,
     `Title: ${observation.title}`,
     observation.challenge ? 'A CAPTCHA or human-verification challenge is on the page.' : '',
+    observation.elements.some(({ popup }) => popup)
+      ? 'A popup is open over the page. It may be what you need, such as a log-in form, or be in the way, such as a cookie notice.'
+      : '',
     elementsHeading,
     elements || '(none)',
+    observation.omitted
+      ? `(${observation.omitted} more elements are not listed. Scroll to see others.)`
+      : '',
     textHeading,
     observation.text,
     (observation.textLength ?? 0) > observation.text.length
       ? `(Characters 0 to ${observation.text.length} of ${observation.textLength}. Read on with read_text.)`
       : '',
+    observation.embeddedText ? `In embedded frames:\n${observation.embeddedText}` : '',
   ]
     .filter(Boolean)
     .join('\n');
 }
 
-function offersLogin(observation: PageObservation) {
-  return observation.elements.some(
+function offersLogin(elements: PageElement[]) {
+  return elements.some(
     ({ role, label }) =>
       role === 'input:password' ||
       (/^(?:link|button|a)$/.test(role) &&
@@ -133,6 +152,8 @@ export function looksLoggedIn(
   observation: PageObservation,
   account?: { username: string; handle: string },
 ) {
+  // A frame shows its own content, so only the page itself can say that an account is open.
+  const elements = observation.elements.filter(({ embedded }) => !embedded);
   if (!site.builtIn) {
     // An added site has no known markers. A password field means signed out, even when a
     // two-step log-in shows the account's name above it. Otherwise the account's name on the
@@ -142,7 +163,7 @@ export function looksLoggedIn(
       ? [account.handle, account.username].map((name) => name.trim().toLowerCase()).filter(Boolean)
       : [];
     const shown =
-      `${observation.text}\n${observation.elements.map(({ label }) => label).join('\n')}`.toLowerCase();
+      `${observation.text}\n${elements.map(({ label }) => label).join('\n')}`.toLowerCase();
     if (names.some((name) => name.length >= 3 && shown.includes(name))) return true;
     return !observation.elements.some(
       ({ role, label }) =>
@@ -152,7 +173,7 @@ export function looksLoggedIn(
     );
   }
   if (site.key === 'x') {
-    const marked = observation.elements.some(({ testId }) =>
+    const marked = elements.some(({ testId }) =>
       [
         'AppTabBar_Profile_Link',
         'SideNav_AccountSwitcher_Button',
@@ -167,14 +188,14 @@ export function looksLoggedIn(
     return Boolean(
       observation.hasSession &&
       !observation.challenge &&
-      observation.elements.length > 0 &&
+      elements.length > 0 &&
       !/^\/(?:i\/(?:flow|jf)|login|logout|account)(?:\/|$)/.test(path) &&
-      !offersLogin(observation),
+      !offersLogin(elements),
     );
   }
   return (
-    observation.elements.some(({ label }) => /expand user menu|open profile menu/i.test(label)) ||
-    observation.elements.some(({ role, label }) => role === 'link' && /^create post$/i.test(label))
+    elements.some(({ label }) => /expand user menu|open profile menu/i.test(label)) ||
+    elements.some(({ role, label }) => role === 'link' && /^create post$/i.test(label))
   );
 }
 

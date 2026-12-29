@@ -1,5 +1,14 @@
 import { and, eq, gt, inArray, ne, sql } from 'drizzle-orm';
-import type { Browser, BrowserContext, Page, Request, Response, Route } from 'playwright-core';
+import type {
+  Browser,
+  BrowserContext,
+  Frame,
+  Locator,
+  Page,
+  Request,
+  Response,
+  Route,
+} from 'playwright-core';
 
 import {
   type BrowserSiteId,
@@ -75,6 +84,15 @@ export type PageElement = {
   testId?: string;
   /** Where a link leads, unless its address is too long to be of use. */
   href?: string;
+  disabled?: true;
+  /** Whether a tick box, option or switch is on. */
+  checked?: boolean;
+  /** Something is typed in the field. What it is stays out: it can be a log-in value. */
+  filled?: true;
+  /** The control belongs to a popup over the page. */
+  popup?: true;
+  /** The control is in an embedded frame, which can show another account than the page does. */
+  embedded?: true;
 };
 export type ObservedSitePost = {
   id: string;
@@ -91,6 +109,10 @@ export type PageObservation = {
   /** The beginning of the page's text; `readText` gives the rest. */
   text: string;
   textLength?: number;
+  /** The beginning of the text in the page's embedded frames. */
+  embeddedText?: string;
+  /** Visible controls left out because the page has too many. */
+  omitted?: number;
   posts: ObservedSitePost[];
   challenge: boolean;
   /** The site's signed-in cookie is present, for sites that have a known one. */
@@ -263,12 +285,69 @@ export async function browserRequestAllowed(value: string, signal: AbortSignal) 
   return ok;
 }
 
-const observeScript = () => {
+/** Frames of services that check for people. Orbit never works inside them. */
+const captchaFrames =
+  'iframe[src*="recaptcha"],iframe[src*="hcaptcha"],iframe[src*="arkoselabs"],iframe[src*="funcaptcha"],iframe[src*="challenges.cloudflare"],#arkose_iframe';
+
+/** The most controls listed from the page, and from each of a few embedded frames. */
+const PAGE_CONTROLS = 120;
+const FRAME_CONTROLS = 40;
+const MAX_FRAMES = 5;
+const FRAME_TEXT = 1500;
+
+const observeScript = ({
+  after,
+  limit,
+  captchaFrames,
+}: {
+  /** Numbers start after this one, so that frames continue the page's. */
+  after: number;
+  limit: number;
+  captchaFrames: string;
+}) => {
   const selector =
-    'a[href],button,input:not([type=hidden]),textarea,select,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[role=textbox],[role=searchbox],[contenteditable=true]';
-  const elements: { ref: number; role: string; label: string; testId?: string; href?: string }[] =
-    [];
-  let ref = 0;
+    'a[href],button,summary,input:not([type=hidden]),textarea,select,[role=button],[role=link],[role=tab],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option],[role=checkbox],[role=radio],[role=switch],[role=textbox],[role=searchbox],[contenteditable=true]';
+  const elements: {
+    ref: number;
+    role: string;
+    label: string;
+    testId?: string;
+    href?: string;
+    disabled?: true;
+    checked?: boolean;
+    filled?: true;
+    popup?: true;
+  }[] = [];
+  let ref = after;
+  /** Like `closest`, but on through the hosts of shadow roots. */
+  const within = (node: Element, ancestors: string): boolean => {
+    if (node.closest(ancestors)) return true;
+    const root = node.getRootNode();
+    return root instanceof ShadowRoot && within(root.host, ancestors);
+  };
+  /** The text that labels a field, or names a control that shows only an icon. */
+  const labelled = (node: HTMLElement) => {
+    const root = node.getRootNode() as Document | ShadowRoot;
+    const by = (node.getAttribute('aria-labelledby') ?? '')
+      .split(/\s+/)
+      .map((id) => (id && root.getElementById(id)?.textContent) || '')
+      .join(' ')
+      .trim();
+    if (by) return by;
+    // A label around a list or a text box also holds its content, which is no part of the name.
+    const labels = Array.from((node as HTMLInputElement).labels ?? [], (label) => {
+      const copy = label.cloneNode(true) as HTMLElement;
+      for (const inner of Array.from(copy.querySelectorAll('select,textarea,script,style')))
+        inner.remove();
+      return copy.textContent ?? '';
+    });
+    return labels.join(' ').trim();
+  };
+  const icon = (node: HTMLElement) =>
+    node.querySelector('svg title')?.textContent ||
+    node.querySelector('img[alt]:not([alt=""])')?.getAttribute('alt') ||
+    node.querySelector('[aria-label]')?.getAttribute('aria-label') ||
+    '';
   // Reddit renders its controls inside open shadow roots, which querySelectorAll does not enter.
   const nodes: HTMLElement[] = [];
   const collect = (root: Document | ShadowRoot) => {
@@ -278,20 +357,45 @@ const observeScript = () => {
     }
   };
   collect(document);
+  const visible: { node: HTMLElement; popup: boolean }[] = [];
   for (const node of nodes) {
     node.removeAttribute('data-orbit-ref');
     const rect = node.getBoundingClientRect();
     if (rect.width < 2 || rect.height < 2 || rect.bottom < 0 || rect.top > innerHeight * 1.5)
       continue;
-    if (elements.length >= 90) continue;
+    // Opacity does not count: styled tick boxes put a transparent input over the drawing.
+    if (!node.checkVisibility({ visibilityProperty: true })) continue;
+    visible.push({
+      node,
+      popup: within(node, 'dialog[open],[role=dialog],[role=alertdialog],[aria-modal=true]'),
+    });
+  }
+  // A popup usually comes last in the page, and has to be dealt with first.
+  const listed = [
+    ...visible.filter(({ popup }) => popup),
+    ...visible.filter(({ popup }) => !popup),
+  ].slice(0, limit);
+  for (const { node, popup } of listed) {
     const input = node as HTMLInputElement;
     const list = node instanceof HTMLSelectElement ? node : undefined;
+    const field = node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement;
+    const button = field && /^(?:submit|button|reset|image)$/.test(node.type);
+    const toggle = field && /^(?:checkbox|radio)$/.test(node.type);
+    const labelText = labelled(node);
+    // Both names of a field count: either can tell that it is a search field.
+    const both =
+      field && labelText && input.placeholder && labelText !== input.placeholder
+        ? `${labelText} (${input.placeholder})`
+        : '';
     const named = (
       node.getAttribute('aria-label') ||
-      (list ? list.labels[0]?.innerText || list.name : node.innerText) ||
+      both ||
+      (list || field ? labelText : node.innerText || labelText) ||
+      list?.name ||
       input.placeholder ||
       node.getAttribute('title') ||
-      (input.type === 'submit' ? input.value : '') ||
+      (button ? input.value || input.alt : '') ||
+      (field ? '' : icon(node)) ||
       ''
     )
       .replace(/\s+/g, ' ')
@@ -321,12 +425,24 @@ const observeScript = () => {
     ref++;
     node.setAttribute('data-orbit-ref', String(ref));
     const testId = node.getAttribute('data-testid') ?? undefined;
+    const ariaChecked = node.getAttribute('aria-checked');
+    const checked = toggle
+      ? (node as HTMLInputElement).checked
+      : ariaChecked
+        ? ariaChecked === 'true'
+        : undefined;
     elements.push({
       ref,
       role,
       label,
       ...(testId ? { testId } : {}),
       ...(href && href.length <= 200 ? { href } : {}),
+      ...(node.matches(':disabled') || within(node, '[aria-disabled=true]')
+        ? { disabled: true }
+        : {}),
+      ...(checked === undefined ? {} : { checked }),
+      ...(field && !button && !toggle && node.value ? { filled: true } : {}),
+      ...(popup ? { popup: true } : {}),
     });
   }
   const posts: {
@@ -430,26 +546,25 @@ const observeScript = () => {
     });
   }
   // Pages load these frames hidden to watch for bots. Only one that shows asks a person anything.
-  const challenge = Array.from(
-    document.querySelectorAll<HTMLIFrameElement>(
-      'iframe[src*="recaptcha"],iframe[src*="hcaptcha"],iframe[src*="arkoselabs"],iframe[src*="funcaptcha"],iframe[src*="challenges.cloudflare"],#arkose_iframe',
-    ),
-  ).some((frame) => {
-    const rect = frame.getBoundingClientRect();
-    return (
-      rect.width >= 30 &&
-      rect.height >= 30 &&
-      rect.right > 0 &&
-      rect.bottom + scrollY > 0 &&
-      !/[?&]size=invisible\b/.test(frame.src) &&
-      frame.checkVisibility({ visibilityProperty: true, opacityProperty: true })
-    );
-  });
+  const challenge = Array.from(document.querySelectorAll<HTMLIFrameElement>(captchaFrames)).some(
+    (frame) => {
+      const rect = frame.getBoundingClientRect();
+      return (
+        rect.width >= 30 &&
+        rect.height >= 30 &&
+        rect.right > 0 &&
+        rect.bottom + scrollY > 0 &&
+        !/[?&]size=invisible\b/.test(frame.src) &&
+        frame.checkVisibility({ visibilityProperty: true, opacityProperty: true })
+      );
+    },
+  );
   const text = (document.body?.innerText ?? '').replace(/\n{3,}/g, '\n\n');
   return {
     url: location.href,
     title: document.title,
     elements,
+    omitted: visible.length - listed.length,
     text: text.slice(0, 6000),
     textLength: text.length,
     posts,
@@ -613,6 +728,79 @@ function graphQLRead(request: Request) {
   );
 }
 
+/** A frame can hang while it loads. It must not hold up the page around it. */
+function inTime<T>(work: Promise<T>) {
+  return Promise.race([
+    work.catch(() => undefined),
+    new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 1500)),
+  ]);
+}
+
+/** Whether a person would see the frame on the part of the page that is observed. */
+async function isFrameShown(frame: Frame): Promise<boolean> {
+  const parent = frame.parentFrame();
+  if (!parent) return true;
+  const holder = await frame.frameElement();
+  try {
+    const shown = await holder.evaluate((node, captchas) => {
+      const element = node as Element;
+      const rect = element.getBoundingClientRect();
+      return (
+        !element.matches(captchas) &&
+        rect.width >= 30 &&
+        rect.height >= 30 &&
+        rect.right > 0 &&
+        rect.bottom > 0 &&
+        rect.top <= innerHeight * 1.5 &&
+        element.checkVisibility({ visibilityProperty: true, opacityProperty: true })
+      );
+    }, captchaFrames);
+    return shown && (await isFrameShown(parent));
+  } finally {
+    await holder.dispose();
+  }
+}
+
+/** Why a control did not take the input, as the agent can act on it, or null when unclear. */
+function inputObstacle(locator: Locator) {
+  return locator
+    .evaluate(
+      (node) => {
+        const up = (from: Node) =>
+          from.parentNode ?? (from instanceof ShadowRoot ? from.host : null);
+        const holds = (outer: Node, inner: Node) => {
+          for (let at: Node | null = inner; at; at = up(at)) if (at === outer) return true;
+          return false;
+        };
+        if (node.matches(':disabled') || node.closest('[aria-disabled=true]'))
+          return 'That control is disabled. Do what the page still needs first, such as filling in a field.';
+        if ((node as HTMLInputElement).readOnly) return 'That field is read-only.';
+        const rect = node.getBoundingClientRect();
+        if (!node.checkVisibility({ visibilityProperty: true }) || !rect.width || !rect.height)
+          return 'That control is no longer visible. Observe the page again.';
+        const root = node.getRootNode() as Document | ShadowRoot;
+        const top = root.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+        if (top && !holds(node, top) && !holds(top, node))
+          return 'Something on the page covers that control, such as a popup or a banner. Close it first, or scroll.';
+        return null;
+      },
+      undefined,
+      { timeout: 1000 },
+    )
+    .catch(() => 'That control is gone. Observe the page again.');
+}
+
+/** Use a control. When it does not take the input in time, the error says why. */
+async function using(locator: Locator, run: (locator: Locator) => Promise<unknown>) {
+  try {
+    await run(locator);
+  } catch (error) {
+    if (!(error instanceof Error) || error.name !== 'TimeoutError') throw error;
+    const obstacle = await inputObstacle(locator);
+    throw obstacle ? new BrowserSessionError(obstacle) : error;
+  }
+}
+
 /** Keys the agent may press; arrows move through suggestions. */
 export const browserKeys = ['Enter', 'Escape', 'Tab', 'ArrowDown', 'ArrowUp'] as const;
 type BrowserKey = (typeof browserKeys)[number];
@@ -696,6 +884,8 @@ export class BrowserSession {
   private interrupted = false;
   readonly view: BrowserView;
   observed?: PageObservation;
+  /** The embedded frames of the observed controls that are not on the page itself. */
+  private readonly frames = new Map<number, Frame>();
 
   private constructor(
     readonly agentId: string,
@@ -1256,9 +1446,74 @@ export class BrowserSession {
   }
 
   async observe() {
-    const page = await this.page.evaluate(observeScript);
-    this.observed = { ...page, hasSession: await this.hasSessionCookie() };
+    const { page } = this;
+    const observed = await page.evaluate(observeScript, {
+      after: 0,
+      limit: PAGE_CONTROLS,
+      captchaFrames,
+    });
+    const embedded = await this.observeFrames(page, observed.elements.length);
+    this.frames.clear();
+    for (const { frame, elements } of embedded)
+      for (const { ref } of elements) this.frames.set(ref, frame);
+    this.observed = {
+      ...observed,
+      elements: [
+        ...observed.elements,
+        ...embedded.flatMap(({ elements }) =>
+          elements.map((element) => ({ ...element, embedded: true as const })),
+        ),
+      ],
+      omitted: embedded.reduce((sum, { omitted }) => sum + omitted, observed.omitted),
+      embeddedText: embedded
+        .map(({ text }) => text.slice(0, FRAME_TEXT).trim())
+        .filter(Boolean)
+        .join('\n'),
+      challenge: observed.challenge || embedded.some(({ challenge }) => challenge),
+      hasSession: await this.hasSessionCookie(),
+    };
     return this.observed;
+  }
+
+  /** What the page's visible frames show. A frame that does not answer in time is left out. */
+  private async observeFrames(page: Page, after: number) {
+    const shown = await Promise.all(
+      page
+        .frames()
+        .filter((frame) => this.mayUseFrame(frame))
+        .map(async (frame) => ((await inTime(isFrameShown(frame))) ? frame : null)),
+    );
+    const read = await Promise.all(
+      shown
+        .filter((frame) => frame !== null)
+        .slice(0, MAX_FRAMES)
+        .map(async (frame, index) => {
+          const seen = await inTime(
+            frame.evaluate(observeScript, {
+              after: after + index * FRAME_CONTROLS,
+              limit: FRAME_CONTROLS,
+              captchaFrames,
+            }),
+          );
+          return seen && { ...seen, frame };
+        }),
+    );
+    return read.filter((seen) => seen !== undefined);
+  }
+
+  /**
+   * Embedded frames the agent works in: the site's own, as the write rules and log-in values are
+   * the site's too. On the open web, which never writes, any frame.
+   */
+  private mayUseFrame(frame: Frame) {
+    if (!frame.parentFrame()) return false;
+    // A frame without an address of its own shows what the page around it wrote.
+    let source: Frame | null = frame;
+    while (source && /^about:/.test(source.url())) source = source.parentFrame();
+    const url = source?.url() ?? '';
+    if (!/^https?:/.test(url)) return false;
+    if (this.site.key === OPEN_WEB) return true;
+    return onRulesDomain(this.site, url) && !this.onOtherAgentPage(url);
   }
 
   /** More of the page's text than an observation shows, from a position in it. */
@@ -1308,7 +1563,12 @@ export class BrowserSession {
   private element(ref: number) {
     const element = this.observed?.elements.find((entry) => entry.ref === ref);
     if (!element) throw new BrowserSessionError('Observe the page again; that element is gone.');
-    return { element, locator: this.page.locator(`[data-orbit-ref="${ref}"]`).first() };
+    const frame = this.frames.get(ref);
+    return {
+      element,
+      frame,
+      locator: (frame ?? this.page).locator(`[data-orbit-ref="${ref}"]`).first(),
+    };
   }
 
   private publishesOnClick(element: PageElement) {
@@ -1344,7 +1604,7 @@ export class BrowserSession {
           : 'Browsing cannot publish. Use browser.submit for posts, replies, likes, follows and messages.',
       );
     await this.acting(async () => {
-      await locator.click({ timeout: 10_000 });
+      await using(locator, (control) => control.click({ timeout: 10_000 }));
       // Let requests the click starts reach the guard, so its writes count with this step.
       await this.page.waitForTimeout(300);
       await this.settle();
@@ -1370,7 +1630,9 @@ export class BrowserSession {
       return { sent: false, error: 'This session cannot publish.' };
     if (!this.site.builtIn && this.site.writeMode !== 'ask')
       return { sent: false, error: `${this.site.label} no longer allows approved actions.` };
-    const { element, locator } = this.element(ref);
+    const { element, frame, locator } = this.element(ref);
+    // The page's address is what was approved, and says nothing about a frame in it.
+    if (frame) return { sent: false, error: 'A control in an embedded frame cannot publish.' };
     if (this.site.builtIn && !this.publishesOnClick(element))
       return { sent: false, error: 'The prepared control no longer publishes.' };
     if (!this.onApprovedTarget())
@@ -1507,7 +1769,7 @@ export class BrowserSession {
       !searchField.test(element.label + ' ' + (element.testId ?? ''))
     )
       throw new BrowserSessionError('Free text can only be typed into a search field.');
-    await locator.fill(text.slice(0, 200), { timeout: 10_000 });
+    await using(locator, (field) => field.fill(text.slice(0, 200), { timeout: 10_000 }));
   }
 
   /**
@@ -1522,7 +1784,7 @@ export class BrowserSession {
       throw new BrowserSessionError('Passwords are typed only by log-in, with type_secret.');
     // Typing can make the page save or send; those requests are the agent's changes.
     await this.acting(async () => {
-      await locator.fill(text.slice(0, 5000), { timeout: 10_000 });
+      await using(locator, (field) => field.fill(text.slice(0, 5000), { timeout: 10_000 }));
       await this.page.waitForTimeout(300);
       await this.settle();
     });
@@ -1532,7 +1794,7 @@ export class BrowserSession {
     if (this.purpose !== 'submit')
       throw new BrowserSessionError('Approved text is typed only when carrying out a submission.');
     const { locator } = this.element(ref);
-    await locator.click({ timeout: 10_000 });
+    await using(locator, (field) => field.click({ timeout: 10_000 }));
     await this.page.keyboard.insertText(text);
   }
 
@@ -1545,7 +1807,9 @@ export class BrowserSession {
       throw new BrowserSessionError(
         `Secrets are typed only on ${this.site.domains.join(' or ') || 'the site’s own pages'}.`,
       );
-    const { element, locator } = this.element(ref);
+    const { element, frame, locator } = this.element(ref);
+    if (frame && !onRulesDomain(this.site, frame.url()))
+      throw new BrowserSessionError('Secrets are typed only on the site’s own pages.');
     const search =
       element.role === 'input:search' ||
       element.role === 'searchbox' ||
@@ -1560,7 +1824,7 @@ export class BrowserSession {
           ? 'Choose the password field for the password.'
           : 'Choose the sign-in field for this value, not a search or password field.',
       );
-    await locator.fill(value, { timeout: 10_000 });
+    await using(locator, (field) => field.fill(value, { timeout: 10_000 }));
   }
 
   async press(key: BrowserKey) {
