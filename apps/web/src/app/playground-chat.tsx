@@ -1,6 +1,6 @@
 'use client';
 
-import { type ReactNode, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { useRouter } from 'next/navigation';
 
@@ -91,6 +91,16 @@ export function PlaygroundChat({
   const [sending, setSending] = useState(false);
   const ended = session?.status === 'ended';
   const canWrite = canSimulate && !ended && !sending;
+  // Changes once per finished answer.
+  const answered =
+    session && session.status !== 'awake' && !session.waiting.length
+      ? `${session.id}:${session.entries.at(-1)?.seq}`
+      : null;
+
+  // A finished try is a setup step, which the server renders above this page.
+  useEffect(() => {
+    if (answered) router.refresh();
+  }, [answered, router]);
 
   function changeDraft(text: string) {
     setDraft(text);
