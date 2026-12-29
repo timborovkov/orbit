@@ -194,6 +194,15 @@ const pages: Record<string, Record<string, string>> = {
 <button style="position:fixed;top:10px;left:10px" onclick="document.title = 'Covered clicked'">Under</button>
 <div role="dialog" style="position:fixed;inset:0;background:white">
 <button onclick="this.parentElement.remove()">Accept cookies</button></div>`,
+    '/popup': `<!doctype html><title>Popup</title><button>Reply</button><button>Delete</button>
+<div role="dialog"><button onclick="this.parentElement.remove()">Accept cookies</button></div>`,
+    '/two-buttons': `<!doctype html><title>Thread</title><button>Reply</button>
+<iframe src="/frame-sign-in" width="400" height="200"></iframe>`,
+    // A label with an error that does not apply yet, and a rich text box in place of a field.
+    '/rich-sign-in': `<!doctype html><title>Sign in</title>
+<label>Email <span style="display:none">This email is not registered</span><input></label>
+<span id="name">User name</span>
+<div role="textbox" contenteditable="true" aria-labelledby="name">typed value</div>`,
     '/u/other_agent': forumPage('Another agent'),
     '/thread/2': forumPage('Another thread'),
     // A script-driven form: no action of its own, it posts to an API.
@@ -273,8 +282,17 @@ const pages: Record<string, Record<string, string>> = {
 onchange="document.title = this.value"><option>Newest</option><option>Cheapest</option></select>
 <button>Show</button></form>`,
     '/results': '<!doctype html><title>Results</title><p>Two hotels.</p>',
+    // A check for people that only a script points the frame at.
+    '/script-captcha': `<!doctype html><title>Article</title><p>Text</p>
+<iframe width="304" height="78"></iframe>
+<script>frames[0].location.replace('https://example.net/recaptcha/anchor')</script>`,
+    '/hung-frame': `<!doctype html><title>Article</title><button>Next</button>
+<iframe src="https://example.net/hang" width="400" height="200"></iframe>`,
   },
   'example.net': {
+    '/recaptcha/anchor': '<!doctype html><button>I am not a robot</button>',
+    '/hang':
+      '<!doctype html><button>Ad</button><script>setTimeout(() => { for (;;); }, 500)</script>',
     '/': `<!doctype html><title>Open page</title>
 <input type="text" aria-label="Email">
 <button onclick="fetch('/subscribe', { method: 'POST', body: 'e=1' })">Subscribe</button>
@@ -1510,6 +1528,97 @@ test('a click that cannot land says why, and a popup is listed before a long pag
     await session.close(false);
   }
 }, 60_000);
+
+test('a control keeps its number, and no number passes to another control', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'read');
+  const session = await open(agentId, 'example.com', 'task');
+  try {
+    await session.goto('https://example.com/popup');
+    const before = await session.observe();
+    const ref = (label: string) => before.elements.find((entry) => entry.label === label)!.ref;
+    await session.click(ref('Accept cookies'));
+    const after = await session.observe();
+    expect(after.elements.map((entry) => [entry.label, entry.ref])).toEqual([
+      ['Reply', ref('Reply')],
+      ['Delete', ref('Delete')],
+    ]);
+    await expect(session.click(ref('Accept cookies'))).rejects.toThrow('gone');
+    // The same element with another meaning, and another page, take new numbers.
+    await session.page.evaluate(() => (document.querySelector('button')!.textContent = 'Remove'));
+    await session.observe();
+    await expect(session.click(ref('Reply'))).rejects.toThrow('gone');
+    await session.goto('https://example.com/two-buttons');
+    await session.observe();
+    await expect(session.click(ref('Delete'))).rejects.toThrow('gone');
+  } finally {
+    await session.close(false);
+  }
+}, 30_000);
+
+test('hidden errors stay out of a field’s name, and log-in values out of rich text', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'read');
+  const session = await open(agentId, 'example.com', 'login');
+  try {
+    await session.goto('https://example.com/rich-sign-in');
+    const { elements } = await session.observe();
+    expect(elements.map(({ label }) => label)).toEqual(['Email', 'User name']);
+    expect(elements[1].filled).toBe(true);
+    await expect(session.typeSecret(elements[1].ref, 'scout', 'username')).rejects.toThrow(
+      'real form fields',
+    );
+    await session.typeSecret(elements[0].ref, 'scout', 'username');
+  } finally {
+    await session.close(false);
+  }
+}, 30_000);
+
+test('frames of any origin neither hide a captcha nor hold up the page', async () => {
+  const session = await open(await agent(), 'web', 'task');
+  try {
+    await session.goto('https://example.org/script-captcha');
+    const captcha = await session.observe();
+    expect(captcha.challenge).toBe(true);
+    expect(captcha.elements).toEqual([]);
+
+    await session.goto('https://example.org/hung-frame');
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    const started = Date.now();
+    const page = await session.observe();
+    expect(Date.now() - started).toBeLessThan(2500);
+    expect(page.elements.map(({ label }) => label)).toEqual(['Next']);
+  } finally {
+    await session.close(false);
+  }
+}, 60_000);
+
+test('the model may choose another control after handing over one in a frame', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'ask');
+  const session = await open(agentId, 'example.com', 'submit');
+  try {
+    await session.goto('https://example.com/two-buttons');
+    const framed = await control(session, 'Send code');
+    const reply = await control(session, 'Reply');
+    const result = await runBrowserAgent({
+      session,
+      mode: 'submit',
+      goal: 'Reply on the thread.',
+      apiKey: 'test',
+      profile: { modelId: 'test/model', maxOutputTokens: 1000 },
+      maxSteps: 5,
+      signal: new AbortController().signal,
+      fetchImpl: scriptedModel([
+        [{ name: 'ready', input: { ref: framed } }],
+        [{ name: 'ready', input: { ref: reply } }],
+      ]),
+    });
+    expect(result).toMatchObject({ status: 'done', readyRef: reply });
+  } finally {
+    await session.close(false);
+  }
+}, 30_000);
 
 test('an emailed log-in code is typed before the next action in the same turn', async () => {
   const agentId = await agent();

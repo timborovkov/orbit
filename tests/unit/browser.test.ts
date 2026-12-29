@@ -16,7 +16,7 @@ import {
 } from '@/lib/browser/submit';
 import { addressUrl, takeoverInputSchema } from '@/lib/browser/takeover';
 import { parseTotpSecret, totpCode } from '@/lib/browser/totp';
-import { looksLoggedIn } from '@/lib/runtime/browser/agent';
+import { describeObservation, looksLoggedIn, withoutStalePages } from '@/lib/runtime/browser/agent';
 import { extractLoginCode } from '@/lib/runtime/browser/codes';
 import { browserLiveToken, verifyBrowserLiveToken } from '@/lib/runtime/browser/live-token';
 import { browserRequestAllowed } from '@/lib/runtime/browser/session';
@@ -302,6 +302,47 @@ test('an embedded frame never counts as the page’s signed-in account', () => {
   const x = builtInSiteRules('x');
   expect(looksLoggedIn(x, { ...page, elements: [marker] })).toBe(true);
   expect(looksLoggedIn(x, { ...page, elements: [{ ...marker, embedded: true }] })).toBe(false);
+  // Nor does a frame's log-in link mean that the page is signed out.
+  const link = { ref: 1, role: 'link', label: 'Log in' };
+  const forum = addedSiteRules({
+    domain: 'forum.example.test',
+    homeUrl: 'https://forum.example.test/',
+    loginUrl: null,
+    writeMode: 'read',
+    writesPerHour: 10,
+  });
+  expect(looksLoggedIn(forum, { ...page, elements: [{ ...link, embedded: true }] })).toBe(true);
+  expect(looksLoggedIn(forum, { ...page, elements: [link] })).toBe(false);
+});
+
+test('older pages keep an article and each line of its frames once, though ads change', () => {
+  const step = (ad: string) => ({
+    role: 'tool' as const,
+    content: [
+      {
+        type: 'tool-result' as const,
+        toolCallId: 'call',
+        toolName: 'observe',
+        output: {
+          type: 'json' as const,
+          value: {
+            page: describeObservation({
+              url: 'https://example.org/',
+              title: 'Article',
+              elements: [],
+              text: 'The article.',
+              embeddedText: `Sponsored\n${ad}`,
+              posts: [],
+              challenge: false,
+            }),
+          },
+        },
+      },
+    ],
+  });
+  const kept = JSON.stringify(withoutStalePages([step('Ad 1'), step('Ad 2'), step('Ad 3')]));
+  for (const once of ['The article.', 'Sponsored', 'Ad 1', 'Ad 2', 'Ad 3'])
+    expect(kept.split(once)).toHaveLength(2);
 });
 
 test('X counts as signed in by its markers, or by its session cookie without a log-in offer', () => {

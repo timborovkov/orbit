@@ -289,18 +289,23 @@ export async function browserRequestAllowed(value: string, signal: AbortSignal) 
 const captchaFrames =
   'iframe[src*="recaptcha"],iframe[src*="hcaptcha"],iframe[src*="arkoselabs"],iframe[src*="funcaptcha"],iframe[src*="challenges.cloudflare"],#arkose_iframe';
 
+const captchaUrl = /recaptcha|hcaptcha|arkoselabs|funcaptcha|challenges\.cloudflare/i;
+
 /** The most controls listed from the page, and from each of a few embedded frames. */
 const PAGE_CONTROLS = 120;
 const FRAME_CONTROLS = 40;
 const MAX_FRAMES = 5;
 const FRAME_TEXT = 1500;
+/** How long an observation waits for all frames together, and for finding the visible ones. */
+const FRAMES_MS = 1500;
+const FRAMES_SHOWN_MS = 500;
 
 const observeScript = ({
   after,
   limit,
   captchaFrames,
 }: {
-  /** Numbers start after this one, so that frames continue the page's. */
+  /** New numbers start after this one. */
   after: number;
   limit: number;
   captchaFrames: string;
@@ -318,30 +323,46 @@ const observeScript = ({
     filled?: true;
     popup?: true;
   }[] = [];
-  let ref = after;
+  let last = after;
+  // A control keeps its number while it stays the same control, and no number is used twice: a
+  // model can send several actions at once, the later ones chosen before the page changed.
+  const scope = window as Window & {
+    __orbitRefs?: WeakMap<Element, { ref: number; name: string }>;
+  };
+  const known = (scope.__orbitRefs ??= new WeakMap());
   /** Like `closest`, but on through the hosts of shadow roots. */
   const within = (node: Element, ancestors: string): boolean => {
     if (node.closest(ancestors)) return true;
     const root = node.getRootNode();
     return root instanceof ShadowRoot && within(root.host, ancestors);
   };
+  /** The text a person sees in a label. Forms keep errors hidden there until they apply. */
+  const shownText = (node: Element): string => {
+    const style = getComputedStyle(node);
+    if (style.display === 'none' || style.opacity === '0') return '';
+    // A label around a list or a text box also holds its content, which is no part of the name.
+    if (node.matches('select,textarea,script,style,[contenteditable]')) return '';
+    const text = Array.from(node.childNodes, (child) =>
+      child instanceof Element
+        ? shownText(child)
+        : child.nodeType === Node.TEXT_NODE && style.visibility === 'visible'
+          ? (child.textContent ?? '')
+          : '',
+    ).join('');
+    return /^(?:inline|contents)$/.test(style.display) ? text : ` ${text} `;
+  };
   /** The text that labels a field, or names a control that shows only an icon. */
   const labelled = (node: HTMLElement) => {
     const root = node.getRootNode() as Document | ShadowRoot;
     const by = (node.getAttribute('aria-labelledby') ?? '')
       .split(/\s+/)
-      .map((id) => (id && root.getElementById(id)?.textContent) || '')
+      .map((id) => (id ? root.getElementById(id) : null))
+      .filter((label) => label !== null && label !== node);
+    const labels = by.length ? by : Array.from((node as HTMLInputElement).labels ?? []);
+    return labels
+      .map((label) => shownText(label!))
       .join(' ')
       .trim();
-    if (by) return by;
-    // A label around a list or a text box also holds its content, which is no part of the name.
-    const labels = Array.from((node as HTMLInputElement).labels ?? [], (label) => {
-      const copy = label.cloneNode(true) as HTMLElement;
-      for (const inner of Array.from(copy.querySelectorAll('select,textarea,script,style')))
-        inner.remove();
-      return copy.textContent ?? '';
-    });
-    return labels.join(' ').trim();
   };
   const icon = (node: HTMLElement) =>
     node.querySelector('svg title')?.textContent ||
@@ -381,6 +402,8 @@ const observeScript = ({
     const field = node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement;
     const button = field && /^(?:submit|button|reset|image)$/.test(node.type);
     const toggle = field && /^(?:checkbox|radio)$/.test(node.type);
+    // A rich text box holds its content as page text, which is not its name.
+    const editor = !field && node.matches('[contenteditable=true],[role=textbox],[role=searchbox]');
     const labelText = labelled(node);
     // Both names of a field count: either can tell that it is a search field.
     const both =
@@ -390,12 +413,13 @@ const observeScript = ({
     const named = (
       node.getAttribute('aria-label') ||
       both ||
-      (list || field ? labelText : node.innerText || labelText) ||
+      (list || field || editor ? labelText : node.innerText || labelText) ||
       list?.name ||
       input.placeholder ||
+      node.getAttribute('aria-placeholder') ||
       node.getAttribute('title') ||
       (button ? input.value || input.alt : '') ||
-      (field ? '' : icon(node)) ||
+      (field || editor ? '' : icon(node)) ||
       ''
     )
       .replace(/\s+/g, ' ')
@@ -422,7 +446,10 @@ const observeScript = ({
         : node.tagName === 'INPUT'
           ? `input:${input.type || 'text'}`
           : node.tagName.toLowerCase());
-    ref++;
+    const name = `${role} ${named} ${href}`;
+    const before = known.get(node);
+    const ref = before?.name === name ? before.ref : ++last;
+    known.set(node, { ref, name });
     node.setAttribute('data-orbit-ref', String(ref));
     const testId = node.getAttribute('data-testid') ?? undefined;
     const ariaChecked = node.getAttribute('aria-checked');
@@ -441,7 +468,9 @@ const observeScript = ({
         ? { disabled: true }
         : {}),
       ...(checked === undefined ? {} : { checked }),
-      ...(field && !button && !toggle && node.value ? { filled: true } : {}),
+      ...((field && !button && !toggle && node.value) || (editor && node.innerText.trim())
+        ? { filled: true }
+        : {}),
       ...(popup ? { popup: true } : {}),
     });
   }
@@ -729,33 +758,40 @@ function graphQLRead(request: Request) {
 }
 
 /** A frame can hang while it loads. It must not hold up the page around it. */
-function inTime<T>(work: Promise<T>) {
+function inTime<T>(work: Promise<T>, ms: number) {
   return Promise.race([
     work.catch(() => undefined),
-    new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 1500)),
+    new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), ms)),
   ]);
 }
 
-/** Whether a person would see the frame on the part of the page that is observed. */
-async function isFrameShown(frame: Frame): Promise<boolean> {
+/**
+ * What a frame shows on the part of the page that is observed: content, a check for people, or
+ * nothing. A script can point a frame at a check without naming it in the page.
+ */
+async function frameShows(frame: Frame): Promise<'content' | 'captcha' | null> {
   const parent = frame.parentFrame();
-  if (!parent) return true;
+  if (!parent) return 'content';
   const holder = await frame.frameElement();
   try {
-    const shown = await holder.evaluate((node, captchas) => {
+    const { shown, captcha } = await holder.evaluate((node, captchas) => {
       const element = node as Element;
       const rect = element.getBoundingClientRect();
-      return (
-        !element.matches(captchas) &&
-        rect.width >= 30 &&
-        rect.height >= 30 &&
-        rect.right > 0 &&
-        rect.bottom > 0 &&
-        rect.top <= innerHeight * 1.5 &&
-        element.checkVisibility({ visibilityProperty: true, opacityProperty: true })
-      );
+      return {
+        captcha: element.matches(captchas),
+        shown:
+          rect.width >= 30 &&
+          rect.height >= 30 &&
+          rect.right > 0 &&
+          rect.bottom > 0 &&
+          rect.top <= innerHeight * 1.5 &&
+          element.checkVisibility({ visibilityProperty: true, opacityProperty: true }),
+      };
     }, captchaFrames);
-    return shown && (await isFrameShown(parent));
+    const around = shown ? await frameShows(parent) : null;
+    if (around !== 'content' || !(captcha || captchaUrl.test(frame.url()))) return around;
+    // The badge of a check that runs in the background asks nothing.
+    return /[?&]size=invisible\b/.test(frame.url()) ? null : 'captcha';
   } finally {
     await holder.dispose();
   }
@@ -886,6 +922,8 @@ export class BrowserSession {
   observed?: PageObservation;
   /** The embedded frames of the observed controls that are not on the page itself. */
   private readonly frames = new Map<number, Frame>();
+  /** The highest number an observed control may have had in this session. */
+  private lastRef = 0;
 
   private constructor(
     readonly agentId: string,
@@ -1447,12 +1485,14 @@ export class BrowserSession {
 
   async observe() {
     const { page } = this;
+    const after = this.takeRefs(PAGE_CONTROLS);
     const observed = await page.evaluate(observeScript, {
-      after: 0,
+      after,
       limit: PAGE_CONTROLS,
       captchaFrames,
     });
-    const embedded = await this.observeFrames(page, observed.elements.length);
+    this.lastRef = Math.max(after, ...observed.elements.map(({ ref }) => ref));
+    const { embedded, captcha } = await this.observeFrames(page);
     this.frames.clear();
     for (const { frame, elements } of embedded)
       for (const { ref } of elements) this.frames.set(ref, frame);
@@ -1469,36 +1509,51 @@ export class BrowserSession {
         .map(({ text }) => text.slice(0, FRAME_TEXT).trim())
         .filter(Boolean)
         .join('\n'),
-      challenge: observed.challenge || embedded.some(({ challenge }) => challenge),
+      challenge: observed.challenge || captcha || embedded.some(({ challenge }) => challenge),
       hasSession: await this.hasSessionCookie(),
     };
     return this.observed;
   }
 
+  /** Set numbers aside for a reading, even one that does not answer in time. */
+  private takeRefs(count: number) {
+    const after = this.lastRef;
+    this.lastRef += count;
+    return after;
+  }
+
   /** What the page's visible frames show. A frame that does not answer in time is left out. */
-  private async observeFrames(page: Page, after: number) {
+  private async observeFrames(page: Page) {
+    const until = Date.now() + FRAMES_MS;
     const shown = await Promise.all(
       page
         .frames()
-        .filter((frame) => this.mayUseFrame(frame))
-        .map(async (frame) => ((await inTime(isFrameShown(frame))) ? frame : null)),
+        .filter((frame) => frame.parentFrame())
+        .map(async (frame) => ({
+          frame,
+          shows: await inTime(frameShows(frame), FRAMES_SHOWN_MS),
+        })),
     );
     const read = await Promise.all(
       shown
-        .filter((frame) => frame !== null)
+        .filter(({ frame, shows }) => shows === 'content' && this.mayUseFrame(frame))
         .slice(0, MAX_FRAMES)
-        .map(async (frame, index) => {
+        .map(async ({ frame }) => {
           const seen = await inTime(
             frame.evaluate(observeScript, {
-              after: after + index * FRAME_CONTROLS,
+              after: this.takeRefs(FRAME_CONTROLS),
               limit: FRAME_CONTROLS,
               captchaFrames,
             }),
+            until - Date.now(),
           );
           return seen && { ...seen, frame };
         }),
     );
-    return read.filter((seen) => seen !== undefined);
+    return {
+      embedded: read.filter((seen) => seen !== undefined),
+      captcha: shown.some(({ shows }) => shows === 'captcha'),
+    };
   }
 
   /**
@@ -1506,7 +1561,6 @@ export class BrowserSession {
    * the site's too. On the open web, which never writes, any frame.
    */
   private mayUseFrame(frame: Frame) {
-    if (!frame.parentFrame()) return false;
     // A frame without an address of its own shows what the page around it wrote.
     let source: Frame | null = frame;
     while (source && /^about:/.test(source.url())) source = source.parentFrame();
@@ -1609,6 +1663,11 @@ export class BrowserSession {
       await this.page.waitForTimeout(300);
       await this.settle();
     });
+  }
+
+  /** Whether an observed element is in an embedded frame, where nothing is published from. */
+  isEmbedded(ref: number) {
+    return this.element(ref).frame !== undefined;
   }
 
   /** Whether an observed element looks like the control that publishes. */
@@ -1824,6 +1883,16 @@ export class BrowserSession {
           ? 'Choose the password field for the password.'
           : 'Choose the sign-in field for this value, not a search or password field.',
       );
+    // Text typed into anything but a real field is page text, which the model reads.
+    let real = false;
+    await using(locator, async (field) => {
+      real = await field.evaluate(
+        (node) => node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement,
+        undefined,
+        { timeout: 5000 },
+      );
+    });
+    if (!real) throw new BrowserSessionError('Stored log-in values go only into real form fields.');
     await using(locator, (field) => field.fill(value, { timeout: 10_000 }));
   }
 
