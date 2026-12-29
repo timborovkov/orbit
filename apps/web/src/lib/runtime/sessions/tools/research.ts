@@ -25,7 +25,12 @@ import {
 } from '@/lib/runtime/sessions/types';
 import { TregNotFoundError } from '@/lib/runtime/treg/client';
 import { TregLimitError } from '@/lib/runtime/treg/free-calls';
-import { finishTregCall, reserveTregCall, settleTreg } from '@/lib/runtime/treg/usage';
+import {
+  finishTregCall,
+  reserveTregCall,
+  settleTreg,
+  SMALL_CALL_MICRO,
+} from '@/lib/runtime/treg/usage';
 import { webCitations } from '@/lib/schema';
 
 const PAGE_CHARS = 15_000;
@@ -35,8 +40,15 @@ type WebClient = Pick<ReturnType<typeof firecrawlClient>, 'search' | 'read'>;
 type Find = (client: WebClient) => Promise<ResearchPage[] | string>;
 
 /** Undefined when the agent has no Treg key. A failure leaves the work to Firecrawl. */
-async function fromTreg({ session, intentId, signal }: AuthorizedRun, find: Find) {
-  const { earlier, held } = await reserveTregCall(session.agentId, intentId, true);
+async function fromTreg(
+  { session, intentId, signal }: AuthorizedRun,
+  tool: typeof WEB_SEARCH | typeof WEB_READ,
+  find: Find,
+) {
+  const { earlier, held } = await reserveTregCall(session.agentId, intentId, {
+    free: true,
+    most: SMALL_CALL_MICRO,
+  });
   // A crash lost the answer of a call that may have been paid for, so it is not made again.
   if (earlier) return { failure: 'This lookup was interrupted. Try again.' };
   if (!held) return undefined;
@@ -55,7 +67,9 @@ async function fromTreg({ session, intentId, signal }: AuthorizedRun, find: Find
   } catch (error) {
     await finishTregCall(intentId, 'unconfirmed');
     signal.throwIfAborted();
-    if (error instanceof TregNotFoundError) return { found: 'This page does not exist.' };
+    // Treg says so only when the site itself answers that the page is missing.
+    if (tool === WEB_READ && error instanceof TregNotFoundError)
+      return { found: 'This page does not exist.' };
     return {
       failure:
         error instanceof TregLimitError ? error.message : 'Treg could not complete this lookup.',
@@ -63,8 +77,12 @@ async function fromTreg({ session, intentId, signal }: AuthorizedRun, find: Find
   }
 }
 
-async function findOnline(run: AuthorizedRun, find: Find) {
-  const treg = await fromTreg(run, find);
+async function findOnline(
+  run: AuthorizedRun,
+  tool: typeof WEB_SEARCH | typeof WEB_READ,
+  find: Find,
+) {
+  const treg = await fromTreg(run, tool, find);
   if (treg?.found) return treg.found;
   const config = await loadFirecrawlConfig(run.session.agentId);
   if (treg?.failure && !config.key && config.origin === DEFAULT_FIRECRAWL_ORIGIN)
@@ -83,7 +101,7 @@ async function lookUp(
   let saved = await webCitationsForTool(owner);
   if (!saved.length) {
     try {
-      const pages = await findOnline(run, find);
+      const pages = await findOnline(run, tool, find);
       if (typeof pages === 'string') return { result: { error: pages } };
       await db().transaction((tx) => saveWebCitations(tx, owner, pages));
     } catch (error) {

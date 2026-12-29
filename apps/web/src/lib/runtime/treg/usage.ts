@@ -7,6 +7,12 @@ import { agents, tregUsage } from '@/lib/schema';
 /** Reserved for one call when the agent has no Treg limit, until the real charge is known. */
 const UNLIMITED_RESERVE_MICRO = 1_000_000;
 
+/**
+ * The most one search, page read or suggested lookup may cost. They cost well under a cent, so a
+ * call that never confirms its charge holds this much and leaves the rest of the limit usable.
+ */
+export const SMALL_CALL_MICRO = 50_000;
+
 export async function tregKeyOf(store: Db | Tx, agentId: string) {
   // A key that cannot be decrypted counts as missing.
   return await agentTregKey(store, agentId).catch(() => undefined);
@@ -33,15 +39,24 @@ export async function tregAllowance(tx: Tx, agentId: string, exceptIntent?: stri
     ),
   );
 }
-/** Hold money for one call. `earlier` is the call this action already made, before a crash. */
-export async function reserveTregCall(agentId: string, intentId: string, free: boolean) {
+/**
+ * Hold money for one call, at most `most`. `earlier` is the call this action already made, before a
+ * crash. A call that Treg might serve `free` goes on with a ceiling of 0.
+ */
+export async function reserveTregCall(
+  agentId: string,
+  intentId: string,
+  { free, most }: { free: boolean; most?: number },
+) {
   return await db().transaction(async (tx) => {
     // The first takes the agent's lock, and a transaction runs its queries in this order.
-    const [ceiling, [earlier]] = await Promise.all([
+    const [allowance, [earlier]] = await Promise.all([
       tregAllowance(tx, agentId),
       tx.select().from(tregUsage).where(eq(tregUsage.intentId, intentId)),
     ]);
     if (earlier) return { earlier };
+    const ceiling =
+      most === undefined || allowance === null ? (most ?? allowance) : Math.min(allowance, most);
     const key = await tregKeyOf(tx, agentId);
     if (!key || (ceiling === 0 && !free)) return {};
     await tx

@@ -474,6 +474,25 @@ test('searches and page reads go to Treg first and fall back to Firecrawl', asyn
       calls: ['treg.web.extract:free', 'POST /v2/scrape'],
     });
 
+    // A paid call that never confirms its charge holds a little, not the whole limit.
+    treg = (path) => new Response(null, { status: path.endsWith(':free') ? 429 : 502 });
+    await sql`update agents set treg_daily_cents = 100 where id = ${scope.agentId}`;
+    for (let n = 0; n < 2; n++)
+      expect((await run(read)).calls).toEqual([
+        'treg.web.extract:free',
+        'treg.web.extract',
+        'POST /v2/scrape',
+      ]);
+    const holds = await sql`select reserved_micro from treg_usage
+      where agent_id = ${scope.agentId} and charged_micro is null`;
+    expect(holds.map((hold) => hold.reserved_micro)).toEqual(['50000', '50000']);
+
+    // PostgreSQL refuses NUL, which text from a PDF can contain.
+    treg = () => Response.json({ output: { pages: [{ markdown: 'From\0 a PDF' }] } });
+    expect((await run(read)).result).toMatchObject({
+      untrustedResults: [{ content: 'From a PDF' }],
+    });
+
     // Without money to spend, the paid endpoint is never tried.
     treg = () => new Response('{}', { status: 429 });
     await sql`update agents set treg_daily_cents = 0 where id = ${scope.agentId}`;
@@ -493,6 +512,10 @@ test('searches and page reads go to Treg first and fall back to Firecrawl', asyn
       result: { error: 'This page does not exist.' },
       calls: ['treg.web.extract:free'],
     });
+    expect((await run(['web_search', { query: 'public documentation' }])).calls).toEqual([
+      'treg.web.search:free',
+      'POST /v2/search',
+    ]);
   } finally {
     process.env.FIRECRAWL_API_ORIGIN = testOrigin;
     process.env.TREG_API_KEY = '';
@@ -748,9 +771,22 @@ test('a catalog lookup that Treg offers free is called free first, then paid wit
         (await act(sql, scope.sessionId, [['treg_lookup', { id, input: {} }]])).results[0],
       ).toMatchObject({ status: 'completed' });
     expect(calls).toEqual([':free', ':free', '']);
+
+    // At the limit the free calls go on, though the grant was saved before there were any.
+    left = 1;
+    await sql`update agents set treg_daily_cents = 0 where id = ${scope.agentId}`;
+    const atLimit = await act(sql, scope.sessionId, [
+      ['treg_lookup', { id, input: {} }],
+      ['treg_lookup', { id, input: {} }],
+    ]);
+    expect(atLimit.results).toMatchObject([
+      { status: 'completed' },
+      { error: expect.stringContaining('no free calls left') },
+    ]);
+    expect(calls.slice(3)).toEqual([':free', ':free']);
     const charges =
       await sql`select charged_micro from treg_usage where agent_id=${scope.agentId} order by created_at`;
-    expect(charges.map((charge) => charge.charged_micro)).toEqual(['0', '900']);
+    expect(charges.map((charge) => charge.charged_micro)).toEqual(['0', '900', '0', '0']);
   } finally {
     globalThis.fetch = previous;
     await sql`delete from treg_operations where contract->>'endpoint'=${endpoint}`;

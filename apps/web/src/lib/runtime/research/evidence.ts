@@ -22,7 +22,15 @@ export async function saveWebCitations(
   pageLimit?: number,
 ) {
   if (!pages.length) return;
-  let additions = pages;
+  // PostgreSQL text cannot hold NUL, which text taken from a PDF can contain.
+  const clean = (value: string) => value.replaceAll('\0', '');
+  const found = pages.map((page) => ({
+    ...page,
+    title: clean(page.title),
+    excerpt: clean(page.excerpt),
+    content: page.content && clean(page.content),
+  }));
+  let additions = found;
   if (pageLimit !== undefined) {
     additions = [];
     // The crawl worker holds the crawl lock. Count unique pages across all of its polls.
@@ -31,7 +39,7 @@ export async function saveWebCitations(
       .from(webCitations)
       .where(eq(webCitations.intentId, owner.intentId));
     const seen = new Set(saved.map(({ url }) => url));
-    for (const page of pages) {
+    for (const page of found) {
       if (seen.size >= pageLimit) break;
       if (seen.has(page.url)) continue;
       seen.add(page.url);

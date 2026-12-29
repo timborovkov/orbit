@@ -22,6 +22,7 @@ import {
   finishTregCall,
   reserveTregCall,
   settleTreg,
+  SMALL_CALL_MICRO,
   tregAllowance,
   tregKeyOf,
 } from '@/lib/runtime/treg/usage';
@@ -29,6 +30,7 @@ import { actionIntents, tregCatalog, tregUsage } from '@/lib/schema';
 import {
   isCatalogCapability,
   isTregOperation,
+  type TregContract,
   type TregOperation,
   tregOperations,
 } from '@/lib/treg';
@@ -49,11 +51,11 @@ async function readiness(tx: Tx, agentId: string, free = false) {
  */
 async function lookUp(
   { session, intentId, signal }: AuthorizedRun,
-  free: boolean,
+  limit: { free: boolean; most?: number },
   call: (key: string, ceiling: number | null) => Promise<Record<string, unknown>>,
 ): Promise<ToolOutcome> {
   const { agentId } = session;
-  const { earlier, held } = await reserveTregCall(agentId, intentId, free);
+  const { earlier, held } = await reserveTregCall(agentId, intentId, limit);
   if (earlier) {
     const { status, excerpt } = earlier;
     return {
@@ -91,7 +93,7 @@ const named = (agentId: string, operation: TregOperation) =>
       ...(await db().transaction((tx) => readiness(tx, agentId, true))),
     }),
     execute: (input, run) =>
-      lookUp(run, true, async (key, ceiling) => {
+      lookUp(run, { free: true, most: SMALL_CALL_MICRO }, async (key, ceiling) => {
         const { intentId, signal } = run;
         const found = await callTreg(operation, input, key, intentId, signal, fetch, {
           ceiling,
@@ -101,6 +103,9 @@ const named = (agentId: string, operation: TregOperation) =>
         return found;
       }),
   });
+
+/** Treg may have made it free since it was granted. The call itself asks what Treg offers now. */
+const mayBeFree = ({ async, privateBinding }: TregContract) => !async && !privateBinding;
 
 /** Granted catalogue operations this agent's key can still call. */
 async function available(store: Tx, agentId: string, grants: string[]) {
@@ -171,12 +176,14 @@ function catalogueTools(agentId: string, grants: string[]) {
         const contract = await operation(tx, id, 'lookup');
         if (!contract) return unavailable;
         const error = operationInputError(contract, input);
-        return error ? { error } : { type: id, ...(await readiness(tx, agentId, contract.free)) };
+        return error
+          ? { error }
+          : { type: id, ...(await readiness(tx, agentId, mayBeFree(contract))) };
       }),
     execute: async ({ id, input }, run) => {
       const contract = await db().transaction((tx) => operation(tx, id, 'lookup'));
       if (!contract) return { result: unavailable };
-      return lookUp(run, Boolean(contract.free), async (key, ceiling) => {
+      return lookUp(run, { free: mayBeFree(contract) }, async (key, ceiling) => {
         const { intentId, signal } = run;
         const output = await callOperation(
           contract,
