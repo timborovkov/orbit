@@ -11,6 +11,6 @@
     "typescript": "7.1.2"
   },
   "dependencies": {
-    "@sentry/bun": "^11.28.0"
+    "@sentry/bun": "^11.29.0"
   }
 }
