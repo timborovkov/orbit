@@ -243,8 +243,9 @@ has been tried, showing only the next one open.
 
 An archived agent is stopped and leaves the navigation, Home and the list on All agents, where an
 **Archived** group below keeps it reachable. Its pages stay readable: the header says **Archived**
-in place of the status menu and the ways to talk to it, and a notice carries **Restore**. A restored
-agent stays stopped.
+in place of the status menu and the ways to talk to it, and a notice carries **Restore**. Today asks
+for nothing and lists nothing coming up. Memory limits wait while an agent is archived, so its history
+is kept until it is restored. A restored agent stays stopped.
 
 ## Agent pages
 
