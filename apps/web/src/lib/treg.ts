@@ -1,5 +1,4 @@
 export const tregOperations = {
-  'treg.web.search': 'Search the web',
   'treg.google.serp.organic': 'Look up Google organic results',
   'treg.people.search': 'Search for people',
   'treg.companies.enrich': 'Enrich a company profile',
@@ -23,6 +22,8 @@ export type TregContract = {
   parameters: Record<string, unknown>;
   effect: 'lookup' | 'write';
   price: string;
+  /** Treg serves it free up to a daily limit. */
+  free?: true;
   async: boolean;
   continuation?: {
     id_from: string;

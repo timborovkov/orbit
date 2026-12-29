@@ -145,7 +145,7 @@ test('template copies, independent versions, encrypted keys and durable manual r
   }
   await chooseTheme(page, 'Light');
   await openAgentPlace(page, 'lookups');
-  await page.getByRole('button', { name: 'Set up Paid lookups' }).click();
+  await page.getByRole('button', { name: 'Set up Lookups' }).click();
   await page.getByRole('switch', { name: 'Search for people' }).click();
   await expect(page.getByRole('switch', { name: 'Search for people' })).toBeChecked();
   await expect(page.getByRole('switch', { name: 'Search for people' })).toBeEnabled();

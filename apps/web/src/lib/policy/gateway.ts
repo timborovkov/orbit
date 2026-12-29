@@ -364,7 +364,7 @@ export function evaluateCandidate(
     if (!action.tregCredentialReady)
       return {
         decision: 'deny',
-        reasons: ['Connect a Treg key under Paid lookups on Abilities.'],
+        reasons: ['Connect a Treg key under Lookups on Abilities.'],
       };
   }
 

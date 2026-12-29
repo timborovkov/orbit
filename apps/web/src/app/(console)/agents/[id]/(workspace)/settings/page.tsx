@@ -43,7 +43,7 @@ export default async function AgentSettingsPage({ params }: { params: Promise<{ 
         >
           <BudgetFields agentId={id} budgets={agent.budgets} usage={usage} />
         </EditRow>
-        <ToolPricesRow research={research.keySource} />
+        <ToolPricesRow research={{ keySource: research.keySource, treg: research.treg }} />
         <AgentModelSettings
           agentId={id}
           name={agent.name}

@@ -28,6 +28,7 @@ export default defineConfig({
       ORBIT_ENCRYPTION_KEY: 'a'.repeat(64),
       OPENROUTER_API_KEY: 'test-only-env-default-never-use',
       FIRECRAWL_API_KEY: '',
+      TREG_API_KEY: '',
       FIRECRAWL_API_ORIGIN: 'https://api.firecrawl.dev',
       KNOWLEDGE_EMBEDDING_STUB: 'true',
       ORBIT_ADMIN_EMAIL: 'admin@example.com',

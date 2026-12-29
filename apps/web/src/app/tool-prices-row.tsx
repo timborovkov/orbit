@@ -33,7 +33,11 @@ const listed = [
 ];
 
 /** Every price in one place, to compare before turning something on. */
-export function ToolPricesRow({ research }: { research: ResearchKeySource }) {
+export function ToolPricesRow({
+  research,
+}: {
+  research: { keySource: ResearchKeySource; treg: boolean };
+}) {
   const hydrated = useHydrated();
   return (
     <Sheet>
@@ -68,7 +72,7 @@ export function ToolPricesRow({ research }: { research: ResearchKeySource }) {
             {pricesCheckedOn}. See the current{' '}
             {priceSources.map(({ name, href }, index) => (
               <span key={href}>
-                {index > 0 && ' and '}
+                {index > 0 && (index === priceSources.length - 1 ? ' and ' : ', ')}
                 <ExternalLink className="person-source-link" href={href}>
                   {name}
                 </ExternalLink>

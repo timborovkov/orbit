@@ -7,10 +7,12 @@ import { db } from '@/lib/db';
 import { isWebTool } from '@/lib/research';
 import { parseWebResearchSeeds } from '@/lib/runtime/research/seeds';
 import { firecrawlKeySource } from '@/lib/runtime/research/settings';
+import { tregKeySource } from '@/lib/runtime/treg/settings';
 import {
   agents,
   firecrawlCredentials,
   knowledgeLibraries,
+  tregCredentials,
   webCitations,
   webCrawls,
 } from '@/lib/schema';
@@ -81,14 +83,18 @@ export async function getWebResearchAccess(agentId: string) {
       scopes: agents.webCrawlScopes,
       seeds: agents.webResearchSeeds,
       override: firecrawlCredentials.agentId,
+      treg: tregCredentials.agentId,
     })
     .from(agents)
     .leftJoin(firecrawlCredentials, eq(firecrawlCredentials.agentId, agents.id))
+    .leftJoin(tregCredentials, eq(tregCredentials.agentId, agents.id))
     .where(eq(agents.id, agentId));
   return {
     tools: row?.tools.filter(isWebTool) ?? [],
     scopes: row?.scopes ?? [],
     seeds: parseWebResearchSeeds(row?.seeds),
     keySource: firecrawlKeySource(Boolean(row?.override)),
+    /** Treg answers searches and page reads first when it is connected. */
+    treg: tregKeySource(Boolean(row?.treg)) !== 'missing',
   };
 }

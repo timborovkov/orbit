@@ -1,4 +1,4 @@
-import type { ResearchKeySource } from '@/lib/research';
+import { type ResearchKeySource, WEB_READ, WEB_SEARCH } from '@/lib/research';
 import {
   EMAIL_REPLY_ROUTINE,
   X_DISCOVERY_ROUTINE,
@@ -7,7 +7,7 @@ import {
   X_REPLY_ROUTINE,
 } from '@/lib/runtime/routines/settings';
 import { followingRoutine } from '@/lib/runtime/x/following/settings';
-import { isTregCapability } from '@/lib/treg';
+import { isTregCapability, isTregOperation } from '@/lib/treg';
 
 /** What a provider charges for one use, on top of the AI model. */
 export interface ToolPrice {
@@ -21,6 +21,7 @@ export const pricesCheckedOn = '22 December 2026';
 export const priceSources = [
   { name: 'X API prices', href: 'https://docs.x.com/x-api/getting-started/pricing' },
   { name: 'Firecrawl prices', href: 'https://docs.firecrawl.dev/billing' },
+  { name: 'Treg’s free calls', href: 'https://treg.to/free' },
 ] as const;
 
 const free = (detail: string): ToolPrice => ({ label: 'Free', detail, free: true });
@@ -52,6 +53,14 @@ const email: ToolPrice = {
 const treg: ToolPrice = {
   label: 'Treg balance',
   detail: 'Treg sets a price for each lookup and charges your balance.',
+};
+const tregFreeFirst: ToolPrice = {
+  label: 'Free each day, then Treg balance',
+  detail: 'About 30 free calls a day for each lookup, shared by everyone on the Treg account.',
+};
+const anyWeb: ToolPrice = {
+  label: 'Treg or Firecrawl',
+  detail: 'Treg pays when the agent has a Treg key, with free calls each day. Otherwise Firecrawl.',
 };
 const ownBrowser = free('Pages take many AI calls, so watch the AI spending limit.');
 
@@ -96,9 +105,17 @@ const routinePrices: Record<string, ToolPrice> = {
 };
 
 /** Undefined when Orbit does not know what a tool costs. */
-export function toolPrice(id: string, research?: ResearchKeySource): ToolPrice | undefined {
-  if (research === 'keyless' && id.startsWith('web.'))
+export function toolPrice(
+  id: string,
+  research?: { keySource: ResearchKeySource; treg: boolean },
+): ToolPrice | undefined {
+  if (id === WEB_SEARCH || id === WEB_READ) {
+    if (!research) return anyWeb;
+    if (research.treg) return tregFreeFirst;
+  }
+  if (research?.keySource === 'keyless' && id.startsWith('web.'))
     return free('Runs on your own Firecrawl server.');
+  if (isTregOperation(id)) return tregFreeFirst;
   return isTregCapability(id) ? treg : toolPrices[id];
 }
 

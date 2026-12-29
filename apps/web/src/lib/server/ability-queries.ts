@@ -4,14 +4,13 @@ import { and, desc, eq, isNull } from 'drizzle-orm';
 
 import { requireAdmin } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { environmentTregKey } from '@/lib/runtime/treg/settings';
+import { tregKeySource } from '@/lib/runtime/treg/settings';
 import { agentMcpConnections, recipientConsents, tregCredentials } from '@/lib/schema';
 import type { AgentView } from '@/lib/server/agent-queries';
 import { getMailbox } from '@/lib/server/email-queries';
 import { getRoutineBoard } from '@/lib/server/routine-board';
 import { assignedCatalog, recentTregActivity } from '@/lib/server/treg-catalog';
 import { getXReplyConnection } from '@/lib/server/x-reply-connection';
-import type { TregKeySource } from '@/lib/treg';
 
 /** Whom the agent may write to and how that was agreed, newest first. */
 export async function listConsents(id: string) {
@@ -41,7 +40,7 @@ export async function listAgentMcpSelections(id: string) {
     .where(eq(agentMcpConnections.agentId, id));
 }
 
-/** Paid lookups: whose key pays, which ones are allowed and what they were used for lately. */
+/** Lookups: whose key pays, which ones are allowed and what they were used for lately. */
 export async function getTregAccess(id: string, enabledTools: string[]) {
   await requireAdmin();
   const [keys, activity, grants] = await Promise.all([
@@ -52,12 +51,7 @@ export async function getTregAccess(id: string, enabledTools: string[]) {
     recentTregActivity(id),
     assignedCatalog(enabledTools),
   ]);
-  const keySource: TregKeySource = keys.length
-    ? 'agent'
-    : environmentTregKey(process.env.TREG_API_KEY)
-      ? 'environment'
-      : 'missing';
-  return { keySource, activity, grants };
+  return { keySource: tregKeySource(keys.length > 0), activity, grants };
 }
 
 /** What an agent does, where it does it and what each part does next. */

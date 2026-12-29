@@ -13,6 +13,7 @@ import { CHANNEL_OUTBOUND_JOB } from '@/lib/runtime/outbound/types';
 import { loadFirecrawlConfig } from '@/lib/runtime/research/connection';
 import { processWebCrawl, reconcileDeadWebCrawls } from '@/lib/runtime/research/crawls';
 import { loadSession } from '@/lib/runtime/sessions/store';
+import { researchTools } from '@/lib/runtime/sessions/tools/research';
 import { tregTools } from '@/lib/runtime/sessions/tools/treg';
 import type { AuthorizedRun, SessionTool, ToolContext } from '@/lib/runtime/sessions/types';
 import {
@@ -47,6 +48,7 @@ process.env.DATABASE_URL =
   'postgres://orbit:orbit_dev@127.0.0.1:5432/orbit_test';
 process.env.FIRECRAWL_API_ORIGIN = testOrigin;
 process.env.FIRECRAWL_API_KEY = '';
+process.env.TREG_API_KEY = '';
 process.env.ORBIT_ENCRYPTION_KEY = 'b'.repeat(64);
 process.env.OPENROUTER_API_KEY = 'fixture-key';
 
@@ -411,13 +413,122 @@ test('caps distinct crawl citations across repeated and reordered provider polls
   ]);
 });
 
+test('searches and page reads go to Treg first and fall back to Firecrawl', async () => {
+  const scope = await setup([WEB_SEARCH, WEB_READ]);
+  const page = 'https://1.1.1.1/docs';
+  let treg: (path: string) => Response;
+  const calls: string[] = [];
+  const firecrawl = mockProvider(calls, 'complete');
+  const provider = (async (input: string | URL, init: RequestInit) => {
+    const url = new URL(String(input));
+    if (url.origin !== 'https://treg.to') return firecrawl(url, init);
+    calls.push(url.pathname.replace('/call/', ''));
+    return treg(url.pathname);
+  }) as typeof fetch;
+  const run = async (call: Call) => {
+    calls.length = 0;
+    const { results } = await use(scope, provider, call);
+    return { result: results[0], calls: [...calls] };
+  };
+  const read: Call = ['web_read', { url: page }];
+  process.env.TREG_API_KEY = 'fixture-treg-web';
+  try {
+    treg = (path) =>
+      Response.json({
+        output: path.includes('search')
+          ? { results: [{ title: 'Hit', url: page, snippet: 'From Treg' }] }
+          : { pages: [{ markdown: 'Read by Treg' }] },
+      });
+    expect(await run(['web_search', { query: 'public documentation' }])).toMatchObject({
+      result: { untrustedResults: [{ url: page, excerpt: 'From Treg' }] },
+      calls: ['treg.web.search:free'],
+    });
+    expect(await run(read)).toMatchObject({
+      result: { untrustedResults: [{ url: page, content: 'Read by Treg' }] },
+      calls: ['treg.web.extract:free'],
+    });
+    const usage =
+      await sql`select result_status, charged_micro from treg_usage where agent_id = ${scope.agentId}`;
+    expect([...usage]).toEqual([
+      { result_status: 'completed', charged_micro: '0' },
+      { result_status: 'completed', charged_micro: '0' },
+    ]);
+
+    // A call whose answer a crash lost is not made at Treg again.
+    const [{ intentId }] = await sql<{ intentId: string }[]>`
+      select intent_id as "intentId" from web_citations
+      where agent_id = ${scope.agentId} and tool = ${WEB_READ}`;
+    await sql`delete from web_citations where intent_id = ${intentId}`;
+    const { session } = await loadSession(scope.sessionId);
+    const context = { session, agent: { id: scope.agentId, enabledTools: [WEB_READ] } };
+    const [tool] = (await researchTools(context as unknown as ToolContext)) as SessionTool[];
+    if (tool.effect !== 'read') throw new Error('Expected a lookup');
+    calls.length = 0;
+    const repeat = { session, signal, intentId } as AuthorizedRun;
+    await withProvider(provider, () => tool.execute({ url: page }, repeat));
+    expect(calls).toEqual(['POST /v2/scrape']);
+
+    treg = () => new Response(null, { status: 502 });
+    expect(await run(read)).toMatchObject({
+      result: { untrustedResults: [{ content: 'Documentation for a public topic.' }] },
+      calls: ['treg.web.extract:free', 'POST /v2/scrape'],
+    });
+
+    // A paid call that never confirms its charge holds a little, not the whole limit.
+    treg = (path) => new Response(null, { status: path.endsWith(':free') ? 429 : 502 });
+    await sql`update agents set treg_daily_cents = 100 where id = ${scope.agentId}`;
+    for (let n = 0; n < 2; n++)
+      expect((await run(read)).calls).toEqual([
+        'treg.web.extract:free',
+        'treg.web.extract',
+        'POST /v2/scrape',
+      ]);
+    const holds = await sql`select reserved_micro from treg_usage
+      where agent_id = ${scope.agentId} and charged_micro is null`;
+    expect(holds.map((hold) => hold.reserved_micro)).toEqual(['50000', '50000']);
+
+    // PostgreSQL refuses NUL, which text from a PDF can contain.
+    treg = () => Response.json({ output: { pages: [{ markdown: 'From\0 a PDF' }] } });
+    expect((await run(read)).result).toMatchObject({
+      untrustedResults: [{ content: 'From a PDF' }],
+    });
+
+    // Without money to spend, the paid endpoint is never tried.
+    treg = () => new Response('{}', { status: 429 });
+    await sql`update agents set treg_daily_cents = 0 where id = ${scope.agentId}`;
+    expect((await run(read)).calls).toEqual(['treg.web.extract:free', 'POST /v2/scrape']);
+
+    // With no Firecrawl to turn to, the agent hears why Treg could not help.
+    process.env.FIRECRAWL_API_ORIGIN = '';
+    expect(await run(read)).toMatchObject({
+      result: { error: expect.stringContaining('no free calls left') },
+      calls: ['treg.web.extract:free'],
+    });
+    process.env.FIRECRAWL_API_ORIGIN = testOrigin;
+
+    treg = () =>
+      new Response('{}', { status: 404, headers: { 'X-Treg-Error-Code': 'route_not_found' } });
+    expect(await run(read)).toMatchObject({
+      result: { error: 'This page does not exist.' },
+      calls: ['treg.web.extract:free'],
+    });
+    expect((await run(['web_search', { query: 'public documentation' }])).calls).toEqual([
+      'treg.web.search:free',
+      'POST /v2/search',
+    ]);
+  } finally {
+    process.env.FIRECRAWL_API_ORIGIN = testOrigin;
+    process.env.TREG_API_KEY = '';
+  }
+});
+
 test('Treg grants are agent-scoped and rechecked on dispatch, separately from key selection', async () => {
   const scope = await setup([WEB_READ]);
   const other = await setup([]);
   const operation = 'treg.companies.enrich';
   const keys: string[] = [];
   const fetchRequest = ((url: string, init: RequestInit) => {
-    expect(url).toBe('https://treg.to/call/' + operation);
+    expect(url).toBe('https://treg.to/call/' + operation + ':free');
     keys.push(new Headers(init.headers).get('x-treg-token')!);
     return Promise.resolve(Response.json({ output: { name: 'Fixture company' } }));
   }) as typeof fetch;
@@ -455,11 +566,19 @@ test('Treg grants are agent-scoped and rechecked on dispatch, separately from ke
   expect(await lookup()).toHaveProperty('untrustedResult');
   await persistResearchCredential('Treg', actor, scope.agentId, null);
   expect(await lookup()).toHaveProperty('untrustedResult');
+  // A spending limit of nothing leaves the free calls.
+  await sql`update agents set treg_daily_cents = 0 where id = ${scope.agentId}`;
+  expect(await lookup()).toHaveProperty('untrustedResult');
   await persistTregGrants(actor, scope.agentId, []);
   expect(await lookup()).toHaveProperty('error');
   const current = await loadPolicyContext(scope.agentId, actor);
   expect(current?.enabledTools).toEqual([WEB_READ]);
-  expect(keys).toEqual(['fixture-treg-default', 'fixture-treg-agent', 'fixture-treg-default']);
+  expect(keys).toEqual([
+    'fixture-treg-default',
+    'fixture-treg-agent',
+    'fixture-treg-default',
+    'fixture-treg-default',
+  ]);
 });
 
 test('a granted catalog job validates its contract, reserves cost, resumes once and returns its saved result', async () => {
@@ -601,6 +720,73 @@ test('a granted catalog job validates its contract, reserves cost, resumes once 
     const outcomes = await inbox(sql, scope.sessionId, TREG_RESULT_JOB);
     expect(outcomes).toHaveLength(2);
     expect(outcomes[1].body).toContain('unconfirmed');
+  } finally {
+    globalThis.fetch = previous;
+    await sql`delete from treg_operations where contract->>'endpoint'=${endpoint}`;
+  }
+});
+
+test('a catalog lookup that Treg offers free is called free first, then paid within the limit', async () => {
+  const scope = await setup([]);
+  const endpoint = 'fixture.free.' + scope.agentId;
+  const row = {
+    id: endpoint,
+    provider: 'fixture',
+    name: 'Free data',
+    method: 'GET',
+    path: '/free',
+  };
+  let offered = false;
+  let left = 1;
+  const calls: string[] = [];
+  const previous = globalThis.fetch;
+  process.env.TREG_API_KEY = 'fixture-free';
+  const provider = (async (input: string | URL) => {
+    const { pathname } = new URL(String(input));
+    if (pathname.startsWith('/catalog/'))
+      return Response.json({ endpoint: { ...row, ...(offered && { daily_free: { limit: 30 } }) } });
+    calls.push(pathname.replace('/call/' + endpoint, ''));
+    if (pathname.endsWith(':free') && left-- < 1) return new Response('{}', { status: 429 });
+    return Response.json(
+      { answer: 1 },
+      { headers: { 'X-Treg-Cost-Micro': pathname.endsWith(':free') ? '0' : '900' } },
+    );
+  }) as typeof fetch;
+  globalThis.fetch = provider;
+  try {
+    // Granted before Treg made it free, so the stored contract does not say so.
+    await grantTregOperation(actor, {
+      agentId: scope.agentId,
+      revision: 1,
+      source: 'catalog',
+      endpoint,
+      effect: 'lookup',
+      method: 'GET',
+      path: '/free',
+    });
+    offered = true;
+    const [id] = (await loadPolicyContext(scope.agentId, actor))!.enabledTools;
+    for (let n = 0; n < 2; n++)
+      expect(
+        (await act(sql, scope.sessionId, [['treg_lookup', { id, input: {} }]])).results[0],
+      ).toMatchObject({ status: 'completed' });
+    expect(calls).toEqual([':free', ':free', '']);
+
+    // At the limit the free calls go on, though the grant was saved before there were any.
+    left = 1;
+    await sql`update agents set treg_daily_cents = 0 where id = ${scope.agentId}`;
+    const atLimit = await act(sql, scope.sessionId, [
+      ['treg_lookup', { id, input: {} }],
+      ['treg_lookup', { id, input: {} }],
+    ]);
+    expect(atLimit.results).toMatchObject([
+      { status: 'completed' },
+      { error: expect.stringContaining('no free calls left') },
+    ]);
+    expect(calls.slice(3)).toEqual([':free', ':free']);
+    const charges =
+      await sql`select charged_micro from treg_usage where agent_id=${scope.agentId} order by created_at`;
+    expect(charges.map((charge) => charge.charged_micro)).toEqual(['0', '900', '0', '0']);
   } finally {
     globalThis.fetch = previous;
     await sql`delete from treg_operations where contract->>'endpoint'=${endpoint}`;

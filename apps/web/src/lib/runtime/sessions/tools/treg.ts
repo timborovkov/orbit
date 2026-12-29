@@ -9,68 +9,55 @@ import {
   type ToolOutcome,
   type ToolSource,
 } from '@/lib/runtime/sessions/types';
-import { agentTregKey, hashContract } from '@/lib/runtime/treg/catalog';
+import { hashContract } from '@/lib/runtime/treg/catalog';
 import { callTreg, tregInputs } from '@/lib/runtime/treg/client';
+import { TregLimitError } from '@/lib/runtime/treg/free-calls';
 import {
   callOperation,
   operationInput,
   operationInputError,
 } from '@/lib/runtime/treg/operation-call';
 import { saveTregResult } from '@/lib/runtime/treg/results';
-import { settleTreg, tregAllowance } from '@/lib/runtime/treg/usage';
+import {
+  finishTregCall,
+  reserveTregCall,
+  settleTreg,
+  SMALL_CALL_MICRO,
+  tregAllowance,
+  tregKeyOf,
+} from '@/lib/runtime/treg/usage';
 import { actionIntents, tregCatalog, tregUsage } from '@/lib/schema';
 import {
   isCatalogCapability,
   isTregOperation,
+  type TregContract,
   type TregOperation,
   tregOperations,
 } from '@/lib/treg';
 
-/** Reserved for one call when the agent has no Treg limit, until the real charge is known. */
-const UNLIMITED_RESERVE_MICRO = 1_000_000;
-
-async function keyOf(tx: Tx, agentId: string) {
-  // A key that cannot be decrypted counts as missing.
-  return await agentTregKey(tx, agentId).catch(() => undefined);
-}
-
 /** What the gateway needs to know about the agent's Treg account. */
-async function readiness(tx: Tx, agentId: string) {
+async function readiness(tx: Tx, agentId: string, free = false) {
   const allowance = await tregAllowance(tx, agentId);
   return {
-    tregCredentialReady: Boolean(await keyOf(tx, agentId)),
-    tregBudgetBlocked: allowance === 0,
+    tregCredentialReady: Boolean(await tregKeyOf(tx, agentId)),
+    // A reached limit still leaves the free calls.
+    tregBudgetBlocked: !free && allowance === 0,
   };
 }
 
-const ready = (agentId: string) => db().transaction((tx) => readiness(tx, agentId));
-
 /**
- * Reserve, call and settle one paid lookup. A call repeated after a crash is never paid for
+ * Reserve, call and settle one lookup. A call repeated after a crash is never paid for
  * twice: it returns what the first attempt saved, or says that the outcome is unknown.
  */
 async function lookUp(
   { session, intentId, signal }: AuthorizedRun,
+  limit: { free: boolean; most?: number },
   call: (key: string, ceiling: number | null) => Promise<Record<string, unknown>>,
 ): Promise<ToolOutcome> {
   const { agentId } = session;
-  const reserved = await db().transaction(async (tx) => {
-    // The first takes the agent's lock, and a transaction runs its queries in this order.
-    const [ceiling, [usage]] = await Promise.all([
-      tregAllowance(tx, agentId),
-      tx.select().from(tregUsage).where(eq(tregUsage.intentId, intentId)),
-    ]);
-    if (usage) return { usage };
-    const key = await keyOf(tx, agentId);
-    if (!key || ceiling === 0) return { error: 'Treg is unavailable or its limit is reached.' };
-    await tx
-      .insert(tregUsage)
-      .values({ intentId, agentId, reservedMicro: ceiling ?? UNLIMITED_RESERVE_MICRO });
-    return { key, ceiling };
-  });
-  if (reserved.error) return { result: { error: reserved.error } };
-  if (reserved.usage) {
-    const { status, excerpt } = reserved.usage;
+  const { earlier, held } = await reserveTregCall(agentId, intentId, limit);
+  if (earlier) {
+    const { status, excerpt } = earlier;
     return {
       result:
         status === 'submitted'
@@ -78,17 +65,18 @@ async function lookUp(
           : { status, actionId: intentId, untrustedResult: excerpt ?? '' },
     };
   }
+  if (!held) return { result: { error: 'Treg is unavailable or its limit is reached.' } };
   try {
-    return { result: await call(reserved.key!, reserved.ceiling!) };
-  } catch {
-    await db()
-      .update(tregUsage)
-      .set({ status: 'unconfirmed' })
-      .where(eq(tregUsage.intentId, intentId));
+    return { result: await call(held.key, held.ceiling) };
+  } catch (error) {
+    await finishTregCall(intentId, 'unconfirmed');
     signal.throwIfAborted();
     return {
       result: {
-        error: 'Treg could not complete the lookup. Check the connection, grant and Treg balance.',
+        error:
+          error instanceof TregLimitError
+            ? error.message
+            : 'Treg could not complete the lookup. Check the connection, grant and Treg balance.',
       },
     };
   }
@@ -97,24 +85,27 @@ async function lookUp(
 const named = (agentId: string, operation: TregOperation) =>
   sessionTool<Record<string, unknown>>({
     name: operation.replaceAll('.', '_'),
-    description: `${tregOperations[operation]} using Treg. Each call is paid for.`,
+    description: `${tregOperations[operation]} using Treg. Free up to a daily limit, then each call is paid for.`,
     effect: 'read',
     input: tregInputs[operation],
-    action: async () => ({ type: operation, ...(await ready(agentId)) }),
+    action: async () => ({
+      type: operation,
+      ...(await db().transaction((tx) => readiness(tx, agentId, true))),
+    }),
     execute: (input, run) =>
-      lookUp(run, async (key, ceiling) => {
+      lookUp(run, { free: true, most: SMALL_CALL_MICRO }, async (key, ceiling) => {
         const { intentId, signal } = run;
         const found = await callTreg(operation, input, key, intentId, signal, fetch, {
           ceiling,
           onCost: (charge, id) => settleTreg(intentId, charge, id),
         });
-        await db()
-          .update(tregUsage)
-          .set({ status: 'completed', excerpt: found.untrustedResult.slice(0, 2000) })
-          .where(eq(tregUsage.intentId, intentId));
+        await finishTregCall(intentId, 'completed', found.untrustedResult);
         return found;
       }),
   });
+
+/** Treg may have made it free since it was granted. The call itself asks what Treg offers now. */
+const mayBeFree = ({ async, privateBinding }: TregContract) => !async && !privateBinding;
 
 /** Granted catalogue operations this agent's key can still call. */
 async function available(store: Tx, agentId: string, grants: string[]) {
@@ -124,7 +115,7 @@ async function available(store: Tx, agentId: string, grants: string[]) {
     .where(inArray(tregCatalog.id, grants))
     .orderBy(tregCatalog.id);
   if (!rows.some(({ contract }) => contract.privateBinding)) return rows;
-  const key = await keyOf(store, agentId);
+  const key = await tregKeyOf(store, agentId);
   return rows.filter(
     ({ contract }) =>
       !contract.privateBinding || (key && hashContract(key) === contract.credentialBinding),
@@ -177,7 +168,7 @@ function catalogueTools(agentId: string, grants: string[]) {
   const lookup = sessionTool({
     name: 'treg_lookup',
     description:
-      'Call one Treg lookup. Each call is paid for. A slow one returns pending, and its result arrives in your inbox.',
+      'Call one Treg lookup at the price treg_find shows. A slow one returns pending, and its result arrives in your inbox.',
     effect: 'read',
     input: z.object({ id, input: operationInput }),
     action: ({ id, input }) =>
@@ -185,13 +176,15 @@ function catalogueTools(agentId: string, grants: string[]) {
         const contract = await operation(tx, id, 'lookup');
         if (!contract) return unavailable;
         const error = operationInputError(contract, input);
-        return error ? { error } : { type: id, ...(await readiness(tx, agentId)) };
+        return error
+          ? { error }
+          : { type: id, ...(await readiness(tx, agentId, mayBeFree(contract))) };
       }),
-    execute: ({ id, input }, run) =>
-      lookUp(run, async (key, ceiling) => {
+    execute: async ({ id, input }, run) => {
+      const contract = await db().transaction((tx) => operation(tx, id, 'lookup'));
+      if (!contract) return { result: unavailable };
+      return lookUp(run, { free: mayBeFree(contract) }, async (key, ceiling) => {
         const { intentId, signal } = run;
-        const contract = await db().transaction((tx) => operation(tx, id, 'lookup'));
-        if (!contract) throw new Error('The operation was withdrawn.');
         const output = await callOperation(
           contract,
           input,
@@ -209,7 +202,8 @@ function catalogueTools(agentId: string, grants: string[]) {
           untrustedResult,
           truncated,
         };
-      }),
+      });
+    },
   });
 
   const write = sessionTool({

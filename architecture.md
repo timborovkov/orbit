@@ -32,7 +32,7 @@ Orbit is not a multi-tenant SaaS in its first incarnation, nor a single-purpose 
 | Authentication | Environment-configured administrator password login; OAuth/magic links planned; no public registration. Orbit also acts as an OAuth 2.1 authorization server for external management clients (§9b) |
 | Hosting | Railway + Docker, single monorepo |
 | Email | Resend for sending and inbound routing; PostgreSQL-backed virtual inboxes |
-| Research | Firecrawl v2 for search, page reads and controlled crawling |
+| Research | Treg for search and page reads, with Firecrawl v2 as the backup and for controlled crawling |
 
 Deployment target: one web service, one worker service, PostgreSQL and RustFS on Railway. RustFS uses a persistent data volume; the web service accesses its private S3 endpoint. No Go, Redis, Kafka, Kubernetes or per-agent containers for the MVP. Browser channels run Chromium inside the worker service, not on extra infrastructure. Separate credentials and data scopes provide logical isolation. Database migrations run automatically on Railway pre-deploy and again at web/worker process start under a shared Postgres advisory lock; operators do not apply SQL by hand for routine deploys.
 
@@ -163,7 +163,8 @@ The administrator can operate Orbit from any AI assistant or automation, not onl
 | --- | --- |
 | X | Social discovery, publishing, mentions, replies and DMs through approved APIs, or through the agent's browser session on the X website where the administrator selects it. |
 | Resend | Dedicated per-agent email address with inbound webhooks, sending, replies, attachments and delivery outcomes. |
-| Firecrawl | Initial provider for the provider-neutral tools `web.search`, `web.read` and `web.crawl`. |
+| Treg | First provider for `web.search` and `web.read`, and the source of company and people data. One key reaches many providers, with free calls each day. |
+| Firecrawl | Backup for `web.search` and `web.read`, and the only provider for `web.crawl`. The three tools are provider-neutral. |
 | MCP | Agent-scoped remote authenticated tools; Sentry, product data, CRM or custom systems. |
 | Telegram | Future per-agent bot for external conversation and optional operator control. |
 | Calendar | Availability, booking and invitations; explicit participant agreement. |
@@ -176,6 +177,8 @@ Channel adapters translate provider activity into shared trigger events such as 
 Credentials are encrypted centrally and assigned per agent: separate OpenRouter, X and Telegram credentials by default. OpenRouter may also use an optional deployment-wide `OPENROUTER_API_KEY` environment default; a per-agent encrypted key overrides it at inference time without copying the env value into storage. The runtime retrieves secrets for authorised connectors; LLM prompts and tool responses never receive raw keys. Support rotation, revocation and degraded-connection status.
 
 Administrators grant each web research tool independently in Agent Access. All three default to off and use the policy gateway. Search returns ranked public sources and excerpts. Read returns citable content from one public page. Crawl accepts approved origins or path prefixes per agent, including an explicit wildcard for any public site. Orbit limits discovery to the seed scope and checks the final page URL before accepting results. Firecrawl may follow redirects and fetch related resources. Server limits bound pages, depth, concurrent crawls, daily page usage and execution time.
+
+Searches and page reads go to Treg when the agent has a Treg key, its own or the server-only `TREG_API_KEY`, and to Firecrawl when Treg has no key, fails or reaches its limit. Orbit uses Treg's free daily calls first and pays only within the agent's Treg spending limit. A page that Treg reports as missing is not looked up again. Crawling stays with Firecrawl because Treg's crawl cannot be held to an approved path and depth. Treg passes a request on to one of many providers, so queries and page addresses may reach any of them.
 
 Set the server-only `FIRECRAWL_API_ORIGIN` to an HTTP(S) origin. It defaults to `https://api.firecrawl.dev`, and all `/v2` calls use that origin, including status, pagination and cancellation. An encrypted per-agent Firecrawl key takes precedence over the server-only `FIRECRAWL_API_KEY` deployment default. Firecrawl Local supports keyless reads and crawls on a trusted instance configured for public targets. Local forwards web search to Firecrawl Cloud and may use a Cloud fallback for blocked reads. `FIRECRAWL_CLOUD=off` on the Local process disables forwarding and fallback. Orbit surfaces unsupported operations as unavailable.
 
