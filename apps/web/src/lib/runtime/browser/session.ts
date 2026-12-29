@@ -429,11 +429,22 @@ const observeScript = () => {
       createdAt: comment.getAttribute('created') ?? undefined,
     });
   }
-  const challenge = Boolean(
-    document.querySelector(
+  // Pages load these frames hidden to watch for bots. Only one that shows asks a person anything.
+  const challenge = Array.from(
+    document.querySelectorAll<HTMLIFrameElement>(
       'iframe[src*="recaptcha"],iframe[src*="hcaptcha"],iframe[src*="arkoselabs"],iframe[src*="funcaptcha"],iframe[src*="challenges.cloudflare"],#arkose_iframe',
     ),
-  );
+  ).some((frame) => {
+    const rect = frame.getBoundingClientRect();
+    return (
+      rect.width >= 30 &&
+      rect.height >= 30 &&
+      rect.right > 0 &&
+      rect.bottom + scrollY > 0 &&
+      !/[?&]size=invisible\b/.test(frame.src) &&
+      frame.checkVisibility({ visibilityProperty: true, opacityProperty: true })
+    );
+  });
   const text = (document.body?.innerText ?? '').replace(/\n{3,}/g, '\n\n');
   return {
     url: location.href,

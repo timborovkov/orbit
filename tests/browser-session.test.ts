@@ -163,6 +163,16 @@ const pages: Record<string, Record<string, string>> = {
     '/chat-frame': `<script>${socketScript('frame')}</script>`,
     '/rejects': '<!doctype html><input type="password" aria-label="Password">',
     '/': forumPage('Forum'),
+    // Captcha services add frames to a page long before they ask for anything.
+    '/captcha-idle': `<!doctype html><title>Log in</title>
+<input type="password" aria-label="Password">
+<iframe src="/recaptcha/anchor?size=invisible" width="256" height="60"></iframe>
+<iframe src="/arkoselabs/idle" width="0" height="0"></iframe>
+<iframe src="/hcaptcha/idle" style="display:none"></iframe>
+<div style="visibility:hidden;position:absolute;top:-10000px">
+<iframe src="/recaptcha/bframe" width="400" height="580"></iframe></div>`,
+    '/captcha-asks': `<!doctype html><title>Log in</title>
+<iframe src="/recaptcha/anchor?size=normal" width="304" height="78"></iframe>`,
     '/u/other_agent': forumPage('Another agent'),
     '/thread/2': forumPage('Another thread'),
     // A script-driven form: no action of its own, it posts to an API.
@@ -1388,6 +1398,20 @@ test('posts on X pages without test ids are read, and their Like is still refuse
         ['Name of carol', '2135014450201866431', 'A reply'],
       ]);
     }
+  } finally {
+    await session.close(false);
+  }
+}, 30_000);
+
+test('only a captcha the page shows counts as a human check', async () => {
+  const agentId = await agent();
+  await addedSite(agentId, 'example.com', 'read');
+  const session = await open(agentId, 'example.com', 'login');
+  try {
+    await session.goto('https://example.com/captcha-idle');
+    expect((await session.observe()).challenge).toBe(false);
+    await session.goto('https://example.com/captcha-asks');
+    expect((await session.observe()).challenge).toBe(true);
   } finally {
     await session.close(false);
   }
