@@ -289,6 +289,8 @@ export default async function AgentTodayPage({ params }: { params: Promise<{ id:
     id,
     view,
   );
+  // Nothing about an archived agent waits on anyone, and nothing comes next.
+  const archived = agent.archivedAt !== null;
   const needsYou = <NeedsYou {...{ id, waiting, pendingCount, broken, globalPaused }} />;
   return (
     <Clock now={now}>
@@ -318,7 +320,7 @@ export default async function AgentTodayPage({ params }: { params: Promise<{ id:
           )
         ) : (
           <>
-            {globalPaused && <SendingNotice />}
+            {globalPaused && !archived && <SendingNotice />}
             {agent.lifecycle !== 'stopped' && (
               <AgentComposer
                 agentId={id}
@@ -326,16 +328,18 @@ export default async function AgentTodayPage({ params }: { params: Promise<{ id:
                 mode={composerMode(agent.lifecycle, today.keySource)}
               />
             )}
-            {needsYou}
+            {!archived && needsYou}
             <Now id={id} lifecycle={agent.lifecycle} mission={board.mission} />
-            <UpNext
-              agentId={id}
-              agentName={agent.name}
-              timeZone={agentTimeZone(current.config)}
-              schedules={board.schedules}
-              delayed={board.delayed}
-              lifecycle={agent.lifecycle}
-            />
+            {!archived && (
+              <UpNext
+                agentId={id}
+                agentName={agent.name}
+                timeZone={agentTimeZone(current.config)}
+                schedules={board.schedules}
+                delayed={board.delayed}
+                lifecycle={agent.lifecycle}
+              />
+            )}
             <Spending id={id} usage={today.usage} budgets={agent.budgets} />
           </>
         )}

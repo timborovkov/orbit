@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation';
 
 import { z } from 'zod';
 
+import { ArchivedNotice } from '@/app/agent-archive';
 import { AgentHeader } from '@/app/agent-header';
 import { AgentSetupStrip } from '@/app/agent-setup-strip';
 import { AgentTabs } from '@/app/agent-tabs';
@@ -29,12 +30,14 @@ export default async function AgentLayout({
         name={agent.name}
         pictureKey={agent.pictureKey}
         lifecycle={agent.lifecycle}
+        archived={agent.archivedAt !== null}
       />
       <AgentTabs
         agentId={id}
         pendingApprovals={agent.pendingApprovals}
         hasConversations={agent.hasConversations}
       />
+      {agent.archivedAt && <ArchivedNotice agentId={id} name={agent.name} />}
       <DraftPendingNotice
         agentId={id}
         held={agent.draftHold}

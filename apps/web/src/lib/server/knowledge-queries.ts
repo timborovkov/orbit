@@ -1,6 +1,6 @@
 import 'server-only';
 
-import { and, asc, count, desc, eq, isNotNull, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 
 import { getAdminEmail, requireAdmin } from '@/lib/auth';
 import { db, sqlClient } from '@/lib/db';
@@ -131,6 +131,7 @@ export async function getKnowledgeLibrary(libraryId: string) {
         )`,
       })
       .from(agents)
+      .where(isNull(agents.archivedAt))
       .orderBy(asc(agents.name), asc(agents.id)),
   ]);
   return {

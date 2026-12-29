@@ -38,6 +38,7 @@ export async function getAdminChat(agentId: string, older?: { sessionId: string;
     .select({
       name: agents.name,
       lifecycle: agents.lifecycle,
+      archivedAt: agents.archivedAt,
       currentVersion: configurations.version,
     })
     .from(agents)
