@@ -29,6 +29,7 @@ export const agentsModule: SeedModule = {
               name: agent.name,
               mission: agent.mission,
               lifecycle: agent.lifecycle,
+              archivedAt: null,
               budgets: agent.budgets,
               approvalTools: agent.approvalTools,
               approvalExpiresAfterHours: agent.approvalExpiresAfterHours,

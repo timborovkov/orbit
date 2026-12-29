@@ -451,6 +451,13 @@
 .workspace-notice p {
   margin: 0;
 }
+.workspace-notice:has(> button) {
+  align-items: center;
+}
+.workspace-notice > button {
+  margin-inline-start: auto;
+  flex-shrink: 0;
+}
 .workspace-notice a {
   color: inherit;
   text-decoration: underline;

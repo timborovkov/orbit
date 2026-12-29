@@ -8,7 +8,11 @@ import { checkOrigin, requireAdmin } from '@/lib/auth';
 import { spendCapCentsFromForm, spendFormFields } from '@/lib/budget-money';
 import { budgetDefaults, budgetsSchema } from '@/lib/budgets';
 import { lifecycleSchema } from '@/lib/lifecycle';
-import { persistBudgets, persistLifecycle } from '@/lib/server/lifecycle-mutations';
+import {
+  persistArchived,
+  persistBudgets,
+  persistLifecycle,
+} from '@/lib/server/lifecycle-mutations';
 
 const uuid = z.uuid();
 
@@ -21,6 +25,15 @@ export async function setAgentLifecycle(form: FormData) {
   const result = await persistLifecycle(actor, agentId, lifecycle.data);
   revalidatePath('/');
   revalidatePath(`/agents/${agentId}`);
+  return result;
+}
+
+export async function setAgentArchived(agentId: string, archived: boolean) {
+  await checkOrigin();
+  const actor = await requireAdmin();
+  const result = await persistArchived(actor, uuid.parse(agentId), z.boolean().parse(archived));
+  // The navigation on every page lists the agents.
+  revalidatePath('/', 'layout');
   return result;
 }
 

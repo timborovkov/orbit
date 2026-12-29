@@ -7,7 +7,7 @@ import { getConsoleHeader } from '@/lib/server/workspace-queries';
 export const dynamic = 'force-dynamic';
 
 async function Navigation() {
-  const { email, pendingApprovalCount, agents } = await getConsoleHeader();
+  const { email, pendingApprovalCount, agents, hasAgents } = await getConsoleHeader();
   const authDisabled = env().AUTH_DISABLED;
   return (
     <>
@@ -15,6 +15,7 @@ async function Navigation() {
         email={email}
         pendingApprovalCount={pendingApprovalCount}
         agents={agents}
+        hasAgents={hasAgents}
         authDisabled={authDisabled}
       />
       {authDisabled && (

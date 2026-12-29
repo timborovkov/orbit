@@ -17,7 +17,7 @@ import { pinMcpTools } from '@/lib/runtime/mcp';
 import { X_DISCOVERY_ROUTINE } from '@/lib/runtime/routines/settings';
 import { X_ENGAGE_GRANT, X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
 import { addDoNotContact, removeDoNotContact } from '@/lib/server/do-not-contact';
-import { liveBlocker, persistLifecycle } from '@/lib/server/lifecycle-mutations';
+import { liveBlocker, persistArchived, persistLifecycle } from '@/lib/server/lifecycle-mutations';
 import { persistMcpConnection } from '@/lib/server/mcp-mutations';
 import { persistRoutineSetting } from '@/lib/server/routine-mutations';
 import { persistConfigurationSection } from '@/lib/server/workspace-mutations';
@@ -292,4 +292,35 @@ test('searching asks first or not by its own choice, saved with its searches and
   expect(await choose(1, 'auto', 'stale query')).toHaveProperty('error');
   expect(await choose(2, 'auto', 'audit trail')).toHaveProperty('message');
   expect((await now()).asks).not.toContain(X_ENGAGE_GRANT);
+});
+
+test('archiving stops an agent and cancels its work, and nothing starts it before it is restored', async () => {
+  const id = await agent('live');
+  await sql`insert into jobs (type, payload) values ('agent.wake', ${sql.json({ agentId: id })})`;
+  expect(await persistArchived(actor, id, true)).toHaveProperty('message');
+  const state = async () =>
+    (
+      await sql`select lifecycle, archived_at is not null as archived from agents where id = ${id}`
+    )[0];
+  expect(await state()).toEqual({ lifecycle: 'stopped', archived: true });
+  const [job] = await sql`select status from jobs where payload->>'agentId' = ${id}`;
+  expect(job.status).toBe('cancelled');
+  // Repeating it changes and records nothing.
+  await persistArchived(actor, id, true);
+  const name = `Go-live fixture ${id}`;
+  expect((await audits()).filter((action) => action === `Archived ${name}`)).toHaveLength(1);
+
+  const refused = { error: expect.stringContaining('archived') };
+  for (const next of ['live', 'shadow', 'paused'] as const)
+    expect(await persistLifecycle(actor, id, next)).toEqual(refused);
+  await expect(
+    sql`update agents set lifecycle = 'live' where id = ${id}`.execute(),
+  ).rejects.toThrow('archived_agents_are_stopped');
+  const operator = { actor, scope: 'operate' } as Parameters<typeof runAsPrincipal>[0];
+  await expect(runAsPrincipal(operator, () => persistArchived(actor, id, false))).rejects.toThrow();
+
+  await persistArchived(actor, id, false);
+  expect(await state()).toEqual({ lifecycle: 'stopped', archived: false });
+  expect(await persistLifecycle(actor, id, 'shadow')).toHaveProperty('message');
+  expect(await audits()).toContain(`Restored ${name}`);
 });

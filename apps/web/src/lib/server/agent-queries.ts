@@ -122,7 +122,11 @@ export const getAgentSetup = cache(async function getAgentSetup(id: string) {
     lifecycle: agent.lifecycle,
   });
   // Once live, whatever is missing shows under Needs you instead.
-  return { setup, liveBlocker: blocker, settingUp: !setup.ready && agent.lifecycle !== 'live' };
+  return {
+    setup,
+    liveBlocker: blocker,
+    settingUp: !setup.ready && agent.lifecycle !== 'live' && !agent.archivedAt,
+  };
 });
 
 /**
@@ -169,6 +173,7 @@ export async function getAgentHeader(id: string) {
     name: agent.name,
     pictureKey: agent.pictureKey,
     lifecycle: agent.lifecycle,
+    archivedAt: agent.archivedAt,
     draftHold: agent.draftHold,
     version: current.version,
     runningVersion,

@@ -72,6 +72,8 @@ export const agents = pgTable('agents', {
   draftHold: boolean('draft_hold').notNull().default(false),
   pictureKey: text('picture_key'),
   lifecycle: text('lifecycle').$type<LifecycleState>().notNull().default('shadow'),
+  /** Out of the lists since then. Only a stopped agent can be archived. */
+  archivedAt: timestamp('archived_at', { withTimezone: true }),
   manualXReplyReview: boolean('manual_x_reply_review').notNull().default(false),
   browserOpenWeb: boolean('browser_open_web').notNull().default(true),
   budgets: jsonb('budgets').$type<AgentBudgets>().notNull(),

@@ -79,6 +79,46 @@ export async function liveBlocker(tx: Tx | Db, agentId: string) {
     : null;
 }
 
+/** Cancel what waits when an agent is paused or stopped, and record how much that was. */
+async function cancelWaitingWork(
+  tx: Tx,
+  actor: string,
+  agent: { id: string; name: string },
+  next: 'paused' | 'stopped',
+) {
+  const cancelledIds = await cancelWorkForLifecycle(agent.id, next, tx);
+  await tx.insert(audit).values({
+    actor,
+    action:
+      next === 'stopped'
+        ? `Cancelled ${cancelledIds.length} pending/claimed job(s) for ${agent.name} on stopped`
+        : `Cancelled ${cancelledIds.length} pending job(s) for ${agent.name} on paused`,
+  });
+}
+
+/** Archiving stops the agent and takes it out of the lists. Restoring leaves it stopped. */
+export async function persistArchived(actor: string, agentId: string, archived: boolean) {
+  requirePrincipalScope('admin');
+  return await db().transaction(async (tx) => {
+    const [agent] = await tx.select().from(agents).where(eq(agents.id, agentId)).for('update');
+    if (!agent) return { error: 'Agent not found.' };
+    if (Boolean(agent.archivedAt) !== archived) {
+      await tx
+        .update(agents)
+        .set(archived ? { archivedAt: new Date(), lifecycle: 'stopped' } : { archivedAt: null })
+        .where(eq(agents.id, agentId));
+      await tx
+        .insert(audit)
+        .values({ actor, action: `${archived ? 'Archived' : 'Restored'} ${agent.name}` });
+      if (archived && agent.lifecycle !== 'stopped')
+        await cancelWaitingWork(tx, actor, agent, 'stopped');
+    }
+    return {
+      message: archived ? `${agent.name} is archived.` : `${agent.name} is restored and stopped.`,
+    };
+  });
+}
+
 export async function persistLifecycle(
   actor: string,
   agentId: string,
@@ -101,6 +141,7 @@ export async function persistLifecycle(
       parsed.data === 'paused' ||
       (parsed.data === 'shadow' && agent.lifecycle === 'paused');
     requirePrincipalScope(operable ? 'operate' : 'admin');
+    if (agent.archivedAt) return { error: 'This agent is archived. Restore it first.' };
     if (from && agent.lifecycle !== parsed.data && !from.includes(agent.lifecycle)) {
       return {
         error: `The agent is ${lifecycleLabels[agent.lifecycle].toLowerCase()}; this change is not available from that state.`,
@@ -121,20 +162,8 @@ export async function persistLifecycle(
       action: `Changed ${agent.name} lifecycle to ${parsed.data}`,
     });
 
-    if (shouldCancelPendingJobs(parsed.data)) {
-      const cancelledIds = await cancelWorkForLifecycle(
-        agentId,
-        parsed.data === 'stopped' ? 'stopped' : 'paused',
-        tx,
-      );
-      await tx.insert(audit).values({
-        actor,
-        action:
-          parsed.data === 'stopped'
-            ? `Cancelled ${cancelledIds.length} pending/claimed job(s) for ${agent.name} on stopped`
-            : `Cancelled ${cancelledIds.length} pending job(s) for ${agent.name} on paused`,
-      });
-    }
+    if (shouldCancelPendingJobs(parsed.data))
+      await cancelWaitingWork(tx, actor, agent, parsed.data);
 
     if (canAcceptBackgroundWork(parsed.data)) {
       const version = (

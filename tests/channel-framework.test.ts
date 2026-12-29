@@ -16,6 +16,7 @@ import { processOutboundJob } from '@/lib/runtime/outbound/process';
 import { CHANNEL_OUTBOUND_JOB } from '@/lib/runtime/outbound/types';
 import { getPersonContextForAgent } from '@/lib/runtime/people/history';
 import { encryptCredential } from '@/lib/runtime/secrets';
+import { persistArchived } from '@/lib/server/lifecycle-mutations';
 import { saveMemoryRetention } from '@/lib/server/memory-mutations';
 import { selectAgentMemoryEvidence } from '@/lib/server/memory-queries';
 import { persistChannelGrant, reviewProposedAction } from '@/lib/server/policy-mutations';
@@ -244,4 +245,33 @@ test('a new channel uses shared policy, review, dispatch, People, memory and ret
     if (encryptionKey === undefined) delete process.env.ORBIT_ENCRYPTION_KEY;
     else process.env.ORBIT_ENCRYPTION_KEY = encryptionKey;
   }
+});
+
+test('an archived agent keeps its memories past their limit until it is restored', async () => {
+  const { id } = await seedAgent([]);
+  const sessionId = await mission(id);
+  await sql`INSERT INTO agent_memories
+    (agent_id,session_id,subject_kind,subject,topic,identity_key,fact,quote,source_kind,source_id,source_at,learned_at)
+    VALUES (${id},${sessionId},'company','Northstar','SSO','northstar:sso',${requirement},${requirement},
+      'event',${randomUUID()},now(),now()-interval '30 days')`;
+  const limits = { factDays: 1, noteDays: 1, outcomeDays: 1, intervalDays: 1 } as const;
+  expect(await saveMemoryRetention(admin, id, limits)).toHaveProperty('message');
+  const kept = async () => (await sql`SELECT 1 FROM agent_memories WHERE agent_id=${id}`).length;
+  const queued = async () =>
+    (
+      await sql`SELECT 1 FROM jobs WHERE type=${MEMORY_MAINTENANCE_JOB} AND payload->>'agentId'=${id}`
+    ).length;
+
+  await persistArchived(admin, id, true);
+  await scheduleMemoryMaintenance();
+  expect(await queued()).toBe(0);
+  // A job claimed just before archiving finds nothing to do either.
+  await processMemoryMaintenance(id);
+  expect(await kept()).toBe(1);
+
+  await persistArchived(admin, id, false);
+  await scheduleMemoryMaintenance();
+  expect(await queued()).toBe(1);
+  await processMemoryMaintenance(id);
+  expect(await kept()).toBe(0);
 });
