@@ -87,6 +87,8 @@ test('Try it out keeps a try over a reload and shows what the agent did', async 
   const transcript = page.getByRole('log');
   await expect(transcript).toContainText(input);
   await expect(page.getByText('Starting…')).toBeVisible();
+  const setup = page.getByText(/^Setup: \d of 5 done$/);
+  const doneBefore = Number(/\d/.exec(await setup.innerText())![0]);
 
   const worker = execFile(
     'bun',
@@ -113,6 +115,8 @@ test('Try it out keeps a try over a reload and shows what the agent did', async 
   await expect(
     transcript.getByText('Here is <b>your</b> deterministic support reply.', { exact: true }),
   ).toBeVisible();
+  // The finished try counts as a setup step without a reload.
+  await expect(setup).toHaveText(`Setup: ${doneBefore + 1} of 5 done`);
   await expect(transcript.getByRole('list', { name: 'What it did' })).toContainText('Update plan');
   const more = page.getByRole('button', { name: 'More about this try' });
   await more.click();
