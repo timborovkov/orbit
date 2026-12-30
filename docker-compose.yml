@@ -17,7 +17,7 @@ services:
       timeout: 5s
       retries: 10
   rustfs:
-    image: rustfs/rustfs:1.0.6
+    image: rustfs/rustfs:1.0.7
     environment:
       RUSTFS_VOLUMES: /data
       RUSTFS_ADDRESS: 0.0.0.0:9000
