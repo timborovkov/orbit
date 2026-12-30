@@ -25,7 +25,7 @@ export async function saveSkill(form: FormData) {
   });
   if (!parsed.success) {
     return {
-      error: 'Check the slug, title, description and Markdown body lengths.',
+      error: 'Check the names and that no text is empty or too long.',
     };
   }
   const skillIdRaw = form.get('skillId');
@@ -59,5 +59,5 @@ export async function saveAgentSkills(form: FormData) {
   const result = await persistAgentSkills(actor, agentId, skillIds);
   if ('error' in result) return result;
   revalidatePath(`/agents/${agentId}`);
-  return { message: `Attached ${result.count} skill${result.count === 1 ? '' : 's'}.` };
+  return { message: 'Skills saved.' };
 }

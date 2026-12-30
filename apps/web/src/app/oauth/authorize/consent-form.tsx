@@ -7,16 +7,11 @@ import { Button } from '@/components/ui/button';
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { SubmitButton } from '@/components/ui/submit-button';
-import { API_TOKEN_SCOPE_HELP } from '@/lib/api-tokens';
+import { API_TOKEN_SCOPE_HELP, scopeLabels } from '@/lib/api-tokens';
 import type { Scope } from '@/lib/principal';
 
 // `@/lib/principal` holds the scope order but imports Node APIs; keep this list in step.
 const scopes: readonly Scope[] = ['read', 'operate', 'admin'];
-const scopeLabels: Record<Scope, string> = {
-  read: 'Read',
-  operate: 'Operate',
-  admin: 'Admin',
-};
 
 export function ConsentForm({
   request,
@@ -28,9 +23,8 @@ export function ConsentForm({
   clientName: string;
   requestedScope: Scope;
 }) {
-  // Null until the administrator picks: the requested scope is the default.
-  const [chosen, setChosen] = useState<Scope | null>(null);
-  const scope = chosen ?? requestedScope;
+  // Full control is only ever an administrator's own choice, whatever the client asked for.
+  const [scope, setScope] = useState<Scope>(requestedScope === 'admin' ? 'read' : requestedScope);
   const [state, approve, pending] = useActionState(approveOAuthAction, {});
   const id = useId();
 
@@ -46,7 +40,7 @@ export function ConsentForm({
               name="scope"
               value={value}
               checked={scope === value}
-              onChange={() => setChosen(value)}
+              onChange={() => setScope(value)}
             />
             <span>
               <strong>
@@ -58,9 +52,15 @@ export function ConsentForm({
           </label>
         ))}
         {scope === 'admin' && (
-          <p className="form-error consent-warning" role="alert">
-            Admin is full control. This client could take agents live and lift the global pause.
-          </p>
+          <>
+            <p className="form-error consent-warning" role="alert">
+              Admin is full control. This client could take agents live and lift the global pause.
+            </p>
+            <label className="consent-confirm">
+              <input type="checkbox" name="confirmAdmin" value="yes" required />
+              <span>Give this client full control of Orbit</span>
+            </label>
+          </>
         )}
       </fieldset>
       <Field>

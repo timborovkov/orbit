@@ -6,7 +6,14 @@ export interface McpAllowedTool {
   name: string;
   /** When true, authorizeAction may return allow; mutating stays suppressed until write adapters exist. */
   readOnly: boolean;
+  /**
+   * Digest of the definition the administrator approved. A server that later changes the tool's
+   * description or input is refused until an administrator accepts the new definition.
+   */
+  fingerprint?: string;
 }
+
+export const mcpFingerprint = /^[a-f0-9]{64}$/;
 
 /** Stored jsonb may be legacy `string[]` or structured entries. */
 export type McpToolAllowlistJson = (string | McpAllowedTool)[] | null;
@@ -32,11 +39,16 @@ export function normalizeMcpAllowlist(value: unknown): McpAllowedTool[] | null {
       continue;
     }
     if (!entry || typeof entry !== 'object') continue;
-    const record = entry as { name?: unknown; readOnly?: unknown };
+    const record = entry as { name?: unknown; readOnly?: unknown; fingerprint?: unknown };
     if (typeof record.name !== 'string') continue;
     const name = record.name.trim();
     if (!name) continue;
-    byName.set(name, { name, readOnly: record.readOnly === true });
+    byName.set(name, {
+      name,
+      readOnly: record.readOnly === true,
+      ...(typeof record.fingerprint === 'string' &&
+        mcpFingerprint.test(record.fingerprint) && { fingerprint: record.fingerprint }),
+    });
   }
   const tools = [...byName.values()];
   return tools.length ? tools : null;

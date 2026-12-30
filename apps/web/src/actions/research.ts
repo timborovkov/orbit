@@ -32,33 +32,45 @@ async function agentParams(
   return { actor, agentId: agentId.data };
 }
 
+/** Saves the one part of web research that was changed. */
 export async function saveWebResearchAccess(form: FormData): Promise<ResearchActionState> {
   const params = await agentParams(form);
   if ('error' in params) return params;
-  const tools = form.getAll('tools');
-  const rawScopes = form.get('scopes');
-  if (
-    typeof rawScopes !== 'string' ||
-    rawScopes.length > 10_000 ||
-    !tools.every((tool) => typeof tool === 'string' && isWebTool(tool))
-  ) {
-    return { error: 'Check the selected tools and crawl scopes.' };
+  const change = researchChange(form);
+  if ('error' in change) return change;
+  const result = await persistWebResearchAccess(params.actor, params.agentId, change);
+  if (!result.error) revalidatePath('/agents/' + params.agentId);
+  return result;
+}
+
+function researchChange(
+  form: FormData,
+): Parameters<typeof persistWebResearchAccess>[2] | { error: string } {
+  const part = form.get('part');
+  if (part === 'tool') {
+    const tool = form.get('tool');
+    const enabled = form.get('enabled');
+    return typeof tool === 'string' &&
+      isWebTool(tool) &&
+      (enabled === 'true' || enabled === 'false')
+      ? { tools: { [tool]: enabled === 'true' } }
+      : { error: 'Choose what the agent may look up.' };
   }
-  const scopes = parseCrawlScopes(rawScopes);
-  if (!scopes) return { error: 'Enter up to 30 public site or path URLs, one per line, or use *.' };
-  const seeds = parseWebResearchSeeds({
+  if (part === 'scopes') {
+    const raw = form.get('scopes');
+    const scopes =
+      typeof raw === 'string' && raw.length <= 10_000 ? parseCrawlScopes(raw) : undefined;
+    return scopes
+      ? { scopes }
+      : { error: 'Enter up to 30 public site or path URLs, one per line, or use *.' };
+  }
+  const { queries, sources } = parseWebResearchSeeds({
     queries: listValuesFromForm(form, 'seedQuery'),
     sources: listValuesFromForm(form, 'seedSource'),
   });
-  const result = await persistWebResearchAccess(
-    params.actor,
-    params.agentId,
-    [...new Set(tools)],
-    scopes,
-    seeds,
-  );
-  if (!result.error) revalidatePath('/agents/' + params.agentId);
-  return result;
+  if (part === 'queries') return { seeds: { queries } };
+  if (part === 'sources') return { seeds: { sources } };
+  return { error: 'Choose what to change.' };
 }
 
 export async function saveFirecrawlCredential(form: FormData): Promise<ResearchActionState> {

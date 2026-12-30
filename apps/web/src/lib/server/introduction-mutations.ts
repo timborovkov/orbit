@@ -20,6 +20,7 @@ import {
 } from '@/lib/runtime/introductions/types';
 import { EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
 import { lockPeople } from '@/lib/runtime/people/identity';
+import { ensureMission, postToMission } from '@/lib/runtime/sessions/store';
 import {
   actionIntents,
   agents,
@@ -103,6 +104,12 @@ export async function dismissIntroduction(actor: string, introductionId: string)
         now,
       });
     }
+    await postToMission(tx, agent.id, {
+      key: `introduction.dismissed:${proposal.id}`,
+      source: 'orbit',
+      type: 'introduction.dismissed',
+      body: `Your administrator dismissed introduction ${proposal.id}. Do not pursue it further.`,
+    });
     // Queued deliveries check dismissal under this same lock and record the outbound outcome.
     return { message: 'Introduction dismissed.' };
   });
@@ -144,12 +151,15 @@ async function prepareReview(
   disclosure: Awaited<ReturnType<typeof introductionEmailDisclosure>>,
 ) {
   const actionType = disclosure ? EMAIL_INTRODUCTION_ACTION : INTRODUCTION_REVIEW;
+  const sessionId = await ensureMission(tx, agent.id);
   const reasons = ['Both people agreed. An administrator must review this introduction.'];
   const [intent] = await tx
     .insert(actionIntents)
     .values({
       actionType,
       agentId: agent.id,
+      // The mission hears of the review and the delivery, whichever session proposed it.
+      sessionId,
       idempotencyKey: disclosure
         ? `email-introduction:${proposal.id}`
         : `introduction-review:${proposal.id}`,
@@ -169,6 +179,7 @@ async function prepareReview(
     .where(eq(introductionProposals.id, proposal.id));
   await tx.insert(policyDecisions).values({
     intentId: intent.id,
+    sessionId,
     actionType,
     agentId: agent.id,
     actor,
@@ -260,8 +271,24 @@ export async function recordIntroductionConsent(input: {
       actor: input.actor,
       action: `Recorded ${input.decision} for person ${input.personId} on introduction ${proposal.id}`,
     });
+    const complete =
+      input.decision === 'agreed' &&
+      !proposal.reviewIntentId &&
+      hasBothAgreements(proposal, [...decisions, consent]);
+    await postToMission(tx, agent.id, {
+      key: `introduction.consent:${proposal.id}:${input.personId}:${now.toISOString()}`,
+      source: 'orbit',
+      type: 'introduction.consent',
+      body: `Your administrator recorded the decision of person ${input.personId} on introduction ${proposal.id}: ${input.decision}. ${
+        input.decision !== 'agreed'
+          ? 'It will not go ahead.'
+          : complete
+            ? 'Both people agreed. The email now waits for an administrator to approve it.'
+            : 'The other person has not agreed yet.'
+      }`,
+    });
     if (input.decision === 'agreed') {
-      if (!proposal.reviewIntentId && hasBothAgreements(proposal, [...decisions, consent])) {
+      if (complete) {
         await prepareReview(tx, proposal, agent, input.actor, now, disclosure);
         return { message: 'Both people agreed. Draft ready for review.' };
       }

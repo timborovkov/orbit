@@ -5,10 +5,17 @@ import type { Viewport } from 'next';
 import Script from 'next/script';
 
 import '@/app/globals.css';
-import '@/app/console.css';
+import '@/app/styles/ui.css';
+import '@/app/styles/components.css';
+import '@/app/styles/shell.css';
+import '@/app/styles/today-home.css';
+import '@/app/styles/abilities.css';
+import '@/app/styles/brief-settings.css';
+import '@/app/styles/library-people.css';
+import '@/app/styles/activity-conversations.css';
+import '@/app/styles/login.css';
 
 import { ToastProvider } from '@/components/ui/toast';
-import { TooltipProvider } from '@/components/ui/tooltip';
 
 export const viewport: Viewport = {
   width: 'device-width',
@@ -31,9 +38,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
         <Script src="/theme.js" strategy="beforeInteractive" />
       </head>
       <body>
-        <TooltipProvider>
-          <ToastProvider>{children}</ToastProvider>
-        </TooltipProvider>
+        <ToastProvider>{children}</ToastProvider>
       </body>
     </html>
   );

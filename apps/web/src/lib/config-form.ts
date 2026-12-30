@@ -1,20 +1,7 @@
-import { configSchema } from '@/lib/runtime/config';
-import { compactModelProfiles } from '@/lib/runtime/model-profiles';
-import { clampDiscoveryMaxPosts } from '@/lib/runtime/x/discovery-cost';
-import { normalizeDiscoveryFilters } from '@/lib/runtime/x/discovery-filters';
+import { configSchema, type ConfigSection, configSectionSchemas } from '@/lib/runtime/config';
 
-function parseFiltersField(raw: FormDataEntryValue | null) {
-  if (typeof raw !== 'string' || !raw.trim()) return normalizeDiscoveryFilters(undefined);
-  try {
-    return normalizeDiscoveryFilters(JSON.parse(raw) as unknown);
-  } catch {
-    return normalizeDiscoveryFilters(undefined);
-  }
-}
-
-/** Parse agent/template configuration forms, including multi-value discovery fields. */
-export function parseConfigForm(form: FormData, overrides: Record<string, unknown> = {}) {
-  const entries = Object.fromEntries(form.entries());
+/** The multi-value discovery fields as submitted, before the schema normalizes them. */
+function discoveryInput(form: FormData) {
   const queries = form
     .getAll('xSearchQuery')
     .filter((value): value is string => typeof value === 'string')
@@ -31,35 +18,47 @@ export function parseConfigForm(form: FormData, overrides: Record<string, unknow
       xSearchQuerySettings = null;
     }
   }
-  const pausedRaw = form.get('xDiscoveryPaused');
-  const maxRaw = form.get('xDiscoveryMaxPostsPerPoll');
-  const maxPosts =
-    typeof maxRaw === 'string' && maxRaw.trim()
-      ? clampDiscoveryMaxPosts(Number(maxRaw))
-      : undefined;
-  const filters = parseFiltersField(form.get('xDiscoveryFilters'));
-
-  const modelsField = form.get('models');
-  let models: unknown;
-  if (modelsField !== null) {
-    try {
-      models = typeof modelsField === 'string' ? JSON.parse(modelsField) : null;
-    } catch {
-      models = null;
-    }
-  }
-  const parsed = configSchema.safeParse({
-    ...entries,
-    ...overrides,
-    models,
+  const paused = form.get('xDiscoveryPaused');
+  return {
     xSearchQuerySettings,
     xSearchQueries: queries,
     xSearchQuery: queries[0] ?? '',
-    xDiscoveryPaused:
-      pausedRaw === 'true' ? true : pausedRaw === 'false' ? false : entries.xDiscoveryPaused,
-    xDiscoveryFilters: filters,
-    ...(maxPosts !== undefined ? { xDiscoveryMaxPostsPerPoll: maxPosts } : {}),
+    xDiscoveryPaused: paused === 'true' ? true : paused === 'false' ? false : (paused ?? undefined),
+  };
+}
+
+function modelsInput(form: FormData): unknown {
+  const field = form.get('models');
+  if (field === null) return undefined;
+  try {
+    return typeof field === 'string' ? JSON.parse(field) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Parse agent/template configuration forms, including multi-value discovery fields. */
+export function parseConfigForm(form: FormData, overrides: Record<string, unknown> = {}) {
+  return configSchema.safeParse({
+    ...Object.fromEntries(form.entries()),
+    ...overrides,
+    models: modelsInput(form),
+    ...discoveryInput(form),
   });
-  if (parsed.success) parsed.data.models = compactModelProfiles(parsed.data.models);
-  return parsed;
+}
+
+/** Parse what an agent searches for, which its search activity saves. */
+export function parseDiscoveryForm(form: FormData) {
+  return configSectionSchemas.discovery.safeParse(discoveryInput(form));
+}
+
+/** Parse one separately saved part of an agent's configuration. */
+export function parseConfigSection(section: Exclude<ConfigSection, 'discovery'>, form: FormData) {
+  if (section === 'brief')
+    return configSectionSchemas.brief.safeParse({
+      ...Object.fromEntries(form.entries()),
+      // Cleared means UTC again. A form without the field leaves the saved one alone.
+      ...(form.get('timeZone') === '' && { timeZone: undefined }),
+    });
+  return configSectionSchemas.models.safeParse({ models: modelsInput(form) });
 }

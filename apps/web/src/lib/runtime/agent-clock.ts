@@ -1,9 +1,9 @@
-import { configuredRoutine, X_PUBLISH_ROUTINE } from '@/lib/runtime/routines/settings';
+import type { AgentConfig } from '@/lib/runtime/config';
 
 const formatters = new Map<string, Intl.DateTimeFormat>();
 
-export function agentTimeZone(config: unknown) {
-  return configuredRoutine(config, X_PUBLISH_ROUTINE).editorialPolicy?.timezone ?? 'UTC';
+export function agentTimeZone(config: Pick<AgentConfig, 'timeZone'>) {
+  return config.timeZone ?? 'UTC';
 }
 
 export function agentClock(timeZone: string, now = new Date()) {

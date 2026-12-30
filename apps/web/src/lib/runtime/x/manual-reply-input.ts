@@ -2,6 +2,9 @@ import { z } from 'zod';
 
 import { xPostId } from '@/lib/runtime/x/reply-input';
 
+export const manualXReplyMessage =
+  'Saved for manual X reply review. An administrator posts replies by hand and the outcome reaches you.';
+
 export const replyRejectionCategory = z.enum(['conversation', 'wording']);
 export type ReplyRejectionCategory = z.infer<typeof replyRejectionCategory>;
 export type ReplyReviewOutcome = 'posted' | 'rejected' | 'dismissed';
@@ -26,5 +29,3 @@ export function xPublishedReplyId(value: string) {
   const match = /^\/(?:[a-z0-9_]+|i\/web)\/status\/([0-9]+)\/?$/i.exec(url.pathname);
   return xPostId.safeParse(match?.[1]).data;
 }
-
-export const xReplyReviewUrl = (agentId: string) => '/agents/' + agentId + '?tab=x-reply-review';

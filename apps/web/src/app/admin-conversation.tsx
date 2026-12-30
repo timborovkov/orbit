@@ -1,98 +1,117 @@
 'use client';
 
-import { type ReactNode, useMemo, useState } from 'react';
+import { type ReactNode, useState } from 'react';
 
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 
-import { useChat } from '@ai-sdk/react';
-import { DefaultChatTransport } from 'ai';
 import { ArrowUp } from 'lucide-react';
 
-import { PendingRunRefresh } from '@/app/pending-run-refresh';
+import { ChatConfigCard } from '@/app/chat-config-card';
+import { SessionProgress } from '@/app/session-live';
+import { SessionLog } from '@/app/session-log';
+import { postMessage, useLiveSession } from '@/app/use-live-session';
 import {
   Conversation,
   ConversationContent,
   ConversationEmptyState,
   ConversationScrollButton,
 } from '@/components/ai-elements/conversation';
-import { Message, MessageContent } from '@/components/ai-elements/message';
 import {
   PromptInput,
   PromptInputSubmit,
   PromptInputTextarea,
 } from '@/components/ai-elements/prompt-input';
-import type { AdminChatMessage } from '@/lib/admin-chat-message';
+import { agentLinks } from '@/lib/agent-links';
+import type { SessionLogProposal, SessionView } from '@/lib/server/session-queries';
 
 export function AdminConversation({
   agentId,
   name,
   runId,
-  lastTurn,
-  pending,
+  firstDraft = '',
+  currentVersion,
+  past,
+  open,
   writable,
   enabled,
-  children,
 }: {
   agentId: string;
   name: string;
   runId?: string;
-  lastTurn: string | null;
-  pending: boolean;
+  /** What the page that led here suggests writing. Nothing is sent until the reader sends it. */
+  firstDraft?: string;
+  currentVersion: number;
+  past: SessionView[];
+  open: SessionView | null;
   writable: boolean;
   enabled: boolean;
-  children: ReactNode;
 }) {
-  const router = useRouter();
-  const [draft, setDraft] = useState(runId ? 'Why did you make this decision?' : '');
+  const live = useLiveSession(agentId, open, enabled);
+  const [draft, setDraft] = useState(runId ? 'Why did you make this decision?' : firstDraft);
+  // Kept until this text arrived, so that sending it again cannot deliver it twice.
+  const [messageId, setMessageId] = useState(() => crypto.randomUUID());
   const [notice, setNotice] = useState('');
-  const [submittedFrom, setSubmittedFrom] = useState<string | null>();
-  const transport = useMemo(
-    () =>
-      new DefaultChatTransport<AdminChatMessage>({
-        api: `/api/agents/${agentId}/admin-chat`,
-        prepareSendMessagesRequest: ({ body }) => ({ body: body ?? {} }),
-      }),
-    [agentId],
-  );
-  const { messages, sendMessage, status, setMessages, error } = useChat<AdminChatMessage>({
-    transport,
-    onData: (part) => {
-      if (part.type === 'data-reply' && part.data.status === 'queued') setDraft('');
-    },
-    onFinish: () => router.refresh(),
-    onError: () => router.refresh(),
-  });
+  const [sending, setSending] = useState(false);
 
-  const showLive = submittedFrom === lastTurn && !error && messages.length > 0;
-  const busy = pending || status === 'submitted' || status === 'streaming' || showLive;
-  function submit(value: string) {
+  async function submit(value: string) {
     const question = value.trim();
-    if (!question || busy || !enabled) return;
+    if (!question || sending || !enabled) return;
     setNotice('');
-    setSubmittedFrom(lastTurn);
-    setMessages([]);
-    void sendMessage({ text: question }, { body: { question, lastTurn, runId } });
+    setSending(true);
+    try {
+      const sent = await postMessage(`/api/agents/${agentId}/admin-chat`, {
+        id: messageId,
+        text: runId ? `Run ${runId}\n\n${question}` : question,
+      });
+      if ('error' in sent) {
+        setDraft(question);
+        setNotice(sent.error);
+      } else {
+        setDraft('');
+        setMessageId(crypto.randomUUID());
+        await live
+          .open(sent.sessionId)
+          .catch(() => setNotice('Your message was sent. Reload the page to see the reply.'));
+      }
+    } finally {
+      setSending(false);
+    }
   }
+
+  const card = (proposal: SessionLogProposal) => (
+    <ChatConfigCard agentId={agentId} currentVersion={currentVersion} proposal={proposal} />
+  );
+  const { session } = live;
   return (
-    <div className="playground-chat-shell">
-      <ChatLog empty={!lastTurn && !showLive}>
-        {children}
-        {showLive && <LiveTurn name={name} messages={messages} />}
+    <div className="conversation-shell">
+      <ChatLog name={name} empty={!past.length && !session}>
+        {[...past, ...(session ? [session] : [])].map((part) => (
+          <SessionLog
+            key={part.id}
+            session={part}
+            agentName={name}
+            administrator="You"
+            renderProposal={card}
+          />
+        ))}
+        {session && <SessionProgress session={session} lost={live.lost} />}
       </ChatLog>
       {writable && (
-        <div className="admin-chat-composer">
+        <div className="conversation-foot">
           <AdminPrompt
             agentId={agentId}
             runId={runId}
             draft={draft}
-            onDraft={setDraft}
-            submit={submit}
-            disabled={!enabled || busy}
-            notice={error?.message || notice}
+            onDraft={(text) => {
+              setDraft(text);
+              setMessageId(crypto.randomUUID());
+            }}
+            submit={(text) => void submit(text)}
+            disabled={!enabled || sending}
+            notice={notice}
+            hint={`Ask ${name} something, or tell it what to change`}
             onAttachment={() => setNotice('Chat accepts text only.')}
           />
-          <PendingRunRefresh active={pending} />
         </div>
       )}
     </div>
@@ -107,6 +126,7 @@ function AdminPrompt({
   submit,
   disabled,
   notice,
+  hint,
   onAttachment,
 }: {
   agentId: string;
@@ -116,26 +136,23 @@ function AdminPrompt({
   submit: (text: string) => void;
   disabled: boolean;
   notice: string;
+  hint: string;
   onAttachment: () => void;
 }) {
   return (
     <>
       {runId && (
-        <div className="flex flex-wrap gap-3">
-          <Link className="person-source-link" href={`/agents/${agentId}?run=${runId}`}>
-            Discussing run {runId.slice(0, 8)}
-          </Link>
-          <Link className="person-source-link" href={`/agents/${agentId}/chat`}>
-            Remove run
-          </Link>
-        </div>
+        <p className="conversation-topic">
+          About <Link href={agentLinks.run(agentId, runId)}>one piece of its work</Link>
+          <Link href={agentLinks.chat(agentId)}>Ask about something else</Link>
+        </p>
       )}
-      <PromptInput className="admin-chat-prompt" onSubmit={submit} onAttachment={onAttachment}>
+      <PromptInput className="composer" onSubmit={submit} onAttachment={onAttachment}>
         <PromptInputTextarea
           aria-label="Your message"
-          placeholder="Write a message…"
+          placeholder={hint}
           rows={1}
-          maxLength={4000}
+          maxLength={16_000}
           value={draft}
           disabled={disabled}
           onChange={(event) => onDraft(event.target.value)}
@@ -144,7 +161,7 @@ function AdminPrompt({
           aria-label="Send message"
           disabled={disabled || !draft.trim()}
           size="icon-sm"
-          className="admin-chat-send"
+          className="composer-send"
         >
           <ArrowUp aria-hidden="true" />
         </PromptInputSubmit>
@@ -158,49 +175,17 @@ function AdminPrompt({
   );
 }
 
-function LiveTurn({ messages, name }: { messages: AdminChatMessage[]; name: string }) {
-  const question = messages
-    .find((message) => message.role === 'user')
-    ?.parts.find((part) => part.type === 'text');
-  const reply = messages
-    .find((message) => message.role === 'assistant')
-    ?.parts.find((part) => part.type === 'data-reply')?.data;
+function ChatLog({ name, empty, children }: { name: string; empty: boolean; children: ReactNode }) {
   return (
-    <>
-      <Message from="user">
-        <MessageContent>
-          <strong>You</strong>
-          <p className="whitespace-pre-wrap wrap-anywhere">{question?.text}</p>
-        </MessageContent>
-      </Message>
-      <Message from="assistant">
-        <MessageContent>
-          <strong>{name}</strong>
-          <p className="whitespace-pre-wrap wrap-anywhere">
-            {reply?.text ||
-              (reply?.status === 'queued'
-                ? 'Waiting for the worker…'
-                : reply
-                  ? 'Replying…'
-                  : 'Sending…')}
-          </p>
-        </MessageContent>
-      </Message>
-    </>
-  );
-}
-
-function ChatLog({ empty, children }: { empty: boolean; children: ReactNode }) {
-  return (
-    <Conversation className="admin-chat-transcript" aria-label="Private conversation">
+    <Conversation className="conversation-log" aria-label="Private conversation">
       <ConversationContent
-        className={empty ? 'min-h-full justify-center' : 'min-h-full justify-end'}
+        className={empty ? 'min-h-full px-0 justify-center' : 'min-h-full px-0 justify-end'}
         scrollClassName="overflow-y-auto"
       >
         {empty && (
           <ConversationEmptyState
-            title="No messages yet"
-            description="Start here, or open a run in History to ask about a specific decision."
+            title={`Talk to ${name}`}
+            description="Ask what it is doing or why. Tell it what to change, and it passes that on to its work."
           />
         )}
         {children}

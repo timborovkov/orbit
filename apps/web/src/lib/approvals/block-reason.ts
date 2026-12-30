@@ -1,6 +1,8 @@
 import { INTRODUCTION_REVIEW } from '@/lib/runtime/introductions/types';
 import { EMAIL_INTRODUCTION_ACTION } from '@/lib/runtime/outbound/types';
 
+export const sendingOff = 'Sending is off for every agent. Resume it before you approve.';
+
 /** Human-readable reason approve is blocked before the request is sent. */
 export function approvalBlockReason(input: {
   lifecycle: string;
@@ -11,16 +13,16 @@ export function approvalBlockReason(input: {
   // INTRODUCTION_REVIEW only records disclosure/consent — no outbound send.
   if (input.actionType === INTRODUCTION_REVIEW) return null;
   if (input.lifecycle === 'paused') {
-    return 'Agent is paused. Resume it before approving outbound actions.';
+    return 'This agent is paused. Resume it before you approve.';
   }
   if (input.lifecycle === 'stopped') {
-    return 'Agent is stopped. External writes are blocked until it is resumed.';
+    return 'This agent is stopped. Turn it back on before you approve.';
   }
   if (input.lifecycle === 'shadow' && input.actionType === EMAIL_INTRODUCTION_ACTION) {
-    return 'Switch the agent to Live before approving this introduction.';
+    return 'This agent is in practice. Go live before you approve this introduction.';
   }
   if (input.globalPaused) {
-    return 'Global outbound pause is enabled. Release it before approving.';
+    return sendingOff;
   }
   return null;
 }
@@ -28,13 +30,13 @@ export function approvalBlockReason(input: {
 /** Clarify gateway deny strings shown after a failed approve. */
 export function clarifyApprovalError(message: string): string {
   if (message.startsWith('Agent is paused')) {
-    return 'Agent is paused. Resume it before approving outbound actions.';
+    return 'This agent is paused. Resume it before you approve.';
   }
   if (message.startsWith('Global outbound pause is enabled')) {
-    return 'Global outbound pause is enabled. Release it before approving.';
+    return sendingOff;
   }
   if (message.startsWith('Agent is stopped')) {
-    return 'Agent is stopped. External writes are blocked until it is resumed.';
+    return 'This agent is stopped. Turn it back on before you approve.';
   }
   return message;
 }

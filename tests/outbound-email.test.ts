@@ -8,22 +8,16 @@ import './shim-server-only';
 import { budgetDefaults } from '@/lib/budgets';
 import { db } from '@/lib/db';
 import { cancelWorkForLifecycle } from '@/lib/lifecycle-work';
-import { claimJobs, completeJob, enqueueJob } from '@/lib/queue/jobs';
-import {
-  proposeEmailReplyFromDraft,
-  recoverEmailReplyProposalIfNeeded,
-} from '@/lib/runtime/email/propose';
+import { claimJobs, completeJob, enqueueJob, releaseClaim } from '@/lib/queue/jobs';
 import { processEmailReceiveJob } from '@/lib/runtime/email/receive';
-import {
-  finalizeExhaustedOutboundJob,
-  processEmailSendJob,
-  reconcileCancelledOutboundJobs,
-  reconcileDeadOutboundJobs,
-} from '@/lib/runtime/email/send';
+import { processEmailSendJob } from '@/lib/runtime/email/send';
 import { EMAIL_RECEIVE_JOB } from '@/lib/runtime/email/settings';
 import { createStubEmailTransport } from '@/lib/runtime/email/transport';
 import { isRetryableInfrastructureError, retryableStore } from '@/lib/runtime/errors';
-import { processEmailDraftJob } from '@/lib/runtime/execute';
+import {
+  finalizeExhaustedOutboundJob,
+  reconcileOutboundJobs,
+} from '@/lib/runtime/outbound/process';
 import { EMAIL_SEND_JOB } from '@/lib/runtime/outbound/types';
 import { setEmailEnabled } from '@/lib/server/email-mutations';
 import { getEmailInbox } from '@/lib/server/email-queries';
@@ -87,7 +81,7 @@ async function createAgent(lifecycle: 'shadow' | 'live' = 'live') {
   const [template] = await sql`SELECT config FROM templates WHERE id='support'`;
   const config = { ...template!.config, name: `Outbound ${lifecycle}` };
   await sql`INSERT INTO agents(id,name,mission,lifecycle,budgets,enabled_tools)
-    VALUES(${id},${config.name},${config.mission},${lifecycle},${sql.json(budgetDefaults)},'[]'::jsonb)`;
+    VALUES(${id},${config.name},${config.mission},${lifecycle},${sql.json(budgetDefaults)},'["email.send"]'::jsonb)`;
   const [version] = await sql`INSERT INTO agent_configurations(agent_id,version,config,actor)
     VALUES(${id},1,${sql.json(config)},${admin}) RETURNING id`;
   expect(await setEmailEnabled(admin, id, true)).toMatchObject({
@@ -160,8 +154,9 @@ async function processQueuedSend(transport: ReturnType<typeof createStubEmailTra
   const claimed = await claimJobs({ workerId, limit: 5, types: [EMAIL_SEND_JOB] });
   expect(claimed.length).toBeGreaterThan(0);
   for (const job of claimed) {
-    await processEmailSendJob(job, signal, transport);
-    await completeJob(job.id, workerId);
+    const result = await processEmailSendJob(job, signal, transport);
+    if (result?.deferUntil) await releaseClaim(job.id, workerId);
+    else await completeJob(job.id, workerId);
   }
   return claimed;
 }
@@ -173,7 +168,7 @@ test('approval sends exactly once; retries and duplicate jobs do not double-send
   const transport = createStubEmailTransport();
 
   const approved = await reviewProposedAction(admin, agent.id, seeded.intentId, 'approved');
-  expect(approved).toMatchObject({ message: expect.stringContaining('queued') });
+  expect(approved).toMatchObject({ message: expect.stringContaining('goes out shortly') });
 
   const first = await processQueuedSend(transport);
   expect(transport.calls).toHaveLength(1);
@@ -203,16 +198,16 @@ test('approval sends exactly once; retries and duplicate jobs do not double-send
   expect(usage?.outbound_actions).toBe(1);
 });
 
-test('Shadow stays draft-only after approval', async () => {
+test('Shadow keeps a draft waiting and sends nothing', async () => {
   await releasePause();
   const agent = await createAgent('shadow');
   const seeded = await seedDraft(agent.id, agent.version);
   const result = await reviewProposedAction(admin, agent.id, seeded.intentId, 'approved');
-  expect(result).toMatchObject({ message: 'Proposal approved.' });
+  expect(result).toMatchObject({ error: expect.stringContaining('Switch the agent to Live') });
 
   const [intent] =
     await sql`SELECT decision, review_status FROM action_intents WHERE id=${seeded.intentId}`;
-  expect(intent).toMatchObject({ decision: 'suppressed', review_status: 'approved' });
+  expect(intent).toMatchObject({ decision: 'needs-approval', review_status: 'pending' });
   const outbound = await sql`SELECT id FROM outbound_actions WHERE intent_id=${seeded.intentId}`;
   expect(outbound).toHaveLength(0);
   const jobs =
@@ -220,12 +215,12 @@ test('Shadow stays draft-only after approval', async () => {
   expect(jobs).toHaveLength(0);
 });
 
-test('global pause after approval blocks dispatch without sending', async () => {
+test('an approved email waits out a global pause', async () => {
   await releasePause();
   const agent = await createAgent('live');
   const seeded = await seedDraft(agent.id, agent.version);
   expect(await reviewProposedAction(admin, agent.id, seeded.intentId, 'approved')).toMatchObject({
-    message: expect.stringContaining('queued'),
+    message: expect.stringContaining('goes out shortly'),
   });
   await enablePause();
 
@@ -235,16 +230,19 @@ test('global pause after approval blocks dispatch without sending', async () => 
 
   const [outbound] =
     await sql`SELECT status, reason FROM outbound_actions WHERE intent_id=${seeded.intentId}`;
-  expect(outbound?.status).toBe('blocked');
-  expect(String(outbound?.reason)).toContain('Global outbound pause');
+  expect(outbound?.status).toBe('queued');
+  expect(String(outbound?.reason)).toContain('global outbound pause');
+  await releasePause();
+  await processQueuedSend(transport);
+  expect(transport.calls).toHaveLength(1);
 });
 
-test('global pause after claim is observed under the controls lock', async () => {
+test('a global pause after the claim still holds the email', async () => {
   await releasePause();
   const agent = await createAgent('live');
   const seeded = await seedDraft(agent.id, agent.version);
   expect(await reviewProposedAction(admin, agent.id, seeded.intentId, 'approved')).toMatchObject({
-    message: expect.stringContaining('queued'),
+    message: expect.stringContaining('goes out shortly'),
   });
 
   const claimed = await claimJobs({ workerId, limit: 5, types: [EMAIL_SEND_JOB] });
@@ -253,20 +251,24 @@ test('global pause after claim is observed under the controls lock', async () =>
   await enablePause();
 
   const transport = createStubEmailTransport();
-  await processEmailSendJob(mine!, signal, transport);
+  expect(await processEmailSendJob(mine!, signal, transport)).toHaveProperty('deferUntil');
+  await releaseClaim(mine!.id, workerId);
   expect(transport.calls).toHaveLength(0);
   const [outbound] =
     await sql`SELECT status, reason FROM outbound_actions WHERE intent_id=${seeded.intentId}`;
-  expect(outbound?.status).toBe('blocked');
-  expect(String(outbound?.reason)).toContain('Global outbound pause');
+  expect(outbound?.status).toBe('queued');
+  expect(String(outbound?.reason)).toContain('global outbound pause');
+  await releasePause();
+  await processQueuedSend(transport);
+  expect(transport.calls).toHaveLength(1);
 });
 
-test('agent pause after approval blocks dispatch', async () => {
+test('an approved email waits until its paused agent is resumed', async () => {
   await releasePause();
   const agent = await createAgent('live');
   const seeded = await seedDraft(agent.id, agent.version);
   expect(await reviewProposedAction(admin, agent.id, seeded.intentId, 'approved')).toMatchObject({
-    message: expect.stringContaining('queued'),
+    message: expect.stringContaining('goes out shortly'),
   });
   await sql`UPDATE agents SET lifecycle='paused' WHERE id=${agent.id}`;
 
@@ -275,8 +277,11 @@ test('agent pause after approval blocks dispatch', async () => {
   expect(transport.calls).toHaveLength(0);
   const [outbound] =
     await sql`SELECT status, reason FROM outbound_actions WHERE intent_id=${seeded.intentId}`;
-  expect(outbound?.status).toBe('blocked');
-  expect(String(outbound?.reason)).toContain('paused');
+  expect(outbound?.status).toBe('queued');
+  expect(String(outbound?.reason)).toContain('resumed');
+  await sql`UPDATE agents SET lifecycle='live' WHERE id=${agent.id}`;
+  await processQueuedSend(transport);
+  expect(transport.calls).toHaveLength(1);
 });
 
 test('rejection never sends', async () => {
@@ -284,7 +289,7 @@ test('rejection never sends', async () => {
   const agent = await createAgent('live');
   const seeded = await seedDraft(agent.id, agent.version);
   expect(await reviewProposedAction(admin, agent.id, seeded.intentId, 'rejected')).toMatchObject({
-    message: 'Proposal rejected.',
+    message: 'Rejected.',
   });
 
   const outbound = await sql`SELECT id FROM outbound_actions WHERE intent_id=${seeded.intentId}`;
@@ -303,7 +308,7 @@ test('edited approval body is what gets sent', async () => {
     await reviewProposedAction(admin, agent.id, seeded.intentId, 'approved', {
       editedPayload: { draft: edited },
     }),
-  ).toMatchObject({ message: expect.stringContaining('queued') });
+  ).toMatchObject({ message: expect.stringContaining('goes out shortly') });
 
   const transport = createStubEmailTransport();
   await processQueuedSend(transport);
@@ -315,80 +320,12 @@ test('edited approval body is what gets sent', async () => {
   expect(message?.sendOutcome?.status).toBe('sent');
 });
 
-test('completed email draft recovers a missing approval intent', async () => {
-  await releasePause();
-  const agent = await createAgent('live');
-  const threadId = randomUUID();
-  const messageId = randomUUID();
-  const runId = randomUUID();
-  const draft = 'Recovered proposal draft.';
-  const result = {
-    error: null,
-    actions: [],
-    steps: [
-      {
-        stage: 'main' as const,
-        model: 'fixture',
-        inputTokens: 1,
-        outputTokens: 1,
-        decision: {
-          relevant: true,
-          priority: 1,
-          reason: 'ok',
-          actions: [],
-          answer: draft,
-          citations: [],
-        },
-      },
-    ],
-  };
-  await sql`INSERT INTO email_threads(id,agent_id) VALUES(${threadId},${agent.id})`;
-  await sql`INSERT INTO simulation_runs(id,agent_id,configuration_id,input,actor,origin,status,result,expires_at,finished_at)
-    VALUES(${runId},${agent.id},${agent.version},'Help','fixture','email','completed',${sql.json(result)},now(),now())`;
-  await sql`INSERT INTO email_messages(
-    id,agent_id,resend_email_id,event,sender,subject,received_at,configuration_id,run_id,thread_id,body,message_id
-  ) VALUES(
-    ${messageId},${agent.id},${messageId},'{}'::jsonb,'Customer <customer@example.test>','Recover me',now(),${agent.version},${runId},${threadId},
-    'Need help','recover@example.test'
-  )`;
-
-  expect(
-    await sql`SELECT id FROM action_intents WHERE idempotency_key=${`email.send:${messageId}`}`,
-  ).toHaveLength(0);
-
-  // Simulate a worker retry that finds the run already completed without an intent.
-  await processEmailDraftJob({ runId }, undefined, signal);
-  const intents =
-    await sql`SELECT id, review_status, payload->>'draft' AS draft FROM action_intents WHERE idempotency_key=${`email.send:${messageId}`}`;
-  expect(intents).toHaveLength(1);
-  expect(intents[0]).toMatchObject({ review_status: 'pending', draft });
-
-  // Idempotent recovery paths stay stable.
-  expect(
-    await recoverEmailReplyProposalIfNeeded({
-      agentId: agent.id,
-      runId,
-      actor: admin,
-      result,
-    }),
-  ).toMatchObject({ intentId: intents[0]!.id });
-  expect(
-    await proposeEmailReplyFromDraft({ agentId: agent.id, runId, actor: admin, result }),
-  ).toMatchObject({
-    intentId: intents[0]!.id,
-  });
-
-  const inbox = await getEmailInbox(agent.id, threadId, 1, 1);
-  expect(inbox.messages[0]?.review?.status).toBe('pending');
-  expect(inbox.messages[0]?.review?.draft).toBe(draft);
-});
-
 test('dead-lettered email.send finalizes outbound as failed', async () => {
   await releasePause();
   const agent = await createAgent('live');
   const seeded = await seedDraft(agent.id, agent.version);
   expect(await reviewProposedAction(admin, agent.id, seeded.intentId, 'approved')).toMatchObject({
-    message: expect.stringContaining('queued'),
+    message: expect.stringContaining('goes out shortly'),
   });
 
   const [outbound] =
@@ -407,7 +344,7 @@ test('dead-lettered email.send finalizes outbound as failed', async () => {
 
   // Reconcile path repairs stranded sending rows when the callback previously failed.
   await sql`UPDATE outbound_actions SET status='sending', reason=null, completed_at=null WHERE id=${outbound!.id}`;
-  await reconcileDeadOutboundJobs();
+  await reconcileOutboundJobs();
   const [reconciled] =
     await sql`SELECT status, reason, completed_at FROM outbound_actions WHERE id=${outbound!.id}`;
   expect(reconciled?.status).toBe('failed');
@@ -434,15 +371,15 @@ test('merging provisional threads retargets outbound without failing receive', a
   await sql`INSERT INTO email_messages(
     id,agent_id,resend_email_id,event,sender,subject,received_at,configuration_id,thread_id,body,message_id,in_reply_to,reference_ids
   ) VALUES
-    (${childA},${agent.id},${childA},'{}'::jsonb,'a@example.test','Re: Thread',now(),${agent.version},${threadA},
+    (${childA},${agent.id},${childA},'{}'::jsonb,'parent@example.test','Re: Thread',now(),${agent.version},${threadA},
       'first child',${`a-${childA}@example.test`},${[parentRfc]},${[parentRfc]}),
-    (${childB},${agent.id},${childB},'{}'::jsonb,'b@example.test','Re: Thread',now(),${agent.version},${threadB},
+    (${childB},${agent.id},${childB},'{}'::jsonb,'parent@example.test','Re: Thread',now(),${agent.version},${threadB},
       'second child',${`b-${childB}@example.test`},${[parentRfc]},${[parentRfc]})`;
 
   await sql`INSERT INTO action_intents(
     id,agent_id,action_type,recipients,review_status,payload,idempotency_key,decision,reasons
   ) VALUES(
-    ${intentId},${agent.id},'email.send',${sql.json(['b@example.test'])},'approved',
+    ${intentId},${agent.id},'email.send',${sql.json(['parent@example.test'])},'approved',
     ${sql.json({ draft: 'hi', emailMessageId: childB, threadId: threadB })},
     ${`email.send:${childB}`},'allow',${sql.json(['approved'])}
   )`;
@@ -491,7 +428,7 @@ test('inbox pending stays true while outbound is queued or sending', async () =>
   const agent = await createAgent('live');
   const seeded = await seedDraft(agent.id, agent.version);
   expect(await reviewProposedAction(admin, agent.id, seeded.intentId, 'approved')).toMatchObject({
-    message: expect.stringContaining('queued'),
+    message: expect.stringContaining('goes out shortly'),
   });
 
   const queued = await getEmailInbox(agent.id, seeded.threadId, 1, 1);
@@ -521,12 +458,12 @@ test('proposal persistence failures are classified as retryable', async () => {
   }
 });
 
-test('pausing an agent finalizes queued outbound when email.send is cancelled', async () => {
+test('a pause keeps a queued email, a stop closes it', async () => {
   await releasePause();
   const agent = await createAgent('live');
   const seeded = await seedDraft(agent.id, agent.version);
   expect(await reviewProposedAction(admin, agent.id, seeded.intentId, 'approved')).toMatchObject({
-    message: expect.stringContaining('queued'),
+    message: expect.stringContaining('goes out shortly'),
   });
 
   const [before] =
@@ -534,7 +471,8 @@ test('pausing an agent finalizes queued outbound when email.send is cancelled', 
   expect(before?.status).toBe('queued');
   expect(before?.job_id).toBeTruthy();
 
-  const cancelled = await cancelWorkForLifecycle(agent.id, 'paused');
+  expect(await cancelWorkForLifecycle(agent.id, 'paused')).not.toContain(before!.job_id);
+  const cancelled = await cancelWorkForLifecycle(agent.id, 'stopped');
   expect(cancelled).toContain(before!.job_id);
 
   const [job] = await sql`SELECT status FROM jobs WHERE id=${before!.job_id}`;
@@ -542,7 +480,7 @@ test('pausing an agent finalizes queued outbound when email.send is cancelled', 
 
   const [outbound] = await sql`SELECT status, reason FROM outbound_actions WHERE id=${before!.id}`;
   expect(outbound?.status).toBe('blocked');
-  expect(String(outbound?.reason)).toContain('paused');
+  expect(String(outbound?.reason)).toContain('stopped');
 
   const inbox = await getEmailInbox(agent.id, seeded.threadId, 1, 1);
   expect(inbox.pending).toBe(false);
@@ -554,7 +492,7 @@ test('lifecycle stop after claim prevents transport send under agent lock', asyn
   const agent = await createAgent('live');
   const seeded = await seedDraft(agent.id, agent.version);
   expect(await reviewProposedAction(admin, agent.id, seeded.intentId, 'approved')).toMatchObject({
-    message: expect.stringContaining('queued'),
+    message: expect.stringContaining('goes out shortly'),
   });
 
   const claimed = await claimJobs({ workerId, limit: 1, types: [EMAIL_SEND_JOB] });
@@ -578,7 +516,7 @@ test('cancelled job ownership is rechecked before provider send', async () => {
   const agent = await createAgent('live');
   const seeded = await seedDraft(agent.id, agent.version);
   expect(await reviewProposedAction(admin, agent.id, seeded.intentId, 'approved')).toMatchObject({
-    message: expect.stringContaining('queued'),
+    message: expect.stringContaining('goes out shortly'),
   });
 
   const claimed = await claimJobs({ workerId, limit: 1, types: [EMAIL_SEND_JOB] });
@@ -601,7 +539,7 @@ test('lost job lease leaves outbound retryable instead of blocked', async () => 
   const agent = await createAgent('live');
   const seeded = await seedDraft(agent.id, agent.version);
   expect(await reviewProposedAction(admin, agent.id, seeded.intentId, 'approved')).toMatchObject({
-    message: expect.stringContaining('queued'),
+    message: expect.stringContaining('goes out shortly'),
   });
 
   const claimed = await claimJobs({ workerId, limit: 1, types: [EMAIL_SEND_JOB] });
@@ -635,7 +573,7 @@ test('mailbox disabled under the dispatch lock blocks send', async () => {
   const agent = await createAgent('live');
   const seeded = await seedDraft(agent.id, agent.version);
   expect(await reviewProposedAction(admin, agent.id, seeded.intentId, 'approved')).toMatchObject({
-    message: expect.stringContaining('queued'),
+    message: expect.stringContaining('goes out shortly'),
   });
 
   const claimed = await claimJobs({ workerId, limit: 5, types: [EMAIL_SEND_JOB] });
@@ -654,12 +592,12 @@ test('mailbox disabled under the dispatch lock blocks send', async () => {
   expect(String(outbound?.reason)).toContain('mailbox');
 });
 
-test('reconcileCancelledOutboundJobs repairs stranded queued rows after cancelled jobs', async () => {
+test('reconciliation repairs stranded queued rows after cancelled jobs', async () => {
   await releasePause();
   const agent = await createAgent('live');
   const seeded = await seedDraft(agent.id, agent.version);
   expect(await reviewProposedAction(admin, agent.id, seeded.intentId, 'approved')).toMatchObject({
-    message: expect.stringContaining('queued'),
+    message: expect.stringContaining('goes out shortly'),
   });
 
   const [outbound] =
@@ -668,7 +606,7 @@ test('reconcileCancelledOutboundJobs repairs stranded queued rows after cancelle
   // Simulate a lifecycle cancel that updated jobs but failed before outbound finalize.
   await sql`UPDATE outbound_actions SET status='queued', reason=null, completed_at=null WHERE id=${outbound!.id}`;
 
-  await reconcileCancelledOutboundJobs();
+  await reconcileOutboundJobs();
   const [repaired] =
     await sql`SELECT status, reason, completed_at FROM outbound_actions WHERE id=${outbound!.id}`;
   expect(repaired?.status).toBe('blocked');

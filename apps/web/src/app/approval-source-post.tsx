@@ -7,6 +7,8 @@ export type ApprovalPost = {
   thread?: XThreadContext;
   channel: string;
   author: string | null;
+  /** The author as a stored recipient. */
+  authorId?: string | null;
   href: string | null;
   text: string;
 };
@@ -14,40 +16,40 @@ export type ApprovalPost = {
 export function ApprovalSourcePost({ post }: { post: ApprovalPost | null }) {
   if (!post) return null;
   return (
-    <div className="approval-source-post">
-      <div className="approvals-proposal-context">
+    <div className="decision-source">
+      <div className="decision-source-from">
         {post.thread && <strong>Matched reply</strong>}
         {post.href ? (
           <ExternalLink href={post.href}>
-            {post.thread ? 'Open on' : 'View original post on'} {post.channel}
+            {post.thread ? 'Open on' : 'Their post on'} {post.channel}
           </ExternalLink>
         ) : (
-          <span>Original {post.channel} post</span>
+          <span>Their post on {post.channel}</span>
         )}
         {post.author && <span>{post.author}</span>}
       </div>
-      {post.text && <blockquote className="approvals-preview">{post.text}</blockquote>}
+      {post.text && <blockquote className="decision-quote">{post.text}</blockquote>}
       {post.thread && (
-        <details className="approval-thread">
+        <details className="decision-thread">
           <summary>
             <ChevronDown size={14} className="disclosure-chevron" aria-hidden="true" />
             Reply context
             {post.thread.notes.length > 0 && <span className="state-label">Partial thread</span>}
           </summary>
           {post.thread.notes.map((note) => (
-            <p className="approval-thread-note" key={note}>
+            <p className="decision-thread-note" key={note}>
               {note}
             </p>
           ))}
           {post.thread.posts.map((item) => (
-            <div className="approval-thread-post" key={item.id}>
-              <div className="approvals-proposal-context">
+            <div className="decision-thread-post" key={item.id}>
+              <div className="decision-source-from">
                 <ExternalLink href={`https://x.com/i/web/status/${item.id}`}>
                   {item.role}
                 </ExternalLink>
                 <span>X user {item.author}</span>
               </div>
-              <blockquote className="approvals-preview">{item.text}</blockquote>
+              <blockquote className="decision-quote">{item.text}</blockquote>
             </div>
           ))}
         </details>

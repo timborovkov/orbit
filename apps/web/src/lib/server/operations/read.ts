@@ -4,8 +4,10 @@ import { z } from 'zod';
 
 import { configurationDiff } from '@/lib/configuration-diff';
 import { lifecycleStates } from '@/lib/lifecycle';
-import { modelProfiles } from '@/lib/runtime/model-profiles';
-import { draftAnswerFromResult, type SimulationResult } from '@/lib/runtime/simulation';
+import { draftAnswerFromResult, type RunResult } from '@/lib/runtime/run-history';
+import { getAgent, getAgentKey, getAgentUsage } from '@/lib/server/agent-queries';
+import { getApprovalsInbox, getPendingApprovalCount } from '@/lib/server/approval-queries';
+import { listDoNotContact } from '@/lib/server/do-not-contact';
 import { getEmailInbox } from '@/lib/server/email-queries';
 import { listKnowledgeDocuments } from '@/lib/server/knowledge-queries';
 import { listAgentMemories } from '@/lib/server/memory-queries';
@@ -17,15 +19,9 @@ import {
   untrusted,
   untrustedText,
 } from '@/lib/server/operations/registry';
-import { versionSnapshots } from '@/lib/server/version-refs';
-import {
-  getAgentDirectory,
-  getAgentRun,
-  getAgentWorkspace,
-  getApprovalsInbox,
-  getGlobalPause,
-  getPendingApprovalCount,
-} from '@/lib/server/workspace-queries';
+import { getAgentRun, listAgentRuns } from '@/lib/server/run-queries';
+import { versionSnapshots, versionSummaries } from '@/lib/server/version-refs';
+import { getAgentDirectory, getGlobalPause } from '@/lib/server/workspace-queries';
 import { getDmInbox } from '@/lib/server/x-dm';
 
 const read = { readOnlyHint: true, destructiveHint: false, idempotentHint: true };
@@ -36,6 +32,9 @@ const agentSummary = z.object({
   id: z.uuid(),
   name: z.string(),
   lifecycle: z.enum(lifecycleStates),
+  archived: z
+    .boolean()
+    .describe('Stopped and out of the lists. An administrator restores it in Orbit.'),
   mission: z.string(),
 });
 const fieldChange = z.object({ field: z.string(), before: z.string(), after: z.string() });
@@ -57,7 +56,6 @@ const agentView = z.object({
       models: z.record(z.string(), z.looseObject({ modelId: z.string() })),
       xSearchQueries: z.array(z.string()).optional(),
       xDiscoveryPaused: z.boolean().optional(),
-      xDiscoveryMaxPostsPerPoll: z.number().optional(),
     }),
   }),
   notRunning: z
@@ -118,14 +116,14 @@ const knowledgeDocument = z.object({
   processedAt: timestamp.nullable(),
 });
 
-/** The agent's workspace view; a missing agent is a not_found failure. */
-export async function workspace(id: string) {
-  const found = await getAgentWorkspace(id);
+/** An agent with its newest settings; a missing agent is a not_found failure. */
+export async function existingAgent(id: string) {
+  const found = await getAgent(id);
   if (!found) throw new OperationFailure('Agent not found.', 'not_found');
   return found;
 }
 
-function runOutcome(result: SimulationResult) {
+function runOutcome(result: RunResult) {
   const answer = draftAnswerFromResult(result)?.answer;
   return {
     answer: untrusted(answer),
@@ -153,9 +151,15 @@ export const readOperations = [
     output: z.object({ agents: z.array(agentSummary) }),
     input: z.object({}),
     async handler() {
-      const { team } = await getAgentDirectory();
+      const { team, archived } = await getAgentDirectory();
       return {
-        agents: team.map(({ id, name, lifecycle, mission }) => ({ id, name, lifecycle, mission })),
+        agents: [...team, ...archived].map((agent) => ({
+          id: agent.id,
+          name: agent.name,
+          lifecycle: agent.lifecycle,
+          archived: agent.archived,
+          mission: agent.mission,
+        })),
       };
     },
   }),
@@ -170,11 +174,14 @@ export const readOperations = [
     output: agentView,
     input: z.object({ agentId }),
     async handler({ agentId: id }) {
-      const view = await workspace(id);
-      const { agent, current, versions, usage } = view;
-      const [pinned] = agent.pinnedConfigurationId
-        ? await versionSnapshots(id, [agent.pinnedConfigurationId])
-        : [];
+      const { agent, current, globalPaused } = await existingAgent(id);
+      const [versions, { usage }, { keySource }, pendingApprovals, [pinned]] = await Promise.all([
+        versionSummaries(id),
+        getAgentUsage(id),
+        getAgentKey(id),
+        getPendingApprovalCount(id),
+        agent.pinnedConfigurationId ? versionSnapshots(id, [agent.pinnedConfigurationId]) : [],
+      ]);
       const active = pinned ?? current;
       const config = active.config;
       return {
@@ -182,6 +189,7 @@ export const readOperations = [
           id: agent.id,
           name: agent.name,
           lifecycle: agent.lifecycle,
+          archived: agent.archivedAt !== null,
           mission: agent.mission,
           createdAt: agent.createdAt,
         },
@@ -198,10 +206,9 @@ export const readOperations = [
             mission: config.mission,
             instructions: config.instructions,
             engagementCriteria: config.engagementCriteria,
-            models: modelProfiles(config).defaults,
+            models: config.models.defaults,
             xSearchQueries: config.xSearchQueries,
             xDiscoveryPaused: config.xDiscoveryPaused,
-            xDiscoveryMaxPostsPerPoll: config.xDiscoveryMaxPostsPerPoll,
           },
         },
         notRunning:
@@ -221,17 +228,17 @@ export const readOperations = [
           .map(({ id: versionId, version, tags }) => ({ id: versionId, version, tags })),
         budgets: agent.budgets,
         usage,
-        openRouterKeySource: view.keySource,
-        pendingApprovals: await getPendingApprovalCount(id),
-        globalOutboundPaused: view.globalPaused,
+        openRouterKeySource: keySource,
+        pendingApprovals,
+        globalOutboundPaused: globalPaused,
       };
     },
   }),
   defineOperation({
     name: 'list_agent_runs',
-    title: 'List recent runs',
+    title: 'List recorded runs',
     description:
-      'Recent runs (activity) for an agent, newest first: channel work, discovery, email and playground simulations, with status and outcome. Inputs and drafts are external or model-written text.',
+      'What an agent did before it worked in sessions, newest first, with status and outcome. Its current work is in get_agent_plan. Inputs and drafts are external or model-written text.',
     scope: 'read',
     annotations: read,
     http: { method: 'GET', path: '/agents/{agentId}/runs' },
@@ -256,7 +263,8 @@ export const readOperations = [
       limit: z.number().int().min(1).max(50).default(20).describe('At most 50.'),
     }),
     async handler({ agentId: id, limit }) {
-      const { history } = await workspace(id);
+      await existingAgent(id);
+      const history = await listAgentRuns(id);
       return {
         runs: history.slice(0, limit).map((run) => ({
           id: run.id,
@@ -277,7 +285,7 @@ export const readOperations = [
     name: 'get_run',
     title: 'Get run',
     description:
-      'One run with its input, evaluation steps, proposed actions with their policy outcome, and draft answer. Use it to follow a playground run started with start_playground_run.',
+      'One run with its input, evaluation steps, proposed actions with their policy outcome, and draft answer.',
     scope: 'read',
     annotations: read,
     http: { method: 'GET', path: '/agents/{agentId}/runs/{runId}' },
@@ -364,7 +372,7 @@ export const readOperations = [
     input: z.object({ agentId, channel: z.enum(['email', 'x_dm']), page }),
     async handler({ agentId: id, channel, page: threadPage }) {
       if (channel === 'email') {
-        const inbox = await getEmailInbox(id, undefined, threadPage, 1, undefined, false);
+        const inbox = await getEmailInbox(id, undefined, threadPage, 1);
         return {
           channel,
           threads: inbox.threads.map((thread) => ({
@@ -440,7 +448,7 @@ export const readOperations = [
     }),
     async handler({ agentId: id, channel, threadId, page: messagePage }) {
       if (channel === 'email') {
-        const inbox = await getEmailInbox(id, threadId, 1, messagePage, undefined, false);
+        const inbox = await getEmailInbox(id, threadId, 1, messagePage);
         if (inbox.selectedId !== threadId)
           throw new OperationFailure('Conversation not found.', 'not_found');
         return {
@@ -659,5 +667,44 @@ export const readOperations = [
     output: z.object({ paused: z.boolean() }),
     input: z.object({}),
     handler: () => getGlobalPause(),
+  }),
+  defineOperation({
+    name: 'list_do_not_contact',
+    title: 'List people no agent may contact',
+    description:
+      'The newest 100 entries on the workspace’s do-not-contact list, with who or what added each one. Use search to find an older entry by email address or handle.',
+    scope: 'read',
+    annotations: read,
+    http: { method: 'GET', path: '/do-not-contact' },
+    input: z.object({
+      search: z.string().trim().max(200).default('').describe('Part of an address or handle.'),
+    }),
+    output: z.object({
+      total: z.number().int(),
+      entries: z.array(
+        z.object({
+          recipient: z.string(),
+          channel: z.string(),
+          source: z.enum(['opt-out', 'admin']),
+          evidence: untrustedText,
+          addedBy: z.string(),
+          addedAt: timestamp,
+        }),
+      ),
+    }),
+    async handler({ search }) {
+      const { entries, total } = await listDoNotContact(search);
+      return {
+        total,
+        entries: entries.map((entry) => ({
+          recipient: entry.recipient,
+          channel: entry.channel,
+          source: entry.source,
+          evidence: untrusted(entry.evidence),
+          addedBy: entry.agentName ?? entry.actor,
+          addedAt: entry.createdAt,
+        })),
+      };
+    },
   }),
 ];

@@ -5,10 +5,10 @@ import { environmentTregKey } from '@/lib/runtime/treg/settings';
 import { optionalXBearerToken } from '@/lib/runtime/x/settings';
 
 /** Worker process env — shared module so web/worker both typecheck without Nest-style packages. */
-function optionalHexKey(value: string | undefined) {
+function optionalHexKey(value: string | undefined, name = 'ORBIT_ENCRYPTION_KEY') {
   if (!value) return undefined;
   if (!/^[a-fA-F0-9]{64}$/.test(value)) {
-    throw new Error('ORBIT_ENCRYPTION_KEY must be a 64-character hex string');
+    throw new Error(`${name} must be a 64-character hex string`);
   }
   return value;
 }
@@ -20,6 +20,14 @@ function optionalOpenRouterKey(value: string | undefined) {
     throw new Error('OPENROUTER_API_KEY must be a non-empty key without spaces');
   }
   return trimmed;
+}
+
+function optionalPort(value: string | undefined) {
+  if (!value?.trim()) return undefined;
+  const port = Number(value);
+  if (!Number.isInteger(port) || port < 1 || port > 65535)
+    throw new Error('BROWSER_LIVE_PORT must be a port number');
+  return port;
 }
 
 export function parseWorkerEnv(input: Record<string, string | undefined>) {
@@ -39,11 +47,16 @@ export function parseWorkerEnv(input: Record<string, string | undefined>) {
   return {
     DATABASE_URL: databaseUrl,
     ORBIT_ENCRYPTION_KEY: optionalHexKey(input.ORBIT_ENCRYPTION_KEY),
+    ORBIT_ENCRYPTION_KEY_PREVIOUS: optionalHexKey(
+      input.ORBIT_ENCRYPTION_KEY_PREVIOUS,
+      'ORBIT_ENCRYPTION_KEY_PREVIOUS',
+    ),
     OPENROUTER_API_KEY: optionalOpenRouterKey(input.OPENROUTER_API_KEY),
     RESEND_API_KEY: optionalResendApiKey.parse(input.RESEND_API_KEY),
     RESEND_SENDING_DOMAIN: sendingEmailDomain(input.RESEND_SENDING_DOMAIN),
     X_BEARER_TOKEN: optionalXBearerToken.parse(input.X_BEARER_TOKEN),
     ORBIT_WORKER_ID: workerId === '' ? undefined : workerId,
+    BROWSER_LIVE_PORT: optionalPort(input.BROWSER_LIVE_PORT),
     observability: parseObservabilityEnv(input),
   };
 }

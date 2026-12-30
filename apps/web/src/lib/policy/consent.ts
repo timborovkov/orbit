@@ -1,6 +1,7 @@
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 
 import type { Tx } from '@/lib/db';
+import { doNotContactFailure } from '@/lib/policy/do-not-contact';
 import { type ConsentScope, consentScope } from '@/lib/policy/scopes';
 import { channelAction } from '@/lib/runtime/channels/registry';
 import { X_REPLY_ACTION } from '@/lib/runtime/x/reply-input';
@@ -12,7 +13,12 @@ export async function recipientConsentFailure(
   type: string,
   recipients: string[],
   requiredTools: ConsentScope[],
+  payload?: Record<string, unknown> | null,
 ) {
+  // First, and for every action: most types carry no consent scope of their own.
+  const refused = await doNotContactFailure(tx, agentId, { type, recipients, payload });
+  if (refused) return refused;
+
   const scope = consentScope.safeParse(channelAction(type)?.action.consentScope ?? type);
   if (!scope.success) return null;
 

@@ -1,20 +1,19 @@
 import { createHash } from 'node:crypto';
 
 import { createMCPClient, type MCPClient } from '@ai-sdk/mcp';
-import type { Tool } from 'ai';
+import { asSchema, type Tool } from 'ai';
+import { eq } from 'drizzle-orm';
 
+import { db } from '@/lib/db';
 import {
   type McpAllowedTool,
   type McpToolAllowlistJson,
-  mcpToolId,
-  mcpToolIsReadOnly,
   normalizeMcpAllowlist,
 } from '@/lib/mcp-allowlist';
-import { authorizeAction, type CandidateAction, type PolicyContext } from '@/lib/policy/gateway';
+import { isPublicPage } from '@/lib/runtime/research/urls';
 import { decryptSecret } from '@/lib/runtime/secrets';
-import type { ToolCallRecord } from '@/lib/runtime/skills';
-import type { ToolStepGate } from '@/lib/runtime/tool-steps';
-import type { McpTransport } from '@/lib/schema';
+import { hashContract } from '@/lib/runtime/treg/catalog';
+import { mcpConnections, type McpTransport } from '@/lib/schema';
 
 export interface McpConnectionConfig {
   id: string;
@@ -25,14 +24,6 @@ export interface McpConnectionConfig {
   /** Structured allowlist, or legacy `string[]` (normalized at load). */
   toolAllowlist: McpToolAllowlistJson | McpAllowedTool[] | null;
   grantedTools: string[];
-}
-
-export interface McpConnectionStatus {
-  connectionId: string;
-  name: string;
-  status: 'ready' | 'error';
-  error?: string;
-  tools: string[];
 }
 
 /**
@@ -95,6 +86,63 @@ export function decodeMcpHeaders(connectionId: string, encryptedHeaders: string 
   }
 }
 
+export const mcpPrivateHostError =
+  'This server is on a private address. Add its host to MCP_PRIVATE_HOSTS to allow it.';
+
+/**
+ * An MCP server must be public unless the deployment names its host. Otherwise a connection
+ * could reach the worker, storage or a cloud metadata service on the private network.
+ */
+export async function mcpHostAllowed(value: string, signal?: AbortSignal) {
+  const url = new URL(value);
+  const allowed = (process.env.MCP_PRIVATE_HOSTS ?? '')
+    .split(',')
+    .map((host) => host.trim().toLowerCase());
+  return (
+    allowed.includes(url.hostname.toLowerCase()) ||
+    (await isPublicPage(url, signal ?? AbortSignal.timeout(5_000)))
+  );
+}
+
+/** What an administrator approves about a tool: everything of it the model reads. */
+export async function mcpToolFingerprint(tool: Tool) {
+  return hashContract({
+    title: tool.title ?? null,
+    description: tool.description ?? null,
+    input: await asSchema(tool.inputSchema).jsonSchema,
+  });
+}
+
+/** Pin tools allowed before pinning existed, or typed by hand, to what the server offers now. */
+export async function pinMcpTools(
+  connection: Pick<McpConnectionConfig, 'id' | 'url' | 'transport'>,
+  fingerprints: Record<string, string>,
+) {
+  await db().transaction(async (tx) => {
+    const [row] = await tx
+      .select({
+        url: mcpConnections.url,
+        transport: mcpConnections.transport,
+        allowlist: mcpConnections.toolAllowlist,
+      })
+      .from(mcpConnections)
+      .where(eq(mcpConnections.id, connection.id))
+      .for('update');
+    const allowlist = normalizeMcpAllowlist(row?.allowlist);
+    if (!row || !allowlist || !sameMcpEndpoint(row, connection)) return;
+    await tx
+      .update(mcpConnections)
+      .set({
+        toolAllowlist: allowlist.map((tool) =>
+          !tool.fingerprint && fingerprints[tool.name]
+            ? { ...tool, fingerprint: fingerprints[tool.name] }
+            : tool,
+        ),
+      })
+      .where(eq(mcpConnections.id, connection.id));
+  });
+}
+
 export async function connectMcpClient(
   connection: McpConnectionConfig,
   signal?: AbortSignal,
@@ -127,7 +175,11 @@ export async function openMcpClient(
       headers: connection.headers,
       redirect: 'error',
       fetch: Object.assign(
-        (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+        async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+          const target = input instanceof Request ? input.url : String(input);
+          // Checked per request: the SSE transport takes its endpoint from the server.
+          if (!(await mcpHostAllowed(target, init?.signal ?? undefined)))
+            throw new Error(mcpPrivateHostError);
           if (init?.method !== 'DELETE') return fetch(input, init);
           // Legacy Streamable HTTP terminates the session with a separate DELETE.
           const timeout = AbortSignal.timeout(2_000);
@@ -142,12 +194,6 @@ export async function openMcpClient(
     protocolVersionDiscovery: false,
     initializationOptions: { signal: mcpDiscoverySignal(signal) },
   });
-}
-
-interface LoadedConnection {
-  client?: MCPClient;
-  status: McpConnectionStatus;
-  tools: Record<string, Tool>;
 }
 
 /** List tools with a hard deadline; `client.tools()` does not accept AbortSignal. */
@@ -175,237 +221,4 @@ export async function listRemoteTools(client: MCPClient, signal?: AbortSignal) {
       },
     );
   });
-}
-
-async function loadOneConnection(
-  connection: McpConnectionConfig,
-  options: {
-    policy: PolicyContext;
-    executionToken?: string;
-    signal?: AbortSignal;
-    authorize: (
-      ctx: PolicyContext,
-      action: CandidateAction,
-    ) => Promise<{
-      decision: ToolCallRecord['policy'];
-      reasons: string[];
-      intentId?: string;
-    }>;
-    onCall?: (record: ToolCallRecord) => void | Promise<void>;
-    connect: typeof connectMcpClient;
-    toolSteps?: ToolStepGate;
-  },
-): Promise<LoadedConnection> {
-  let client: MCPClient | undefined;
-  try {
-    // Leave time for inference even when the agent uses the minimum run deadline.
-    const signal = mcpDiscoverySignal(options.signal, 10_000);
-    const allowlist = normalizeMcpAllowlist(connection.toolAllowlist);
-    const registered: string[] = [];
-    const tools: Record<string, Tool> = {};
-    const grants = new Set(
-      connection.grantedTools.filter((name) => mcpToolIsReadOnly(allowlist, name)),
-    );
-    if (grants.size) client = await options.connect(connection, signal);
-    const remote = client ? await listRemoteTools(client, signal) : {};
-
-    for (const [toolName, remoteTool] of Object.entries(remote)) {
-      if (!grants.has(toolName)) continue;
-      const capability = mcpToolId(connection.name, toolName);
-      const alias = mcpToolAlias(connection.name, toolName);
-      const originalExecute = remoteTool.execute;
-      registered.push(toolName);
-      // Register under the provider-safe alias; policy/audit still use `capability`.
-      tools[alias] = {
-        ...remoteTool,
-        execute: async (input: unknown, execOptions) => {
-          const args: Record<string, unknown> =
-            input !== null && typeof input === 'object' && !Array.isArray(input)
-              ? { ...(input as Record<string, unknown>) }
-              : { value: input };
-
-          if (options.toolSteps && !options.toolSteps.tryConsume()) {
-            const record: ToolCallRecord = {
-              tool: capability,
-              args,
-              policy: 'deny',
-              result: null,
-              error: 'Maximum tool steps for this run reached.',
-            };
-            await options.onCall?.(record);
-            return { error: record.error };
-          }
-
-          const idempotencyKey = createHash('sha256')
-            .update(
-              [
-                options.policy.runId ?? 'none',
-                capability,
-                JSON.stringify(args),
-                String(Date.now()),
-              ].join(':'),
-            )
-            .digest('hex');
-          const decision = await options.authorize(options.policy, {
-            type: capability,
-            readOnly: true,
-            mcp: {
-              connectionId: connection.id,
-              name: toolName,
-              url: connection.url,
-              transport: connection.transport,
-            },
-            executionToken: options.executionToken,
-            payload: args,
-            idempotencyKey,
-          });
-
-          if (decision.decision !== 'allow') {
-            const record: ToolCallRecord = {
-              tool: capability,
-              args,
-              policy: decision.decision,
-              result: null,
-              error: decision.reasons.join(' '),
-            };
-            await options.onCall?.(record);
-            return { error: decision.reasons.join(' ') || 'MCP tool denied by policy.' };
-          }
-
-          let result: unknown;
-          let error: string | undefined;
-          try {
-            result = await originalExecute(input, execOptions);
-            if (
-              result &&
-              typeof result === 'object' &&
-              'isError' in result &&
-              result.isError === true
-            ) {
-              error = 'MCP tool execution failed.';
-            }
-          } catch {
-            error = 'MCP tool execution failed.';
-          }
-          await options.onCall?.({
-            tool: capability,
-            args,
-            policy: 'allow',
-            result: error ? null : summariseToolResult(result),
-            error,
-          });
-          return error ? { error } : result;
-        },
-      };
-    }
-
-    return {
-      client,
-      tools,
-      status: {
-        connectionId: connection.id,
-        name: connection.name,
-        status: 'ready',
-        tools: registered,
-      },
-    };
-  } catch {
-    if (client) {
-      try {
-        await client.close();
-      } catch {
-        // Best-effort; discovery already failed.
-      }
-    }
-    return {
-      tools: {},
-      status: {
-        connectionId: connection.id,
-        name: connection.name,
-        status: 'error',
-        error: 'MCP connection failed. The agent run continues without this connection.',
-        tools: [],
-      },
-    };
-  }
-}
-
-/**
- * Register MCP tools for an agent run. Each tool execute path goes through the
- * policy gateway; connection failures degrade that connection only.
- */
-export async function loadMcpToolsForAgent(options: {
-  connections: McpConnectionConfig[];
-  policy: PolicyContext;
-  executionToken?: string;
-  signal?: AbortSignal;
-  authorize?: (
-    ctx: PolicyContext,
-    action: CandidateAction,
-  ) => Promise<{
-    decision: ToolCallRecord['policy'];
-    reasons: string[];
-    intentId?: string;
-  }>;
-  onCall?: (record: ToolCallRecord) => void | Promise<void>;
-  connect?: typeof connectMcpClient;
-  toolSteps?: ToolStepGate;
-}): Promise<{
-  tools: Record<string, Tool>;
-  statuses: McpConnectionStatus[];
-  close: () => Promise<void>;
-}> {
-  const authorize = options.authorize ?? authorizeAction;
-  const connect = options.connect ?? connectMcpClient;
-  const loaded = await Promise.all(
-    options.connections.map((connection) =>
-      loadOneConnection(connection, {
-        policy: options.policy,
-        executionToken: options.executionToken,
-        signal: options.signal,
-        authorize,
-        onCall: options.onCall,
-        connect,
-        toolSteps: options.toolSteps,
-      }),
-    ),
-  );
-
-  const tools: Record<string, Tool> = {};
-  const statuses: McpConnectionStatus[] = [];
-  const clients: MCPClient[] = [];
-  for (const entry of loaded) {
-    Object.assign(tools, entry.tools);
-    statuses.push(entry.status);
-    if (entry.client) clients.push(entry.client);
-  }
-
-  return {
-    tools,
-    statuses,
-    close: async () => {
-      await Promise.all(
-        clients.map(async (client) => {
-          try {
-            await client.close();
-          } catch {
-            // Best-effort cleanup.
-          }
-        }),
-      );
-    },
-  };
-}
-
-function summariseToolResult(result: unknown) {
-  if (result === null || result === undefined) return null;
-  if (typeof result === 'string') return { type: 'text', length: result.length };
-  if (typeof result === 'object') {
-    try {
-      return { type: 'object', keys: Object.keys(result).slice(0, 20) };
-    } catch {
-      return { type: 'object' };
-    }
-  }
-  return { type: typeof result };
 }

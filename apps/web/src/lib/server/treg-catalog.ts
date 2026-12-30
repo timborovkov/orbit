@@ -117,7 +117,12 @@ export async function grantTregOperation(actor: string, input: GrantRequest) {
       )
     )
       return { error: 'Remove the earlier grant for this operation before changing its contract.' };
-    if (!suggested) await tx.insert(tregCatalog).values({ id, contract }).onConflictDoNothing();
+    // The ID covers what the operation does. Its price may have changed since an earlier grant.
+    if (!suggested)
+      await tx
+        .insert(tregCatalog)
+        .values({ id, contract })
+        .onConflictDoUpdate({ target: tregCatalog.id, set: { contract } });
     await tx
       .update(agents)
       .set({

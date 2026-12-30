@@ -1,4 +1,4 @@
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { checkRequestBudgets } from '@/lib/budgets';
@@ -7,13 +7,35 @@ import { loadPolicyContext, recordRequestUsage } from '@/lib/policy/gateway';
 import { activeJobClaim, enqueueJob } from '@/lib/queue/jobs';
 import type { JobRecord } from '@/lib/queue/types';
 import { readTextBody } from '@/lib/runtime/read-text-body';
+import { reportToOwner } from '@/lib/runtime/sessions/store';
 import { agentTregKey, hashContract, verifyContract } from '@/lib/runtime/treg/catalog';
 import { settleTreg } from '@/lib/runtime/treg/usage';
 import { actionIntents, agents, jobs, tregCatalog, tregUsage } from '@/lib/schema';
 import { putObject } from '@/lib/storage/objects';
-import { matchingException } from '@/lib/tool-access';
 
 export const TREG_RESULT_JOB = 'treg.result';
+/** What the database keeps of a result, and how much of it a session is shown when it arrives. */
+const SAVED_CHARS = 2000;
+const REPORTED_CHARS = 12_000;
+
+/** Tell the agent how an operation it asked for ended. */
+export async function reportTregResult(
+  tx: Tx,
+  intent: Pick<
+    typeof actionIntents.$inferSelect,
+    'id' | 'agentId' | 'sessionId' | 'runId' | 'actionType'
+  >,
+  status: 'completed' | 'failed' | 'unconfirmed',
+  text: string,
+) {
+  await reportToOwner(tx, intent, {
+    key: `${TREG_RESULT_JOB}:${intent.id}`,
+    source: 'external',
+    type: TREG_RESULT_JOB,
+    body: `${intent.actionType}, action ${intent.id}: ${status}.\n${text.slice(0, REPORTED_CHARS)}`,
+  });
+}
+
 export function atPath(value: unknown, path: string): unknown {
   return path
     .split('.')
@@ -71,7 +93,7 @@ export async function saveTregResult(
     .update(tregUsage)
     .set({
       status: output.pending ? (canPoll ? 'pending' : 'unconfirmed') : 'completed',
-      excerpt: output.untrustedResult.slice(0, 2000),
+      excerpt: output.untrustedResult.slice(0, SAVED_CHARS),
       mediaKey: output.mediaKey,
       pollTask: output.task,
       reservedMicro: output.reservedMicro,
@@ -137,7 +159,10 @@ export async function processTregResult(job: JobRecord, signal: AbortSignal) {
     const { usage, intent, contract } = row;
     const [key, ctx] = await Promise.all([
       agentTregKey(tx, agentId),
-      loadPolicyContext(agentId, 'system:treg-result', intent.runId, tx),
+      loadPolicyContext(agentId, 'system:treg-result', {
+        sessionId: intent.sessionId,
+        store: tx,
+      }),
     ]);
     const retry = () => ({ deferUntil: new Date(Date.now() + 60_000) });
     const reconcileCharge = async () => {
@@ -146,7 +171,7 @@ export async function processTregResult(job: JobRecord, signal: AbortSignal) {
       if (!key || hashContract(key) !== usage.credentialBinding || !ctx) return;
       if (
         checkRequestBudgets(
-          { budgets: ctx.budgets, activeRuns: 0, day: ctx.usage, month: ctx.usage.month },
+          { budgets: ctx.budgets, day: ctx.usage, month: ctx.usage.month },
           BigInt(0),
           1,
           { checkSpend: false },
@@ -188,6 +213,7 @@ export async function processTregResult(job: JobRecord, signal: AbortSignal) {
         .update(tregUsage)
         .set({ status: 'unconfirmed', excerpt: reason })
         .where(eq(tregUsage.intentId, intentId));
+      await reportTregResult(tx, intent, 'unconfirmed', reason);
       return undefined;
     };
     if (
@@ -195,11 +221,7 @@ export async function processTregResult(job: JobRecord, signal: AbortSignal) {
       !ctx ||
       !ctx.enabledTools.includes(intent.actionType) ||
       hashContract(key) !== usage.credentialBinding ||
-      ['paused', 'stopped'].includes(ctx.lifecycle) ||
-      matchingException(ctx.toolExceptions ?? [], intent.actionType, {
-        ...ctx.toolContext,
-        stage: intent.toolStage ?? 'main',
-      })
+      ['paused', 'stopped'].includes(ctx.lifecycle)
     )
       return stop('Polling stopped because access changed.');
     const descriptor = contract.continuation;
@@ -211,7 +233,7 @@ export async function processTregResult(job: JobRecord, signal: AbortSignal) {
     )
       return stop('The provider result could not be confirmed within the polling window.');
     const quota = checkRequestBudgets(
-      { budgets: ctx.budgets, activeRuns: 0, day: ctx.usage, month: ctx.usage.month },
+      { budgets: ctx.budgets, day: ctx.usage, month: ctx.usage.month },
       BigInt(0),
       1 + Number(Boolean(descriptor.result?.fetch)) + Number(Boolean(usage.providerCallId)),
       { checkSpend: false },
@@ -245,6 +267,7 @@ export async function processTregResult(job: JobRecord, signal: AbortSignal) {
         .update(tregUsage)
         .set({ status: 'failed', excerpt: 'Provider reported ' + status })
         .where(eq(tregUsage.intentId, intentId));
+      await reportTregResult(tx, intent, 'failed', 'Provider reported ' + status);
       return;
     }
     if (typeof status !== 'string' || !descriptor.status.success.includes(status))
@@ -253,9 +276,9 @@ export async function processTregResult(job: JobRecord, signal: AbortSignal) {
           Date.now() + 1000 * Math.max(10, Math.min(60, descriptor.interval ?? 30)),
         ),
       };
-    let excerpt = JSON.stringify(
+    let text = JSON.stringify(
       descriptor.result?.path ? (atPath(statusBody, descriptor.result.path) ?? null) : statusBody,
-    ).slice(0, 2000);
+    );
     let mediaKey: string | undefined;
     if (descriptor.result?.fetch && descriptor.result.fetch_param) {
       const param = descriptor.result.fetch_param;
@@ -272,13 +295,75 @@ export async function processTregResult(job: JobRecord, signal: AbortSignal) {
         signal,
       );
       if (response.headers.get('content-type')?.includes('json'))
-        excerpt = (await readTextBody(response.body, 2_000_000, 'Treg result')).slice(0, 2000);
+        text = await readTextBody(response.body, 2_000_000, 'Treg result');
       else mediaKey = await storeTregMedia(response, intentId);
     }
+    // Before any cut, which could leave a part of the key behind.
+    text = text.replaceAll(key, '[redacted]');
     await tx
       .update(tregUsage)
-      .set({ status: 'completed', mediaKey, excerpt: excerpt.replaceAll(key, '[redacted]') })
+      .set({ status: 'completed', mediaKey, excerpt: text.slice(0, SAVED_CHARS) })
       .where(eq(tregUsage.intentId, intentId));
+    await reportTregResult(
+      tx,
+      intent,
+      'completed',
+      mediaKey ? 'Media saved in Treg activity.' : text,
+    );
     return reconcileCharge();
   });
+}
+
+/** Give up on results nobody polls for any more. The caller holds the agent lock. */
+export async function abandonTregResults(tx: Tx, agentId: string, intentIds?: string[]) {
+  const reason = 'Orbit stopped waiting for the provider. The outcome is unknown.';
+  const abandoned = await tx
+    .update(tregUsage)
+    .set({ status: 'unconfirmed' })
+    .where(
+      and(
+        eq(tregUsage.agentId, agentId),
+        eq(tregUsage.status, 'pending'),
+        intentIds && inArray(tregUsage.intentId, intentIds),
+      ),
+    )
+    .returning({ intentId: tregUsage.intentId });
+  if (!abandoned.length) return;
+  const intents = await tx
+    .select()
+    .from(actionIntents)
+    .where(
+      inArray(
+        actionIntents.id,
+        abandoned.map(({ intentId }) => intentId),
+      ),
+    );
+  for (const intent of intents) await reportTregResult(tx, intent, 'unconfirmed', reason);
+}
+
+/** Results whose polling job died or was cancelled, for one agent or for all. */
+export async function reconcileTregResults(agentId?: string) {
+  const orphaned = await db()
+    .select({ agentId: tregUsage.agentId, intentId: tregUsage.intentId })
+    .from(tregUsage)
+    .innerJoin(
+      jobs,
+      and(
+        eq(jobs.type, TREG_RESULT_JOB),
+        eq(sql`${jobs.payload}->>'intentId'`, sql`${tregUsage.intentId}::text`),
+        inArray(jobs.status, ['dead', 'cancelled']),
+      ),
+    )
+    .where(
+      and(eq(tregUsage.status, 'pending'), agentId ? eq(tregUsage.agentId, agentId) : undefined),
+    );
+  for (const [owner, rows] of Map.groupBy(orphaned, (row) => row.agentId))
+    await db().transaction(async (tx) => {
+      await tx.select({ id: agents.id }).from(agents).where(eq(agents.id, owner)).for('update');
+      await abandonTregResults(
+        tx,
+        owner,
+        rows.map(({ intentId }) => intentId),
+      );
+    });
 }

@@ -1,7 +1,6 @@
 import 'server-only';
 
 import { requireAdmin } from '@/lib/auth';
-import { channelModelOptions } from '@/lib/runtime/channels/registry';
 import { type ModelCapability, parseModelCatalog } from '@/lib/runtime/model-capabilities';
 
 const hour = 60 * 60 * 1000;
@@ -37,5 +36,5 @@ async function refreshModelCatalog() {
 export async function getModelEditorOptions() {
   await requireAdmin();
   const { models, available } = await loadModelCatalog();
-  return { models, available, channels: channelModelOptions() };
+  return { models, available };
 }

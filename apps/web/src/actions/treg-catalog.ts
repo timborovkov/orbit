@@ -83,10 +83,15 @@ export async function saveTregCaps(form: FormData) {
   const actor = await requireAdmin();
   const cap = z.union([
     z.literal('').transform(() => null),
-    z.coerce.number().int().min(0).max(100_000_000),
+    z.coerce
+      .number()
+      .min(0)
+      .max(1_000_000)
+      .transform((dollars) => Math.round(dollars * 100)),
   ]);
   const data = base.extend({ day: cap, month: cap }).safeParse(Object.fromEntries(form));
-  if (!data.success) return { error: 'Use whole cents or leave the cap empty.' };
+  if (!data.success)
+    return { error: 'Enter an amount in dollars, or leave it empty for no limit.' };
   const { agentId, revision, day, month } = data.data;
   const result = await changeTregCaps(actor, agentId, revision, day, month);
   revalidatePath('/agents/' + agentId);

@@ -6,7 +6,6 @@
 export interface ApprovalPendingEvent {
   intentId: string;
   agentId: string;
-  runId: string | null;
   actionType: string;
   reason: string;
   createdAt: Date;

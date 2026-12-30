@@ -28,12 +28,6 @@ export function openRouterKeySource(hasAgentCredential: boolean): OpenRouterKeyS
   return 'none';
 }
 
-export function openRouterConnectionLabel(keySource: OpenRouterKeySource) {
-  if (keySource === 'agent') return 'OpenRouter agent key';
-  if (keySource === 'environment') return 'OpenRouter environment default';
-  return 'OpenRouter not connected';
-}
-
 /**
  * Prefer the agent's encrypted key; otherwise use OPENROUTER_API_KEY.
  * Rotating the env var takes effect without rewriting agent credentials.

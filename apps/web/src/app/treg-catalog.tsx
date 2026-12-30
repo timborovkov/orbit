@@ -4,24 +4,15 @@ import { useRef, useState, useTransition } from 'react';
 
 import { Search } from 'lucide-react';
 
-import { grantCatalogTool, revokeCatalogTool, searchTreg } from '@/actions/treg-catalog';
+import { grantCatalogTool, searchTreg } from '@/actions/treg-catalog';
 import { useHydrated } from '@/app/use-hydrated';
 import { WorkspaceForm } from '@/app/workspace-form';
 import { Button } from '@/components/ui/button';
 import { ChoiceSelect } from '@/components/ui/choice-select';
 import { Input } from '@/components/ui/input';
-import type { assignedCatalog } from '@/lib/server/treg-catalog';
 import { isTregOperation, type TregContract } from '@/lib/treg';
 
-export function TregCatalog({
-  agentId,
-  revision,
-  grants,
-}: {
-  agentId: string;
-  revision: number;
-  grants: Awaited<ReturnType<typeof assignedCatalog>>;
-}) {
+export function TregCatalog({ agentId, revision }: { agentId: string; revision: number }) {
   const hydrated = useHydrated();
   const submittedQuery = useRef('');
   const [source, setSource] = useState<'catalog' | 'team'>('catalog');
@@ -44,13 +35,7 @@ export function TregCatalog({
     });
   }
   return (
-    <section className="space-y-3" aria-label="Operation catalog">
-      <div className="editor-section-heading">
-        <h2>Operation catalog</h2>
-        <p className="muted">
-          Find a provider operation and choose what this agent can do with it.
-        </p>
-      </div>
+    <section className="space-y-3" aria-label="More lookups">
       <form
         className="flex flex-wrap gap-2"
         action={() => {
@@ -67,14 +52,14 @@ export function TregCatalog({
             setResponse(undefined);
           }}
           options={[
-            { value: 'catalog', label: 'Public catalog' },
-            { value: 'team', label: 'Private team tools' },
+            { value: 'catalog', label: 'Everything Treg offers' },
+            { value: 'team', label: 'Your team’s own' },
           ]}
         />
         <Input
           className="min-w-40 flex-1"
           aria-label="Catalog search"
-          placeholder="Keyword, provider or exact ID"
+          placeholder="What do you want to look up?"
           readOnly={!hydrated}
           name="query"
           value={query}
@@ -93,7 +78,7 @@ export function TregCatalog({
             {response.error ??
               (response.items.length
                 ? `Showing ${page * 10 + 1}–${page * 10 + response.items.length} of ${response.total}`
-                : 'No matching operations.')}
+                : 'Nothing matches.')}
           </p>
           {response.items.map((c) => (
             <OperationRow key={c.endpoint} contract={c} source={source} hidden={hidden} />
@@ -120,25 +105,6 @@ export function TregCatalog({
           </div>
         </div>
       )}
-      {grants.length > 0 && (
-        <>
-          <h3>Granted operations</h3>
-          {grants.map((g) => (
-            <details key={g.id} className="rounded-md border p-3">
-              <summary>
-                {g.title} · {g.effect}
-              </summary>
-              <p className="my-2 break-all text-sm">
-                {g.method} {g.path}
-              </p>
-              <WorkspaceForm variant="destructive" label="Remove grant" action={revokeCatalogTool}>
-                {hidden}
-                <input type="hidden" name="id" value={g.id} />
-              </WorkspaceForm>
-            </details>
-          ))}
-        </>
-      )}
     </section>
   );
 }
@@ -161,20 +127,20 @@ function OperationRow({
         </span>
       </summary>
       <div className="mt-3 space-y-3 text-sm">
-        <code className="break-all">{c.endpoint}</code>
-        {source === 'catalog' && (
-          <div className="break-all text-muted-foreground">
-            {c.method} {c.path}
-          </div>
-        )}
         <p>{c.price}</p>
         <details>
-          <summary>Input contract</summary>
+          <summary>Technical details</summary>
+          <code className="break-all">{c.endpoint}</code>
+          {source === 'catalog' && (
+            <div className="break-all text-muted-foreground">
+              {c.method} {c.path}
+            </div>
+          )}
           <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all">
             {JSON.stringify(c.parameters, null, 2)}
           </pre>
         </details>
-        <WorkspaceForm action={grantCatalogTool} label="Grant operation">
+        <WorkspaceForm action={grantCatalogTool} label="Let the agent use it">
           {hidden}
           <input name="source" type="hidden" value={source} />
           <input name="endpoint" type="hidden" value={c.endpoint} />
@@ -200,17 +166,17 @@ function OperationRow({
           {suggested ? (
             <>
               <input name="effect" type="hidden" value="lookup" />
-              <p>Suggested read-only lookup</p>
+              <p>Only looks something up</p>
             </>
           ) : (
             <label className="grid gap-1">
-              Operation effect
+              What it does
               <ChoiceSelect
                 name="effect"
                 defaultValue="write"
                 options={[
-                  { value: 'write', label: 'External action · apply outbound policy' },
-                  { value: 'lookup', label: 'Read-only lookup' },
+                  { value: 'write', label: 'Changes something' },
+                  { value: 'lookup', label: 'Only looks something up' },
                 ]}
               />
             </label>

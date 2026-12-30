@@ -116,15 +116,13 @@ export async function getDmInbox(
       }>(sql`
     SELECT m.id,m.thread_id,m.sender_id=m.account_id AS self,m.body,m.draft,
       CASE WHEN o.status='failed' AND (o.provider_result->>'outcome'='uncertain' OR o.reason LIKE 'Delivery could not be confirmed.%') THEN 'Delivery unconfirmed'
-        WHEN m.status='Queued for evaluation' AND j.status='dead' THEN 'Evaluation failed'
-        WHEN m.status='Queued for evaluation' AND j.status='cancelled' THEN 'Evaluation cancelled'
         ELSE coalesce(o.status,i.review_status,m.status) END AS status,m.occurred_at,m.intent_id,
       o.provider_message_id AS provider_id,o.reason,
       (i.review_status='pending' AND c.revoked_at IS NULL AND c.ai_reply_approved_at IS NOT NULL AND c.ai_reply_approved_by IS NOT NULL
       AND c.oauth_scopes @> ARRAY['dm.read','dm.write']::text[] AND c.connection_id=m.connection_id AND t.opted_out_event_id IS NULL AND c.dm_replies_since<=m.occurred_at AND c.dm_reply_mode<>'disabled') IS TRUE AS can_review
     FROM x_dm_messages m JOIN x_reply_credentials c ON c.agent_id=m.agent_id AND c.user_id=m.account_id
     JOIN x_dm_threads t ON t.id=m.thread_id LEFT JOIN action_intents i ON i.id=m.intent_id
-    LEFT JOIN outbound_actions o ON o.intent_id=i.id LEFT JOIN jobs j ON j.idempotency_key='x_dm.evaluate:'||m.id::text
+    LEFT JOIN outbound_actions o ON o.intent_id=i.id
     WHERE m.agent_id=${agentId} AND m.thread_id=${selected}
     ORDER BY m.occurred_at DESC,m.event_id::numeric DESC LIMIT 51 OFFSET ${(messagePage - 1) * 50}`)
     : [];
@@ -137,4 +135,29 @@ export async function getDmInbox(
     moreThreads: threads.length > 30,
     moreMessages: messages.length > 50,
   };
+}
+
+/** One private conversation, found by itself or by a request that belongs to it. */
+export async function getDmConversation(
+  agentId: string,
+  at: { thread?: string; intent?: string; page: number },
+) {
+  await requireAdmin();
+  const [peer] = await db().execute<{
+    id: string;
+    name: string;
+    contact: string;
+    personId: string;
+    optedOut: boolean;
+  }>(sql`
+    SELECT t.id, coalesce('@' || t.peer_handle, 'X account ' || t.peer_id) AS name,
+      'x:' || t.peer_id AS contact, i.person_id AS "personId",
+      t.opted_out_event_id IS NOT NULL AS "optedOut"
+    FROM x_dm_threads t JOIN person_identities i ON i.id = t.identity_id
+    JOIN x_reply_credentials c ON c.agent_id = t.agent_id AND c.user_id = t.account_id
+    WHERE t.agent_id = ${agentId} AND (t.id = ${at.thread ?? null}
+      OR (${at.thread ?? null}::uuid IS NULL AND t.id = (SELECT thread_id FROM x_dm_messages
+        WHERE agent_id = ${agentId} AND intent_id = ${at.intent ?? null})))`);
+  if (!peer) return null;
+  return { ...(await getDmInbox(agentId, peer.id, 1, at.page, at.intent)), peer };
 }

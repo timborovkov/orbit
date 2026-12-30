@@ -1,170 +1,183 @@
-import { Suspense } from 'react';
-
 import Link from 'next/link';
 
-import {
-  Activity,
-  ArrowRight,
-  Bot,
-  CheckCheck,
-  CirclePause,
-  Inbox,
-  Play,
-  ShieldCheck,
-} from 'lucide-react';
+import { Bot, CircleCheck } from 'lucide-react';
 
 import { setGlobalPause } from '@/actions/controls';
 import { AgentRoster } from '@/app/agent-roster';
-import { CreateAgent } from '@/app/create-agent';
-import { OverviewMetrics, OverviewSkeleton } from '@/app/overview-sections';
+import { type Attention, AttentionRow } from '@/app/attention-row';
+import { DecisionList } from '@/app/decision-list';
+import { Clock, Moment } from '@/app/moment';
+import { repliesToPost } from '@/app/replies-to-post';
+import { SendingNotice } from '@/app/sending-notice';
+import { EmptyState } from '@/components/empty-state';
+import { Group } from '@/components/group';
+import { PageHeading } from '@/components/page-heading';
+import { Button } from '@/components/ui/button';
 import { SubmitButton } from '@/components/ui/submit-button';
-import { formatRelativeTime, formatUtcTimestamp } from '@/lib/format';
-import { getOverview } from '@/lib/server/workspace-queries';
+import { agentLinks } from '@/lib/agent-links';
+import { getPendingApprovalCount, getUrgentRequests } from '@/lib/server/approval-queries';
+import { countRepliesToPost } from '@/lib/server/manual-x-reply-reviews';
+import { getComingUp } from '@/lib/server/routine-board';
+import { getAgentDirectory, getGlobalPause } from '@/lib/server/workspace-queries';
 
-export default async function Home() {
-  const overview = await getOverview();
-  return (
-    <main id="main" tabIndex={-1} className="workspace-main">
-      <Suspense
-        fallback={
-          <>
-            <div className="page-heading">
-              <h1>Overview</h1>
-            </div>
-            <OverviewSkeleton />
-          </>
-        }
-      >
-        <OverviewContent {...overview} />
-      </Suspense>
-    </main>
-  );
+const decisionsShown = 3;
+const agentsShown = 8;
+
+type Team = Awaited<ReturnType<typeof getAgentDirectory>>['team'];
+
+/** Agents share one X balance, so one line speaks for all of them. */
+function unpaid(team: Team): Attention[] {
+  const names = team.filter(({ xUnpaid }) => xUnpaid);
+  return names.length
+    ? [
+        {
+          id: 'x-credits',
+          text: `X API credits have run out, which stops ${names.map(({ name }) => name).join(', ')} on X`,
+          action: 'See more',
+          href: agentLinks.abilities(names[0].id, 'x'),
+        },
+      ]
+    : [];
 }
 
-async function OverviewContent({
-  data,
-  pendingApprovalCount,
-}: Awaited<ReturnType<typeof getOverview>>) {
-  const [{ team, events, state, presets }, pending] = await Promise.all([
-    data,
-    pendingApprovalCount,
+/** What stops an agent, or what it could not do, one line for each. */
+function problems(team: Team): Attention[] {
+  return team.flatMap(({ id, name, recentFailures, problem, xReconnect }) => [
+    ...(xReconnect
+      ? [
+          {
+            id: `${id}-x`,
+            text: `${name} lost its X account @${xReconnect}`,
+            action: 'Reconnect',
+            href: agentLinks.abilities(id, 'x'),
+          },
+        ]
+      : []),
+    ...(problem
+      ? [
+          {
+            id: `${id}-problem`,
+            text: `${name} ran into a problem and will try again. ${problem}`,
+            action: 'See what it did',
+            href: agentLinks.activity(id),
+          },
+        ]
+      : []),
+    ...(recentFailures > 0
+      ? [
+          {
+            id: `${id}-failures`,
+            text: `${recentFailures} ${recentFailures === 1 ? 'piece' : 'pieces'} of ${name}’s work failed in the last 24 hours`,
+            action: 'See what happened',
+            href: agentLinks.history(id),
+          },
+        ]
+      : []),
   ]);
-  const paused = state.at(0)?.paused ?? true;
+}
+
+/** Home: what needs a decision, what needs fixing, and what every agent is doing. */
+export default async function Home() {
+  const [{ team }, { paused }, urgent, waiting, comingUp, toPost] = await Promise.all([
+    getAgentDirectory(),
+    getGlobalPause(),
+    getUrgentRequests(decisionsShown),
+    getPendingApprovalCount(),
+    getComingUp(),
+    countRepliesToPost(),
+  ]);
+  const broken = [
+    ...team.flatMap(({ id, name }) => repliesToPost(id, name, toPost.get(id))),
+    ...unpaid(team),
+    ...problems(team),
+  ];
+  if (!team.length)
+    return (
+      <main id="main" tabIndex={-1} className="workspace-main">
+        <PageHeading title="Home" />
+        <div className="group-surface">
+          <EmptyState
+            icon={<Bot size={26} />}
+            title="No agents yet"
+            action={
+              <Button asChild>
+                <Link href="/agents?new=1">New agent</Link>
+              </Button>
+            }
+          >
+            Create one and tell it what you want done. It practises first, so nothing goes out until
+            you say so.
+          </EmptyState>
+        </div>
+      </main>
+    );
+  const now = new Date().toISOString();
   return (
-    <>
-      <div className="page-heading">
-        <h1>Overview</h1>
-        <CreateAgent templates={presets} />
-      </div>
-      <OverviewMetrics
-        counts={[
-          team.length,
-          team.filter((a) => a.lifecycle === 'shadow').length,
-          team.filter((a) => a.lifecycle === 'live').length,
-        ]}
-      />
-      <div className="overview-layout">
-        <div className="overview-column">
-          <section className="surface" id="agents" aria-labelledby="agents-title">
-            <div className="panel-heading">
-              <h2 id="agents-title">
-                <Bot />
-                Agents
-              </h2>
-              <Link href="/agents" className="text-action">
-                View all <ArrowRight size={14} />
+    <main id="main" tabIndex={-1} className="workspace-main">
+      <PageHeading title="Home" />
+      <Clock now={now}>
+        {paused && <SendingNotice />}
+        <Group
+          title="Needs you"
+          action={
+            waiting > urgent.length && (
+              <Link className="text-action" href="/approvals">
+                See all {waiting} requests
               </Link>
-            </div>
-            <AgentRoster
-              agents={team.slice(0, 5).map(({ lastRunAt, ...agent }) => ({
-                ...agent,
-                lastRun: lastRunAt && formatRelativeTime(lastRunAt),
-              }))}
-            />
-          </section>
-          <section className="surface" id="activity" aria-labelledby="activity-title">
-            <div className="panel-heading">
-              <h2 id="activity-title">
-                <Activity />
-                Recent activity
-              </h2>
-            </div>
-            {events.length ? (
-              <ol className="audit-feed">
-                {events.map((event) => (
-                  <li key={event.id}>
-                    <i aria-hidden="true" />
-                    <div>
-                      <p>{event.action}</p>
-                      <span>{event.actor}</span>
-                    </div>
-                    <time
-                      title={formatUtcTimestamp(event.createdAt)}
-                      dateTime={event.createdAt.toISOString()}
-                    >
-                      {formatRelativeTime(event.createdAt)}
-                    </time>
-                  </li>
-                ))}
-              </ol>
-            ) : (
-              <div className="panel-body">
-                <p className="muted">Agent changes and reviews will appear here.</p>
-              </div>
-            )}
-          </section>
-        </div>
-        <div className="overview-column">
-          <section className="surface" aria-labelledby="review-title">
-            <div className="panel-heading">
-              <h2 id="review-title">
-                <Inbox />
-                Approval queue
-              </h2>
-            </div>
-            <div className="panel-body">
-              <p className="review-count">{pending}</p>
-              <p className="muted">
-                {pending === 1 ? 'proposal waiting for review' : 'proposals waiting for review'}
-              </p>
-              <Link className="panel-action" href="/approvals">
-                <CheckCheck size={16} />
-                Open approvals
-                <ArrowRight size={14} />
+            )
+          }
+        >
+          {urgent.length > 0 && <DecisionList items={urgent} globalPaused={paused} />}
+          {broken.map(({ id, ...problem }) => (
+            <AttentionRow key={id} {...problem} />
+          ))}
+          {!urgent.length && !broken.length && (
+            <p className="all-clear">
+              <CircleCheck aria-hidden="true" size={16} />
+              Nothing needs you right now.
+            </p>
+          )}
+        </Group>
+        <Group
+          title="Agents"
+          action={
+            team.length > agentsShown && (
+              <Link className="text-action" href="/agents">
+                See all {team.length}
               </Link>
-            </div>
-          </section>
-          <section id="controls" className="surface" aria-labelledby="controls-title">
-            <div className="panel-heading">
-              <h2 id="controls-title">
-                <ShieldCheck />
-                Outbound controls
-              </h2>
-            </div>
-            <div className="panel-body">
-              <div className="pause-heading">
-                <h3>Global pause</h3>
-                <span className="lifecycle-pill" data-state={paused ? 'paused' : 'live'}>
-                  <i />
-                  {paused ? 'Paused' : 'Released'}
-                </span>
-              </div>
-              <p className="muted">
-                {paused
-                  ? 'Outbound actions are paused for every agent.'
-                  : 'Live agents can send actions under their configured approval rules.'}
-              </p>
-              <form action={setGlobalPause}>
-                <input type="hidden" name="paused" value={paused ? 'false' : 'true'} />
-                <SubmitButton variant="outline" className="panel-action" pendingLabel="Saving…">
-                  {paused ? <Play size={14} /> : <CirclePause size={14} />}
-                  {paused ? 'Release global pause' : 'Pause all outbound actions'}
-                </SubmitButton>
-              </form>
-            </div>
-          </section>
-        </div>
-      </div>
-    </>
+            )
+          }
+        >
+          <AgentRoster signals={false} agents={team.slice(0, agentsShown)} />
+        </Group>
+        {comingUp.length > 0 && (
+          <Group title="Coming up">
+            <ol className="timeline" role="list">
+              {comingUp.map((item) => (
+                <li key={item.id}>
+                  <Link className="timeline-row" href={item.href}>
+                    <Moment at={item.at.toISOString()} />
+                    <span>{item.text}</span>
+                    <small>
+                      {item.agent}
+                      {item.practising && ', practising'}
+                    </small>
+                  </Link>
+                </li>
+              ))}
+            </ol>
+          </Group>
+        )}
+        {!paused && (
+          <form action={setGlobalPause} className="sending-on">
+            <p>Live agents send where you allowed it.</p>
+            <input type="hidden" name="paused" value="true" />
+            <SubmitButton size="sm" variant="ghost" pendingLabel="Pausing…">
+              Pause all sending
+            </SubmitButton>
+          </form>
+        )}
+      </Clock>
+    </main>
   );
 }

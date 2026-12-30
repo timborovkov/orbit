@@ -2,120 +2,99 @@
 
 import { Plus, X } from 'lucide-react';
 
-import { type McpEditorState, newHeaderRow } from '@/components/mcp-editor-state';
 import { Button } from '@/components/ui/button';
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 
+export interface HeaderRow {
+  id: string;
+  key: string;
+  value: string;
+}
+
+/** Headers for a server that wants more than one access key. */
 export function McpHeaderRows({
-  editor,
-  setEditor,
-  pending,
+  rows,
+  onChange,
+  stored,
+  clear,
+  onClear,
 }: {
-  editor: McpEditorState;
-  setEditor: React.Dispatch<React.SetStateAction<McpEditorState>>;
-  pending: boolean;
+  rows: HeaderRow[];
+  onChange: (rows: HeaderRow[]) => void;
+  /** Whether a key or headers are saved. Their values never reach the browser. */
+  stored: boolean;
+  clear: boolean;
+  onClear: (clear: boolean) => void;
 }) {
+  const update = (id: string, next: Partial<HeaderRow>) => {
+    onChange(rows.map((row) => (row.id === id ? { ...row, ...next } : row)));
+  };
   return (
-    <Field className="form-section">
-      <FieldDescription>
-        {editor.hasHeaders && !editor.clearHeaders
-          ? 'Headers are already stored. Add rows with values to replace them, or clear them.'
-          : 'Enter the header name and value supplied by your provider. Values are masked and stored encrypted.'}
-      </FieldDescription>
-      {editor.hasHeaders && (
+    <>
+      {stored && (
         <Field orientation="horizontal" className="library-switch-row">
-          <div className="library-switch-copy">
-            <FieldLabel htmlFor="clear-stored-headers">Clear stored headers</FieldLabel>
-            <FieldDescription>
-              Remove the encrypted headers currently saved for this connection.
-            </FieldDescription>
-          </div>
-          <Switch
-            id="clear-stored-headers"
-            checked={editor.clearHeaders}
-            disabled={pending}
-            onCheckedChange={(checked) => {
-              setEditor((previous) => ({
-                ...previous,
-                clearHeaders: checked,
-              }));
-            }}
-          />
+          <FieldLabel htmlFor="clear-stored-headers">Forget the saved key and headers</FieldLabel>
+          <Switch id="clear-stored-headers" checked={clear} onCheckedChange={onClear} />
         </Field>
       )}
-      {!editor.clearHeaders && (
-        <div className="kv-rows">
-          {editor.headers.map((row, index) => (
-            <div className="kv-row" key={row.id}>
-              <Input
-                aria-label={`Header ${index + 1} name`}
-                placeholder="Authorization"
-                disabled={pending}
-                value={row.key}
-                onChange={(event) => {
-                  const key = event.target.value;
-                  setEditor((previous) => ({
-                    ...previous,
-                    headers: previous.headers.map((item) =>
-                      item.id === row.id ? { ...item, key } : item,
-                    ),
-                  }));
-                }}
-              />
-              <Input
-                aria-label={`Header ${index + 1} value`}
-                placeholder={editor.hasHeaders ? '••••••••' : 'Bearer …'}
-                type="password"
-                autoComplete="off"
-                disabled={pending}
-                value={row.value}
-                onChange={(event) => {
-                  const value = event.target.value;
-                  setEditor((previous) => ({
-                    ...previous,
-                    headers: previous.headers.map((item) =>
-                      item.id === row.id ? { ...item, value } : item,
-                    ),
-                  }));
-                }}
-              />
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                aria-label={`Remove header ${index + 1}`}
-                disabled={pending || editor.headers.length === 1}
-                onClick={() => {
-                  setEditor((previous) => ({
-                    ...previous,
-                    headers: previous.headers.filter((item) => item.id !== row.id),
-                  }));
-                }}
-              >
-                <X size={16} aria-hidden="true" />
-              </Button>
-            </div>
-          ))}
-          <div className="kv-add-row">
+      {!clear && (
+        <Field>
+          <FieldLabel>Other headers</FieldLabel>
+          <FieldDescription>
+            {stored
+              ? 'What you write here replaces everything saved.'
+              : 'Only if the provider asks for them.'}
+          </FieldDescription>
+          <div className="kv-rows">
+            {rows.map((row, index) => (
+              <div className="kv-row" key={row.id}>
+                <Input
+                  aria-label={`Header ${index + 1} name`}
+                  placeholder="X-Api-Key"
+                  value={row.key}
+                  onChange={(event) => {
+                    update(row.id, { key: event.target.value });
+                  }}
+                />
+                <Input
+                  aria-label={`Header ${index + 1} value`}
+                  type="password"
+                  autoComplete="off"
+                  value={row.value}
+                  onChange={(event) => {
+                    update(row.id, { value: event.target.value });
+                  }}
+                />
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label={`Remove header ${index + 1}`}
+                  onClick={() => {
+                    onChange(rows.filter(({ id }) => id !== row.id));
+                  }}
+                >
+                  <X size={16} aria-hidden="true" />
+                </Button>
+              </div>
+            ))}
             <Button
               type="button"
               variant="outline"
-              disabled={pending}
+              size="sm"
+              className="w-fit"
               onClick={() => {
-                setEditor((previous) => ({
-                  ...previous,
-                  headers: [...previous.headers, newHeaderRow()],
-                }));
+                onChange([...rows, { id: crypto.randomUUID(), key: '', value: '' }]);
               }}
             >
               <Plus size={14} aria-hidden="true" />
               Add header
             </Button>
           </div>
-        </div>
+        </Field>
       )}
-    </Field>
+    </>
   );
 }

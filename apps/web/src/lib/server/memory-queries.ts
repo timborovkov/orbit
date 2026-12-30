@@ -50,6 +50,11 @@ export async function listAgentMemories(agentId: string, page: number) {
   return { rows: rows.slice(0, pageSize), hasMore: rows.length > pageSize };
 }
 
+export async function countAgentMemories(agentId: string) {
+  await requireAdmin();
+  return db().$count(agentMemories, eq(agentMemories.agentId, agentId));
+}
+
 /** The People query checks the admin session and chooses the agent scope. */
 export function selectPersonMemories(agentId: string, personId: string) {
   return db()
@@ -117,7 +122,6 @@ export async function selectAgentMemoryEvidence(
         eq(memoryEvidence.sourceId, agentMemoryEvidenceVersions.sourceId),
         eq(memoryEvidence.sourceKind, agentMemoryEvidenceVersions.sourceKind),
         eq(memoryEvidence.agentId, agentMemoryEvidenceVersions.agentId),
-        eq(memoryEvidence.runId, agentMemoryEvidenceVersions.runId),
       ),
     )
     .leftJoin(
@@ -147,7 +151,7 @@ export async function selectAgentMemoryEvidence(
   const { channel, eventProviderId, replyProvider, replyProviderId, ...evidence } = row;
   return {
     ...evidence,
-    channelLabel: channelLabel(channel),
+    channelLabel: channel === 'session' ? 'Own work' : channelLabel(channel),
     externalSourceHref: channelItemHref(
       channel,
       eventProviderId ?? (replyProvider === 'x-fixture' ? null : replyProviderId),

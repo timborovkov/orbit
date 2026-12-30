@@ -9,7 +9,7 @@ import { checkOrigin, requireAdmin } from '@/lib/auth';
 import { env } from '@/lib/env';
 import {
   approveAuthorization,
-  consentInput,
+  consentFormInput,
   denyAuthorization,
   validateAuthorizationRequest,
 } from '@/lib/server/oauth/authorize';
@@ -41,11 +41,15 @@ export async function approveOAuthAction(
   await checkOrigin();
   const actor = await requireAdmin();
   const { appUrl, request } = await authorizationRequest(form);
-  const consent = consentInput.safeParse({ name: form.get('name'), scope: form.get('scope') });
+  const consent = consentFormInput.safeParse({
+    name: form.get('name'),
+    scope: form.get('scope'),
+    confirmAdmin: form.get('confirmAdmin'),
+  });
   if (!consent.success)
     return { error: consent.error.issues[0]?.message ?? 'Check the name and access level.' };
   const target = await approveAuthorization(actor, request, consent.data, appUrl);
-  revalidatePath('/settings');
+  revalidatePath('/settings', 'layout');
   redirect(target);
 }
 
@@ -60,5 +64,5 @@ export async function revokeOAuthGrantAction(form: FormData): Promise<void> {
   await checkOrigin();
   const actor = await requireAdmin();
   await revokeOAuthGrant(actor, z.uuid().parse(form.get('grantId')));
-  revalidatePath('/settings');
+  revalidatePath('/settings', 'layout');
 }

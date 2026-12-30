@@ -1,6 +1,7 @@
 import { audit } from '@/lib/schema';
 import { demoTime } from '@/lib/seed/clock';
 import { DEMO_ACTOR, DEMO_AUDIT } from '@/lib/seed/ids';
+import { overwrite } from '@/lib/seed/overwrite';
 import type { SeedModule } from '@/lib/seed/types';
 
 export const auditModule: SeedModule = {
@@ -18,23 +19,18 @@ export const auditModule: SeedModule = {
         createdOffsetMs: -5 * 60 * 1000,
       },
     ];
-    for (const row of rows) {
-      await tx
-        .insert(audit)
-        .values({
-          id: row.id,
+    await tx
+      .insert(audit)
+      .values(
+        rows.map(({ createdOffsetMs, ...row }) => ({
+          ...row,
           actor: DEMO_ACTOR,
-          action: row.action,
-          createdAt: demoTime(now, row.createdOffsetMs),
-        })
-        .onConflictDoUpdate({
-          target: audit.id,
-          set: {
-            actor: DEMO_ACTOR,
-            action: row.action,
-            createdAt: demoTime(now, row.createdOffsetMs),
-          },
-        });
-    }
+          createdAt: demoTime(now, createdOffsetMs),
+        })),
+      )
+      .onConflictDoUpdate({
+        target: audit.id,
+        set: overwrite(audit, ['actor', 'action', 'createdAt']),
+      });
   },
 };

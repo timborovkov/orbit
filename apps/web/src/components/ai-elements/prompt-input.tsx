@@ -1,13 +1,8 @@
 'use client';
 
-import { type ComponentProps, type HTMLAttributes, useRef } from 'react';
+import { type ComponentProps, useRef } from 'react';
 
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupButton,
-  InputGroupTextarea,
-} from '@/components/ui/input-group';
+import { InputGroup, InputGroupButton, InputGroupTextarea } from '@/components/ui/input-group';
 import { cn } from '@/lib/utils';
 
 type PromptInputProps = Omit<ComponentProps<'form'>, 'action' | 'onSubmit'> & {
@@ -86,23 +81,6 @@ export function PromptInputTextarea({
       {...props}
     />
   );
-}
-
-export function PromptInputFooter({
-  className,
-  ...props
-}: Omit<ComponentProps<typeof InputGroupAddon>, 'align'>) {
-  return (
-    <InputGroupAddon
-      align="block-end"
-      className={cn('justify-between gap-1', className)}
-      {...props}
-    />
-  );
-}
-
-export function PromptInputTools({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn('flex items-center gap-1', className)} {...props} />;
 }
 
 export function PromptInputSubmit(props: ComponentProps<typeof InputGroupButton>) {

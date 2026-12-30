@@ -1,6 +1,6 @@
 import 'server-only';
 
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray, or } from 'drizzle-orm';
 
 import { requireAdmin } from '@/lib/auth';
 import { db } from '@/lib/db';
@@ -49,6 +49,34 @@ export async function listIntroductions(page: number) {
     })),
     hasOlder: rows.length > pageSize,
   };
+}
+
+/** The newest introductions someone is part of. */
+export async function listPersonIntroductions(personId: string) {
+  await requireAdmin();
+  const rows = await db()
+    .select({
+      id: introductionProposals.id,
+      firstPersonId: introductionProposals.firstPersonId,
+      first: introductionProposals.firstDisclosure,
+      second: introductionProposals.secondDisclosure,
+      agentName: agents.name,
+      dismissedAt: introductionProposals.dismissedAt,
+    })
+    .from(introductionProposals)
+    .innerJoin(agents, eq(agents.id, introductionProposals.agentId))
+    .where(
+      or(
+        eq(introductionProposals.firstPersonId, personId),
+        eq(introductionProposals.secondPersonId, personId),
+      ),
+    )
+    .orderBy(desc(introductionProposals.createdAt), desc(introductionProposals.id))
+    .limit(pageSize);
+  return rows.map(({ firstPersonId, first, second, ...row }) => ({
+    ...row,
+    other: firstPersonId === personId ? second.name : first.name,
+  }));
 }
 
 export async function getIntroduction(id: string) {

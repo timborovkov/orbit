@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { xFailure } from '@/lib/runtime/x/credits';
 import type { parsePublication } from '@/lib/runtime/x/publication-input';
 import { xPostId } from '@/lib/runtime/x/reply-input';
 import { createXPost, xRetryAt } from '@/lib/runtime/x/reply-provider';
@@ -51,7 +52,7 @@ export async function sendPublication(
     ok: false as const,
     retryable: response.status === 429,
     retryAt: xRetryAt(response),
-    error: label + ' (HTTP ' + response.status + ').',
+    error: xFailure(response.status, label + ' (HTTP ' + response.status + ').'),
     raw: { status: response.status },
   });
   switch (plan.format) {

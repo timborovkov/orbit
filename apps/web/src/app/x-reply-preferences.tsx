@@ -36,7 +36,7 @@ export function XReplyPreferences({
             <input type="hidden" name="agentId" value={agentId} />
             <input type="hidden" name="kind" value={kind} />
             <label htmlFor={'preference-' + kind}>
-              {field === 'engagementCriteria' ? 'Engagement criteria' : 'Instructions'}
+              {field === 'engagementCriteria' ? 'Who to respond to' : 'Instructions'}
             </label>
             <Textarea
               id={'preference-' + kind}
@@ -56,11 +56,11 @@ export function XReplyPreferences({
                     value={id + ':' + version}
                     defaultChecked={id === agentId}
                   />
-                  {name} · v{version}
+                  {name}
                 </label>
               ))}
             </fieldset>
-            <p className="muted">Approval saves a configuration version for each selected agent.</p>
+            <p className="muted">Each selected agent gets its own copy.</p>
           </WorkspaceForm>
         </details>
       ))}

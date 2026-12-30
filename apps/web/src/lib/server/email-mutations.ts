@@ -14,7 +14,7 @@ import {
   inboundEmailDomain,
   inboundWebhookSecret,
 } from '@/lib/runtime/email/settings';
-import { inboundJobPriority } from '@/lib/runtime/routines/responses';
+import { inboundJobPriority } from '@/lib/runtime/outbound/types';
 import {
   agents,
   audit,
@@ -54,11 +54,12 @@ export async function setEmailEnabled(actor: string, agentId: string, enabled: b
       await tx.update(emailMailboxes).set({ enabled }).where(eq(emailMailboxes.agentId, agentId));
       await tx
         .update(emailMessages)
-        .set({ skipReason: 'Agent email is disabled.', waitingForCapacity: false })
+        .set({ skipReason: 'Agent email is disabled.' })
         .where(
           and(
             eq(emailMessages.agentId, agentId),
             isNull(emailMessages.runId),
+            isNull(emailMessages.sessionId),
             isNull(emailMessages.skipReason),
           ),
         );
@@ -161,9 +162,10 @@ async function persistAgentEmail(
         receivedAt: new Date(data.created_at),
         ingestedAt: new Date(),
         configurationId: config?.id,
-        skipReason: !canAcceptBackgroundWork(agent.lifecycle)
-          ? `Agent is ${agent.lifecycle}.`
-          : null,
+        skipReason:
+          canAcceptBackgroundWork(agent.lifecycle) || agent.lifecycle === 'paused'
+            ? null
+            : `Agent is ${agent.lifecycle}.`,
       })
       .returning({ id: emailMessages.id })
   ).at(0);

@@ -294,7 +294,19 @@ test('registration accepts public clients with safe redirect URIs only', async (
   clientId = String(body.client_id);
 });
 
+test('a client nobody has approved cannot use Orbit to redirect a visitor', async () => {
+  const { body } = await registerClient({
+    client_name: `New ${tag}`,
+    redirect_uris: [redirectUri],
+  });
+  const { challenge } = pkce();
+  const params = authorizationParams(body.client_id as string, challenge, { scope: 'openid' });
+  expect((await validateAuthorizationRequest(params, appUrl)).kind).toBe('invalid');
+});
+
 test('authorization requests are validated before consent', async () => {
+  // Errors return to the client only once an administrator has approved it before.
+  await consent(clientId, `Approved ${tag}`);
   const { challenge } = pkce();
   const unknown = await validateAuthorizationRequest(
     authorizationParams('not-registered', challenge),
@@ -430,6 +442,22 @@ test('refresh tokens rotate, and reusing a rotated one revokes the grant', async
   const second = (await rotated.json()) as Record<string, string>;
   expect(second.refresh_token).not.toBe(first.body.refresh_token);
   expect((await mcpRequest(second.access_token ?? '')).status).toBe(200);
+
+  // A narrowed refresh limits that access token only; the grant keeps what was approved.
+  const narrowed = (await (
+    await refresh(second.refresh_token ?? '', { scope: 'read' })
+  ).json()) as {
+    access_token: string;
+    refresh_token: string;
+    scope: string;
+  };
+  expect(narrowed.scope).toBe('read');
+  expect(await authenticateManagementBearer(`Bearer ${narrowed.access_token}`)).toMatchObject({
+    ok: true,
+    principal: { scope: 'read' },
+  });
+  const restored = (await (await refresh(narrowed.refresh_token)).json()) as Record<string, string>;
+  expect(restored.scope).toBe('operate');
 
   const reused = await refresh(String(first.body.refresh_token));
   expect(reused.status).toBe(400);
@@ -953,4 +981,36 @@ test('the MCP SDK client uses a client ID metadata URL instead of registering', 
   );
   expect((await connected.listTools()).tools.map((tool) => tool.name)).toContain('list_agents');
   await connected.close();
+});
+
+test('a native metadata document client signs in on any loopback port', async () => {
+  const url = documentUrl('native');
+  serveDocument(url, { redirect_uris: ['http://localhost/callback'] });
+  const local = 'http://localhost:52004/callback';
+  const { verifier, challenge } = pkce();
+  const validate = (extra: Record<string, string>) =>
+    validateAuthorizationRequest(authorizationParams(url, challenge, extra), appUrl, withFetch);
+
+  const validation = await validate({ redirect_uri: local });
+  if (validation.kind !== 'ok') throw new Error(`Unexpected ${validation.kind}`);
+  expect(validation.request).toMatchObject({
+    publisherHost: 'tools.example',
+    redirectHost: 'localhost:52004',
+    redirectIsLocal: true,
+  });
+  const target = await approveAuthorization(
+    admin,
+    validation.request,
+    { name: `Native ${tag}`, scope: 'read' },
+    appUrl,
+  );
+  const code = new URL(target).searchParams.get('code') ?? '';
+  expect(target.startsWith(`${local}?`)).toBe(true);
+  expect((await exchange(url, code, verifier, local)).response.status).toBe(200);
+
+  // Approved, but an error still never reaches a port the client did not list.
+  const unlisted = await validate({ redirect_uri: local, scope: 'openid' });
+  expect(unlisted.kind).toBe('invalid');
+  const listed = await validate({ redirect_uri: 'http://localhost/callback', scope: 'openid' });
+  expect(listed.kind).toBe('redirect');
 });

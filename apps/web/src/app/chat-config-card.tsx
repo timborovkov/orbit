@@ -4,76 +4,64 @@ import { useActionState } from 'react';
 
 import { reviewChatConfig } from '@/actions/admin-chat';
 import { Button } from '@/components/ui/button';
-import type { ChatConfigReview } from '@/lib/runtime/chat-config-proposal';
+import type { SessionLogProposal } from '@/lib/server/session-queries';
 
 export function ChatConfigCard({
   agentId,
-  turnId,
-  version,
   currentVersion,
-  changes,
-  review,
+  proposal: { id, version, changes, review },
 }: {
   agentId: string;
-  turnId: string;
-  version: number;
   currentVersion: number;
-  changes: { field: string; label: string; before: string; after: string }[];
-  review?: ChatConfigReview;
+  proposal: SessionLogProposal;
 }) {
   const [error, submit, pending] = useActionState(reviewChatConfig, '');
   const stale = currentVersion !== version;
   return (
-    <article
-      aria-label="Proposed configuration change"
-      className="mt-3 grid w-full min-w-0 gap-4 rounded-lg border border-border p-4"
-    >
-      <h2 className="text-base font-semibold">Proposed configuration change</h2>
+    <article aria-label="Suggested change" className="chat-suggestion">
+      <h2>Suggested change to its brief</h2>
       {changes.map(({ field, label, before, after }) => (
-        <div key={field} className="grid min-w-0 gap-2">
-          <h3 className="font-medium">{label}</h3>
-          <dl className="grid min-w-0 gap-2 sm:grid-cols-2">
-            <div className="min-w-0 rounded-md border border-border p-3">
-              <dt className="muted">Before · v{version}</dt>
-              <dd className="mt-1 whitespace-pre-wrap wrap-anywhere">{before || <em>Empty</em>}</dd>
+        <section key={field}>
+          <h3>{label}</h3>
+          <dl>
+            <div>
+              <dt>Now</dt>
+              <dd>{before || <em>Empty</em>}</dd>
             </div>
-            <div className="min-w-0 rounded-md border border-border bg-secondary p-3">
-              <dt>Proposed</dt>
-              <dd className="mt-1 whitespace-pre-wrap wrap-anywhere">{after || <em>Empty</em>}</dd>
+            <div data-new>
+              <dt>Suggested</dt>
+              <dd>{after || <em>Empty</em>}</dd>
             </div>
           </dl>
-        </div>
+        </section>
       ))}
       {review ? (
-        <p role="status">
-          {review.status === 'applied'
-            ? `Approved and saved as v${review.version}.`
-            : 'Proposal dismissed.'}
+        <p role="status" className="muted">
+          {review.status === 'applied' ? 'Approved and saved.' : 'Dismissed.'}
         </p>
       ) : (
-        <form action={submit} className="grid gap-2">
+        <form action={submit}>
           <input type="hidden" name="agentId" value={agentId} />
-          <input type="hidden" name="turnId" value={turnId} />
-          {stale && (
-            <p>Configuration v{currentVersion} is now active. Ask for an updated proposal.</p>
-          )}
-          <div className="flex flex-wrap gap-2">
+          <input type="hidden" name="proposalId" value={id} />
+          {stale && <p>The brief has changed since. Ask for a new suggestion.</p>}
+          <div className="chat-suggestion-actions">
             {!stale && (
-              <Button name="decision" value="approve" type="submit" disabled={pending}>
-                Approve and save v{version + 1}
+              <Button name="decision" value="approve" type="submit" size="sm" disabled={pending}>
+                Approve and save
               </Button>
             )}
             <Button
               name="decision"
               value="dismiss"
               type="submit"
+              size="sm"
               variant="outline"
               disabled={pending}
             >
               Dismiss
             </Button>
           </div>
-          {pending && <p role="status">Saving review…</p>}
+          {pending && <p role="status">Saving…</p>}
           {error && (
             <p role="alert" className="form-error">
               {error}

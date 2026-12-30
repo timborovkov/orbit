@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, sql } from 'drizzle-orm';
+import { and, eq, gt, sql } from 'drizzle-orm';
 
 import { type Db, db, sqlClient, type Tx } from '@/lib/db';
 import {
@@ -111,17 +111,6 @@ export async function enqueueJob(store: Store, input: EnqueueInput): Promise<Job
   const inserted = (await store.insert(jobs).values(values).returning()).at(0);
   if (!inserted) throw new Error('Job insert failed');
   return mapJob(inserted);
-}
-
-export async function enqueueJobInTransaction(
-  input: EnqueueInput,
-  work: (tx: Tx, job: JobRecord) => Promise<void>,
-): Promise<JobRecord> {
-  return await db().transaction(async (tx) => {
-    const job = await enqueueJob(tx, input);
-    await work(tx, job);
-    return job;
-  });
 }
 
 /**
@@ -312,40 +301,6 @@ export async function failJob(
 }
 
 /**
- * Force a claimed job to dead without waiting for max attempts.
- * Used when ordinary retries would redispatch a paid model step that never burned durably.
- */
-export async function deadLetterJob(
-  jobId: string,
-  workerId: string,
-  error: string,
-  store?: Store,
-  claim?: JobClaimIdentity,
-): Promise<JobRecord | null> {
-  if (!store) {
-    return db().transaction((tx) => deadLetterJob(jobId, workerId, error, tx, claim));
-  }
-  const now = new Date();
-  const updated = (
-    await store
-      .update(jobs)
-      .set({
-        status: 'dead',
-        lastError: error.slice(0, 4000),
-        availableAt: now,
-        claimedAt: null,
-        claimExpiresAt: null,
-        claimedBy: null,
-        finishedAt: now,
-        updatedAt: now,
-      })
-      .where(activeJobClaim(jobId, workerId, claim))
-      .returning()
-  ).at(0);
-  return updated ? mapJob(updated) : null;
-}
-
-/**
  * Recover expired leases: retry when attempts remain, otherwise dead-letter.
  * Returns every updated job so callers can finalize domain state for dead letters.
  */
@@ -374,31 +329,10 @@ export async function recoverExpiredLeases(store: Store = db()): Promise<JobReco
   return result.map((row) => mapRawJob(row));
 }
 
-/** Fence domain-owned timers or worker runs while holding the agent lock. */
-export async function cancelAgentJobs(store: Tx, agentId: string, jobIds: string[], now: Date) {
-  if (!jobIds.length) return;
-  await store
-    .update(jobs)
-    .set({
-      status: 'cancelled',
-      finishedAt: now,
-      claimExpiresAt: null,
-      claimedBy: null,
-      updatedAt: now,
-    })
-    .where(
-      and(
-        inArray(jobs.id, jobIds),
-        sql`${jobs.payload}->>'agentId' = ${agentId}`,
-        sql`${jobs.status} IN ('pending', 'claimed')`,
-      ),
-    );
-}
-
 /**
  * Cancel queued jobs for an agent. Pause cancels pending only so in-flight claims can finish;
  * stop also cancels claimed jobs so workers abort via heartbeat lease loss.
- * Returns cancelled job ids so callers can interrupt linked retry-waiting runs.
+ * Returns cancelled job ids so callers can settle what those jobs carried.
  */
 export async function cancelPendingJobsForAgent(
   agentId: string,

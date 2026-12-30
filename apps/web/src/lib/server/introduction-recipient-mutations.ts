@@ -10,6 +10,7 @@ import {
 } from '@/lib/runtime/introductions/recipient';
 import { internalPersonName, introductionEmailAddress } from '@/lib/runtime/introductions/types';
 import { lockPeople } from '@/lib/runtime/people/identity';
+import { postToMission } from '@/lib/runtime/sessions/store';
 import {
   agentIntroductionRecipients,
   audit,
@@ -53,18 +54,31 @@ export async function persistIntroductionRecipient(
       if (current?.profile && current.assignment.confirmationId === selection.confirmationId)
         return { message: 'Introduction recipient saved.' };
       const values = { ...selection, address: email.confirmation.address };
-      await tx
+      const [assigned] = await tx
         .insert(agentIntroductionRecipients)
         .values({ agentId, ...values })
         .onConflictDoUpdate({
           target: agentIntroductionRecipients.agentId,
           set: { ...values, id: crypto.randomUUID() },
-        });
+        })
+        .returning({ id: agentIntroductionRecipients.id });
+      await postToMission(tx, agentId, {
+        key: `introduction.recipient:${assigned.id}`,
+        source: 'orbit',
+        type: 'introduction.recipient',
+        body: `Your administrator chose the person you introduce others to: ${email.name}, People ID ${selection.personId}. Use propose_introduction when someone you know is a good match. Earlier proposals to another recipient no longer hold.`,
+      });
     } else {
       if (!current) return { message: 'Introduction recipient removed.' };
       await tx
         .delete(agentIntroductionRecipients)
         .where(eq(agentIntroductionRecipients.agentId, agentId));
+      await postToMission(tx, agentId, {
+        key: `introduction.recipient:${current.assignment.id}:removed`,
+        source: 'orbit',
+        type: 'introduction.recipient',
+        body: 'Your administrator removed the person you introduced others to. Earlier proposals to them no longer hold.',
+      });
     }
     await tx.insert(audit).values({
       actor,

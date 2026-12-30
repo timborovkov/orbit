@@ -5,100 +5,137 @@ import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 
 import { checkOrigin, requireAdmin } from '@/lib/auth';
-import { channelRoutines } from '@/lib/runtime/channels/registry';
+import { parseDiscoveryForm } from '@/lib/config-form';
+import { type AgentConfig, configValues } from '@/lib/runtime/config';
 import {
   routineSetting,
+  X_DISCOVERY_ROUTINE,
   X_PUBLISH_ROUTINE,
   X_REPLY_ROUTINE,
 } from '@/lib/runtime/routines/settings';
+import { followingRoutine } from '@/lib/runtime/x/following/settings';
 import { persistRoutineSetting } from '@/lib/server/routine-mutations';
 
 const fields = z.object({
+  choice: z.enum(['off', 'read', 'ask', 'auto']),
   agentId: z.uuid(),
   version: z.coerce.number().int().positive(),
   routineId: z.string().max(80),
 });
 
-export async function saveRoutine(form: FormData) {
+const suggestions = [
+  ['x.follow', 'suggestFollows'],
+  ['x.unfollow', 'suggestUnfollows'],
+] as const;
+
+/** Allowed with neither suggestion it would have nothing to do, so both are allowed. */
+function followingGrants(form: FormData, choice: string | undefined) {
+  if (choice === 'off') return { 'x.follow': false, 'x.unfollow': false };
+  const wanted = suggestions.map(([action, name]) => [action, form.get(name) === 'on'] as const);
+  if (choice) {
+    const none = wanted.every(([, allowed]) => !allowed);
+    return Object.fromEntries(wanted.map(([action, allowed]) => [action, allowed || none]));
+  }
+  // Another setting leaves the permissions alone. Only its own box says so with its old value.
+  return Object.fromEntries(
+    suggestions.flatMap(([action, name]) =>
+      form.has(`${name}Was`) && (form.get(`${name}Was`) === 'on') !== form.has(name)
+        ? [[action, form.has(name)]]
+        : [],
+    ),
+  );
+}
+
+const handles = (value: unknown) =>
+  z
+    .string()
+    .catch('')
+    .parse(value)
+    .split(/[\s,]+/)
+    .filter(Boolean);
+const optionalNumber = (value: FormDataEntryValue | null) => (value ? Number(value) : undefined);
+
+const sharedSettings = configValues.pick({ timeZone: true, limits: true });
+
+export async function saveRoutine(
+  form: FormData,
+): Promise<{ error?: string; message?: string; notice?: string }> {
   await checkOrigin();
   const actor = await requireAdmin();
   const selection = fields.safeParse(Object.fromEntries(form.entries()));
-  if (!selection.success) return { error: 'Choose an agent and routine.' };
+  if (!selection.success) return { error: 'Choose what the agent should do.' };
   const { agentId, version, routineId } = selection.data;
-  const definition = channelRoutines().find(({ id }) => id === routineId);
-  if (!definition) return { error: 'Choose a built-in routine.' };
-  const inbound = definition.trigger === 'inbound';
-  const publishing = definition.publication;
+  // Only choosing how much it may do gives permission. Changing another setting never does.
+  const choice = form.get('chosen') === 'on' ? selection.data.choice : undefined;
   const window = (name: string) => {
     const start = form.get(name + 'Start');
     const end = form.get(name + 'End');
     return start || end ? { start, end } : undefined;
   };
   const input = routineSetting.safeParse({
-    inspectPublicMedia:
-      routineId === X_REPLY_ROUTINE ? form.get('inspectPublicMedia') === 'on' : undefined,
-    monitorEngagement:
-      routineId === X_REPLY_ROUTINE ? form.get('monitorEngagement') === 'on' : undefined,
-    following:
-      routineId === 'x.following'
-        ? {
-            strategy: form.get('strategy'),
-            cleanup: form.get('cleanup'),
-            consider: z
-              .string()
-              .catch('')
-              .parse(form.get('consider'))
-              .split(/[\s,]+/)
-              .filter(Boolean),
-            pins: z
-              .string()
-              .catch('')
-              .parse(form.get('pins'))
-              .split(/[\s,]+/)
-              .filter(Boolean),
-            target: Number(form.get('target')),
-            cap: Number(form.get('cap')),
-          }
-        : undefined,
-    enabled: form.get('enabled') === 'on',
-    mode: inbound || publishing ? form.get('mode') : undefined,
-    delaySeconds: inbound ? Number(form.get('delaySeconds') ?? NaN) : undefined,
-    intervalMinutes:
-      definition.intervalMinutesDefault === undefined
-        ? undefined
-        : Number(form.get('intervalMinutes') ?? NaN),
-    intervalHours: publishing
-      ? form.get('intervalHours') === ''
-        ? null
-        : Number(form.get('intervalHours') ?? NaN)
-      : undefined,
-    editorialPolicy:
-      routineId === X_PUBLISH_ROUTINE && form.get('editorialEnabled') === 'on'
-        ? {
-            formats: form.getAll('formats'),
-            providerTrends: form.get('providerTrends') === 'on',
-            timezone: form.get('timezone'),
-            topics: form.get('topics'),
-            formatMix: form.get('formatMix'),
-            quiet: window('quiet'),
-            preferred: window('preferred'),
-            ...Object.fromEntries(
-              ['weeklyMinimum', 'weeklyMaximum', 'spacingHours', 'dailyLimit'].map((name) => [
-                name,
-                Number(form.get(name) || NaN),
-              ]),
-            ),
-          }
-        : undefined,
-    publishingInstructions: publishing ? form.get('publishingInstructions') : undefined,
+    ...(routineId === X_REPLY_ROUTINE && {
+      inspectPublicMedia: form.get('inspectPublicMedia') === 'on',
+      monitorEngagement: form.get('monitorEngagement') === 'on',
+    }),
+    ...(routineId === followingRoutine && {
+      following: {
+        strategy: form.get('strategy'),
+        cleanup: form.get('cleanup'),
+        consider: handles(form.get('consider')),
+        pins: handles(form.get('pins')),
+        target: Number(form.get('target')),
+        cap: Number(form.get('cap')),
+      },
+    }),
+    ...(routineId === X_PUBLISH_ROUTINE && {
+      publishingInstructions: form.get('publishingInstructions'),
+      editorialPolicy: {
+        formats: form.getAll('formats'),
+        providerTrends: form.get('providerTrends') === 'on',
+        topics: form.get('topics') ?? '',
+        formatMix: form.get('formatMix') ?? '',
+        preferred: window('preferred'),
+        weeklyMinimum: optionalNumber(form.get('weeklyMinimum')),
+        weeklyMaximum: optionalNumber(form.get('weeklyMaximum')),
+      },
+    }),
   });
-  if (!input.success && routineId === 'x.following')
-    return { error: 'Check handles and limits. The target must fit within the hard cap.' };
   if (!input.success)
     return {
-      error: 'Check the response delay, interval, timezone, editorial ranges and posting windows.',
+      error:
+        routineId === followingRoutine
+          ? 'Check handles and limits. The target must fit within the hard cap.'
+          : 'Check the hours and how many posts a week.',
     };
-  const result = await persistRoutineSetting(actor, agentId, version, routineId, input.data);
+  const parsed = sharedSettings.safeParse({
+    timeZone: form.get('timeZone') || undefined,
+    limits: {
+      responseDelaySeconds: Number(form.get('responseDelaySeconds') || NaN),
+      quietHours: window('quiet'),
+      maxPostsPerDay: optionalNumber(form.get('maxPostsPerDay')),
+      postSpacingHours: optionalNumber(form.get('postSpacingHours')),
+    },
+  });
+  if (!parsed.success)
+    return { error: 'Check the wait before answers, the hours, the timezone and the daily limit.' };
+  let shared: Partial<AgentConfig> = parsed.data;
+  if (routineId === X_DISCOVERY_ROUTINE) {
+    const discovery = parseDiscoveryForm(form);
+    if (!discovery.success) return { error: 'Check the searches.' };
+    const { xSearchQuerySettings, xSearchQueries, xSearchQuery, xDiscoveryPaused } = discovery.data;
+    shared = {
+      ...shared,
+      xSearchQuerySettings,
+      xSearchQueries,
+      xSearchQuery,
+      xDiscoveryPaused: choice ? choice === 'off' : xDiscoveryPaused,
+    };
+  }
+  const result = await persistRoutineSetting(actor, agentId, version, routineId, input.data, {
+    choice,
+    grants: routineId === followingRoutine ? followingGrants(form, choice) : undefined,
+    shared,
+  });
   revalidatePath(`/agents/${agentId}`);
   return result;
 }

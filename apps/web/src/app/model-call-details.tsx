@@ -1,18 +1,15 @@
-import {
-  describeReasoning,
-  type ModelCallRecord,
-  modelStageLabels,
-  samplingFields,
-  samplingKeys,
-} from '@/lib/runtime/model-profiles';
+import { describeReasoning, samplingFields, samplingKeys } from '@/lib/runtime/model-profiles';
+import type { RunModelCall } from '@/lib/runtime/run-history';
 
-export function ModelCallDetails({ call, source }: { call: ModelCallRecord; source: string }) {
+const stageLabels = { evaluator: 'Screening', main: 'Main' };
+
+export function ModelCallDetails({ call, source }: { call: RunModelCall; source: string }) {
   const { profile, stage, generation } = call;
   return (
     <details className="evaluation-detail">
       <summary>
         <span>
-          {modelStageLabels[stage]} · Call {generation}
+          {stageLabels[stage]} · Call {generation}
         </span>
         <span className="muted">{profile.modelId}</span>
       </summary>

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { xFailure } from '@/lib/runtime/x/credits';
 import { xPostId } from '@/lib/runtime/x/reply-input';
 import { xRetryAt } from '@/lib/runtime/x/reply-provider';
 
@@ -43,7 +44,7 @@ export async function sendDm(
       ok: false as const,
       retryable: response.status === 429,
       retryAt: xRetryAt(response),
-      error: 'X rejected the DM (HTTP ' + response.status + ').',
+      error: xFailure(response.status, 'X rejected the DM (HTTP ' + response.status + ').'),
       raw: { status: response.status },
     };
   const result = z

@@ -5,7 +5,7 @@ import { loadPolicyContext, recordRequestUsage } from '@/lib/policy/gateway';
 import type { ChannelAction } from '@/lib/runtime/channels/types';
 import { agentTregKey, capabilityFor } from '@/lib/runtime/treg/catalog';
 import { callOperation, operationInput } from '@/lib/runtime/treg/operation-call';
-import { saveTregResult } from '@/lib/runtime/treg/results';
+import { reportTregResult, saveTregResult } from '@/lib/runtime/treg/results';
 import { settleTreg, tregAllowance } from '@/lib/runtime/treg/usage';
 import { tregCatalog, tregUsage } from '@/lib/schema';
 
@@ -50,10 +50,13 @@ export const prepareTregDelivery: ChannelAction['prepareDelivery'] = async (
   const available = await tregAllowance(tx, intent.agentId, intent.id);
   if (available === 0) return { error: 'Treg spending limit reached.' };
   const ceiling = available === null ? null : Math.min(reservation.held, available);
-  const ctx = await loadPolicyContext(intent.agentId, 'system:outbound', intent.runId, tx);
+  const ctx = await loadPolicyContext(intent.agentId, 'system:outbound', {
+    sessionId: intent.sessionId,
+    store: tx,
+  });
   if (!ctx) return { error: 'Agent unavailable.' };
   const violation = checkRequestBudgets(
-    { budgets: ctx.budgets, activeRuns: 0, day: ctx.usage, month: ctx.usage.month },
+    { budgets: ctx.budgets, day: ctx.usage, month: ctx.usage.month },
     BigInt(0),
     1,
     { checkSpend: false },
@@ -80,6 +83,14 @@ export const prepareTregDelivery: ChannelAction['prepareDelivery'] = async (
           (charge, ref) => settleTreg(intent.id, charge, ref, tx),
         );
         await saveTregResult(tx, intent.agentId, intent.id, key, output);
+        // One that is still running is reported when polling ends.
+        if (!output.pending || !output.task)
+          await reportTregResult(
+            tx,
+            intent,
+            output.pending ? 'unconfirmed' : 'completed',
+            output.untrustedResult,
+          );
         return {
           ok: true,
           id: output.callId ?? intent.id,

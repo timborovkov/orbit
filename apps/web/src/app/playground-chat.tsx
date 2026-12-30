@@ -1,85 +1,58 @@
 'use client';
 
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 
-import { useChat } from '@ai-sdk/react';
-import { DefaultChatTransport, isToolUIPart } from 'ai';
-import {
-  ChevronDown,
-  Clock3,
-  Eraser,
-  FlaskConical,
-  ShieldCheck,
-  TriangleAlert,
-} from 'lucide-react';
+import { ArrowUp, Ellipsis } from 'lucide-react';
 
-import { KnowledgeToolResult } from '@/app/knowledge-citations';
-import { MemoryToolResult } from '@/app/memory-citations';
-import { PlaygroundComposer } from '@/app/playground-composer';
-import { TregCitations } from '@/app/treg-citations';
+import { Moment } from '@/app/moment';
+import { SaveCaseForm } from '@/app/save-evaluation-case-form';
+import { SessionProgress } from '@/app/session-live';
+import { SessionLog, SessionWork } from '@/app/session-log';
+import { hasOpenTask, postMessage, useLiveSession } from '@/app/use-live-session';
 import { VersionPicker } from '@/app/version-picker';
-import { WebToolResult } from '@/app/web-citations';
 import {
   Conversation,
   ConversationContent,
   ConversationEmptyState,
   ConversationScrollButton,
 } from '@/components/ai-elements/conversation';
-import { Loader } from '@/components/ai-elements/loader';
-import { Message, MessageContent, MessageResponse } from '@/components/ai-elements/message';
-import { Reasoning, ReasoningContent, ReasoningTrigger } from '@/components/ai-elements/reasoning';
 import {
-  Tool,
-  ToolContent,
-  ToolHeader,
-  ToolInput,
-  ToolOutput,
-} from '@/components/ai-elements/tool';
+  PromptInput,
+  PromptInputSubmit,
+  PromptInputTextarea,
+} from '@/components/ai-elements/prompt-input';
 import { Button } from '@/components/ui/button';
 import { ChoiceSelect } from '@/components/ui/choice-select';
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
-import { Field, FieldLabel } from '@/components/ui/field';
-import { Input } from '@/components/ui/input';
-import type { VersionSummary } from '@/lib/configuration-ref';
-import type { PlaygroundUIMessage } from '@/lib/runtime/chat-ui';
-import { isPlaygroundAdmissionBlock } from '@/lib/runtime/playground-block';
 import {
-  PLAYGROUND_ATTACHMENTS_UNSUPPORTED,
-  playgroundAttachmentRejection,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
+import { Input } from '@/components/ui/input';
+import { Sheet, SheetClose, SheetContent, SheetTrigger } from '@/components/ui/sheet';
+import type { VersionSummary } from '@/lib/configuration-ref';
+import {
   playgroundEffectiveConfigurationId,
   type PlaygroundVersionSelection,
 } from '@/lib/runtime/playground-ui';
-import { cn } from '@/lib/utils';
+import type { SessionView, TrySummary } from '@/lib/server/session-queries';
+import { sessionCost, sessionStatusLabel } from '@/lib/session-display';
 
 function lifecycleBlockMessage(lifecycle: string) {
   return lifecycle === 'paused'
-    ? 'This agent is paused. Resume it under Access before queueing simulations.'
-    : 'This agent is stopped. Change its lifecycle under Access before queueing simulations.';
+    ? 'This agent is paused. Resume it from its status to try it out.'
+    : 'This agent is stopped. Change its status at the top to try it out.';
 }
 
-function queuedRunId({ type, data }: { type: string; data: unknown }) {
-  if (
-    type === 'data-run' &&
-    typeof data === 'object' &&
-    data !== null &&
-    'id' in data &&
-    typeof data.id === 'string'
-  ) {
-    return data.id;
-  }
-  return null;
-}
-
-function isStatusText(text: string) {
-  return (
-    text.startsWith('Simulation queued') ||
-    text.startsWith('Timed out waiting') ||
-    text.includes('No OpenRouter credential')
-  );
-}
+const examples = [
+  'Hi! What do you do, and what does it cost?',
+  'This stopped working and I need help today.',
+  'Is this a good fit for a small team like ours?',
+];
 
 export function PlaygroundChat({
   agentId,
@@ -88,8 +61,7 @@ export function PlaygroundChat({
   lifecycle,
   versions,
   currentConfigurationId,
-  latestRun,
-  runStatuses,
+  tries,
 }: {
   agentId: string;
   agentName: string;
@@ -97,10 +69,11 @@ export function PlaygroundChat({
   lifecycle: string;
   versions: VersionSummary[];
   currentConfigurationId: string;
-  latestRun?: ReactNode;
-  runStatuses: Record<string, string>;
+  tries: TrySummary[];
 }) {
   const router = useRouter();
+  const { session, open, close, lost } = useLiveSession(agentId, null, canSimulate);
+  // Saving a newer brief makes that one the obvious choice again.
   const [versionSelection, setVersionSelection] = useState<PlaygroundVersionSelection>({
     baseId: currentConfigurationId,
     overrideId: null,
@@ -109,446 +82,398 @@ export function PlaygroundChat({
     versionSelection,
     currentConfigurationId,
   );
-  const [recipient, setRecipient] = useState('');
-  const [otherRecipient, setOtherRecipient] = useState('');
-  const [toolFlow, setToolFlow] = useState('playground');
-  const [recipientsOpen, setRecipientsOpen] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
-  const [runId, setRunId] = useState<string | null>(null);
-  const [stoppedWatching, setStoppedWatching] = useState(false);
+  const [writer, setWriter] = useState<Writer>({ from: 'external', sender: '' });
   const [draft, setDraft] = useState('');
-  const [blockedNotice, setBlockedNotice] = useState<string | null>(null);
+  // Kept until this message arrived, so that sending it again cannot deliver it twice. Whatever
+  // changes the message, its writer or the brief makes it another one.
+  const messageId = useRef<string>(undefined);
+  const [error, setError] = useState('');
+  const [sending, setSending] = useState(false);
+  const ended = session?.status === 'ended';
+  const canWrite = canSimulate && !ended && !sending;
+  // Changes once per finished answer.
+  const answered =
+    session && session.status !== 'awake' && !session.waiting.length
+      ? `${session.id}:${session.entries.at(-1)?.seq}`
+      : null;
 
-  const transport = useMemo(
-    () =>
-      new DefaultChatTransport<PlaygroundUIMessage>({
-        api: `/api/agents/${agentId}/chat`,
-        credentials: 'same-origin',
-        prepareSendMessagesRequest: ({ body }) => ({ body: body ?? {} }),
-      }),
-    [agentId],
-  );
-
-  const { messages, sendMessage, status, stop, error, setMessages, clearError } =
-    useChat<PlaygroundUIMessage>({
-      transport,
-      onData: (part) => {
-        const id = queuedRunId(part);
-        if (!id) return;
-        setRunId(id);
-        router.refresh();
-      },
-      onFinish: () => {
-        router.refresh();
-      },
-    });
-
-  const busy = status === 'submitted' || status === 'streaming';
-  const messagesRef = useRef(messages);
+  // A finished try is a setup step, which the server renders above this page.
   useEffect(() => {
-    messagesRef.current = messages;
-  }, [messages]);
+    if (answered) router.refresh();
+  }, [answered, router]);
 
-  // Admission blocks must not leave an orphaned user bubble — restore the draft instead.
-  useEffect(() => {
-    const message = error?.message;
-    if (!message || !isPlaygroundAdmissionBlock(message)) return;
-    setBlockedNotice(message);
-    const current = messagesRef.current;
-    const lastUser = [...current].reverse().find((entry) => entry.role === 'user');
-    const textPart = lastUser?.parts.find((part) => part.type === 'text');
-    if (textPart && 'text' in textPart && textPart.text.trim()) {
-      setDraft(textPart.text);
-    }
-    if (lastUser) {
-      const index = current.lastIndexOf(lastUser);
-      setMessages(current.slice(0, index));
-    }
-    clearError();
-  }, [error, clearError, setMessages]);
-
-  useEffect(() => {
-    if (runId) setDraft('');
-  }, [runId]);
-
-  function onSubmit(input: string) {
-    setFormError(null);
-    setBlockedNotice(null);
-    const text = input.trim();
-    if (!text) {
-      setFormError('Paste a post or question with 1–16,000 characters.');
-      return;
-    }
-    if (!canSimulate) {
-      setFormError(lifecycleBlockMessage(lifecycle));
-      return;
-    }
-    const recipients = [recipient, otherRecipient].map((value) => value.trim()).filter(Boolean);
-    setRunId(null);
-    setStoppedWatching(false);
+  function changeDraft(text: string) {
     setDraft(text);
-    void sendMessage(
-      { text },
-      {
-        body: { input: text, configurationId: configurationId.split(':')[0], recipients, toolFlow },
-      },
+    messageId.current = undefined;
+  }
+
+  async function onSubmit(input: string) {
+    const text = input.trim();
+    if (!text || !canWrite) return;
+    setError('');
+    setSending(true);
+    const { from } = writer;
+    const name = writer.sender.trim();
+    messageId.current ??= crypto.randomUUID();
+    try {
+      const sent = await postMessage(`/api/agents/${agentId}/chat`, {
+        id: messageId.current,
+        from,
+        text: from === 'external' && name ? `From ${name}:\n${text}` : text,
+        ...(session
+          ? { sessionId: session.id }
+          : { configurationId: configurationId.split(':')[0] }),
+      });
+      if ('error' in sent) {
+        setDraft(text);
+        setError(sent.error);
+      } else {
+        setDraft('');
+        messageId.current = undefined;
+        await show(sent.sessionId);
+        if (!session) router.refresh();
+      }
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function show(sessionId: string) {
+    setError('');
+    await open(sessionId).catch(() =>
+      setError('Could not load this try. Open it again from Earlier tries.'),
     );
   }
 
-  function retryBlocked() {
-    const text = draft.trim();
-    if (!text) return;
-    onSubmit(text);
+  async function startOver() {
+    // A try that nobody follows must not go on working, or wake up later, at a cost.
+    if (
+      session &&
+      !ended &&
+      (session.status === 'awake' || session.wakeAt || hasOpenTask(session))
+    ) {
+      const stopped = await fetch(`/api/agents/${agentId}/sessions/${session.id}`, {
+        method: 'DELETE',
+      }).catch(() => null);
+      if (!stopped?.ok) {
+        setError('Could not stop this try. Try again.');
+        return;
+      }
+    }
+    close();
+    setDraft('');
+    setError('');
+    messageId.current = undefined;
+    router.refresh();
   }
 
   return (
-    <div className="playground-chat">
-      <div className="playground-chat-heading">
+    <section id="simulation" className="conversation-page" aria-labelledby="try-heading">
+      <header className="conversation-heading">
+        <h2 id="try-heading">Try it out</h2>
+        <p>Nothing is sent.</p>
         <div>
-          <h2>Test a conversation</h2>
-          <p className="muted">See how {agentName} would respond to a post or question.</p>
+          {!session && tries.length > 0 && (
+            <EarlierTries tries={tries} onOpen={(id) => void show(id)} />
+          )}
+          {session && (
+            <>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => void startOver()}
+                disabled={sending}
+              >
+                Start over
+              </Button>
+              <TryMenu key={session.id} agentId={agentId} session={session} />
+            </>
+          )}
         </div>
-        {messages.length > 0 && (
-          <Button
-            type="button"
-            variant="ghost"
-            className="playground-clear"
-            onClick={() => {
-              setMessages([]);
-              clearError();
-              setFormError(null);
-              setBlockedNotice(null);
-              setDraft('');
-              setRunId(null);
-              setStoppedWatching(false);
+      </header>
+
+      {!canSimulate && <p className="run-notice">{lifecycleBlockMessage(lifecycle)}</p>}
+
+      <div className="conversation-shell">
+        <PlaygroundConversation
+          session={session}
+          lost={lost}
+          agentName={agentName}
+          canTry={canWrite}
+          onExample={changeDraft}
+        />
+        <div className="conversation-foot">
+          <PromptInput
+            className="composer"
+            onAttachment={() => {
+              setError('Paste a post or question as text. Files cannot be added.');
             }}
-            disabled={busy}
+            onSubmit={(text) => void onSubmit(text)}
           >
-            <Eraser size={16} aria-hidden="true" />
-            Clear conversation
-          </Button>
-        )}
-      </div>
-
-      {!canSimulate && (
-        <div className="run-notice">
-          <ShieldCheck size={18} aria-hidden="true" />
-          <p>{lifecycleBlockMessage(lifecycle)}</p>
-        </div>
-      )}
-
-      {latestRun}
-
-      <div className="playground-toolbar">
-        <Field className="playground-version-field gap-2">
-          <FieldLabel htmlFor="run-version">Configuration version</FieldLabel>
-          <VersionPicker
-            id="run-version"
-            label="Configuration version"
-            descriptive
-            versions={versions}
-            value={configurationId}
-            onChange={(value) =>
-              setVersionSelection({ baseId: currentConfigurationId, overrideId: value })
+            <PromptInputTextarea
+              aria-label="Message or post"
+              placeholder={`Write something ${agentName} might receive`}
+              rows={1}
+              disabled={!canWrite}
+              maxLength={16_000}
+              value={draft}
+              onChange={(event) => {
+                changeDraft(event.target.value);
+              }}
+            />
+            <PromptInputSubmit
+              disabled={!canWrite || !draft.trim()}
+              size="icon-sm"
+              className="composer-send"
+            >
+              <ArrowUp aria-hidden="true" />
+            </PromptInputSubmit>
+          </PromptInput>
+          {error && (
+            <p role="alert" className="form-error">
+              {error}
+            </p>
+          )}
+          <TryOptions
+            agentName={agentName}
+            writer={writer}
+            onWriter={(changed) => {
+              setWriter(changed);
+              messageId.current = undefined;
+            }}
+            otherVersion={!session && versionSelection.overrideId !== null}
+            version={
+              !session && (
+                <VersionPicker
+                  id="run-version"
+                  label="Which brief to try"
+                  descriptive
+                  versions={versions}
+                  value={configurationId}
+                  onChange={(value) => {
+                    setVersionSelection({ baseId: currentConfigurationId, overrideId: value });
+                    messageId.current = undefined;
+                  }}
+                />
+              )
             }
           />
-        </Field>
+        </div>
+      </div>
+    </section>
+  );
+}
 
-        <Collapsible
-          open={recipientsOpen}
-          onOpenChange={setRecipientsOpen}
-          className="playground-recipients"
+interface Writer {
+  from: 'external' | 'administrator';
+  /** A name or handle of someone outside. */
+  sender: string;
+}
+
+/** Who writes and to which brief, said in words. Changing it takes a panel. */
+function TryOptions({
+  agentName,
+  writer: { from, sender },
+  onWriter,
+  version,
+  otherVersion,
+}: {
+  agentName: string;
+  writer: Writer;
+  onWriter: (writer: Writer) => void;
+  /** Chooses the brief. A try that has started keeps its own. */
+  version: ReactNode;
+  otherVersion: boolean;
+}) {
+  return (
+    <Sheet>
+      <p className="conversation-topic">
+        From {from === 'administrator' ? 'you' : sender.trim() || 'someone outside'}
+        {otherVersion && ', to another version of its brief'}
+        <SheetTrigger asChild>
+          <button type="button">Change</button>
+        </SheetTrigger>
+      </p>
+      <SheetContent title="Options for this try">
+        <div className="sheet-body">
+          <Field>
+            <FieldLabel htmlFor="run-from">Who writes to it</FieldLabel>
+            <ChoiceSelect
+              id="run-from"
+              value={from}
+              onValueChange={(value) => {
+                onWriter({
+                  from: value === 'administrator' ? 'administrator' : 'external',
+                  sender,
+                });
+              }}
+              options={[
+                { value: 'external', label: 'Someone outside' },
+                { value: 'administrator', label: 'You, its administrator' },
+              ]}
+            />
+            {from === 'administrator' && (
+              <FieldDescription>
+                {agentName} follows what you ask. What someone outside writes is only information to
+                it.
+              </FieldDescription>
+            )}
+          </Field>
+          {from === 'external' && (
+            <Field>
+              <FieldLabel htmlFor="run-sender">Their name or handle (optional)</FieldLabel>
+              <Input
+                id="run-sender"
+                maxLength={120}
+                value={sender}
+                onChange={(event) => {
+                  onWriter({ from, sender: event.target.value });
+                }}
+              />
+            </Field>
+          )}
+          {version && (
+            <Field>
+              <FieldLabel htmlFor="run-version">Which brief to try</FieldLabel>
+              {version}
+            </Field>
+          )}
+        </div>
+        <div className="sheet-footer">
+          <SheetClose asChild>
+            <Button type="button">Done</Button>
+          </SheetClose>
+        </div>
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+function EarlierTries({ tries, onOpen }: { tries: TrySummary[]; onOpen: (id: string) => void }) {
+  return (
+    <Sheet>
+      <SheetTrigger asChild>
+        <Button type="button" variant="ghost" size="sm">
+          Earlier tries
+        </Button>
+      </SheetTrigger>
+      <SheetContent title="Earlier tries">
+        <ul className="try-list" role="list">
+          {tries.map((item) => (
+            <li key={item.id}>
+              <SheetClose asChild>
+                <button type="button" onClick={() => onOpen(item.id)}>
+                  <span>{item.opening}</span>
+                  <small>
+                    <Moment at={item.createdAt} /> · {sessionStatusLabel(item.status)}
+                  </small>
+                </button>
+              </SheetClose>
+            </li>
+          ))}
+        </ul>
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+/** What is worth knowing or keeping about this try, out of the way of the conversation. */
+function TryMenu({ agentId, session }: { agentId: string; session: SessionView }) {
+  const [panel, setPanel] = useState<'work' | 'case'>();
+  const opening = [...session.entries]
+    .flatMap((entry) => (entry.kind === 'events' ? entry.events : []))
+    .concat(session.waiting)
+    .at(0)?.body;
+  const close = (open: boolean) => {
+    if (!open) setPanel(undefined);
+  };
+  return (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button type="button" variant="ghost" size="icon-sm" aria-label="More about this try">
+            <Ellipsis size={18} aria-hidden="true" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="library-menu">
+          <DropdownMenuItem onSelect={() => setPanel('work')}>Plan and notes</DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => setPanel('case')}>Save as test case</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <Sheet open={panel === 'work'} onOpenChange={close}>
+        <SheetContent
+          size="wide"
+          title="Plan and notes"
+          description={`Version ${session.version} of the brief. This try cost ${sessionCost(session.spendMicros)}.`}
         >
-          <FieldLabel htmlFor="playground-consent-recipients">Consent checks</FieldLabel>
-          <CollapsibleTrigger asChild>
-            <Button
-              type="button"
-              variant="outline"
-              id="playground-consent-recipients"
-              className="playground-recipients-trigger"
-              aria-label="Recipients for consent checks"
-            >
-              Recipients
-              <ChevronDown
-                size={16}
-                aria-hidden="true"
-                className={cn('playground-recipients-chevron', recipientsOpen && 'is-open')}
-              />
-            </Button>
-          </CollapsibleTrigger>
-          <CollapsibleContent className="playground-recipients-content">
-            <label className="grid gap-1 text-sm">
-              Task flow
-              <ChoiceSelect
-                value={toolFlow}
-                onValueChange={setToolFlow}
-                options={[
-                  { value: 'playground', label: 'Playground' },
-                  { value: 'introductions', label: 'Introductions' },
-                ]}
-              />
-            </label>
-            <Field>
-              <FieldLabel htmlFor="run-recipient">Recipient ID</FieldLabel>
-              <Input
-                id="run-recipient"
-                name="recipient"
-                maxLength={120}
-                value={recipient}
-                disabled={busy}
-                onChange={(event) => {
-                  setRecipient(event.target.value);
-                }}
-              />
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="run-other-recipient">
-                Second recipient ID (introductions)
-              </FieldLabel>
-              <Input
-                id="run-other-recipient"
-                name="otherRecipient"
-                maxLength={120}
-                value={otherRecipient}
-                disabled={busy}
-                onChange={(event) => {
-                  setOtherRecipient(event.target.value);
-                }}
-              />
-            </Field>
-            <p className="field-hint">Use the same IDs as the consent records in Access.</p>
-          </CollapsibleContent>
-        </Collapsible>
-      </div>
-
-      <div className="playground-chat-shell">
-        <PlaygroundConversation
-          agentId={agentId}
-          messages={messages}
-          busy={busy}
-          queued={Boolean(runId)}
-          hasLatestRun={Boolean(latestRun)}
-          runStatuses={runStatuses}
-        />
-
-        <PlaygroundComposer
-          canSimulate={canSimulate}
-          busy={busy}
-          runId={runId}
-          stoppedWatching={stoppedWatching}
-          draft={draft}
-          onDraftChange={setDraft}
-          streamError={error?.message}
-          formError={formError}
-          blockedNotice={blockedNotice}
-          onSubmit={onSubmit}
-          onRetry={retryBlocked}
-          onAttachment={() => {
-            setFormError(
-              playgroundAttachmentRejection([{ filename: 'attachment' }]) ??
-                PLAYGROUND_ATTACHMENTS_UNSUPPORTED,
-            );
-          }}
-          onStopWatching={() => {
-            setStoppedWatching(true);
-            void stop();
-            router.refresh();
-          }}
-        />
-      </div>
-    </div>
+          <div className="sheet-body">
+            <SessionWork session={session} />
+          </div>
+        </SheetContent>
+      </Sheet>
+      <SaveCaseForm
+        agentId={agentId}
+        sourceKind="session"
+        sourceId={session.id}
+        defaultTitle={(opening ?? 'Try').replace(/^From .*:\n/, '').slice(0, 80)}
+        trigger={null}
+        open={panel === 'case'}
+        onOpenChange={close}
+      />
+    </>
   );
 }
 
 function PlaygroundConversation({
-  agentId,
-  messages,
-  busy,
-  queued,
-  hasLatestRun,
-  runStatuses,
+  session,
+  lost,
+  agentName,
+  canTry,
+  onExample,
 }: {
-  agentId: string;
-  messages: PlaygroundUIMessage[];
-  busy: boolean;
-  queued: boolean;
-  hasLatestRun: boolean;
-  runStatuses: Record<string, string>;
+  session: SessionView | null;
+  lost: boolean;
+  agentName: string;
+  canTry: boolean;
+  onExample: (text: string) => void;
 }) {
-  const empty = messages.length === 0 && !busy;
-
   return (
-    <Conversation className="playground-conversation">
+    <Conversation className="conversation-log">
       <ConversationContent
-        className={empty ? 'min-h-full justify-center' : 'min-h-full justify-end'}
+        className={session ? 'min-h-full px-0 justify-end' : 'min-h-full px-0 justify-center'}
         scrollClassName="overflow-y-auto"
       >
-        {empty && (
-          <ConversationEmptyState
-            icon={<FlaskConical size={30} strokeWidth={1.25} aria-hidden="true" />}
-            title={hasLatestRun ? 'Start a new simulation' : 'No messages yet'}
-            description="Paste a post or question to see the evaluation, proposed actions and drafts."
-          />
+        {!session && (
+          <ConversationEmptyState>
+            <h3 className="font-medium">What might someone ask {agentName}?</h3>
+            <div className="try-examples">
+              {examples.map((example) => (
+                <Button
+                  key={example}
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={!canTry}
+                  onClick={() => onExample(example)}
+                >
+                  {example}
+                </Button>
+              ))}
+            </div>
+          </ConversationEmptyState>
         )}
-        {messages.map((message) => (
-          <PlaygroundMessage
-            key={message.id}
-            message={message}
-            agentId={agentId}
-            runStatuses={runStatuses}
-          />
-        ))}
-        {busy && (
-          <Message from="assistant">
-            <MessageContent>
-              <div className="playground-status" role="status">
-                <Loader />
-                <span>
-                  {queued ? 'Simulation queued. Watching for results…' : 'Queueing simulation…'}
-                </span>
-              </div>
-            </MessageContent>
-          </Message>
+        {session && (
+          <>
+            <SessionLog session={session} agentName={agentName} administrator="You" />
+            <SessionProgress session={session} lost={lost} />
+            {session.status === 'ended' && (
+              <p className="muted">This try has ended. Start over to write again.</p>
+            )}
+          </>
         )}
       </ConversationContent>
       <ConversationScrollButton />
     </Conversation>
-  );
-}
-
-function PlaygroundStatusPart({ text }: { text: string }) {
-  const failed = /failed|error|credential|timed out/i.test(text);
-  return (
-    <div className={cn('playground-status', failed && 'is-error')} role="status">
-      {failed ? <TriangleAlert size={16} aria-hidden="true" /> : <Loader />}
-      <span>{text}</span>
-    </div>
-  );
-}
-
-function PlaygroundTextPart({ text }: { text: string }) {
-  if (isStatusText(text)) return <PlaygroundStatusPart text={text} />;
-  return <MessageResponse>{text}</MessageResponse>;
-}
-
-function PlaygroundReasoningPart({ text, state }: { text: string; state?: 'streaming' | 'done' }) {
-  const streaming = state === 'streaming';
-  return (
-    <Reasoning isStreaming={streaming} defaultOpen={streaming}>
-      <ReasoningTrigger />
-      <ReasoningContent>{text}</ReasoningContent>
-    </Reasoning>
-  );
-}
-
-function specializedToolResult(agentId: string, type: string, output: unknown) {
-  if (type === 'tool-knowledge.search')
-    return <KnowledgeToolResult agentId={agentId} output={output} />;
-  if (type === 'tool-memory.search') return <MemoryToolResult agentId={agentId} output={output} />;
-  if (type === 'tool-treg.sources') return <TregCitations output={output} />;
-  if (type === 'tool-web.sources') return <WebToolResult output={output} />;
-  return null;
-}
-
-function PlaygroundToolPart({
-  agentId,
-  part,
-}: {
-  agentId: string;
-  part: Extract<
-    PlaygroundUIMessage['parts'][number],
-    { type: `tool-${string}` } | { type: 'dynamic-tool' }
-  >;
-}) {
-  const specialized =
-    'output' in part ? specializedToolResult(agentId, part.type, part.output) : null;
-  if (specialized) return specialized;
-  const title = part.type.replace(/^tool-/, '');
-  const toolType: `tool-${string}` =
-    part.type === 'dynamic-tool' ? `tool-${title || 'action'}` : part.type;
-  return (
-    <Tool defaultOpen>
-      <ToolHeader type={toolType} state={part.state} title={title} />
-      <ToolContent>
-        {'input' in part && part.input !== undefined ? <ToolInput input={part.input} /> : null}
-        {'output' in part || 'errorText' in part ? (
-          <ToolOutput
-            output={'output' in part ? part.output : undefined}
-            errorText={'errorText' in part ? part.errorText : undefined}
-          />
-        ) : null}
-      </ToolContent>
-    </Tool>
-  );
-}
-
-function PlaygroundMessagePart({
-  agentId,
-  part,
-  runStatuses,
-}: {
-  agentId: string;
-  part: PlaygroundUIMessage['parts'][number];
-  runStatuses: Record<string, string>;
-}) {
-  if (part.type === 'data-approval') {
-    const { runId } = part.data;
-    const status = runStatuses[runId];
-    const awaiting = !status || status === 'awaiting_approval';
-    const continuing = status === 'queued' || status === 'running';
-    return (
-      <div className="playground-status" role="status">
-        <Clock3 size={16} aria-hidden="true" />
-        <span>
-          {awaiting
-            ? 'Awaiting approval'
-            : continuing
-              ? 'Resuming after review'
-              : 'Review recorded'}
-          {' · '}
-          {awaiting ? (
-            <Link href={`/approvals?agent=${agentId}&run=${runId}`}>Review proposals</Link>
-          ) : (
-            <Link href={`/agents/${agentId}?run=${runId}#run-${runId}`}>View run</Link>
-          )}
-        </span>
-      </div>
-    );
-  }
-  if (part.type === 'text') return <PlaygroundTextPart text={part.text} />;
-  if (part.type === 'reasoning') {
-    return <PlaygroundReasoningPart text={part.text} state={part.state} />;
-  }
-  if (!isToolUIPart(part)) return null;
-  return <PlaygroundToolPart agentId={agentId} part={part} />;
-}
-
-function PlaygroundMessage({
-  agentId,
-  message,
-  runStatuses,
-}: {
-  agentId: string;
-  message: PlaygroundUIMessage;
-  runStatuses: Record<string, string>;
-}) {
-  const parts = message.parts.some((part) => part.type === 'data-approval')
-    ? message.parts.filter(
-        (part) => part.type !== 'text' || !part.text.startsWith('Simulation queued'),
-      )
-    : message.parts;
-  return (
-    <Message from={message.role === 'user' ? 'user' : 'assistant'}>
-      <MessageContent>
-        {parts.map((part, index) => (
-          <PlaygroundMessagePart
-            key={`${message.id}-part-${index}`}
-            agentId={agentId}
-            part={part}
-            runStatuses={runStatuses}
-          />
-        ))}
-      </MessageContent>
-    </Message>
   );
 }

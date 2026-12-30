@@ -1,15 +1,8 @@
 const relevanceLimit = 140;
 
-export function personInitials(name: string): string {
-  const words = name
-    .replace(/^@/, '')
-    .split('@')[0]
-    .split(/[\s._-]+/)
-    .filter((word) => /[\p{L}\p{N}]/u.test(word));
-  const letters = words
-    .slice(0, 2)
-    .map((word) => Array.from(word.replace(/^[^\p{L}\p{N}]+/u, ''))[0]);
-  return letters.join('').toUpperCase() || '?';
+/** An account seen only by its number has no name a reader would know. */
+export function personTitle(name: string): string {
+  return /^\d{5,}$/.test(name) ? 'Someone on X' : name;
 }
 
 export function relevanceSnippet(value: string | null | undefined): string | null {

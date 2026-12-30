@@ -52,9 +52,11 @@ export async function runDemoSeed(options: RunDemoSeedOptions = {}): Promise<Run
         releaseGlobalPause,
       };
       if (ctx.reset) await resetDemoData(ctx);
-      for (const module of seedModules) {
-        await module.apply(ctx);
-      }
+      // One after another: a module builds on the rows of those before it.
+      await seedModules.reduce(
+        (earlier, module) => earlier.then(() => module.apply(ctx)),
+        Promise.resolve(),
+      );
     });
   } finally {
     await closeDb();

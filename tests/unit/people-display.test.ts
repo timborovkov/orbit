@@ -1,13 +1,11 @@
 import { expect, test } from 'bun:test';
 
-import { personInitials, relevanceSnippet } from '@/lib/people-display';
+import { personTitle, relevanceSnippet } from '@/lib/people-display';
 
-test('person initials come from the first two words', () => {
-  expect(personInitials('Ada Lovelace')).toBe('AL');
-  expect(personInitials('@ada_lovelace')).toBe('AL');
-  expect(personInitials('ada@example.test')).toBe('A');
-  expect(personInitials('Émile Zola Jr')).toBe('ÉZ');
-  expect(personInitials('@@')).toBe('?');
+test('an account known only by its number is not shown as a name', () => {
+  expect(personTitle('2135401258964484170')).toBe('Someone on X');
+  expect(personTitle('Ada Lovelace')).toBe('Ada Lovelace');
+  expect(personTitle('2024')).toBe('2024');
 });
 
 test('relevance snippets collapse whitespace, truncate and omit blanks', () => {

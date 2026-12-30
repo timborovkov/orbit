@@ -1,0 +1,980 @@
+/* Home, Today, Approvals and the two conversations with an agent. */
+
+/* One column to read. The lists on Home and Approvals use the whole page. */
+.today {
+  max-width: 47.5rem;
+}
+.today > * {
+  margin-block: 0 32px;
+}
+.today > :last-child {
+  margin-bottom: 0;
+}
+.all-clear {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 18px 16px;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+/* Sending */
+.sending-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 20px;
+  margin-bottom: 24px;
+  padding: 10px 12px 10px 16px;
+  border-radius: 10px;
+  background: var(--workspace-selection);
+}
+.sending-notice p {
+  flex: 1 1 16rem;
+  font-size: 0.875rem;
+}
+.sending-notice strong {
+  font-weight: 600;
+}
+.sending-on {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-top: 28px;
+  padding-inline-start: 2px;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+/* A request, decided where it is read */
+.decision-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.decision-list:focus {
+  outline: none;
+}
+.decision-list > li + li,
+.decided-list > li + li,
+.timeline > li + li,
+.agent-roster > li + li,
+.try-list > li + li {
+  border-top: 1px solid var(--border);
+}
+.decision-card {
+  display: grid;
+  gap: 12px;
+  padding: 16px 16px 18px;
+  overflow-wrap: anywhere;
+}
+.decision-card > * {
+  min-width: 0;
+}
+.decision-card p {
+  margin: 0;
+}
+.decision-card > header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 8px;
+}
+.decision-card > header:has([data-slot='checkbox']) {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 0 12px;
+}
+.decision-card [data-slot='checkbox'] {
+  align-self: start;
+  margin-top: 4px;
+}
+.decision-card h3 {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.decision-card h3 a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.decision-card header > .button {
+  margin: -4px -6px 0 0;
+  color: var(--muted);
+}
+.decision-when {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.decision-card > header:has([data-slot='checkbox']) .decision-when {
+  grid-column: 2 / -1;
+}
+.decision-reason {
+  max-width: 68ch;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+.decision-link {
+  width: fit-content;
+  font-size: 0.875rem;
+}
+:is(.decision-link, .decision-source-from a, .decided-by a, .conversation-topic a),
+.conversation-topic button,
+.conversation-pages a,
+.approvals-scope a {
+  text-decoration: underline;
+  text-decoration-color: var(--strong-border);
+  text-underline-offset: 3px;
+}
+.decision-text,
+.decision-quote {
+  max-width: 68ch;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.decision-text {
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: var(--subtle);
+  font-size: 0.9375rem;
+  line-height: 1.6;
+}
+.decision-source {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding-inline-start: 12px;
+  border-inline-start: 2px solid var(--strong-border);
+}
+.decision-source-from {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.decision-quote {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+.decision-thread summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  padding-block: 6px;
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+.decision-thread-note {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.decision-thread-post {
+  padding-block: 6px;
+}
+.decision-envelope,
+.decision-call dl {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  font-size: 0.875rem;
+}
+:is(.decision-envelope, .decision-call dl) > div {
+  display: grid;
+  grid-template-columns: minmax(4rem, 9rem) minmax(0, 1fr);
+  gap: 12px;
+}
+:is(.decision-envelope, .decision-call) dt {
+  color: var(--muted);
+}
+:is(.decision-envelope, .decision-call) dd {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.decision-call {
+  display: grid;
+  gap: 12px;
+}
+.decision-call pre {
+  margin: 0;
+  font-size: 0.75rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.decision-blocked {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+.decision-card > footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.decision-reject {
+  color: var(--danger);
+}
+
+/* Something to repair */
+.attention-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  min-height: 56px;
+  padding: 12px 16px;
+  font-size: 0.875rem;
+}
+.attention-row > svg {
+  flex-shrink: 0;
+  color: #a86a12;
+}
+.attention-row > span {
+  flex: 1 1 14rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.attention-row strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--workspace-accent);
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+
+/* Agents, one line each */
+.agent-roster,
+.timeline,
+.decided-list,
+.try-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.agent-roster > li {
+  position: relative;
+  display: grid;
+  grid-template-columns: 28px minmax(7rem, 12rem) minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 2px 14px;
+  min-height: 56px;
+  padding: 10px 16px;
+}
+.agent-roster > li > .lifecycle-pill {
+  grid-column: -2;
+}
+.roster-avatar {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+.agent-roster h3 {
+  overflow: hidden;
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent-roster h3 a::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+.agent-roster p {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 0.875rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.roster-signal {
+  position: relative;
+  z-index: 1;
+  color: var(--workspace-accent);
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+
+/* Finding one agent among many */
+.directory-filters,
+.decided-filters,
+.approvals-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 16px;
+}
+.directory-search {
+  position: relative;
+  flex: 1 1 16rem;
+  max-width: 24rem;
+}
+.directory-search svg {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-start: 12px;
+  color: var(--muted);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.directory-search input {
+  padding-inline-start: 36px;
+}
+.directory-attention-count {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.directory-filters button[aria-pressed='true'] {
+  border-color: var(--workspace-accent);
+  color: var(--workspace-accent);
+}
+
+/* What comes at a known time */
+.timeline-row {
+  display: grid;
+  grid-template-columns: 8.5rem minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 2px 16px;
+  width: 100%;
+  min-height: 56px;
+  padding: 10px 16px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  text-align: start;
+}
+.timeline-row:not(:has(.setting-row-chevron)) {
+  grid-template-columns: 8.5rem minmax(0, 1fr) auto;
+}
+.timeline-row time {
+  font-variant-numeric: tabular-nums;
+}
+.timeline-row > span {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+.timeline-row small {
+  max-width: 14rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.reminder-text {
+  font-size: 0.9375rem;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.weekday-choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.weekday-choice label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+}
+
+/* Now, and the plan in the agent's own words */
+.agent-now {
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+}
+.agent-now-line {
+  font-size: 0.9375rem;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.agent-plan {
+  max-width: 68ch;
+  font-size: 0.9375rem;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.agent-plan :is(ol, ul) {
+  padding-inline-start: 1.5rem;
+}
+.agent-plan > h3 {
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+.agent-notes > summary {
+  padding: 12px 16px;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+.agent-notes > .agent-plan {
+  padding: 0 16px 16px;
+}
+.spending-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  padding: 10px 2px;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+.spending-line strong {
+  color: var(--ink);
+  font-weight: 500;
+}
+.spending-line meter {
+  width: 6rem;
+  height: 6px;
+  border: 0;
+  border-radius: 3px;
+  background: var(--border);
+}
+.spending-line meter::-webkit-meter-bar {
+  height: 6px;
+  border: 0;
+  border-radius: 3px;
+  background: var(--border);
+}
+.spending-line meter::-webkit-meter-optimum-value {
+  border-radius: 3px;
+  background: var(--workspace-accent);
+}
+.spending-line meter::-moz-meter-bar {
+  border-radius: 3px;
+  background: var(--workspace-accent);
+}
+
+/* The place to write to an agent, the same on Today and in both conversations */
+.composer [data-slot='input-group'] {
+  align-items: flex-end;
+  gap: 8px;
+  padding: 4px;
+  border: 1px solid var(--strong-border);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: none;
+}
+.composer [data-slot='input-group']:focus-within {
+  border-color: var(--workspace-accent);
+}
+.composer textarea {
+  min-height: 40px;
+  padding: 8px 6px 8px 12px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  box-shadow: none;
+  font-size: 0.9375rem;
+  line-height: 24px;
+}
+.composer .composer-send {
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+}
+.agent-composer .form-error {
+  margin-top: 8px;
+}
+
+/* Set-up, one step at a time */
+.setup-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.setup-steps > li {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  gap: 12px;
+  padding: 14px 16px;
+}
+.setup-steps > li + li {
+  border-top: 1px solid var(--border);
+}
+.setup-marker {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--strong-border);
+  border-radius: 50%;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+.setup-steps > [data-done='true'] .setup-marker {
+  border-color: transparent;
+  background: var(--workspace-selection);
+  color: var(--workspace-accent);
+}
+.setup-steps > [aria-current] .setup-marker {
+  border-color: var(--workspace-accent);
+  color: var(--workspace-accent);
+  font-weight: 600;
+}
+.setup-steps h3 {
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 24px;
+}
+.setup-steps h3 small {
+  margin-inline-start: 10px;
+  font-size: 0.8125rem;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.setup-steps > [aria-current] h3 {
+  color: var(--ink);
+  font-size: 1rem;
+  font-weight: 600;
+}
+.setup-body {
+  display: grid;
+  justify-items: start;
+  gap: 14px;
+  padding: 4px 0 8px;
+  font-size: 0.875rem;
+}
+.setup-channels {
+  width: 100%;
+}
+.setup-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  margin: 0 0 24px;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+.setup-strip a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--workspace-accent);
+  font-weight: 500;
+}
+
+/* A new agent */
+.template-choice {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.template-choice > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block: 10px 8px;
+}
+.template-choice label {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--strong-border);
+  border-radius: 18px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.template-choice input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+.template-choice label:has(input:checked) {
+  border-color: var(--workspace-accent);
+  background: var(--workspace-selection);
+  color: var(--workspace-accent);
+}
+.template-choice label:has(input:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* Approvals: what was decided, and deciding several together */
+.approvals-scope {
+  margin-block: 0 16px;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+.group-surface + .approvals-scope {
+  margin-block: 16px 0;
+}
+.decided-filters > input {
+  width: min(100%, 20rem);
+}
+.decided > summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 6rem auto;
+  align-items: center;
+  gap: 2px 14px;
+  min-height: 52px;
+  padding: 10px 16px;
+  font-size: 0.875rem;
+  list-style: none;
+  cursor: pointer;
+}
+.decided > summary::-webkit-details-marker,
+.decision-thread > summary::-webkit-details-marker {
+  display: none;
+}
+.decided h3 {
+  font-size: 0.875rem;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.decided time {
+  color: var(--muted);
+  font-size: 0.8125rem;
+  text-align: end;
+}
+.decided-outcome {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.decided-outcome[data-outcome='approved'] {
+  color: #216044;
+}
+.decided-outcome[data-outcome='rejected'] {
+  color: var(--danger);
+}
+:root[data-theme='dark'] .decided-outcome[data-outcome='approved'] {
+  color: #7fd3a5;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .decided-outcome[data-outcome='approved'] {
+    color: #7fd3a5;
+  }
+}
+.decided-body {
+  display: grid;
+  gap: 12px;
+  padding: 2px 16px 18px;
+}
+.decided-by {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.bulk-bar {
+  position: sticky;
+  bottom: max(12px, env(safe-area-inset-bottom, 0px));
+  z-index: 10;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  margin-top: 16px;
+  padding: 10px 12px 10px 16px;
+  border: 1px solid var(--strong-border);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 8px 32px #0000001f;
+  font-size: 0.875rem;
+}
+.bulk-bar > .form-error {
+  flex-basis: 100%;
+}
+.bulk-bar > div {
+  display: flex;
+  gap: 8px;
+  margin-inline-start: auto;
+}
+
+/* Chat and Try it out: one conversation with its composer at the bottom */
+.workspace-main.conversation-page > *,
+section.conversation-page > * {
+  width: 100%;
+  max-width: 47.5rem;
+}
+.conversation-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  min-height: 36px;
+}
+.conversation-heading h2 {
+  font-size: 1.0625rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.conversation-heading p {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+.conversation-heading > div {
+  display: flex;
+  gap: 4px;
+  margin-inline-start: auto;
+}
+.conversation-pages {
+  display: flex;
+  gap: 16px;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.conversation-shell {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+}
+.conversation-log {
+  contain: size;
+  min-height: min(14rem, 40dvh);
+}
+.conversation-foot {
+  display: grid;
+  gap: 8px;
+  padding-top: 12px;
+}
+.conversation-topic {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  padding-inline: 4px;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.conversation-topic button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+.try-examples {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.try-examples > * {
+  height: auto;
+  min-height: 36px;
+  white-space: normal;
+}
+.try-list {
+  overflow-y: auto;
+  border-top: 1px solid var(--border);
+}
+.try-list button {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  min-height: 56px;
+  padding: 12px 24px;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: start;
+}
+.try-list span {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+.try-list small {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.chat-suggestion {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  margin-top: 12px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.chat-suggestion h2 {
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+.chat-suggestion h3 {
+  margin-bottom: 6px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+.chat-suggestion dl {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+.chat-suggestion dl > div {
+  padding-inline-start: 12px;
+  border-inline-start: 2px solid var(--border);
+}
+.chat-suggestion dl > [data-new] {
+  border-color: var(--workspace-accent);
+}
+.chat-suggestion dt {
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+.chat-suggestion dd {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.chat-suggestion form {
+  display: grid;
+  gap: 8px;
+}
+.chat-suggestion-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .attention-row:hover,
+  .timeline-row:not(:disabled):hover,
+  .agent-roster > li:hover,
+  .decided > summary:hover,
+  .try-list button:hover {
+    background: var(--subtle);
+  }
+  .timeline-row:hover .setting-row-chevron {
+    color: var(--ink);
+  }
+  .spending-line:hover strong {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+}
+:is(.attention-row, .timeline-row, .decided > summary, .try-list button):focus-visible {
+  outline-offset: -2px;
+  border-radius: 9px;
+}
+
+@media (width <= 600px) {
+  .today > * {
+    margin-bottom: 28px;
+  }
+  .decision-card {
+    padding-inline: 14px;
+  }
+  .decision-card > footer > .button {
+    flex: 1 1 auto;
+    min-height: 44px;
+  }
+  .decision-card header > .button {
+    width: 44px !important;
+    height: 44px !important;
+    margin: -10px -10px 0 0;
+  }
+  .attention-row strong {
+    padding-inline-start: 28px;
+    min-height: 28px;
+    flex-basis: 100%;
+  }
+  .attention-row > span {
+    flex-basis: calc(100% - 28px);
+  }
+  .agent-roster > li {
+    grid-template-columns: 28px minmax(0, 1fr) auto;
+    padding-inline: 14px;
+  }
+  .agent-roster > li > .lifecycle-pill {
+    grid-area: 1 / 3;
+  }
+  .agent-roster > li > :is(p, .roster-signal) {
+    grid-column: 2 / -1;
+  }
+  .timeline-row,
+  .timeline-row:not(:has(.setting-row-chevron)) {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding-inline: 14px;
+  }
+  .timeline-row > * {
+    grid-column: 1;
+  }
+  .timeline-row time {
+    color: var(--muted);
+    font-size: 0.8125rem;
+  }
+  .timeline-row > .setting-row-chevron {
+    grid-area: 1 / 2 / span 3;
+  }
+  .decided > summary {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .decided > summary > h3 {
+    grid-column: 1;
+  }
+  .decided > summary > .disclosure-chevron {
+    grid-area: 1 / 2;
+    justify-self: end;
+  }
+  .decided > summary > :is(.decided-outcome, time) {
+    grid-row: 2;
+  }
+  .decided > summary > time {
+    grid-column: 2;
+  }
+  .template-choice label {
+    min-height: 44px;
+    border-radius: 22px;
+  }
+  .weekday-choice {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 0 8px;
+  }
+  .weekday-choice label,
+  .conversation-topic button {
+    min-height: 44px;
+  }
+  .bulk-bar .button,
+  .sending-notice .button,
+  .setup-body .button {
+    min-height: 44px;
+  }
+  .composer .composer-send {
+    width: 44px;
+    height: 44px;
+  }
+  .composer textarea {
+    min-height: 44px;
+    padding-block: 10px;
+    font-size: 1rem;
+  }
+}

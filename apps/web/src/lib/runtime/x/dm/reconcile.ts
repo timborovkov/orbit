@@ -3,7 +3,7 @@ import { sql } from 'drizzle-orm';
 import { checkOutboundBudgets } from '@/lib/budgets';
 import type { Tx } from '@/lib/db';
 import type { PolicyContext } from '@/lib/policy/gateway';
-import { recordOutboundUsage } from '@/lib/runtime/outbound/dispatch';
+import { recordOutboundUsage } from '@/lib/runtime/outbound/usage';
 
 /** Match only mutually unique self-sent echoes in the original dispatch window.
  * If lookup is incomplete or ambiguous the original dispatch stays terminal. */
@@ -51,7 +51,6 @@ export async function unconfirmedDmHoldsBudget(tx: Tx, ctx: PolicyContext, outbo
     held.month > 0 &&
     checkOutboundBudgets({
       budgets: ctx.budgets,
-      activeRuns: ctx.usage.activeRuns,
       day: { ...ctx.usage, outboundActions: ctx.usage.outboundActions + held.day },
       month: {
         ...ctx.usage.month,

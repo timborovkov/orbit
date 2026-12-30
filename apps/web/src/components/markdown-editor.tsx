@@ -3,8 +3,8 @@
 import { type ComponentProps, useDeferredValue, useRef, useState } from 'react';
 
 import { Bold, Code, Heading2, Italic, Link2, List, ListOrdered, Quote } from 'lucide-react';
-import { Streamdown } from 'streamdown';
 
+import { MarkdownText } from '@/components/markdown-text';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
@@ -57,6 +57,7 @@ export function MarkdownEditor({
   const showToolbar = !minimalToolbar || expanded;
   const source = useRef<HTMLTextAreaElement>(null);
   const preview = useDeferredValue(value);
+  const words = value.trim() ? value.trim().split(/\s+/).length : 0;
   const canFormat = mode !== 'preview' && !props.disabled && !props.readOnly;
 
   function format(command: Command) {
@@ -148,15 +149,7 @@ export function MarkdownEditor({
       {mode !== 'write' && (
         <div className="markdown-preview">
           {preview.trim() ? (
-            <Streamdown
-              mode="static"
-              controls={false}
-              skipHtml
-              rehypePlugins={[]}
-              disallowedElements={['img']}
-            >
-              {preview}
-            </Streamdown>
+            <MarkdownText>{preview}</MarkdownText>
           ) : (
             <p className="muted">Nothing to preview yet.</p>
           )}
@@ -178,19 +171,6 @@ export function MarkdownEditor({
         compact && 'markdown-editor-compact',
       )}
     >
-      {minimalToolbar && (
-        <button
-          className="prompt-format-toggle"
-          type="button"
-          aria-expanded={expanded}
-          onClick={() => {
-            if (expanded) setMode('write');
-            setExpanded(!expanded);
-          }}
-        >
-          Formatting options
-        </button>
-      )}
       <div className="markdown-toolbar" hidden={!showToolbar}>
         <div className="markdown-format" role="group" aria-label="Markdown formatting">
           {Object.entries(commands).map(([key, command]) => {
@@ -228,6 +208,24 @@ export function MarkdownEditor({
       ) : (
         <div className="markdown-panes" data-mode={mode}>
           {panes}
+        </div>
+      )}
+      {minimalToolbar && (
+        <div className="prompt-footer">
+          <button
+            className="prompt-format-toggle"
+            type="button"
+            aria-expanded={expanded}
+            onClick={() => {
+              if (expanded) setMode('write');
+              setExpanded(!expanded);
+            }}
+          >
+            Formatting options
+          </button>
+          <span className="prompt-count">
+            {words} {words === 1 ? 'word' : 'words'}
+          </span>
         </div>
       )}
     </Tabs>

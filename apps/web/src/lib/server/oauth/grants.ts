@@ -5,7 +5,7 @@ import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { requireAdmin } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { oauthGrantActor, parseOAuthAccessToken, redirectDisplayHost } from '@/lib/oauth';
-import type { Principal } from '@/lib/principal';
+import type { Principal, Scope } from '@/lib/principal';
 import { audit, oauthClients, oauthGrants, oauthTokens } from '@/lib/schema';
 import { authenticateBearer } from '@/lib/server/api-tokens';
 import { hashSecret } from '@/lib/server/oauth/secrets';
@@ -149,7 +149,8 @@ async function authenticateOAuthAccessToken(token: string): Promise<BearerResult
     .returning({
       id: oauthGrants.id,
       name: oauthGrants.name,
-      scope: oauthGrants.scope,
+      scope: sql<Scope>`coalesce(${oauthTokens.scope}, ${oauthGrants.scope})`,
+      grantScope: oauthGrants.scope,
       windowRequests: oauthGrants.windowRequests,
     });
   if (!row) return { ok: false, status: 401, reason: 'Invalid, expired or revoked token' };
@@ -158,7 +159,7 @@ async function authenticateOAuthAccessToken(token: string): Promise<BearerResult
   return {
     ok: true,
     principal: {
-      actor: oauthGrantActor(row.name, row.scope),
+      actor: oauthGrantActor(row.name, row.grantScope),
       scope: row.scope,
       credentialId: row.id,
     },

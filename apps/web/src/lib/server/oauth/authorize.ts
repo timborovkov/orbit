@@ -9,6 +9,7 @@ import { db } from '@/lib/db';
 import {
   cleanDisplayName,
   isCodeChallenge,
+  isLoopbackRedirect,
   isMetadataDocumentClientId,
   mcpResourceUrl,
   OAUTH_CODE_SECONDS,
@@ -17,6 +18,7 @@ import {
   oauthRedirectUrl,
   parseRequestedScope,
   redirectDisplayHost,
+  redirectUriAllowed,
 } from '@/lib/oauth';
 import { type Scope, SCOPES } from '@/lib/principal';
 import { audit, oauthClients, oauthCodes, oauthGrants } from '@/lib/schema';
@@ -33,6 +35,8 @@ export type AuthorizationRequest = {
   publisherHost: string | null;
   redirectUri: string;
   redirectHost: string;
+  /** The code goes to an app on the administrator's computer, which no publisher can vouch for. */
+  redirectIsLocal: boolean;
   codeChallenge: string;
   state: string | undefined;
   scope: Scope;
@@ -67,6 +71,15 @@ async function registeredClient(clientId: string) {
   return client;
 }
 
+/** Whether an administrator has ever approved this client, so its redirect URIs are trusted. */
+async function wasAuthorized(clientId: string) {
+  const [client] = await db()
+    .select({ authorizedAt: oauthClients.authorizedAt })
+    .from(oauthClients)
+    .where(eq(oauthClients.clientId, clientId));
+  return Boolean(client?.authorizedAt);
+}
+
 /**
  * Validates an authorization request (RFC 6749 §4.1.1 with PKCE and RFC 8707).
  * A client_id URL is resolved through its metadata document, fetched only when
@@ -96,22 +109,28 @@ export async function validateAuthorizationRequest(
     };
   if (!redirectUri || params.getAll('redirect_uri').length > 1)
     return { kind: 'invalid', message: 'The request does not include a redirect URI.' };
-  if (!client.redirectUris.includes(redirectUri))
+  if (!redirectUriAllowed(redirectUri, client.redirectUris))
     return {
       kind: 'invalid',
       message: 'The redirect URI is not one the client registered or published.',
     };
 
   const state = one('state');
-  const fail = (error: string, description: string): Validation => ({
-    kind: 'redirect',
-    url: oauthRedirectUrl(redirectUri, {
-      error,
-      error_description: description,
-      state,
-      iss: oauthIssuer(appUrl),
-    }),
-  });
+  // Anyone can register a client, so an error sent to one nobody approved would make Orbit's
+  // address an open redirect (RFC 9700 §4.11.2). Those errors stay on the page. So do errors for
+  // a loopback port the client did not list: anyone could aim one at a port on a visitor's machine.
+  const fail = async (error: string, description: string): Promise<Validation> =>
+    client.redirectUris.includes(redirectUri) && (await wasAuthorized(clientId))
+      ? {
+          kind: 'redirect',
+          url: oauthRedirectUrl(redirectUri, {
+            error,
+            error_description: description,
+            state,
+            iss: oauthIssuer(appUrl),
+          }),
+        }
+      : { kind: 'invalid', message: description };
   if (singleValued.some((key) => params.getAll(key).length > 1))
     return fail('invalid_request', 'Each parameter may appear only once.');
   if (one('response_type') !== 'code')
@@ -136,6 +155,7 @@ export async function validateAuthorizationRequest(
       publisherHost: isDocument ? new URL(clientId).host : null,
       redirectUri,
       redirectHost: redirectDisplayHost(redirectUri),
+      redirectIsLocal: isLoopbackRedirect(redirectUri),
       codeChallenge,
       state,
       scope,
@@ -144,7 +164,7 @@ export async function validateAuthorizationRequest(
   };
 }
 
-export const consentInput = z.object({
+const consentInput = z.object({
   name: z
     .string()
     .transform((value) => cleanDisplayName(value, OAUTH_GRANT_NAME_MAX + 1))
@@ -156,6 +176,13 @@ export const consentInput = z.object({
     ),
   scope: z.enum(SCOPES),
 });
+
+/** What the consent form sends: full control also needs its own checkbox. */
+export const consentFormInput = consentInput
+  .extend({ confirmAdmin: z.literal('yes').nullish() })
+  .refine(({ scope, confirmAdmin }) => scope !== 'admin' || confirmAdmin === 'yes', {
+    message: 'Confirm that this client should get full control, or choose less access.',
+  });
 
 /**
  * Records the administrator's consent: a grant and a one-time authorization

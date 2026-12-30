@@ -15,8 +15,9 @@ import {
   parseRequestedScope,
   protectedResourceMetadata,
   redirectDisplayHost,
+  redirectUriAllowed,
   redirectUriProblem,
-  refreshScopeAllowed,
+  refreshScope,
   safeNextPath,
   verifyPkceS256,
 } from '@/lib/oauth';
@@ -55,6 +56,29 @@ test('redirect URIs refuse fragments, credentials, remote HTTP and dangerous sch
     expect(redirectUriProblem(uri)).not.toBeNull();
 });
 
+test('a loopback redirect may use any port, and everything else must match exactly', () => {
+  const published = ['http://localhost/callback', 'http://127.0.0.1/callback'];
+  for (const uri of [
+    'http://localhost/callback',
+    'http://localhost:52004/callback',
+    'http://127.0.0.1:52004/callback',
+  ])
+    expect(redirectUriAllowed(uri, published)).toBe(true);
+  expect(redirectUriAllowed('http://[::1]:9/cb?x=1', ['http://[::1]:8080/cb?x=1'])).toBe(true);
+  for (const uri of [
+    'http://localhost:52004/other',
+    'http://localhost:52004/callback?x=1',
+    'http://[::1]:52004/callback',
+    'https://localhost:52004/callback',
+    'http://localhost:99999/callback',
+    'http://localhost:1@evil.example/callback',
+    'http://localhost.evil.example:1/callback',
+    'http://evil.example/callback',
+  ])
+    expect(redirectUriAllowed(uri, published)).toBe(false);
+  expect(redirectUriAllowed('https://app.example:444/cb', ['https://app.example/cb'])).toBe(false);
+});
+
 test('the consent screen shows the redirect host, or the scheme of a native app', () => {
   expect(redirectDisplayHost('https://chatgpt.com/cb')).toBe('chatgpt.com');
   expect(redirectDisplayHost('http://127.0.0.1:5000/cb')).toBe('127.0.0.1:5000');
@@ -83,11 +107,11 @@ test('requested scopes resolve to the highest named scope and refuse unknown one
 });
 
 test('a refresh may keep or narrow the granted scope but never widen it', () => {
-  expect(refreshScopeAllowed(null, 'operate')).toBe(true);
-  expect(refreshScopeAllowed('read', 'operate')).toBe(true);
-  expect(refreshScopeAllowed('operate', 'operate')).toBe(true);
-  expect(refreshScopeAllowed('admin', 'operate')).toBe(false);
-  expect(refreshScopeAllowed('bogus', 'admin')).toBe(false);
+  expect(refreshScope(null, 'operate')).toBe('operate');
+  expect(refreshScope('read', 'operate')).toBe('read');
+  expect(refreshScope('operate', 'operate')).toBe('operate');
+  expect(refreshScope('admin', 'operate')).toBeNull();
+  expect(refreshScope('bogus', 'admin')).toBeNull();
 });
 
 test('sign-in returns only to same-origin relative paths', () => {

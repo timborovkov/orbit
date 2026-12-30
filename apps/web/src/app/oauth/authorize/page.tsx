@@ -123,6 +123,15 @@ export default async function AuthorizePage({
           <ExternalLink size={14} aria-hidden="true" />
           {request.redirectHost}
         </strong>
+        {request.publisherHost && request.redirectIsLocal && (
+          <p className="consent-local-warning">
+            <TriangleAlert size={14} aria-hidden="true" />
+            <span>
+              This is an app on your computer. Orbit can’t verify that it really is{' '}
+              {request.clientName}.
+            </span>
+          </p>
+        )}
         <span className="muted">
           Approve only if you started this connection from that app or site.
         </span>

@@ -6,6 +6,7 @@ import { lockApprovalAgent } from '@/lib/runtime/approval-work';
 import type { ChannelAdapter } from '@/lib/runtime/channels/types';
 import { RetryableInfrastructureError } from '@/lib/runtime/errors';
 import { getXUserToken } from '@/lib/runtime/x/oauth';
+import { xReader, XReadLimitError } from '@/lib/runtime/x/reads';
 import { xPostId } from '@/lib/runtime/x/reply-input';
 import { xRetryAt } from '@/lib/runtime/x/reply-provider';
 import { xReplyCredentials } from '@/lib/schema';
@@ -53,11 +54,15 @@ export const readXPublicationMetrics: NonNullable<
   }
   const url = new URL('https://api.x.com/2/tweets/' + xPostId.parse(providerId));
   url.searchParams.set('tweet.fields', 'author_id,public_metrics');
-  const response = await fetch(url, {
+  const response = await xReader(intent.agentId)(url, {
     headers: { Authorization: 'Bearer ' + credential.token, Accept: 'application/json' },
     redirect: 'error',
     signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
-  }).catch(() => null);
+  }).catch((error: unknown) => {
+    if (error instanceof XReadLimitError)
+      throw new RetryableInfrastructureError(error.message, error.renewsAt);
+    return null;
+  });
   if (!response || response.status === 429 || response.status >= 500)
     throw new RetryableInfrastructureError(
       'X metrics are temporarily unavailable.',

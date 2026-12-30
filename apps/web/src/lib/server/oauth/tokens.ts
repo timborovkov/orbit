@@ -9,7 +9,7 @@ import {
   OAUTH_ACCESS_TOKEN_SECONDS,
   OAUTH_REFRESH_TOKEN_PREFIX,
   OAUTH_REFRESH_TOKEN_SECONDS,
-  refreshScopeAllowed,
+  refreshScope,
   verifyPkceS256,
 } from '@/lib/oauth';
 import type { Scope } from '@/lib/principal';
@@ -69,6 +69,10 @@ async function admitGrant(tx: Tx, grantId: string) {
     : failure('temporarily_unavailable', 'Rate limit exceeded; retry in a minute.', 429);
 }
 
+/**
+ * `scope` is the access token's: a refresh may ask for less than the grant. The refresh token
+ * always keeps the grant's scope (RFC 6749 §6), so a later refresh can ask for it again.
+ */
 async function issueTokens(tx: Tx, grantId: string, scope: Scope): Promise<TokenResponse> {
   const accessToken = generateSecret(OAUTH_ACCESS_TOKEN_PREFIX);
   const refreshToken = generateSecret(OAUTH_REFRESH_TOKEN_PREFIX);
@@ -77,6 +81,7 @@ async function issueTokens(tx: Tx, grantId: string, scope: Scope): Promise<Token
       tokenHash: hashSecret(accessToken),
       grantId,
       kind: 'access',
+      scope,
       expiresAt: sql`now() + make_interval(secs => ${OAUTH_ACCESS_TOKEN_SECONDS})`,
     },
     {
@@ -175,7 +180,8 @@ async function refresh(params: URLSearchParams, clientId: string): Promise<Token
     const limited = await admitGrant(tx, row.grantId);
     if (limited) return limited;
     if (row.revokedAt || row.expired || row.grantRevokedAt) return invalid;
-    if (!refreshScopeAllowed(params.get('scope'), row.scope))
+    const scope = refreshScope(params.get('scope'), row.scope);
+    if (!scope)
       return failure('invalid_scope', `This grant allows at most the ${row.scope} scope.`);
     const resource = params.get('resource');
     if (resource !== null && resource !== row.resource)
@@ -184,7 +190,7 @@ async function refresh(params: URLSearchParams, clientId: string): Promise<Token
       .update(oauthTokens)
       .set({ usedAt: sql`now()` })
       .where(eq(oauthTokens.id, row.id));
-    return { ok: true, body: await issueTokens(tx, row.grantId, row.scope) };
+    return { ok: true, body: await issueTokens(tx, row.grantId, scope) };
   });
 }
 

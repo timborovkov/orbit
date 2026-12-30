@@ -5,26 +5,13 @@ export const PEOPLE_INTRODUCE = 'people.introduce';
 export const INTRODUCTION_REVIEW = 'people.introduction.review';
 export const INTRODUCTION_DISMISSED_REASON = 'An administrator dismissed this introduction.';
 
-export const peopleGrants = [
-  {
-    type: PEOPLE_SEARCH,
-    label: 'People search',
-    description: 'Find display names for people this agent has interacted with.',
-  },
-  {
-    type: PEOPLE_INTRODUCE,
-    label: 'Introduction proposals',
-    description: 'Allow open-ended matchmaking when this agent has no assigned recipient.',
-  },
-] as const;
-
 export const peopleGrant = z.enum([PEOPLE_SEARCH, PEOPLE_INTRODUCE]);
 export type PeopleGrant = z.infer<typeof peopleGrant>;
 
 export const introductionDecision = z.enum(['agreed', 'declined', 'revoked']);
 export type IntroductionDecision = z.infer<typeof introductionDecision>;
 
-const blurb = z
+export const introductionBlurb = z
   .string()
   .trim()
   .min(1)
@@ -34,25 +21,7 @@ const blurb = z
     'Use one line of match context without contact details.',
   );
 
-const partyInput = z.object({ personId: z.uuid(), blurb });
-const rationale = z.string().trim().min(1).max(500);
-
-export const introductionInput = z
-  .object({
-    first: partyInput,
-    second: partyInput,
-    rationale,
-  })
-  .refine(({ first, second }) => first.personId !== second.personId, {
-    message: 'Choose two distinct people.',
-  });
-
-export const assignedIntroductionInput = z.strictObject({
-  personId: z.uuid().optional(),
-  personBlurb: blurb,
-  recipientBlurb: blurb,
-  rationale,
-});
+export const introductionRationale = z.string().trim().min(1).max(500);
 
 export const internalPersonName = z
   .string()

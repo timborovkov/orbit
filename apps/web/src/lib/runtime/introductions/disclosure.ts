@@ -76,7 +76,7 @@ export async function assignedRecipientForProposal(store: Db | Tx, proposal: Pro
   ) {
     return {
       error:
-        'The assigned recipient’s confirmed email identity changed. Check Agent Access and create a new introduction.',
+        'The assigned recipient’s confirmed email identity changed. Check who the agent introduces people to on its Abilities page and create a new introduction.',
     };
   }
   return {

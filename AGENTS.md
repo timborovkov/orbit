@@ -47,7 +47,7 @@ When a documented decision or constraint changes, rewrite or remove the affected
 - Scope local checks to changed behavior. Prose-only work needs changed-file formatting, links and diff review, not application suites. Follow [testing policy](docs/testing/README.md) for which suites run on `main` versus `production`.
 - GitHub owns broad validation. Required checks gate merging, not commits, pushes or PR creation. Never bypass or weaken checks; report pending and unrelated failures accurately.
 - `main` is development; Railway deploys from `main` for now (Orbit is not live yet). Release through a PR to protected `production`, where the heavy CI runs. PRs to `main` require `Static checks` only. Production PRs require `Static checks`, `Full validation`, `PostgreSQL integration`, and `Playwright E2E`, plus an up-to-date branch and resolved review threads. Repository branch names do not establish what Railway currently runs.
-- Heavy tests (Docker image builds, PostgreSQL simulation, Playwright) belong in the production-gated CI jobs or the E2E workflow so parallel work can extend those jobs without slowing every `main` PR.
+- Heavy tests (Docker image builds, PostgreSQL integration, Playwright) belong in the production-gated CI jobs or the E2E workflow so parallel work can extend those jobs without slowing every `main` PR.
 - React Doctor verification requires both score 100 and “No issues found”; an exit code without a score is insufficient.
 
 ## Demo seed
@@ -57,7 +57,7 @@ Local browser testing and screenshots use `bun run db:seed:demo` (optional `--re
 ## Repository work
 
 - Use `@/*` for application imports. `bun fmt` owns import ordering; run it after adding imports. Keep server actions grouped by feature and reusable authentication behaviour in `lib/auth.ts`.
-- Use Bun canary (1.4.6+, for `bun lint` / `bun check` / `bun fmt`) for installation and scripts. Runtime Docker images stay on Bun 1.4.4. The repository is a Bun workspace with a Next.js web app and a separate Bun worker.
+- Use Bun 1.5.0 (see `.bun-version`) for installation, scripts and the runtime Docker images. The repository is a Bun workspace with a Next.js web app and a separate Bun worker.
 - Keep services aligned with the single web service, single worker service, and PostgreSQL deployment in the architecture. Do not add infrastructure for deferred capabilities prematurely.
 - Add environment variables, validation, schemas, and migrations when the feature that uses them is implemented. Do not create speculative examples or placeholders.
 - Optional `OPENROUTER_API_KEY` is a server-only OpenRouter default resolved at inference time after any per-agent encrypted override. Never send it to the browser, prompts, diagnostics or client props; do not copy it into `agent_credentials` on create.

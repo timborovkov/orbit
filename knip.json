@@ -1,11 +1,14 @@
 {
   "workspaces": {
+    ".": {
+      "entry": ["site/main.js", "site/analytics.js", "tests/fixtures/worker-browser.ts"]
+    },
     "apps/web": {
-      "entry": [
-        "public/theme.js",
-        "src/components/ui/**/*.{ts,tsx}",
-        "src/components/ai-elements/**/*.{ts,tsx}"
-      ]
+      "ignoreBinaries": ["Xvfb"],
+      "entry": ["public/theme.js"]
+    },
+    "apps/worker": {
+      "entry": ["src/instrument.ts"]
     }
   }
 }

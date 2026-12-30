@@ -1,0 +1,388 @@
+/* Pages that are read: the brief, what the agent knows and remembers, settings, templates. */
+.reading-column {
+  width: 100%;
+  max-width: 47.5rem;
+}
+.group-surface .setting-switch {
+  min-height: 56px;
+  padding: 10px 16px;
+}
+.reading-column .page-title h2 {
+  font-size: 1.1875rem;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+.page-title [data-problem] {
+  color: var(--danger);
+}
+.page-steps {
+  display: flex;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+/* A written text and the one place where it is changed */
+.written-sections {
+  display: grid;
+  gap: 36px;
+  margin-block: 36px 48px;
+}
+.written-section {
+  min-width: 0;
+}
+.written-section > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 16px;
+  min-height: 32px;
+  margin-bottom: 6px;
+}
+.written-section h2 {
+  font-size: 1.1875rem;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+.written-text.markdown-preview {
+  height: auto;
+  max-width: 68ch;
+  padding: 0;
+  overflow: visible;
+  background: none;
+  font-size: 1rem;
+  line-height: 1.65;
+}
+.written-text.markdown-preview > :first-child,
+.written-text.markdown-preview > div > :first-child {
+  margin-top: 0;
+}
+.written-text.markdown-preview > :last-child,
+.written-text.markdown-preview > div > :last-child {
+  margin-bottom: 0;
+}
+.written-empty {
+  max-width: 68ch;
+  color: var(--faint);
+}
+.written-section form {
+  display: grid;
+  gap: 12px;
+}
+.written-section form .prompt-editor {
+  --editor-height: 16rem;
+}
+.written-section .markdown-source {
+  font-family: inherit;
+  font-size: 1rem;
+  line-height: 1.6;
+}
+.written-actions {
+  display: flex;
+  gap: 8px;
+}
+
+/* Picture, in the panel that also holds the name */
+.picture-editor {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.picture-preview {
+  display: grid;
+  flex: 0 0 64px;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--subtle);
+  color: var(--muted);
+  font-size: 1.5rem;
+}
+.picture-controls {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.picture-controls .field-hint {
+  margin: 0;
+}
+.picture-controls [role='status']:empty {
+  display: none;
+}
+.picture-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Documents */
+.knowledge-drop {
+  border-radius: 10px;
+}
+.knowledge-drop + .knowledge-drop {
+  margin-top: 32px;
+}
+.knowledge-drop[data-over] {
+  outline: 2px dashed var(--focus);
+  outline-offset: 6px;
+}
+.knowledge-find {
+  max-width: 24rem;
+  margin-bottom: 24px;
+}
+.knowledge-blocked {
+  margin-bottom: 24px;
+  color: var(--muted);
+}
+.knowledge-check {
+  display: grid;
+  gap: 12px;
+  margin-top: 32px;
+}
+.knowledge-check h2 {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.knowledge-found,
+.knowledge-passages {
+  display: grid;
+  gap: 24px;
+}
+.knowledge-passages {
+  margin-top: 28px;
+}
+.knowledge-found article,
+.knowledge-passages article {
+  max-width: 68ch;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.knowledge-found h3,
+.knowledge-passages h3 {
+  margin-bottom: 4px;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.knowledge-found article > p,
+.knowledge-passages article > p {
+  line-height: 1.6;
+}
+.knowledge-found details {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.knowledge-found summary {
+  width: fit-content;
+  cursor: pointer;
+}
+.knowledge-found dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 16px;
+  margin: 8px 0 0;
+}
+.knowledge-found dd {
+  margin: 0;
+}
+.knowledge-facts {
+  overflow-wrap: anywhere;
+}
+.check-text {
+  display: grid;
+  gap: 2px;
+}
+.check-text small {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+/* What the agent learned */
+.memory-fact {
+  display: block;
+  color: var(--ink);
+}
+.memory-when,
+.version-by {
+  display: block;
+  font-size: 0.8125rem;
+}
+.memory-when[data-problem] {
+  color: var(--danger);
+}
+.memory-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+}
+.memory-evidence,
+.memory-evidence section {
+  display: grid;
+  gap: 12px;
+}
+.memory-evidence {
+  gap: 24px;
+  overflow-wrap: anywhere;
+}
+.memory-evidence blockquote {
+  margin: 0;
+  padding-inline-start: 16px;
+  border-inline-start: 2px solid var(--border);
+}
+
+/* Spending limits */
+.budget-field-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+.budget-unlimited {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.budget-unlimited [data-slot='label'] {
+  color: var(--muted);
+  font-weight: 400;
+}
+.budget-usage {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Which model does what */
+.model-editor {
+  display: grid;
+  gap: 16px;
+}
+.model-use {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
+.model-use + .model-use {
+  padding-top: 18px;
+  border-top: 1px solid var(--border);
+}
+.model-use h3 {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.model-use .field-hint {
+  margin: 0;
+}
+.model-profile-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: 0.8125rem;
+}
+.model-profile-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: 14px 16px;
+  width: 100%;
+}
+.model-profile-fields label,
+.model-setting {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 6px;
+  min-width: 0;
+}
+.model-input {
+  width: 100%;
+}
+.tool-group {
+  display: grid;
+  gap: 10px;
+}
+.tool-group .check-field {
+  font-size: 0.875rem;
+  font-weight: 400;
+}
+.price-group ul {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.price-group li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 16px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+  font-size: 0.875rem;
+}
+.price-group li p {
+  grid-column: 1 / -1;
+  font-size: 0.8125rem;
+}
+
+/* Versions */
+.version-changed {
+  display: block;
+  color: var(--ink);
+}
+.version-compare {
+  scroll-margin-top: 24px;
+}
+.compare-with {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 24px;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+.version-change {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 20px;
+  padding: 16px;
+}
+.version-change h3 {
+  grid-column: 1 / -1;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+.version-change > div {
+  min-width: 0;
+  padding-inline-start: 12px;
+  border-inline-start: 2px solid var(--strong-border);
+  overflow-wrap: anywhere;
+}
+.version-change > div + div {
+  border-color: var(--workspace-accent);
+}
+.version-change span {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+@media (width <= 600px) {
+  .written-section > header .button,
+  .written-actions .button,
+  .group-header .button,
+  .page-actions .button,
+  .page-steps .button,
+  .picture-buttons .button {
+    min-height: 44px;
+  }
+  .written-section .text-action,
+  .memory-links .text-action,
+  .page-actions .text-action {
+    min-height: 44px;
+  }
+  .version-change {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

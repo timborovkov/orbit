@@ -115,6 +115,14 @@ export function WorkspaceForm({
             }
           : undefined
       }
+      onInvalidCapture={(event) => {
+        // The browser cannot focus an invalid field inside a closed disclosure.
+        let details = event.target instanceof Element ? event.target.closest('details') : null;
+        while (details) {
+          details.open = true;
+          details = details.parentElement?.closest('details') ?? null;
+        }
+      }}
       onInput={markDirty}
       onChange={markDirty}
       className="workspace-form"
@@ -163,9 +171,9 @@ export function WorkspaceForm({
               }}
             >
               <AlertDialogHeader>
-                <AlertDialogTitle>Discard configuration changes?</AlertDialogTitle>
+                <AlertDialogTitle>Discard your changes?</AlertDialogTitle>
                 <AlertDialogDescription>
-                  Restore the saved values in every section of this editor.
+                  This puts back what was last saved here.
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>

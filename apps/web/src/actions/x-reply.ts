@@ -5,15 +5,14 @@ import { redirect } from 'next/navigation';
 
 import { z } from 'zod';
 
+import { agentLinks } from '@/lib/agent-links';
 import { checkOrigin, requireAdmin } from '@/lib/auth';
-import { xPublishingSettings } from '@/lib/runtime/x/publication-input';
 import { xUserAccessToken } from '@/lib/runtime/x/reply-input';
 import {
   connectXReplyAccount,
   disconnectXReplyAccount,
-  queueXPublicationPreview,
   recordXReplyApproval,
-  saveXPublishingSettings,
+  saveXPublicMaterial,
   startXOAuth,
 } from '@/lib/server/x-reply-connection';
 
@@ -63,43 +62,22 @@ export async function authorizeXAccount(form: FormData) {
   const result = connection.success
     ? await startXOAuth(actor, agentId.data, connection.data).catch(() => null)
     : null;
-  redirect(
-    result?.url?.href ?? `/agents/${agentId.data}?tab=access&access=approvals&xConnection=failed`,
-  );
+  redirect(result?.url?.href ?? agentLinks.xConnection(agentId.data, 'failed'));
 }
 
-export async function updateXPublishing(form: FormData) {
+export async function updateXPublicMaterial(form: FormData) {
   await checkOrigin();
   const actor = await requireAdmin();
-  const agentId = z.uuid().safeParse(form.get('agentId'));
-  const connectionId = z.uuid().safeParse(form.get('connectionId'));
-  const interval = form.get('postIntervalHours');
-  const settings = xPublishingSettings.safeParse({
-    mentionsEnabled: form.get('mentionsEnabled') === 'on',
-    postAutomatic: form.get('postAutomatic') === 'on',
-    postIntervalHours: interval === '' ? null : Number(interval),
-    postPublicMaterial: form.get('postPublicMaterial'),
-  });
-  if (!agentId.success || !connectionId.success || !settings.success)
-    return { error: 'Enter a posting interval of 6 to 168 hours or leave it blank.' };
-  const result = await saveXPublishingSettings(
-    actor,
-    agentId.data,
-    connectionId.data,
-    settings.data,
-  );
-  revalidatePath(`/agents/${agentId.data}`);
-  return result;
-}
-
-export async function previewXPost(form: FormData) {
-  await checkOrigin();
-  await requireAdmin();
-  const agentId = z.uuid().safeParse(form.get('agentId'));
-  if (!agentId.success) return { error: 'Choose a valid agent.' };
-  const connectionId = z.uuid().safeParse(form.get('connectionId'));
-  if (!connectionId.success) return { error: 'Choose a valid X connection.' };
-  const result = await queueXPublicationPreview(agentId.data, connectionId.data);
-  revalidatePath(`/agents/${agentId.data}`);
+  const input = z
+    .object({
+      agentId: z.uuid(),
+      connectionId: z.uuid(),
+      postPublicMaterial: z.string().trim().max(4000),
+    })
+    .safeParse(Object.fromEntries(form));
+  if (!input.success) return { error: 'Keep the public facts under 4,000 characters.' };
+  const { agentId, connectionId, postPublicMaterial } = input.data;
+  const result = await saveXPublicMaterial(actor, agentId, connectionId, postPublicMaterial);
+  revalidatePath(`/agents/${agentId}`);
   return result;
 }

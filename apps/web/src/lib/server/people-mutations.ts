@@ -107,7 +107,10 @@ export async function confirmInternalEmail(
         .insert(audit)
         .values({ actor, action: `Confirmed email identity ${identityId} for person ${personId}` });
     }
-    return { message: 'Internal email confirmed.', personId };
+    return {
+      message: input.name && !input.personId ? 'Person added.' : 'Address confirmed.',
+      personId,
+    };
   });
 }
 

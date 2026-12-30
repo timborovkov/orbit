@@ -2,7 +2,6 @@ import { z } from 'zod';
 
 import {
   minimumReasoningTokens,
-  type ModelChannel,
   modelIdSchema,
   type ModelProfiles,
   type ModelStage,
@@ -31,6 +30,8 @@ export type ModelCapability = {
   id: string;
   name: string;
   sampling: (typeof samplingKeys)[number][];
+  /** False when OpenRouter does not list tool calling for the model. */
+  tools: boolean;
   reasoning?: {
     efforts: (typeof reasoningEfforts)[number][];
     budget: boolean;
@@ -52,6 +53,7 @@ export function parseModelCatalog(payload: unknown): ModelCapability[] {
         id,
         name,
         sampling: samplingKeys.filter((key) => parameters.has(samplingFields[key].parameter)),
+        tools: parameters.has('tools'),
         reasoning: reasoning
           ? {
               efforts: reasoningEfforts.filter(
@@ -68,34 +70,38 @@ export function parseModelCatalog(payload: unknown): ModelCapability[] {
   return models;
 }
 
-export type ModelProfileIssue = { channel?: string; stage: ModelStage; message: string };
+export type ModelProfileIssue = {
+  stage: ModelStage | 'browser';
+  message: string;
+};
+
+/** The browser model drives tool calls, so a changed one must be listed with tool support. */
+function browserModelIssues(
+  profiles: ModelProfiles,
+  saved: ModelProfiles,
+  models: ReadonlyMap<string, ModelCapability>,
+): ModelProfileIssue[] {
+  const modelId = profiles.defaults.browser?.modelId.trim();
+  if (!modelId || !models.size || modelId === saved.defaults.browser?.modelId.trim()) return [];
+  const capability = models.get(modelId);
+  if (!capability) {
+    return [{ stage: 'browser', message: 'This model is not in the OpenRouter catalog.' }];
+  }
+  return capability.tools
+    ? []
+    : [{ stage: 'browser', message: 'The browser model must support tool calling.' }];
+}
 
 export function modelProfileIssues(
   profiles: ModelProfiles,
   saved: ModelProfiles,
-  channels: readonly ModelChannel[],
   catalog: readonly ModelCapability[],
 ): ModelProfileIssue[] {
   const models = new Map(catalog.map((model) => [model.id, model]));
-  const stagesByChannel = new Map(channels.map(({ id, stages }) => [id, new Set(stages)]));
-  const targets: { channel?: string; stage: ModelStage }[] = modelStages.map((stage) => ({
-    stage,
-  }));
-  for (const [channel, rows] of Object.entries(profiles.overrides)) {
-    for (const stage of modelStages) {
-      if (rows[stage]) targets.push({ channel, stage });
-    }
-  }
-  return targets.flatMap((target) => {
-    const { channel, stage } = target;
-    const issue = (message: string) => ({ ...target, message });
-    if (channel && !stagesByChannel.get(channel)?.has(stage)) {
-      return [issue('This channel does not run this stage.')];
-    }
-    const effective = resolveModelProfile(profiles, stage, channel);
-    const previous = resolveModelProfile(saved, stage, channel);
-    const draft = channel ? profiles.overrides[channel]?.[stage] : profiles.defaults[stage];
-    const savedDraft = channel ? saved.overrides[channel]?.[stage] : saved.defaults[stage];
+  const stageIssues = modelStages.flatMap((stage) => {
+    const issue = (message: string) => ({ stage, message });
+    const effective = resolveModelProfile(profiles, stage);
+    const previous = resolveModelProfile(saved, stage);
     const capability = models.get(effective.modelId.trim());
     const supportedSampling = new Set(capability?.sampling);
     const issues: ModelProfileIssue[] = [];
@@ -110,9 +116,7 @@ export function modelProfileIssues(
     if (
       reasoning &&
       (effective.modelId !== previous.modelId ||
-        JSON.stringify(reasoning) !== JSON.stringify(previous.reasoning) ||
-        (draft?.reasoning &&
-          JSON.stringify(draft.reasoning) !== JSON.stringify(savedDraft?.reasoning)))
+        JSON.stringify(reasoning) !== JSON.stringify(previous.reasoning))
     ) {
       const support = capability?.reasoning;
       const supported =
@@ -128,9 +132,7 @@ export function modelProfileIssues(
     for (const key of samplingKeys) {
       if (
         effective[key] !== undefined &&
-        (effective.modelId !== previous.modelId ||
-          effective[key] !== previous[key] ||
-          (typeof draft?.[key] === 'number' && draft[key] !== savedDraft?.[key])) &&
+        (effective.modelId !== previous.modelId || effective[key] !== previous[key]) &&
         !supportedSampling.has(key)
       ) {
         issues.push(issue(`${samplingFields[key].label} could not be verified for this model.`));
@@ -138,13 +140,9 @@ export function modelProfileIssues(
     }
     return issues;
   });
+  return [...stageIssues, ...browserModelIssues(profiles, saved, models)];
 }
 
-export function modelProfileIssueLabel(
-  issue: ModelProfileIssue,
-  channels: readonly ModelChannel[],
-) {
-  const channel = channels.find(({ id }) => id === issue.channel);
-  const label = channel?.label ?? issue.channel;
-  return label ? `${label} · ${modelStageLabels[issue.stage]}` : modelStageLabels[issue.stage];
+export function modelProfileIssueLabel({ stage }: ModelProfileIssue) {
+  return stage === 'browser' ? 'Browser' : modelStageLabels[stage];
 }

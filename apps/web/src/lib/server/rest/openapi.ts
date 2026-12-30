@@ -95,7 +95,7 @@ export function openApiDocument(registry: readonly Operation[], appUrl: string) 
       { name: 'read', description: 'Inspect agents, activity, approvals, memory and knowledge.' },
       {
         name: 'operate',
-        description: 'Decide approvals, pause or resume agents, run simulations.',
+        description: 'Decide approvals, pause or resume agents, run test sessions.',
       },
       { name: 'admin', description: 'Lifecycle, global pause, budgets, libraries and agents.' },
     ],
