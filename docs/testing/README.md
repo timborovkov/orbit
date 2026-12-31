@@ -39,6 +39,7 @@ repo-wide validation; do not routinely duplicate it locally.
 
 ```text
 PR → main:        Static checks
+stacked PR:       Static checks (base is another feature branch)
 PR → production:  Static checks + Full validation + PostgreSQL integration + Playwright E2E
 production push:  same as production PR
 workflow_dispatch CI:  Static checks + Full validation + PostgreSQL integration
@@ -52,7 +53,7 @@ workflow_dispatch E2E: Playwright E2E (any branch)
   `production`, where the heavy CI runs. Those PRs require `Static checks`,
   `Full validation` (Docker image builds and container smoke tests),
   `PostgreSQL integration` (migrated `orbit_test`: the integration, browser session and
-  knowledge suites), and `Playwright E2E`, with an up-to-date branch and
+  knowledge suites), and `Playwright E2E`, with
   resolved review threads.
 - Heavy CI jobs also run on production pushes and on manual `CI` workflow
   dispatch. Superseded PR runs are cancelled.
@@ -72,8 +73,27 @@ workflow_dispatch E2E: Playwright E2E (any branch)
 | `main`       | `Static checks`                                                                |
 | `production` | `Static checks`, `Full validation`, `PostgreSQL integration`, `Playwright E2E` |
 
-Also enforce an up-to-date branch and resolved conversation threads on `production`.
+Both branches require resolved conversation threads, and neither requires an
+up-to-date branch. `main` allows squash merges only. `production` allows merge commits
+only: squashing a release would drop the shared history, so later releases would conflict.
+Those merge commits never reach `main`, so an up-to-date rule would block every release
+after the first.
 Do not change branch protection from automation; an operator applies these by hand.
+
+### Stacked PRs
+
+Branch protection covers only `main` and `production`, so a PR based on another feature
+branch can merge into it without passing checks. Merge from the bottom up, and enable
+auto-merge only on the PR that targets `main`.
+
+After the bottom PR is squash merged, its original commits are not on `main`. Point the
+next PR at `main`, then drop them before merging:
+
+```sh
+git fetch origin
+git rebase --onto origin/main <old-base-branch> <next-branch>
+git push --force-with-lease
+```
 
 ### Job rename note
 
