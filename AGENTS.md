@@ -46,7 +46,7 @@ When a documented decision or constraint changes, rewrite or remove the affected
 
 - Scope local checks to changed behavior. Prose-only work needs changed-file formatting, links and diff review, not application suites. Follow [testing policy](docs/testing/README.md) for which suites run on `main` versus `production`.
 - GitHub owns broad validation. Required checks gate merging, not commits, pushes or PR creation. Never bypass or weaken checks; report pending and unrelated failures accurately.
-- `main` is development; Railway deploys from `main` for now (Orbit is not live yet). Release through a PR to protected `production`, where the heavy CI runs. PRs to `main` require `Static checks` only. Production PRs require `Static checks`, `Full validation`, `PostgreSQL integration`, and `Playwright E2E`, plus an up-to-date branch and resolved review threads. Repository branch names do not establish what Railway currently runs.
+- `main` is development; Railway deploys from `main` for now (Orbit is not live yet). Release through a PR to protected `production`, where the heavy CI runs. PRs to `main` require `Static checks` only. Production PRs require `Static checks`, `Full validation`, `PostgreSQL integration`, and `Playwright E2E`. Both branches require resolved review threads; neither requires an up-to-date branch. PRs to `main` are squash merged; releases to `production` use a merge commit so the two branches keep shared history. Repository branch names do not establish what Railway currently runs.
 - Heavy tests (Docker image builds, PostgreSQL integration, Playwright) belong in the production-gated CI jobs or the E2E workflow so parallel work can extend those jobs without slowing every `main` PR.
 - React Doctor verification requires both score 100 and “No issues found”; an exit code without a score is insufficient.
 
@@ -78,7 +78,7 @@ The body states the problem in a sentence or two, then how it was fixed. When an
 
 UI changes need before/after images. Motion or timing changes need a short video. Upload that evidence on the pull request. Do not commit screenshots or other assets that exist only for review.
 
-One request is one pull request. Split only when asked. Outside contributions follow [CONTRIBUTING.md](CONTRIBUTING.md).
+Prefer stacked pull requests when a request has parts that can be reviewed separately: base each PR on the branch below it and merge from the bottom up. Keep a small or indivisible change as one PR. See [stacked PRs](docs/testing/README.md#stacked-prs). Outside contributions follow [CONTRIBUTING.md](CONTRIBUTING.md).
 
 When babysitting a pull request, act on what is new and end the turn. Do not poll or sleep. Verify each bot finding against the source, fix real ones, and dismiss false positives with a written reason. Stay quiet when nothing is new. Stop when required checks are green on the latest commit.
 

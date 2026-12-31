@@ -3,8 +3,9 @@ name: CI
 on:
   push:
     branches: [main, production]
+  # No base filter: a stacked PR targets another feature branch, and changing its
+  # base to main later does not start a run.
   pull_request:
-    branches: [main, production]
   workflow_dispatch:
 
 concurrency:
